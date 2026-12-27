@@ -2,7 +2,7 @@ name: Alert
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] never runs the failed run's code
-    workflows: [Check]
+    workflows: [Check, Deploy]
     types: [completed]
     branches: [main]
 
