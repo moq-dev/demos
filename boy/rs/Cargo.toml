@@ -26,7 +26,7 @@ openh264 = ["moq-video/openh264"]
 
 [dependencies]
 anyhow = { version = "1", features = ["backtrace"] }
-boytacean = { version = "0.13", features = ["gen-mock"] }
+boytacean = { version = "0.16", features = ["gen-mock"] }
 bytes = "1"
 hang = "0.22.7"
 kio = { version = "0.7.4", features = ["runtime"] }
