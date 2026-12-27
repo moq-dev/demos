@@ -1,0 +1,10 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"lib": ["esnext", "dom", "dom.iterable"],
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"types": ["bun", "vite/client"]
+	},
+	"include": ["env.d.ts", "lib", "pub/src", "pub/vite.config.ts", "watch/src", "watch/vite.config.ts"]
+}

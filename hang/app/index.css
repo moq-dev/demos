@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@plugin "@iconify/tailwind4" {
+	scale: 1.25;
+}
+
+:root {
+	/* The accent for links, borders, and gradients. */
+	--link-hue: 140;
+
+	font-family: system-ui, sans-serif;
+	line-height: 1.5;
+	font-weight: 400;
+
+	color-scheme: dark;
+	color: rgba(255, 255, 255, 0.87);
+	background-color: #000;
+
+	font-synthesis: none;
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+a {
+	color: inherit;
+	text-decoration: underline;
+	text-decoration-color: hsl(var(--link-hue), 75%, 50%);
+	text-underline-offset: 0.125em;
+	text-decoration-thickness: 0.075em;
+	@apply font-bold;
+}
+
+.text-link-hue {
+	color: hsl(var(--link-hue), 75%, 50%);
+}
+
+.border-link-hue {
+	border-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+.decoration-link-hue {
+	text-decoration-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+.bg-link-hue {
+	background: linear-gradient(
+		135deg,
+		hsl(calc(var(--link-hue) - 15), 75%, 40%),
+		hsl(var(--link-hue), 75%, 40%),
+		hsl(calc(var(--link-hue) + 15), 75%, 40%)
+	);
+}
+
+body {
+	margin: 0;
+	min-width: 320px;
+	min-height: 100dvh;
+}
+
+/* Container for the app */
+#hang {
+	display: flex;
+	flex-direction: column;
+	position: relative;
+	padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
+/* The room places tiles in canvas coordinates. */
+.room-canvas {
+	position: fixed;
+	top: env(safe-area-inset-top);
+	left: env(safe-area-inset-left);
+	width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));
+	height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+header {
+	@apply text-white flex justify-between gap-2 text-shadow-lg;
+
+	/* Prevent text selection. */
+	user-select: none;
+	padding-top: env(safe-area-inset-top);
+
+	a {
+		text-decoration: none;
+	}
+}
+
+footer {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+
+.room-toolbar {
+	padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+main {
+	p {
+		@apply m-4;
+	}
+}
+
+/* Use accent-color to override Windows' brown default */
+input[type="range"] {
+	accent-color: hsl(var(--link-hue), 75%, 50%);
+}
+
+/* Locator throb animation */
+@keyframes throb {
+	0%,
+	100% {
+		transform: scale(1);
+	}
+	50% {
+		transform: scale(1.1);
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.animate-throb {
+		animation: throb 2s ease-in-out infinite;
+	}
+}

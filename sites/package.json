@@ -1,0 +1,29 @@
+{
+	"name": "@moq-demos/sites",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "Bare-bones MoQ publisher (moq.pub) and player (moq.watch) sites",
+	"license": "(MIT OR Apache-2.0)",
+	"scripts": {
+		"dev:pub": "vite pub --open",
+		"dev:watch": "vite watch --open",
+		"build": "bun run build:staging",
+		"build:staging": "vite build pub --mode staging && vite build watch --mode staging && bun lib/headers.ts staging pub/dist watch/dist",
+		"build:live": "vite build pub --mode live && vite build watch --mode live && bun lib/headers.ts live pub/dist watch/dist",
+		"check": "tsc --noEmit",
+		"test": "bun test --only-failures"
+	},
+	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
+		"@moq/libav": "^0.22.0",
+		"@moq/publish": "^0.22.1",
+		"@moq/watch": "^0.22.1"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.5.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6",
+		"wrangler": "^4.176.0"
+	}
+}

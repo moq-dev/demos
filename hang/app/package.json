@@ -1,0 +1,49 @@
+{
+	"name": "@hang/live",
+	"private": true,
+	"version": "0.1.0",
+	"description": "Real-time conferencing over Media over QUIC",
+	"type": "module",
+	"scripts": {
+		"build": "bunx --bun vite build",
+		"check": "tsc --noEmit",
+		"test": "bun run test:worker && bun run test:dev && bun run test:app src",
+		"test:worker": "bun test worker",
+		"test:dev": "bun test dev",
+		"test:app": "bun test --isolate --conditions=browser --preload ./test/setup.ts",
+		"smoke": "bun test/smoke.ts",
+		"test:media": "tsc --project test/tsconfig.json && bun test ./test/media.browser.ts"
+	},
+	"license": "MIT OR Apache-2.0",
+	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
+		"@moq/auth": "^0.22.1",
+		"@moq/clock": "^0.22.1",
+		"@moq/hang": "^0.22.2",
+		"@moq/json": "^0.22.2",
+		"@moq/net": "^0.22.3",
+		"@moq/publish": "^0.22.1",
+		"@moq/room": "^0.22.1",
+		"@moq/signals": "^0.22.1",
+		"@moq/watch": "^0.22.1",
+		"@solidjs/router": "^2.0.1",
+		"@solidjs/web": "^2.0.6",
+		"solid-js": "^2.0.6",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@happy-dom/global-registrator": "21.0.4",
+		"@iconify-json/mdi": "^1.2.3",
+		"@iconify/tailwind4": "^1.0.6",
+		"@solidjs/compiler": "^2.0.5",
+		"@solidjs/vite-plugin": "^3.0.1",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/bun": "^1.5.0",
+		"playwright": "1.64.1",
+		"tailwindcss": "^4.3.5",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6",
+		"vite-plugin-glsl": "^1.6.4",
+		"wrangler": "^4.176.0"
+	}
+}

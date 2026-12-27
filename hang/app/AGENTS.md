@@ -1,0 +1,7 @@
+The SolidJS frontend and the Worker that serves it (`@hang/live`), built with Vite and deployed to Cloudflare as one version.
+
+- `src/room/` is the spatial room: `@moq/room` publishing and watching, WebGL rendering under `gl/`, physics, and chat. Its logic reads time through `@moq/clock` (Biome enforces it), so tests drive it with `Manual` from `@moq/clock/test`.
+- Reactive room state uses `@moq/signals`; read `moq/js/AGENTS.md` before touching it. SolidJS components bridge signals through `src/util/solid.ts`.
+- `worker/` is a stateless `@moq/auth` signer for `POST /room/:room/join` and `/room/:room/external` (using `RELAY_SECRET` and `RELAY_PREFIX`), leaving every other request to static assets; every token must stay scoped to its room and let a participant publish only beneath its own identity (`worker/room.ts`).
+- The app calls the Worker only through `src/api.ts`; `src/protocol.ts` is the one module both import and stays free of browser and Worker APIs (Biome enforces the import and global boundaries). Open tabs and `just ship`'s staged deploy run the new Worker behind the previous app build, so keep `src/protocol.ts` and the Worker routes compatible with it.
+- `bun run --cwd app test` runs the Worker's unit tests (`test:worker`), then the app's under happy-dom (`test:app <path>` for one file); `bun run --cwd app test:media` drives Chromium with fake devices against a local relay for end-to-end media, room WebGL rendering, and deploy-skew reload checks.

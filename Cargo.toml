@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = [
+	"boy/rs",
+	"world/rs",
+]
+# carla/bridge has its own workspace and Cargo.lock so carla/build/build.sh can
+# compile it standalone inside the Debian bullseye container for CARLA 0.9.16.
+exclude = [
+	"carla/bridge",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.96"
+authors = ["Luke Curley <kixelated@gmail.com>"]
+repository = "https://github.com/moq-dev/demos"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"

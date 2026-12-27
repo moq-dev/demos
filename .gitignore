@@ -1,0 +1,23 @@
+# Build artifacts
+/target
+carla/bridge/target
+dist
+.astro
+.wrangler
+
+# Dependencies
+node_modules
+.venv
+__pycache__
+*.pyc
+
+# Local / env / cache
+.direnv
+.tmp
+.worktrees
+.dev.vars
+.env.local
+boy/web/rom/
+hang/dev/cert.*
+hang/dev/ca.*
+hang/dev/key.*

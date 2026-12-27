@@ -1,0 +1,31 @@
+{
+	"name": "@moq/demo-boy",
+	"private": true,
+	"type": "module",
+	"version": "0.2.0",
+	"description": "MoQ Boy Demo - Crowd-controlled Game Boy streaming",
+	"license": "(MIT OR Apache-2.0)",
+	"exports": {
+		"./element": "./src/element.ts"
+	},
+	"scripts": {
+		"dev": "vite --open",
+		"build": "vite build",
+		"check": "tsc --noEmit",
+		"test": "bun test --only-failures"
+	},
+	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
+		"@moq/clock": "^0.22.1",
+		"@moq/json": "^0.22.2",
+		"@moq/net": "^0.22.3",
+		"@moq/signals": "^0.22.1",
+		"@moq/watch": "^0.22.1",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.5.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6"
+	}
+}

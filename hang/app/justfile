@@ -1,0 +1,11 @@
+#!/usr/bin/env just --justfile
+
+set fallback
+
+# Build the app, the same for every environment.
+build:
+	bun run build
+
+# Run the app in development mode
+dev:
+	bunx --bun vite dev

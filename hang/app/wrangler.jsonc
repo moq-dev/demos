@@ -1,0 +1,56 @@
+{
+	// Check the configuration file schema, the main reason why we're not using TOML.
+	"$schema": "./node_modules/wrangler/config-schema.json",
+
+	// The built app, behind the Worker that signs its room tokens.
+	"name": "hang-dev",
+	"main": "worker/index.ts",
+	"compatibility_date": "2025-07-09",
+	"workers_dev": false,
+	// `just ship` joins a room through each version's own URL before any visitor gets it.
+	"preview_urls": true,
+
+	"observability": {
+		"logs": {
+			"enabled": true
+		}
+	},
+
+	// Every environment inherits these. Only the token routes run the Worker ahead of an asset.
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/room/*"]
+	},
+
+	// Vars and secrets do not inherit, so each environment repeats them. A new version takes its secrets from the last
+	// one uploaded, and without a required one the upload fails; set it with: bun wrangler versions secret put RELAY_SECRET --env live
+	"vars": {
+		"RELAY_URL": "http://localhost:4443",
+		"RELAY_PREFIX": "demo"
+	},
+	"secrets": {
+		"required": ["RELAY_SECRET"]
+	},
+
+	"env": {
+		// Production, deployed from every merge to main. `just ship` uploads only versions, so apply a change to the route
+		// or `preview_urls` with: bun wrangler triggers deploy --env live
+		"live": {
+			"name": "hang-live",
+			"account_id": "dd618f5dbd5da77b8296f1613c301f5c",
+			"route": {
+				"pattern": "hang.live",
+				"custom_domain": true
+			},
+			"vars": {
+				"RELAY_URL": "https://cdn.moq.dev",
+				"RELAY_PREFIX": "hang"
+			},
+			"secrets": {
+				"required": ["RELAY_SECRET"]
+			}
+		}
+	}
+}

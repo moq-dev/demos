@@ -1,0 +1,24 @@
+{
+	"name": "@moq-demos/ui",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "Shared DOM, formatting, sparkline, Vite, and test helpers for MoQ demos",
+	"license": "(MIT OR Apache-2.0)",
+	"exports": {
+		".": "./src/index.ts",
+		"./dom": "./src/dom.ts",
+		"./test": "./src/test.ts",
+		"./vite-plugin-worklet": "./src/vite-plugin-worklet.ts",
+		"./vite-plugin-libav": "./src/vite-plugin-libav.ts"
+	},
+	"dependencies": {
+		"@moq/signals": "^0.22.1"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.5.0",
+		"rolldown": "^1.6.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6"
+	}
+}
