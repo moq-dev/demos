@@ -17,6 +17,12 @@ Replace the spike's box stand-ins with a Godot 4 Forward+ fleet scene that loads
 - linux - Godot Forward+ and Vulkan headless rendering
 - nix - reproducible asset import and smoke checks
 
+## Waiting
+
+- moq-dev/demos: `/quest/m2/fleet/bridge.md` - the Godot render-target handoff must pass before
+  this scene is accepted as the fleet runtime. Check the bridge quest's recorded
+  Vulkan or DMA-BUF proof.
+
 ## Related
 
 - [Fleet engine spike decision](/docs/fleet-engine-spike.md)

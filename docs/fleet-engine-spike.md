@@ -29,10 +29,9 @@ The machine also has an Intel integrated GPU on `/dev/dri/renderD128`.
 
 VA-API is Mesa `radeonsi` 1.24 and advertises H.264, HEVC, and AV1 encode. There
 is no NVIDIA GPU, CUDA, NVENC, or NVDEC on this host. The local `nixos` host has an
-RTX 3070 Ti with driver 580.196.07 and NVENC. The Vulkan probe was also run there
-with the published NVENC backend, but the fleet renderer was not installed on that
-host. This spike accepts AMD-only renderer evidence for the `desktop` run and
-leaves the NVIDIA renderer row as a required acceptance gate.
+RTX 3070 Ti with driver 580.196.07 and NVENC. The fleet renderer and Vulkan probe
+also ran there. That host had a CARLA process using about 5,520 MiB of VRAM during
+the run, so its VRAM totals are reported with that shared-load caveat.
 
 Versions were Godot 4.7.2, Bevy 0.20.1, `bevy_rapier3d` 0.37.0, Rapier3D 0.36.1,
 and published `moq-video` 0.22.11. Godot used a Weston headless Vulkan compositor
@@ -63,23 +62,29 @@ window, and VRAM is the maximum `mem_info_vram_used` sample.
 | Bevy + Rapier3D | 4 | 8 | 54.69 | 17.096 | 25.142 | 47.074 | 94.9% | 25.0% | 1,018 MiB |
 | Bevy + Rapier3D | 16 | 32 | 13.59 | 68.309 | 113.383 | 153.693 | 87.5% | 26.8% | 2,562 MiB |
 
+The same Godot scene also ran on the NVIDIA host through Vulkan 1.4.312. It was
+capped at 60 fps with the same 0, 1, 4, and 16 active-agent cases. CPU is the
+Godot process percentage. GPU is the sampled NVIDIA utilization. VRAM is total
+GPU usage, including the resident CARLA process noted above.
+
+| Engine | active agents | cameras | fps | p50 ms | p95 ms | p99 ms | CPU | GPU | VRAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Godot Forward+ on RTX 3070 Ti | 0 | 0 | 60.00 | 16.667 | 16.782 | 16.850 | 20.8% | 89.2% | 5,792 MiB |
+| Godot Forward+ on RTX 3070 Ti | 1 | 2 | 60.00 | 16.665 | 16.792 | 16.857 | 27.9% | 89.1% | 5,933 MiB |
+| Godot Forward+ on RTX 3070 Ti | 4 | 8 | 60.00 | 16.666 | 16.765 | 16.847 | 27.9% | 92.7% | 6,220 MiB |
+| Godot Forward+ on RTX 3070 Ti | 16 | 32 | 60.00 | 16.666 | 16.807 | 16.866 | 41.1% | 99.0% | 6,540 MiB |
+
 The retained 16-agent Bevy runs reached 13.59 fps with 359 of 360 frames over
-33.3 ms and 18.87 fps with 357 of 360 frames over the budget. An earlier run
-reached 25.56 fps. The shared desktop caused substantial CPU-side variance, the
-GPU stayed below 37% busy, and the bottleneck was not diagnosed. Every observed
-16-camera run stayed below the 30 fps requirement. Godot held its 60 fps cap with
-one frame over 33.3 ms in the 16-agent run.
+33.3 ms, 17.34 fps with 332 of 360 over the budget, and 18.87 fps with 357 of 360
+over the budget. An earlier run reached 25.56 fps. The shared desktop caused
+substantial CPU-side variance, the GPU stayed below 37% busy, and the bottleneck
+was not diagnosed. Every observed 16-agent, 32-camera run stayed below the 30 fps
+requirement. Godot held its 60 fps cap with one frame over 33.3 ms in the
+16-agent run.
 
 Godot scene import took 187.9 ms with no agents, 207.6 ms with one agent, 243.8
 ms with four agents, and 420.5 ms with 16 agents. Its `load ms` value is asset
 import and scene creation, not a network or encoder measurement.
-
-## Physics-only scaling
-
-The throwaway physics-only source used variable updates, so its old tick-rate
-table is intentionally omitted. A fixed-step physics benchmark belongs in the
-cross-GPU acceptance quest and must advance exactly 60 Hz ticks before reporting
-simulated time.
 
 ## Published `moq-video` interop
 
@@ -105,12 +110,26 @@ a slot. Directly exporting a color attachment is not assumed to satisfy the
 contract. The bridge work is a focused GDExtension and C ABI adapter, not a copy
 of `moq-video`, and its Godot handoff remains unproven here.
 
+The direct Rust route is simpler in principle because Bevy systems can call
+published `moq-video` APIs in one process. This spike did not prove that Bevy's
+wgpu device exposes the allocation and timeline handles required by the public
+Vulkan slot contract, so it is an unmeasured alternative. Godot's route needs a
+GDExtension and C ABI boundary, but it keeps the renderer and asset runtime that
+met the camera target. The bridge quest compares both routes before it accepts
+the architecture.
+
 The `vulkan` backend measured above is RADV-specific in `moq-video` 0.22.11. The
 NVIDIA host must select the published `nvenc` backend with the same Vulkan
 external-image input. On the RTX 3070 Ti inventory host, the same probe reached
 4.880 ms p50, 7.923 ms p95, and 8.111 ms p99 at 1280x720, and 1.315 ms p50,
 5.912 ms p95, and 7.103 ms p99 at 426x240. These are probe results only and do
 not include Godot rendering or 32 concurrent streams.
+
+One 16-process NVENC smoke test on that shared host opened five 1280x720 sessions
+and the other attempts failed with CUDA or NVENC `OutOfMemory`. This is a
+memory-constrained observation, not a driver session-limit measurement. The
+bridge must probe the available encoder budget at startup and fall back to a
+shared camera, a lower rendition, or spectator mode when demand exceeds it.
 
 For the AMD VA-API path, FFmpeg's `h264_vaapi` test encoded 300 1280x720 frames
 from a CPU-generated frame uploaded to VA-API in 1.53 s, or about 196 fps. This
@@ -131,13 +150,14 @@ cache warm. A clean toolchain build was not measured. The spike prototypes remai
 under `.tmp/` and are not part of the change.
 
 The follow-up plan is four independently landable `m2/fleet` quests. First,
-create the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic
-agent state. Second, prove the Godot-to-Vulkan-slot handoff, implement the
-`moq-video` H.264 ladder, and add a PipeWire and DMA-BUF fallback. Third, add the
-anonymous teleoperation relay and on-demand camera demand model. Fourth, add the
-Nix and container smoke test, asset license manifest, and a 16-agent acceptance
-benchmark on both this AMD VA-API host and the NVIDIA NVENC host. The bridge and
-acceptance quests are gates before a user-facing fleet launch.
+prove the Godot-to-Vulkan-slot handoff, reuse the existing CARLA bridge, select
+the `moq-video` backend, and add a PipeWire and DMA-BUF fallback. Second, create
+the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic agent
+state. Third, add the anonymous teleoperation relay, fleet map and grid, and
+on-demand camera demand model. Fourth, add the Nix and container smoke test,
+asset license manifest, and a 16-agent acceptance benchmark on both this AMD
+VA-API host and the NVIDIA NVENC host. The bridge and acceptance quests are
+gates before a user-facing fleet launch.
 
 Visual realism remains unverified against CARLA. The yard has licensed PBR
 surfaces and shadows, but the agent meshes are colored boxes and the scene is a
@@ -155,7 +175,7 @@ measurement harness rather than a checked-in reproduction artifact.
 nix shell nixpkgs#godot nixpkgs#mesa nixpkgs#vulkan-tools --command bash -lc \
   'cd .tmp && ./wr --max-fps 60 --script fleet.gd -- 16'
 
-cargo build --manifest-path .tmp/bevy/Cargo.toml --release --bin render
+cargo build --manifest-path .tmp/bevy/Cargo.toml --target-dir .tmp/bevy-target --release --bin render
 
 cd .tmp && ./gpu ./bevy-target/release/render 16
 
