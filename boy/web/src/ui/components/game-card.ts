@@ -1,13 +1,17 @@
-import * as DOM from "@moq-demos/ui/dom";
 import type { Effect } from "@moq/signals";
+import * as DOM from "@moq-demos/ui/dom";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
 import { type CardState, cardState } from "../state.ts";
 import { controls } from "./controls.ts";
 import { statsPanel } from "./stats-panel.ts";
 
-/** One game: its screen and players, plus the side panels while expanded. */
-export function gameCard(parent: Effect, game: Game): HTMLElement {
+/**
+ * One game: its screen and players, plus the side panels while expanded.
+ *
+ * A `compact` card shares the page with others' controls, so it plays only the keys aimed at it.
+ */
+export function gameCard(parent: Effect, game: Game, compact = false): HTMLElement {
 	const state = cardState(parent, game);
 
 	const canvas = DOM.create("canvas", { className: "boy__video", tabIndex: 0 });
@@ -37,7 +41,7 @@ export function gameCard(parent: Effect, game: Game): HTMLElement {
 		]);
 	});
 
-	keyboard(parent, state);
+	keyboard(parent, state, compact ? card : undefined);
 
 	// The game wires its canvas into the renderer.
 	game.canvas.set(canvas);
@@ -45,8 +49,8 @@ export function gameCard(parent: Effect, game: Game): HTMLElement {
 	return card;
 }
 
-/** Page-wide keys play whichever game is expanded or hovered. */
-function keyboard(parent: Effect, { game, expanded }: CardState) {
+/** Page-wide keys play whichever game is expanded or hovered, or only those aimed within `scope`. */
+function keyboard(parent: Effect, { game, expanded }: CardState, scope?: HTMLElement) {
 	const isActive = () => expanded.peek() || game.hovered.peek();
 
 	// An arrow and its WASD alias can hold the same direction at once.
@@ -60,6 +64,7 @@ function keyboard(parent: Effect, { game, expanded }: CardState) {
 
 	parent.event(document, "keydown", (e) => {
 		if (!isActive()) return;
+		if (scope && !e.composedPath().includes(scope)) return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 
 		const button = KEY_MAP[e.key];
@@ -69,7 +74,7 @@ function keyboard(parent: Effect, { game, expanded }: CardState) {
 			held.set(e.code || e.key.toLowerCase(), button);
 			game.heldButtons.add(button);
 			game.sendButtons();
-		} else if (e.key === "Escape" && expanded.peek()) {
+		} else if (e.key === "Escape" && expanded.peek() && !scope) {
 			game.expanded.set(undefined);
 			e.preventDefault();
 		}
@@ -89,6 +94,10 @@ function keyboard(parent: Effect, { game, expanded }: CardState) {
 	});
 
 	parent.event(window, "blur", release);
+	// Keys stop arriving once focus leaves, so let go of what is held.
+	scope?.addEventListener("focusout", ({ relatedTarget }) => {
+		if (!(relatedTarget instanceof Node && scope.contains(relatedTarget))) release();
+	});
 
 	// An inactive card gets no key-up.
 	parent.run((effect) => {

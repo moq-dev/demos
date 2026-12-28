@@ -1,5 +1,5 @@
-import * as DOM from "@moq-demos/ui/dom";
 import type { Dispose, Effect } from "@moq/signals";
+import * as DOM from "@moq-demos/ui/dom";
 import type MoqBoy from "../../element.ts";
 import type { Game } from "../../game.ts";
 import { gameCard } from "./game-card.ts";
@@ -8,7 +8,7 @@ import { gameCard } from "./game-card.ts";
 type GridSource = Pick<MoqBoy, "games" | "expanded"> & { connection: Pick<MoqBoy["connection"], "status"> };
 
 /** Every discovered game, or why there is none. */
-export function grid(parent: Effect, boy: GridSource): HTMLElement {
+export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElement {
 	const root = DOM.create("div", { className: "boy__grid" });
 
 	parent.run((effect) => {
@@ -39,7 +39,7 @@ export function grid(parent: Effect, boy: GridSource): HTMLElement {
 			if (cards.has(game)) continue;
 			cards.set(
 				game,
-				parent.run((card) => DOM.render(card, root, gameCard(card, game))),
+				parent.run((card) => DOM.render(card, root, gameCard(card, game, compact))),
 			);
 		}
 	});

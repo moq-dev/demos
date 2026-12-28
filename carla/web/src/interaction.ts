@@ -76,10 +76,14 @@ export function hashWithFocus(hash: string, truck: string | undefined): string {
  *
  * The window sees every key on the host page, so the player takes only keys aimed
  * inside it or at nothing in particular; the host page's own controls keep theirs.
+ *
+ * A `compact` player takes only the first kind, or Space would brake a truck instead of scrolling
+ * the page around it.
  */
-export function ownsKey(target: EventTarget | undefined, root: ShadowRoot): boolean {
-	if (!target || !("nodeType" in target)) return true;
-	const node = target as Node;
+export function ownsKey(target: EventTarget | undefined, root: ShadowRoot, compact = false): boolean {
+	const node = target && "nodeType" in target ? (target as Node) : undefined;
+	if (compact) return node !== undefined && root.contains(node);
+	if (!node) return true;
 	const doc = root.ownerDocument;
 	return node === doc.body || node === doc.documentElement || node === root.host || root.contains(node);
 }

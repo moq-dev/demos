@@ -1,35 +1,18 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
+import * as Moq from "@moq/net";
+import { hideTab, lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
 
 let installed: Installed;
 beforeEach(() => {
 	installed = new Manual().install();
 });
 afterEach(() => {
+	document.body.replaceChildren();
+	hideTab(false);
 	installed.close();
 });
-
-// The UI renders into a shadow root, which the test runner has no DOM for.
-mock.module("./ui/element.ts", () => ({ mount: () => () => {} }));
-// Bun cannot load the blob-URL worklet import used by the audio decoder. Mock it here rather than
-// relying on game.test.ts, since that mock only applies when its file happens to run first.
-mock.module("../../../js/watch/src/audio/render-worklet.ts?worklet", () => ({
-	default: async () => "blob:fake-render",
-}));
-
-const registry = new Map<string, CustomElementConstructor>();
-globalThis.HTMLElement = class {
-	attachShadow() {
-		return {};
-	}
-} as unknown as typeof HTMLElement;
-globalThis.customElements = {
-	define: (name: string, ctor: CustomElementConstructor) => {
-		registry.set(name, ctor);
-	},
-	get: (name: string) => registry.get(name),
-} as unknown as CustomElementRegistry;
 
 const { default: MoqBoy } = await import("./element");
 
@@ -106,4 +89,94 @@ test("an explicit disable while a path is refused survives the fix", async () =>
 	} finally {
 		el.disconnectedCallback();
 	}
+});
+
+// A lent relay with these games online, played by a compact element beside a page's own input.
+async function compact(...games: string[]) {
+	const { connection, origin } = lend();
+	for (const game of games) origin.route(Moq.Path.from("boy/game", game));
+	document.body.innerHTML = `<input><moq-boy compact></moq-boy>`;
+	const el = document.querySelector("moq-boy");
+	const input = document.querySelector("input");
+	if (!el || !input) throw new Error("the page did not render");
+	el.connection = connection;
+	const settled = async () => {
+		for (let i = 0; i < 5; i++) await settle();
+	};
+	const find = (selector: string) => {
+		const found = el.shadowRoot?.querySelector<HTMLElement>(selector);
+		if (!found) throw new Error(`missing ${selector}`);
+		return found;
+	};
+	const tuned = () => el.games.peek().get(el.expanded.peek() ?? "");
+	return { el, input, find, tuned, settled };
+}
+
+test("a compact element plays a lent connection's first game once on screen, and lets go off screen", async () => {
+	const { el, tuned, settled } = await compact("opossum", "tetris");
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	scroll(el, true);
+	await settled();
+	expect([...el.games.peek().keys()]).toEqual(["opossum", "tetris"]);
+	expect(tuned()?.sessionId).toBe("opossum");
+
+	scroll(el, false);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+	// Coming back returns to the same game.
+	scroll(el, true);
+	await settled();
+	expect(tuned()?.sessionId).toBe("opossum");
+});
+
+test("a compact element starts muted, and the viewer's choice follows them to the next game", async () => {
+	const { el, find, tuned, settled } = await compact("opossum", "tetris");
+	scroll(el, true);
+	await settled();
+	expect(tuned()?.userMuted.peek()).toBe(true);
+	tuned()?.userMuted.set(false);
+	await settled();
+
+	find(".boy__next").click();
+	await settled();
+	expect(tuned()?.sessionId).toBe("tetris");
+	expect(tuned()?.userMuted.peek()).toBe(false);
+});
+
+test("a compact element takes only the keys aimed at it", async () => {
+	const { el, input, find, tuned, settled } = await compact("opossum");
+	scroll(el, true);
+	await settled();
+	const press = (target: Element, type: string, key: string) => {
+		const event = new KeyboardEvent(type, { key, code: key, bubbles: true, composed: true, cancelable: true });
+		target.dispatchEvent(event);
+		return event.defaultPrevented;
+	};
+	const held = () => tuned()?.localButtons.peek();
+
+	for (const target of [input, document.body]) {
+		expect(press(target, "keydown", "ArrowDown")).toBe(false);
+		expect(held()).toEqual([]);
+	}
+	const video = find(".boy__video");
+	expect(press(video, "keydown", "ArrowDown")).toBe(true);
+	expect(held()).toEqual(["down"]);
+
+	// Nothing stays held once focus is back on the page.
+	video.dispatchEvent(new FocusEvent("focusout", { relatedTarget: input, bubbles: true, composed: true }));
+	expect(held()).toEqual([]);
+	// There is no grid to go back to.
+	press(video, "keydown", "Escape");
+	await settled();
+	expect(tuned()?.sessionId).toBe("opossum");
+});
+
+test("the element takes the page's tokens and shadows none", () => {
+	document.body.innerHTML = `<moq-boy></moq-boy><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-boy></moq-boy></div>`;
+	const [alone, branded] = document.querySelectorAll("moq-boy");
+	expect(shadowed(alone)).toEqual([]);
+	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
+	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });

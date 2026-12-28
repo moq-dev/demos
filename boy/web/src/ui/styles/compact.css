@@ -1,0 +1,170 @@
+/*
+ * The compact stage, laid out like the console: the screen in the middle, the D-pad and A/B in the
+ * gutters a 16:9 frame leaves beside it. The same markup as the full card, minus its side panels.
+ */
+:host([compact]) {
+	/* Three across fit a gutter, and stay a 24px target on the smallest stage. */
+	--key: clamp(1.5rem, 13cqh, 3.5rem);
+	--edge: clamp(0.25rem, 2cqh, 1rem);
+}
+
+:host([compact]) .boy__grid {
+	position: absolute;
+	inset: 0;
+	gap: 0;
+	padding: 0;
+}
+
+:host([compact]) .boy__empty {
+	display: grid;
+	place-content: center;
+	padding: 0;
+}
+
+:host([compact]) .boy__card {
+	display: none;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	border-radius: 0;
+}
+
+:host([compact]) .boy__card--expanded {
+	display: block;
+	overflow: hidden;
+}
+
+:host([compact]) .boy__card--expanded .boy__screen {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	max-width: none;
+	height: 100%;
+}
+
+:host([compact]) .boy__card--expanded .boy__video {
+	width: auto;
+	max-width: 100%;
+	height: 100cqh;
+	max-height: none;
+}
+
+/* Everything around the screen is placed against the card itself. */
+:host([compact]) .boy__panel--left,
+:host([compact]) .boy__controls {
+	display: contents;
+}
+
+:host([compact]) .boy__panel--right,
+:host([compact]) .boy__back-btn,
+:host([compact]) .boy__volume,
+:host([compact]) .boy__key-hints,
+:host([compact]) .boy__util-btn--reset,
+:host([compact]) .boy__mode {
+	display: none;
+}
+
+:host([compact]) .boy__dpad {
+	position: absolute;
+	top: 50%;
+	left: var(--edge);
+	grid-template: repeat(3, var(--key)) / repeat(3, var(--key));
+	gap: 0;
+	transform: translateY(-50%);
+}
+
+:host([compact]) .boy__ab-buttons {
+	position: absolute;
+	top: 50%;
+	right: var(--edge);
+	gap: calc(var(--key) / 4);
+	transform: translateY(-50%);
+}
+
+:host([compact]) .boy__ab-btn {
+	width: calc(var(--key) * 1.3);
+	height: calc(var(--key) * 1.3);
+}
+
+/* Offset like the console's, A above B. */
+:host([compact]) .boy__ab-btn:first-child {
+	translate: 0 35%;
+}
+
+:host([compact]) .boy__ab-btn:last-child {
+	translate: 0 -35%;
+}
+
+:host([compact]) .boy__meta-buttons {
+	position: absolute;
+	right: var(--edge);
+	bottom: var(--edge);
+	gap: 0.25rem;
+}
+
+:host([compact]) .boy__meta-btn {
+	min-height: 1.5rem;
+	padding: 0 0.35rem;
+	font-size: clamp(0.55rem, 3cqh, 0.8rem);
+	letter-spacing: 0;
+}
+
+:host([compact]) .boy__util-buttons {
+	position: absolute;
+	bottom: var(--edge);
+	left: var(--edge);
+	width: auto;
+}
+
+:host([compact]) .boy__util-btn,
+.boy__next {
+	min-height: 1.5rem;
+	padding: 0 0.5rem;
+	border: 1px solid var(--boy-border);
+	border-radius: 6px;
+	background: var(--_scrim);
+	color: var(--boy-text);
+	font: clamp(0.6rem, 3cqh, 0.8rem) var(--_font-sans);
+	cursor: pointer;
+}
+
+.boy__next {
+	position: absolute;
+	top: var(--edge);
+	right: var(--edge);
+}
+
+.boy__next:hover {
+	border-color: var(--boy-accent);
+}
+
+/* The name and who else is playing, in the corner the D-pad leaves. */
+:host([compact]) .boy__players {
+	position: absolute;
+	top: var(--edge);
+	left: var(--edge);
+	max-width: calc(var(--key) * 3);
+	padding: 0;
+	background: none;
+	font-size: clamp(0.6rem, 3cqh, 0.8rem);
+	pointer-events: none;
+}
+
+:host([compact]) .boy__inputs {
+	min-height: 0;
+	overflow: hidden;
+}
+
+:host([compact]) .boy__id {
+	display: none;
+}
+
+:host([compact]) :is(.boy__dpad-btn, .boy__ab-btn, .boy__meta-btn) {
+	touch-action: none;
+	user-select: none;
+}
+
+:host([compact]) button:focus-visible {
+	outline: 2px solid var(--_ink);
+	outline-offset: 1px;
+}

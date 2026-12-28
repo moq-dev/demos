@@ -1,8 +1,10 @@
+@import "@moq-demos/ui/embed.css";
+
 :host {
 	display: block;
 	color-scheme: dark;
-	font-family: system-ui, sans-serif;
-	color: #e5ecf2;
+	font-family: var(--_font-sans);
+	color: var(--_ink-2);
 }
 
 main {
@@ -19,7 +21,7 @@ canvas {
 	width: 100%;
 	height: auto;
 	border-radius: 0.75rem;
-	background: #2b3d53;
+	background: var(--_surface-2);
 	cursor: grab;
 	image-rendering: pixelated;
 	touch-action: none;
@@ -30,7 +32,7 @@ canvas:active {
 }
 
 canvas:focus-visible {
-	outline: 2px solid #72e3ae;
+	outline: 2px solid var(--_accent);
 	outline-offset: 3px;
 }
 
@@ -42,7 +44,7 @@ canvas:focus-visible {
 	margin: 0;
 	padding: 0.25rem 0.75rem;
 	border-radius: 1rem;
-	background: rgb(13 20 27 / 75%);
+	background: var(--_scrim);
 	font-size: 0.8rem;
 }
 
@@ -51,7 +53,7 @@ canvas:focus-visible {
 	flex-wrap: wrap;
 	justify-content: space-between;
 	gap: 0.5rem 1.5rem;
-	color: #a9bac9;
+	color: var(--_ink-3);
 	font-size: 0.85rem;
 	font-variant-numeric: tabular-nums;
 }
@@ -61,10 +63,10 @@ kbd {
 	min-width: 1.1em;
 	margin-inline-end: 0.2rem;
 	padding: 0.1rem 0.3rem;
-	border: 1px solid #3a4b5c;
+	border: 1px solid var(--_line-strong);
 	border-radius: 0.3rem;
-	background: #1a2632;
-	color: #e5ecf2;
+	background: var(--_surface-2);
+	color: var(--_ink);
 	font: inherit;
 	text-align: center;
 }
@@ -75,7 +77,7 @@ kbd {
 
 output {
 	margin-inline-start: 0.5rem;
-	color: #72e3ae;
+	color: var(--_accent);
 	font-size: 1.75rem;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
@@ -91,15 +93,86 @@ output {
 #timings div {
 	padding: 0.6rem 0.8rem;
 	border-radius: 0.5rem;
-	background: #16212c;
+	background: var(--_surface);
 }
 
 dt {
-	color: #a9bac9;
+	color: var(--_ink-3);
 	font-size: 0.8rem;
 }
 
 dd {
 	margin: 0.2rem 0 0;
 	font-variant-numeric: tabular-nums;
+}
+
+/* The compact stage: the picture edge to edge, with the controls and the latency over it. */
+:host([compact]) :is(main, .stage) {
+	max-width: none;
+	height: 100%;
+}
+
+:host([compact]) canvas {
+	height: 100%;
+	border-radius: 0;
+	object-fit: contain;
+	/* A vertical swipe scrolls the page; the arrow keys and a sideways drag still look around. */
+	touch-action: pan-y;
+}
+
+:host([compact]) canvas:focus-visible {
+	outline-offset: -2px;
+}
+
+:host([compact]) #timings,
+:host([compact]) #video-info {
+	display: none;
+}
+
+:host([compact]) :is(.row, .total) {
+	position: absolute;
+	bottom: 0.5rem;
+	margin: 0;
+	padding: 0.25rem 0.5rem;
+	border-radius: 0.5rem;
+	background: var(--_scrim);
+	color: var(--_ink-2);
+	font-size: 0.7rem;
+	pointer-events: none;
+}
+
+:host([compact]) .row {
+	left: 0.5rem;
+}
+
+:host([compact]) .total {
+	right: 0.5rem;
+}
+
+:host([compact]) output {
+	margin-inline-start: 0.25rem;
+	font-size: 0.9rem;
+}
+
+:host([compact]) #status {
+	top: 0.5rem;
+	right: 0.5rem;
+	font-size: 0.7rem;
+}
+
+/* Too narrow for both: the hint has done its job once the viewer is steering. */
+@container embed (max-width: 30rem) {
+	.row {
+		transition: opacity 0.3s;
+	}
+	.stage:focus-within ~ .row {
+		opacity: 0;
+	}
+	label[for="latency"] {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
 }
