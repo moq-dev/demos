@@ -8,9 +8,9 @@ A Rust MoQ fleet worker (`fleet/worker`) and browser package `@moq/demo-fleet` (
 
 Implementation guidance:
 - **Worker (`fleet/worker`, Rust, added to root `Cargo.toml`):**
-  - Consumes published `moq-net`, `moq-mux`, `moq-json`, and `fleet/bridge` (no browser imports, no private `moq` shims).
-  - Publishes per-agent camera broadcasts (`fleet/{agentId}/{cam}.hang`, `sd` + `hd` driven by `track::Demand`) and a live fleet `status` JSON snapshot track (`agents` map with kind, pose, velocity, autonomy/lease state, active driver ID, capacity/spectator notices).
-  - Follows anonymous viewer control broadcasts under `viewer/fleet/{agentId}/{driverId}` (`control` track), enforcing **exclusive control leases** (first active claimant holds the lease, 250 ms heartbeats, 1 s watchdog expiry returning the agent smoothly to autonomy, instant `estop` and `respawn`, spectators notified cleanly without stealing the wheel).
+  - Consumes published `moq-net`, `moq-mux`, `moq-json`, connects to `fleet/bridge`'s Unix socket for on-demand compressed H.264 packets and `fleet/sim`'s Unix-socket JSON IPC for 30 Hz poses and per-agent commands (no browser imports, no private `moq` shims).
+  - Publishes per-agent camera broadcasts (`fleet/{agentId}/{cam}.hang`, `sd` + `hd` driven by `track::Demand`) and a live fleet `status` JSON snapshot track (`agents` map with kind, pose, velocity, autonomy/lease state, capacity/spectator notices).
+  - Follows anonymous viewer control broadcasts under `viewer/fleet/{agentId}/{driverId}` (`control` track), enforcing **exclusive control leases keyed by `(driverId, publisher/broadcast identity)`** (matching `carla/sim/moq_carla_sim/drive.py`, so a spectator reading `status` cannot hijack an active lease by publishing at the same `{driverId}` path; 250 ms heartbeats, 1 s watchdog expiry returning the agent smoothly to autonomy, instant `estop` and `respawn`, spectators notified cleanly without stealing the wheel).
 - **Web player (`fleet/web`, `@moq/demo-fleet`):**
   - Implements `shared/ui/EMBED.md` verbatim: `./element` (`<moq-fleet>`) and `./embed` (headless controller + compact 16:9 front-page stage with borrowed `Moq.Connection`, `paused` attribute, idle when off-screen/hidden, inherited semantic CSS tokens with Midnight Tide fallbacks via `var(...)` private aliases).
   - Full mode: interactive 2D fleet map/grid showing all 16+ agents color-coded by kind (cars, drones, robots) and lease state (autonomous / piloted / spectator), hover for instant `sd` preview, select for `hd` POV + telemetry HUD (RTT, control round-trip ms, active rendition, encoder-capacity notice).
@@ -20,9 +20,9 @@ Implementation guidance:
 
 ## Required
 
-- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - hard first gate proving Godot SubViewport handoff to `moq-video`
+- [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - provides the 16-agent scene and documents the sim↔worker Unix-socket pose/command IPC
 
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
-- [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md)
+- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md)

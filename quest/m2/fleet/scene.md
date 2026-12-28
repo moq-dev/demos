@@ -15,7 +15,7 @@ Implementation guidance:
 - Record every third-party asset's source URL, author, and license in `fleet/sim/ASSETS.md` (keeping binary asset size lean and git-friendly or reproducibly fetched via pinned checksums).
 - **Simulation & autonomy:**
   - Fixed 30 Hz step with deterministic autonomous patrol/waypoint routes (road lanes for cars, yard/warehouse lanes for wheeled robots, 3D altitude corridors for drones) plus simple obstacle/collision avoidance and automatic unstuck/respawn.
-  - Accept external teleop commands per agent (`drive` for cars, differential `twist` for ground robots, 6-DoF/velocity+yaw for drones, plus `estop`/`respawn`) over the bridge/control IPC and return cleanly to autonomy when released.
+  - Accept external teleop commands per agent (`drive` for cars, differential `twist` for ground robots, 6-DoF/velocity+yaw for drones, plus `estop`/`respawn` and world park/wake) and emit 30 Hz pose/telemetry snapshots over a documented local Unix-socket JSON IPC protocol (`fleet/sim` ↔ `fleet/worker`, documented in `fleet/README.md`), returning cleanly to autonomy when released.
   - Park physics/rendering cleanly when zero viewers or status subscribers are connected (mirroring `carla/sim`, `boy/rs`, and `pointcloud/rs`).
 - **On-demand cameras:** Each agent exposes a front/gimbal camera (and optional overview/chase cam) whose `SubViewport` renders 0 frames until demanded by `fleet/bridge`.
 - Render and inspect real screenshots from multiple agents (car POV, drone aerial POV, robot POV, yard overview) to verify visual realism, and add automated scene/autonomy sanity checks runnable without a GUI.
