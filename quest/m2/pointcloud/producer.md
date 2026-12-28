@@ -21,4 +21,4 @@ Implementation guidance:
 ## Related
 
 - [Build moq-pointcloud client-rendered WebGL2/WebGPU viewer](/quest/m2/pointcloud/viewer.md)
-- [Spike Godot 4 vs Bevy+Rapier for the CARLA fleet replacement](/quest/m1/fleet-engine-spike.md)
+- [Spike Godot 4 vs Bevy+Rapier for the CARLA fleet replacement](/docs/fleet-engine-spike.md)
