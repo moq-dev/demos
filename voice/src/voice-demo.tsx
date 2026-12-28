@@ -129,20 +129,50 @@ function BufferLead(props: { log?: CallLog; live: boolean }) {
 	const percent = createMemo(() => Math.min(100, (lead() / BUFFER_LEAD_WINDOW_SECS) * 100));
 
 	return (
-		<div class="mx-auto mt-2 mb-5 w-full max-w-sm" style={{ color: "var(--color-ink, #e6f4ff)" }}>
-			<div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
-				<span class="font-mono uppercase tracking-[0.16em]" style={{ color: "var(--color-ink-2, #94a3b8)" }}>
+		<div
+			class="buffer-lead"
+			style={{
+				width: "min(100%, 22rem)",
+				margin: "0.5rem auto 0",
+				color: "var(--_ink, var(--color-ink, #e6f4ff))",
+				font: "clamp(0.55rem, 2.8cqh, 0.75rem) var(--_font-mono, var(--font-mono, ui-monospace, monospace))",
+			}}
+		>
+			<div
+				class="buffer-lead__heading"
+				style={{
+					display: "flex",
+					"align-items": "baseline",
+					"justify-content": "space-between",
+					gap: "0.75rem",
+					"margin-bottom": "0.25rem",
+				}}
+			>
+				<span
+					class="buffer-lead__label"
+					style={{
+						color: "var(--_ink-2, var(--color-ink-2, #94a3b8))",
+						"text-transform": "uppercase",
+						"letter-spacing": "0.16em",
+					}}
+				>
 					Reply buffer
 				</span>
-				<span class="font-mono" style={{ color: "var(--color-accent, #6de3ff)" }}>
+				<span
+					class="buffer-lead__value"
+					style={{ color: "var(--_accent, var(--color-accent, #6de3ff))", "white-space": "nowrap" }}
+				>
 					+{lead().toFixed(1)}s buffered ahead
 				</span>
 			</div>
 			<div
-				class="h-1.5 overflow-hidden rounded-full"
+				class="buffer-lead__track"
 				style={{
-					"background-color": "var(--color-surface-2, #102536)",
-					"box-shadow": "inset 0 0 0 1px var(--color-line, #1d3b50)",
+					height: "0.375rem",
+					overflow: "hidden",
+					"border-radius": "999px",
+					background: "var(--_surface-2, var(--color-surface-2, #102739))",
+					"box-shadow": "inset 0 0 0 1px var(--_line, var(--color-line, #1d3549))",
 				}}
 				role="progressbar"
 				aria-valuemin="0"
@@ -152,8 +182,14 @@ function BufferLead(props: { log?: CallLog; live: boolean }) {
 				aria-label="Reply audio buffered ahead of playback"
 			>
 				<div
-					class="h-full rounded-full transition-[width] duration-100 ease-linear"
-					style={{ width: `${percent()}%`, "background-color": "var(--color-accent, #6de3ff)" }}
+					class="buffer-lead__fill"
+					style={{
+						width: `${percent()}%`,
+						height: "100%",
+						"border-radius": "inherit",
+						background: "var(--_accent, var(--color-accent, #6de3ff))",
+						transition: "width 100ms linear",
+					}}
 				/>
 			</div>
 		</div>
@@ -815,6 +851,7 @@ export default function VoiceDemo(props: VoiceProps) {
 			<Show when={props.compact} fallback={full()}>
 				<Stage
 					voice={voice()}
+					bufferLead={<BufferLead log={log()} live={call() !== undefined} />}
 					state={state().kind}
 					disabled={disabled()}
 					status={summary()}
