@@ -171,7 +171,12 @@ export class Tiles {
 			// The first frame can predate a long sleep. Never compare producer and client clocks.
 			const awake = pull.last !== undefined;
 			pull.last = frame.timestamp;
-			if (!awake || (pull.frame && frame.timestamp <= pull.frame.timestamp)) return;
+			if (!awake) {
+				// Measure delivery after startup. A silent track still times out from subscribe.
+				pull.since = this.#now;
+				return;
+			}
+			if (pull.frame && frame.timestamp <= pull.frame.timestamp) return;
 			pull.frame = { ...frame, lod: pull.lod };
 			pull.received = this.#now;
 			pull.frames++;

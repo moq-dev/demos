@@ -165,3 +165,14 @@ test("a starved fine subscription yields to higher-priority coarse coverage befo
 	expect(tiles.active.get(tile)?.lod).toBe("fine");
 	expect(tiles.active.get(tile)?.frame?.lod).toBe("coarse");
 });
+
+test("a slow initial join does not demote a healthy fine track", async () => {
+	using fixture = setup();
+	const { fine, tiles, camera } = fixture;
+	for (let i = 0; i <= 10; i++) {
+		tiles.update(camera, 700 + i * 100);
+		fine.writeFrame(frame(1 + i * 100000));
+		await yieldNow();
+		expect(tiles.active.get(tile)?.lod).toBe("fine");
+	}
+});
