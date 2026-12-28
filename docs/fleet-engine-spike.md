@@ -150,7 +150,8 @@ The first Bevy render build was about two minutes with the workspace compiler
 cache warm. A clean toolchain build was not measured. The spike prototypes remain
 under `.tmp/` and are not part of the change.
 
-The follow-up plan is four ordered `m2/fleet` quests. First,
+The follow-up plan is four ordered implementation work packages tracked by
+[issue #21](https://github.com/moq-dev/demos/issues/21). First,
 prove the Godot-to-Vulkan-slot handoff, reuse the existing CARLA bridge, select
 the `moq-video` backend, and add a PipeWire and DMA-BUF fallback. Second, create
 the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic agent
