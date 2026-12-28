@@ -96,7 +96,7 @@ function mount(broadcast: Broadcast.Broadcast, params: URLSearchParams) {
 		qr.setAttribute("aria-label", "QR code for the watch link");
 		qr.innerHTML = Share.qr(share);
 		// Start open only where there is room to spare beside the video, never on a phone or in an embed.
-		qr.hidden = window !== window.top || !window.matchMedia("(min-width: 48rem) and (min-height: 40rem)").matches;
+		qr.hidden = window !== window.top || !window.matchMedia("(min-width: 56rem) and (min-height: 40rem)").matches;
 
 		const toggle = document.createElement("button");
 		toggle.type = "button";
