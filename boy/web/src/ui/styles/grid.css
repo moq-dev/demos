@@ -1,23 +1,7 @@
 :host {
-	--boy-accent: #8bac0f;
-	--boy-bg-card: transparent;
-	--boy-border: #333;
-	--boy-text: #e0e0e0;
-	--boy-text-muted: #888;
-	--boy-text-dim: #555;
-
 	display: block;
 	color-scheme: dark;
-}
-
-@media (prefers-color-scheme: light) {
-	:host {
-		--boy-bg-card: transparent;
-		--boy-border: #ddd;
-		--boy-text: #222;
-		--boy-text-muted: #888;
-		--boy-text-dim: #aaa;
-	}
+	font-family: var(--_font-sans);
 }
 
 .boy__grid {
@@ -38,7 +22,7 @@
 	padding: var(--spacing-48) var(--spacing-32);
 	text-align: center;
 	width: 100%;
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.85rem;
 	color: var(--boy-text-muted);
 }

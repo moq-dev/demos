@@ -120,6 +120,13 @@ describe("ownsKey", () => {
 		expect(ownsKey(documentElement, root)).toBe(true);
 	});
 
+	test("a compact player takes only keys aimed inside it", () => {
+		expect(ownsKey(inside, root, true)).toBe(true);
+		for (const target of [body, documentElement, node(), undefined]) {
+			expect(ownsKey(target, root, true)).toBe(false);
+		}
+	});
+
 	test("leaves keys aimed at the host page's own controls", () => {
 		expect(ownsKey(node(), root)).toBe(false);
 	});

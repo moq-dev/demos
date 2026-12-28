@@ -8,7 +8,7 @@
 /* Back button */
 .boy__back-btn {
 	width: 100%;
-	background: var(--color-white-alpha-05);
+	background: var(--boy-bg-control);
 	color: var(--boy-text-muted);
 	border: 1px solid var(--boy-border);
 	padding: 0.5rem;
@@ -46,7 +46,7 @@
 	align-items: baseline;
 	justify-content: center;
 	gap: 0.3rem;
-	background: var(--color-white-alpha-05);
+	background: var(--boy-bg-control);
 	color: var(--boy-text-muted);
 	border: none;
 	padding: 0.4rem 0;
@@ -72,7 +72,7 @@
 .boy__slot--selected,
 .boy__slot--selected:hover {
 	background: var(--boy-accent);
-	color: var(--color-black);
+	color: var(--boy-on-accent);
 }
 
 .boy__slot-count {
@@ -89,7 +89,7 @@
 }
 
 .boy__dpad-btn {
-	background: var(--color-white-alpha-05);
+	background: var(--boy-bg-control);
 	color: var(--boy-text);
 	border: 1px solid var(--boy-border);
 	border-radius: 6px;
@@ -136,9 +136,9 @@
 	width: 52px;
 	height: 52px;
 	border-radius: 50%;
-	background: var(--color-purple-900);
-	color: var(--color-purple-400);
-	border: 2px solid var(--color-purple-400);
+	background: var(--_accent-soft);
+	color: var(--_accent-ink);
+	border: 2px solid var(--_accent-ink);
 	font-size: 1rem;
 	font-weight: 700;
 	cursor: pointer;
@@ -149,7 +149,7 @@
 }
 
 .boy__ab-btn:hover {
-	border-color: var(--color-purple-500);
+	border-color: var(--_ink);
 }
 
 .boy__ab-btn:active {
@@ -163,7 +163,7 @@
 }
 
 .boy__meta-btn {
-	background: var(--color-white-alpha-05);
+	background: var(--boy-bg-control);
 	color: var(--boy-text-muted);
 	border: 1px solid var(--boy-border);
 	padding: 0.3rem 0.8rem;
@@ -188,19 +188,19 @@
 .boy__controls .boy__btn--active {
 	background: var(--boy-accent);
 	border-color: var(--boy-accent);
-	color: var(--color-black);
+	color: var(--boy-on-accent);
 }
 
 .boy__btn--combined {
-	outline: 2px dashed var(--color-white);
-	box-shadow: 0 0 0 4px var(--color-gray-950);
+	outline: 2px dashed var(--_ink);
+	box-shadow: 0 0 0 4px var(--_bg);
 }
 
 .boy__btn--remote {
 	position: relative;
 	outline: 3px solid var(--player);
 	box-shadow:
-		0 0 0 5px var(--color-gray-950),
+		0 0 0 5px var(--_bg),
 		0 0 14px var(--player);
 }
 
@@ -209,11 +209,11 @@
 	right: -6px;
 	top: -11px;
 	background: var(--player);
-	color: var(--color-black);
-	border: 1px solid var(--color-gray-950);
+	color: #000;
+	border: 1px solid var(--_bg);
 	border-radius: 10px;
 	padding: 1px 4px;
-	font: bold 0.65rem / 1.4 monospace;
+	font: bold 0.65rem / 1.4 var(--_font-mono);
 	pointer-events: none;
 }
 
@@ -226,7 +226,7 @@
 
 .boy__util-btn {
 	flex: 1;
-	background: var(--color-white-alpha-05);
+	background: var(--boy-bg-control);
 	color: var(--boy-text-muted);
 	border: 1px solid var(--boy-border);
 	padding: 0.4rem;
@@ -248,12 +248,12 @@
 }
 
 .boy__util-btn--reset {
-	color: var(--color-red);
-	border-color: var(--color-red-500-alpha-25);
+	color: var(--_danger);
+	border-color: color-mix(in srgb, var(--_danger) 35%, transparent);
 }
 
 .boy__util-btn--reset:hover {
-	border-color: var(--color-red);
+	border-color: var(--_danger);
 }
 
 /* Volume slider */
@@ -266,7 +266,7 @@
 }
 
 .boy__volume-label {
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.65rem;
 	color: var(--boy-text-muted);
 }
@@ -287,7 +287,7 @@
 }
 
 .boy__jitter-label {
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.65rem;
 	color: var(--boy-text-muted);
 }
@@ -300,7 +300,7 @@
 
 /* Key hints */
 .boy__key-hints {
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.6rem;
 	color: var(--boy-text-dim);
 	text-align: center;

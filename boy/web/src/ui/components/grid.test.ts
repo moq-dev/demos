@@ -288,10 +288,10 @@ test("a multiplayer game offers its controllers, and a gamepad plays the active 
 		dom.frame();
 		expect(game.localButtons.peek()).toEqual([]);
 
-		const canvas = element.find("boy__video")[0];
+		const card = element.find("boy__card")[0];
 		game.dimensions.set({ width: 256, height: 240 });
 		await settle();
-		expect(Number(canvas.properties.get("--boy-aspect"))).toBeCloseTo(16 / 15);
+		expect(Number(card.properties.get("--boy-aspect"))).toBeCloseTo(16 / 15);
 	} finally {
 		effect.close();
 		game.close();

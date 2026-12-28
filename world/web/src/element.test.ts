@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import type * as Moq from "@moq/net";
+import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
 import type { World } from "./world.ts";
 
 let installed: Installed;
@@ -9,37 +10,35 @@ beforeEach(() => {
 	installed = new Manual().install();
 });
 afterEach(() => {
+	document.body.replaceChildren();
 	installed.close();
 });
 
-// The UI renders into a shadow root, which the test runner has no DOM for, so stand in for the canvas.
+// The real view, keeping each world it opens.
 const worlds: World[] = [];
+const view = await import("./view.ts");
+const { mount } = view;
 mock.module("./view.ts", () => ({
-	mount: (_root: ShadowRoot, _connection: Moq.Connection, open: (canvas?: HTMLCanvasElement) => World) => {
-		const world = open(undefined);
-		worlds.push(world);
-		return () => world.close();
-	},
+	mount: (root: ShadowRoot, connection: Moq.Connection, open: (canvas: HTMLCanvasElement) => World) =>
+		mount(root, connection, (canvas) => {
+			const world = open(canvas);
+			worlds.push(world);
+			return world;
+		}),
 }));
-
-const registry = new Map<string, CustomElementConstructor>();
-Object.assign(globalThis, {
-	HTMLElement: class {
-		shadowRoot: unknown = null;
-		attachShadow() {
-			if (this.shadowRoot) throw new Error("already has a shadow root");
-			this.shadowRoot = {};
-			return this.shadowRoot;
-		}
-	},
-	customElements: { define: (name: string, ctor: CustomElementConstructor) => registry.set(name, ctor) },
-});
 
 const { default: MoqWorld } = await import("./element.ts");
 
 test("the element registers and observes its attributes", () => {
-	expect(registry.get("moq-world")).toBe(MoqWorld);
-	expect([...MoqWorld.observedAttributes]).toEqual(["url", "broadcast", "viewer-prefix", "single-viewer"]);
+	expect(customElements.get("moq-world")).toBe(MoqWorld);
+	expect([...MoqWorld.observedAttributes]).toEqual([
+		"url",
+		"compact",
+		"paused",
+		"broadcast",
+		"viewer-prefix",
+		"single-viewer",
+	]);
 });
 
 test("the connection is open only while the element is in a document", async () => {
@@ -93,3 +92,32 @@ for (const [attribute, fallback] of [
 function name(): string | undefined {
 	return worlds.at(-1)?.player.broadcast.in.name.peek();
 }
+
+test("a compact element steers a lent connection's world only while on screen", async () => {
+	const { connection } = lend();
+	worlds.length = 0;
+	document.body.innerHTML = "<moq-world compact></moq-world>";
+	const el = document.querySelector("moq-world");
+	if (!el) throw new Error("the element did not render");
+	el.connection = connection;
+	expect(worlds).toHaveLength(0);
+
+	scroll(el, true);
+	await yieldNow();
+	el.shadowRoot?.querySelector("canvas")?.dispatchEvent(new FocusEvent("focus"));
+	expect(worlds).toHaveLength(1);
+	expect(worlds[0].controls.viewer.peek()).toMatch(/^[a-z0-9]{6}$/);
+
+	scroll(el, false);
+	await yieldNow();
+	expect(worlds[0].controls.viewer.peek()).toBeUndefined();
+	expect(el.shadowRoot?.querySelector("canvas")).toBeNull();
+});
+
+test("the element takes the page's tokens and shadows none", () => {
+	document.body.innerHTML = `<moq-world></moq-world><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-world></moq-world></div>`;
+	const [alone, branded] = document.querySelectorAll("moq-world");
+	expect(shadowed(alone)).toEqual([]);
+	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
+	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
+});

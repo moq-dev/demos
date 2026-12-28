@@ -22,7 +22,3 @@ Deliverable:
 ## Hosts
 
 - linux - requires an NVIDIA Vulkan host to benchmark headless GPU rendering and zero-copy `moq-video` encoding
-
-## Related
-
-- [Standardize embeddable front-page demo surfaces](/quest/m1/front-page-embeds.md)

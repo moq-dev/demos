@@ -1,5 +1,5 @@
-import * as DOM from "@moq-demos/ui/dom";
 import type { Effect } from "@moq/signals";
+import * as DOM from "@moq-demos/ui/dom";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
 import { Gamepads } from "../../gamepad.ts";
@@ -7,11 +7,17 @@ import { type CardState, cardState } from "../state.ts";
 import { controls } from "./controls.ts";
 import { statsPanel } from "./stats-panel.ts";
 
-/** One game: its screen and players, plus the side panels while expanded. */
-export function gameCard(parent: Effect, game: Game): HTMLElement {
+/**
+ * One game: its screen and players, plus the side panels while expanded.
+ *
+ * On a compact `stage`, which shares its page with others' controls, it plays only the keys aimed there.
+ */
+export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLElement {
 	const state = cardState(parent, game);
 
-	const canvas = DOM.create("canvas", { className: "boy__video", tabIndex: 0 });
+	const canvas = DOM.create("canvas", { className: "boy__video" });
+	// A compact stage takes the focus itself.
+	if (!stage) canvas.tabIndex = 0;
 	parent.event(canvas, "click", () => game.expanded.set(game.sessionId));
 	parent.event(canvas, "keydown", (e) => {
 		if (e.key !== " ") return;
@@ -40,10 +46,10 @@ export function gameCard(parent: Effect, game: Game): HTMLElement {
 
 	parent.run((effect) => {
 		const native = effect.get(game.dimensions);
-		canvas.style.setProperty("--boy-aspect", native ? `${native.width / native.height}` : "");
+		card.style.setProperty("--boy-aspect", native ? `${native.width / native.height}` : "");
 	});
 
-	keysAndPads(parent, state);
+	keysAndPads(parent, state, stage);
 
 	// The game wires its canvas into the renderer.
 	game.canvas.set(canvas);
@@ -51,8 +57,11 @@ export function gameCard(parent: Effect, game: Game): HTMLElement {
 	return card;
 }
 
-/** Page-wide keys and gamepads play whichever game is expanded or hovered. */
-function keysAndPads(parent: Effect, { game, expanded }: CardState) {
+/**
+ * Keys and gamepads play whichever game is expanded or hovered. With a `scope`, keys count only when
+ * aimed within it, and gamepads only while it has focus.
+ */
+function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTMLElement) {
 	const isActive = () => expanded.peek() || game.hovered.peek();
 
 	// The button each key holds. An arrow, its WASD alias and a gamepad can hold the same one at once.
@@ -79,6 +88,7 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState) {
 
 	parent.event(document, "keydown", (e) => {
 		if (!isActive()) return;
+		if (scope && !e.composedPath().includes(scope)) return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 
 		const button = KEY_MAP[e.key];
@@ -86,7 +96,7 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState) {
 			e.preventDefault();
 			if (e.repeat) return;
 			hold(e.code || e.key.toLowerCase(), button);
-		} else if (e.key === "Escape" && expanded.peek()) {
+		} else if (e.key === "Escape" && expanded.peek() && !scope) {
 			game.expanded.set(undefined);
 			e.preventDefault();
 		}
@@ -102,6 +112,13 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState) {
 	});
 
 	parent.event(window, "blur", release);
+	// Keys stop arriving once focus leaves, so let go of what is held.
+	if (scope) {
+		parent.event(scope, "focusout", (event) => {
+			const { relatedTarget } = event as FocusEvent;
+			if (!(relatedTarget instanceof Node && scope.contains(relatedTarget))) release();
+		});
+	}
 
 	// An inactive card gets no key-up.
 	parent.run((effect) => {
@@ -114,8 +131,10 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState) {
 		const pads = new Gamepads();
 		let last = new Set<string>();
 		const poll = () => {
-			// Another window's game may be using the same pad.
-			const next = document.hasFocus() ? pads.poll() : new Set<string>();
+			// Another window's game may be using the same pad, or another player on this page.
+			const focused = !scope || scope.contains((scope.getRootNode() as ShadowRoot).activeElement);
+			const aimed = document.hasFocus() && focused;
+			const next = aimed ? pads.poll() : new Set<string>();
 			for (const button of last) if (!next.has(button)) drop(`gamepad:${button}`);
 			for (const button of next) if (!last.has(button)) hold(`gamepad:${button}`, button);
 			last = next;

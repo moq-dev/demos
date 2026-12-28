@@ -7,135 +7,68 @@
  */
 
 import * as Moq from "@moq/net";
-import type { GameConfig } from "./game.ts";
+import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { Game } from "./game.ts";
 import { mount } from "./ui/element.ts";
+import css from "./ui/styles/index.css?inline";
 
 /** The attributes the element observes. */
-const OBSERVED = ["url", "prefix", "prefix-game", "prefix-viewer"] as const;
-type Observed = (typeof OBSERVED)[number];
+const OBSERVED = [...EMBED_ATTRIBUTES, "prefix", "prefix-game", "prefix-viewer"] as const;
 
 const DEFAULT_PREFIX = Moq.Path.from("boy");
-
-const cleanup = new FinalizationRegistry<Moq.Signals.Effect>((signals) => signals.close());
-
-/**
- * The element's `connection.enabled`, which the page may also write. The page's writes set what it
- * wants and the element sets whether it can run (connected to a document, every path valid); it
- * reads as on only while both hold. Kept apart, a page's disable survives the element suspending and
- * resuming, whenever the page writes it: an explicit page choice wins.
- */
-class Enabled extends Moq.Signals.Signal<boolean> {
-	#wanted = true;
-	#running = false;
-
-	constructor() {
-		super(false);
-	}
-
-	override set(value: boolean, force?: true): void {
-		this.#wanted = value;
-		super.set(value && this.#running, force);
-	}
-
-	run(running: boolean): void {
-		this.#running = running;
-		super.set(this.#wanted && running);
-	}
-}
 
 /**
  * `<moq-boy>` web component - discovers and manages Game Boy and NES streaming sessions,
  * and renders the interactive UI in a Shadow DOM.
  *
- * Attributes:
- *   - `url` - MoQ relay URL
+ * Attributes, beside `url`, `compact`, and `paused` of {@link EmbedElement}:
  *   - `prefix` - Base path prefix (default: "boy"). Derives prefix-game and prefix-viewer.
  *   - `prefix-game` - Path prefix for game broadcasts (default: `{prefix}/game`)
  *   - `prefix-viewer` - Path prefix for viewer broadcasts (default: `{prefix}/viewer`)
  *
  * While a viewer gives input to a game, it publishes a command broadcast at `{prefix-viewer}/{game}/{id}`.
  */
-export default class MoqBoy extends HTMLElement {
+export default class MoqBoy extends EmbedElement {
 	/** The attributes the browser reports changes to. */
 	static observedAttributes: typeof OBSERVED = OBSERVED;
 
-	/** The relay connection, shared by every game. */
-	readonly connection: Moq.Connection;
-	/** The origin viewer broadcasts are published into, served across reconnects. */
-	readonly origin = new Moq.Origin.Producer();
 	/** The session currently expanded, or undefined for the grid. */
 	readonly expanded = new Moq.Signals.Signal<string | undefined>(undefined);
 
 	/** Reactive map of active game sessions, read by the overlay. Emits on add/remove. @internal */
 	readonly games = new Moq.Signals.Signal<ReadonlyMap<string, Game>>(new Map());
 
-	readonly #signals = new Moq.Signals.Effect();
-	// Set when the element is connected to the DOM.
-	#connected = false;
-	// The path attributes holding an invalid path, which idle the element until each is fixed.
-	readonly #refused = new Set<Observed>();
-	// Whether to run: `#update` gates it on the element's state, and the page may turn it off.
-	readonly #enabled = new Enabled();
 	readonly #prefix = new Moq.Signals.Signal<Moq.Path.Valid>(DEFAULT_PREFIX);
 	readonly #gamePrefixOverride = new Moq.Signals.Signal<Moq.Path.Valid | undefined>(undefined);
 	readonly #viewerPrefixOverride = new Moq.Signals.Signal<Moq.Path.Valid | undefined>(undefined);
-	readonly #sessions = new Map<string, Game>();
-	#dispose?: () => void;
 
 	constructor() {
-		super();
-		cleanup.register(this, this.#signals);
-
-		// One origin, both directions: viewer broadcasts are published into it and the
-		// relay's announced games arrive in it, with no risk of echoing either back.
-		this.connection = new Moq.Connection({
-			enabled: this.#enabled,
-			publish: this.origin.consume(),
-			consume: this.origin,
-			share: false,
+		super({
+			name: "MoQ Boy",
+			css,
+			connect: (enabled) => new Moq.Connection({ enabled, share: false }),
+			play: ({ root, connection, compact }) => {
+				const effect = new Moq.Signals.Effect();
+				effect.run((inner) => this.#runDiscovery(connection, inner));
+				effect.cleanup(mount(this, root, compact));
+				return () => effect.close();
+			},
 		});
-		this.#signals.cleanup(() => this.connection.close());
-		this.#signals.cleanup(() => this.origin.close());
-
-		// Discover game sessions via announcements.
-		this.#signals.run(this.#runDiscovery.bind(this));
-	}
-
-	/** Called by the browser when the element joins a document. */
-	connectedCallback() {
-		this.#connected = true;
-		this.#update();
-
-		// Render the UI into a Shadow DOM (reuse existing on reconnect).
-		const shadow = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-		this.#dispose = mount(this, shadow);
-	}
-
-	/** Called by the browser when the element leaves its document. */
-	disconnectedCallback() {
-		this.#connected = false;
-		this.#update();
-		this.#dispose?.();
-		this.#dispose = undefined;
 	}
 
 	/** Called by the browser when an observed attribute changes. */
-	attributeChangedCallback(name: (typeof OBSERVED)[number], _oldValue: string | null, newValue: string | null) {
-		if (name === "url") {
-			this.connection.url.set(newValue ? new URL(newValue) : undefined);
-			return;
-		}
+	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null) {
+		super.attributeChangedCallback(name, oldValue, newValue);
+		if (name !== "prefix" && name !== "prefix-game" && name !== "prefix-viewer") return;
 
 		// An invalid path leaves the element idle until fixed, with the error rethrown.
 		let path: Moq.Path.Valid | undefined;
 		try {
 			path = newValue === null ? undefined : Moq.Path.from(newValue);
 		} catch (error) {
-			this.#refuse(name, true);
+			this.refuse(name, true);
 			throw error;
 		}
-		this.#refuse(name, false);
 
 		if (name === "prefix") {
 			this.#prefix.set(path ?? DEFAULT_PREFIX);
@@ -144,25 +77,7 @@ export default class MoqBoy extends HTMLElement {
 		} else {
 			this.#viewerPrefixOverride.set(path);
 		}
-	}
-
-	#refuse(name: Observed, refused: boolean) {
-		if (refused) this.#refused.add(name);
-		else this.#refused.delete(name);
-		this.#update();
-	}
-
-	#update() {
-		this.#enabled.run(this.#connected && this.#refused.size === 0);
-	}
-
-	/** The relay URL, mirrored by the `url` attribute. */
-	get url(): URL | undefined {
-		return this.connection.url.peek();
-	}
-
-	set url(value: string | URL | undefined) {
-		this.connection.url.set(value ? new URL(value) : undefined);
+		this.refuse(name, false);
 	}
 
 	/** The base path prefix, mirrored by the `prefix` attribute. */
@@ -172,7 +87,7 @@ export default class MoqBoy extends HTMLElement {
 
 	set prefixPath(value: string) {
 		this.#prefix.set(Moq.Path.from(value));
-		this.#refuse("prefix", false);
+		this.refuse("prefix", false);
 	}
 
 	/** The path prefix for game broadcasts, mirrored by the `prefix-game` attribute. */
@@ -182,7 +97,7 @@ export default class MoqBoy extends HTMLElement {
 
 	set prefixGame(value: string) {
 		this.#gamePrefixOverride.set(Moq.Path.from(value));
-		this.#refuse("prefix-game", false);
+		this.refuse("prefix-game", false);
 	}
 
 	/** The path prefix for viewer broadcasts, mirrored by the `prefix-viewer` attribute. */
@@ -192,24 +107,27 @@ export default class MoqBoy extends HTMLElement {
 
 	set prefixViewer(value: string) {
 		this.#viewerPrefixOverride.set(Moq.Path.from(value));
-		this.#refuse("prefix-viewer", false);
+		this.refuse("prefix-viewer", false);
 	}
 
-	#runDiscovery(effect: Moq.Signals.Effect) {
+	#runDiscovery(connection: Moq.Connection, effect: Moq.Signals.Effect) {
 		const base = effect.get(this.#prefix);
 		const gamePrefix = effect.get(this.#gamePrefixOverride) ?? Moq.Path.from(base, "game");
 		const viewerPrefix = effect.get(this.#viewerPrefixOverride) ?? Moq.Path.from(base, "viewer");
+		// Viewer broadcasts go into the connection's origin and the relay's games arrive in it.
+		const origin = effect.get(connection.origin);
+		if (!origin) return;
 
 		// Games under the old prefixes go with them.
+		const sessions = new Map<string, Game>();
 		effect.cleanup(() => {
-			for (const game of this.#sessions.values()) game.close();
-			this.#sessions.clear();
+			for (const game of sessions.values()) game.close();
 			this.games.set(new Map());
 		});
 
 		// The origin's stream spans reconnects: entries retract when the session dies and
 		// return when the next one re-announces them, so this loop never needs to restart.
-		const announced = this.origin.consume().announced(gamePrefix);
+		const announced = origin.announced(gamePrefix);
 		effect.cleanup(() => announced.close());
 
 		effect.spawn(async () => {
@@ -222,24 +140,16 @@ export default class MoqBoy extends HTMLElement {
 				if (!rest || Moq.Path.parts(rest).length !== 1) continue;
 
 				const id: string = rest;
-				if (entry.kind === "present" && !this.#sessions.has(id)) {
-					const config: GameConfig = {
-						sessionId: id,
-						connection: this.connection,
-						origin: this.origin,
-						expanded: this.expanded,
-						gamePrefix,
-						viewerPrefix,
-					};
-					const game = new Game(config);
-					this.#sessions.set(id, game);
-					this.games.set(new Map(this.#sessions));
+				if (entry.kind === "present" && !sessions.has(id)) {
+					const { expanded } = this;
+					sessions.set(id, new Game({ sessionId: id, connection, origin, expanded, gamePrefix, viewerPrefix }));
+					this.games.set(new Map(sessions));
 				} else if (entry.kind === "absent") {
-					const game = this.#sessions.get(id);
+					const game = sessions.get(id);
 					if (game) {
 						game.close();
-						this.#sessions.delete(id);
-						this.games.set(new Map(this.#sessions));
+						sessions.delete(id);
+						this.games.set(new Map(sessions));
 					}
 				}
 			}
