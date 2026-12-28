@@ -199,6 +199,8 @@ function Details(props: {
 		const choices: Choice[] = [];
 		for (const broadcast of effect.get(props.room.space.ordered)) {
 			const source = broadcast.source;
+			// The room's tokens reach nothing on another relay, such as the demo stream.
+			if (source.connection !== props.room.connection) continue;
 			if (!Stream.pasteable(broadcast.path)) continue;
 
 			const media =
