@@ -17,7 +17,3 @@ Implementation guidance:
 ## Waiting
 
 - moq-dev/moq: [moq-dev/moq#14709](https://github.com/moq-dev/moq/issues/14709) lands and is published in `@moq/watch` on npm with a public API to pause incoming reads while already-buffered audio plays out. Check: `gh issue view 14709 --repo moq-dev/moq` and verify the published `@moq/watch` declarations.
-
-## Related
-
-- [Visualize Voice AI buffer-ahead lead](/quest/m1/voice-buffer-visualizer.md)

@@ -22,6 +22,5 @@ Implementation guidance:
 ## Related
 
 - [moq-dev/moq.pro#7852](https://github.com/moq-dev/moq.pro/issues/7852) - adopt embeddable demo surfaces in `moq.pro` Kit TV
-- [Visualize Voice AI buffer-ahead lead](/quest/m1/voice-buffer-visualizer.md)
 - [Add optional 2-4P NES core to MoQ Boy](/quest/m1/boy-nes-multiplayer.md)
 - [Build moq-pointcloud client-rendered WebGL2/WebGPU viewer](/quest/m2/pointcloud/viewer.md)

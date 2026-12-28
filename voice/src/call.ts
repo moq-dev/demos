@@ -32,6 +32,11 @@ export interface MicFrame {
 	reordered: boolean; // reached the agent after a frame captured later: retransmitted or reordered
 }
 
+export interface BufferedRange {
+	start: number;
+	end: number;
+}
+
 export interface ReplyFrame {
 	media: number; // reply media time
 	arrive: number; // local
@@ -92,6 +97,41 @@ function above<T>(list: T[], value: number, key: (t: T) => number): number {
 	return lo;
 }
 
+/**
+ * The seconds of reply audio buffered ahead of a playhead.
+ *
+ * Only the range containing the playhead counts. Adjacent and overlapping ranges extend that
+ * range, while a gap stops the lead. Media timestamps and range bounds are milliseconds.
+ */
+export function calculateBufferLead(
+	playhead: number | undefined,
+	ranges: readonly BufferedRange[],
+	playing = true,
+): number {
+	if (!playing || playhead === undefined || !Number.isFinite(playhead)) return 0;
+
+	const valid = ranges.filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start);
+	let end = playhead;
+	for (const range of valid) {
+		if (range.start <= playhead && playhead < range.end) end = Math.max(end, range.end);
+	}
+	if (end === playhead) return 0;
+
+	// A range may bridge to another one that was listed before it, so keep extending until no
+	// range touches the current end. `start === end` is contiguous media, not a gap.
+	let extended = true;
+	while (extended) {
+		extended = false;
+		for (const range of valid) {
+			if (range.start <= end && range.end > end) {
+				end = range.end;
+				extended = true;
+			}
+		}
+	}
+	return Math.max(0, (end - playhead) / 1000);
+}
+
 // No word lasts this long; a longer span is a timing bug, and gets no underline.
 const MAX_WORD_MS = 10_000;
 
@@ -130,7 +170,7 @@ export class CallLog {
 	mic: MicFrame[] = [];
 	reply: ReplyFrame[] = [];
 	// Reply media the player holds but has not played: received, decoded or not.
-	buffered: { start: number; end: number }[] = [];
+	buffered: BufferedRange[] = [];
 	// Cumulative decoder counters, used to explain skipped or late reply audio.
 	audio: AudioStats = { frames: 0, skips: 0, underruns: 0, stalls: 0, late: 0 };
 	// In the order the agent settled on them, which is the order they were said.
@@ -151,6 +191,11 @@ export class CallLog {
 	#seen = new Set<string>();
 	// The reply's media time only moves forward, across track changes too.
 	#head?: number;
+	// `reset()` marks a barge-in before the player reports its replacement playhead.
+	#leadReset = false;
+	// Undefined is the initial state, allowing buffered ranges in an existing log to be inspected in
+	// tests and after a reconnect. Once the player reports stalled, lead is zero until it plays again.
+	#playing?: boolean;
 
 	// The fastest transit each way, each including the clock offset.
 	minUp?: number; // agent - local
@@ -309,8 +354,20 @@ export class CallLog {
 	}
 
 	/** The reply media the player holds, which runs ahead of the arrivals its decoder has reached. */
-	buffer(ranges: readonly { start: number; end: number }[]) {
+	buffer(ranges: readonly BufferedRange[]) {
 		this.buffered = ranges.map(({ start, end }) => ({ start, end }));
+	}
+
+	/** Seconds of contiguous reply audio buffered ahead of the current playhead. */
+	get bufferLead(): number {
+		if (this.#leadReset) return 0;
+		return calculateBufferLead(this.#head, this.buffered, this.#playing !== false);
+	}
+
+	/** Clear the displayed lead immediately when the player drops a reply on barge-in. */
+	reset() {
+		this.buffered = [];
+		this.#leadReset = true;
 	}
 
 	/** The reply's playhead is at `media`, or nothing is playing. */
@@ -318,6 +375,7 @@ export class CallLog {
 		// An idle player reports zero.
 		if (media === undefined || (this.#head !== undefined && media < this.#head)) return;
 		this.#head = media;
+		this.#leadReset = false;
 		for (const frame of this.reply) {
 			// Strictly past its start: the ring's read index sits on the first frame before playing any of it.
 			if (!frame.played && !frame.discarded && frame.media < media) frame.played = true;
@@ -339,6 +397,7 @@ export class CallLog {
 	replying(playing: boolean, at: number) {
 		if (this.#replying && !playing) this.#replyStopped = at;
 		this.#replying = playing;
+		this.#playing = playing;
 	}
 
 	/**

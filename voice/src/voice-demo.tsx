@@ -12,9 +12,9 @@ import { assets as watchAssets } from "@moq/watch";
 import "@moq/watch/element";
 import type MoqWatch from "@moq/watch/element";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
-import * as Voice from "./lib";
 import { type AgentRecord, CallLog, Timeline } from "./call";
 import Cat from "./cat";
+import * as Voice from "./lib";
 import Transcript, { type Turn } from "./transcript";
 
 // Load the worklets the build emits to /assets/ rather than blob: URLs.
@@ -90,6 +90,55 @@ const RECONNECT_GRACE_MS = 5_000;
 // How soon to read the status again after a read fails, doubling up to the max.
 const STATUS_RETRY_MS = 1_000;
 const STATUS_RETRY_MAX_MS = 30_000;
+// Keep the visual scale in line with the watcher's maximum lookahead.
+const BUFFER_LEAD_WINDOW_SECS = 30;
+const BUFFER_LEAD_REDRAW_MS = 100;
+
+function BufferLead(props: { log?: CallLog; live: boolean }) {
+	const [tick, setTick] = createSignal(0);
+	createEffect(() => {
+		if (!props.live) return;
+		const timer = setInterval(() => setTick((value) => value + 1), BUFFER_LEAD_REDRAW_MS);
+		onCleanup(() => clearInterval(timer));
+	});
+
+	const lead = createMemo(() => {
+		tick();
+		return Math.max(0, props.log?.bufferLead ?? 0);
+	});
+	const percent = createMemo(() => Math.min(100, (lead() / BUFFER_LEAD_WINDOW_SECS) * 100));
+
+	return (
+		<div class="mx-auto mt-2 w-full max-w-sm" style={{ color: "var(--color-ink, #e6f4ff)" }}>
+			<div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
+				<span class="font-mono uppercase tracking-[0.16em]" style={{ color: "var(--color-line, #6b8ca3)" }}>
+					Reply buffer
+				</span>
+				<span class="font-mono" style={{ color: "var(--color-accent, #6de3ff)" }} aria-live="polite">
+					+{lead().toFixed(1)}s buffered ahead
+				</span>
+			</div>
+			<div
+				class="h-1.5 overflow-hidden rounded-full"
+				style={{
+					"background-color": "var(--color-surface-2, #102536)",
+					"box-shadow": "inset 0 0 0 1px var(--color-line, #1d3b50)",
+				}}
+				role="progressbar"
+				aria-valuemin="0"
+				aria-valuemax={BUFFER_LEAD_WINDOW_SECS}
+				aria-valuenow={Math.min(BUFFER_LEAD_WINDOW_SECS, lead())}
+				aria-valuetext={`${lead().toFixed(1)} seconds buffered ahead`}
+				aria-label="Reply audio buffered ahead of playback"
+			>
+				<div
+					class="h-full rounded-full transition-[width] duration-100 ease-linear"
+					style={{ width: `${percent()}%`, "background-color": "var(--color-accent, #6de3ff)" }}
+				/>
+			</div>
+		</div>
+	);
+}
 
 function parseAgentStatus(raw: unknown): AgentStatus | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
@@ -436,6 +485,7 @@ export default function VoiceDemo() {
 			case "user-started-speaking":
 				// Barge-in: drop the reply already buffered ahead instead of letting it drain.
 				el.reset();
+				current.log.reset();
 				break;
 			case "user-transcription":
 				if (typeof text === "string") say("you", text, data?.final === true);
@@ -625,6 +675,7 @@ export default function VoiceDemo() {
 	return (
 		<div class="not-prose my-8 rounded-2xl border border-slate-700 bg-slate-950 p-5 shadow-xl sm:p-6">
 			<Cat voice={voice()} class="mx-auto mb-5 block h-40 w-40" />
+			<BufferLead log={log()} live={call() !== undefined} />
 			<div class="flex flex-wrap items-center gap-3">
 				<Show
 					when={state().kind !== "idle"}
