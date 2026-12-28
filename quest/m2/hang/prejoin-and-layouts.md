@@ -18,7 +18,7 @@ Implementation guidance:
   - Keep **Spatial** as the default signature mode (WebGL2 wobbling tiles, dragging, spatial WebAudio panning).
   - Add **Grid** (auto-arranged non-overlapping tiles sized to the viewport, still rendered on the same WebGL2 pipeline with on-demand simulcast pixel budgets) and **Speaker / Screen** (automatically promotes a screen share or active speaker to the main stage with remaining tiles in a low-res SD strip, explicitly exercising MoQ's pull-on-demand rendition switching!).
   - Persist layout preference per session and keep keyboard/mobile toolbar ergonomics clean.
-- Add unit tests in `hang/app/src/` covering layout geometry computation, screen-share auto-focus, and pre-join device handoff.
+- Add unit tests in `hang/app/src/` covering layout geometry computation, screen-share auto-focus, and pre-join device handoff, and update `hang/app/test/smoke.ts` for the pre-join entry step (verifying camera and microphone remain off on entry unless explicitly toggled on in preview).
 
 ## Related
 

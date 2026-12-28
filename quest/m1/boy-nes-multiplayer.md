@@ -11,16 +11,19 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 
 Implementation guidance:
 - **Rust (`boy/rs/`):**
-  - Introduce a small `Core` trait behind `emulator.rs` implemented by `GameBoyCore` (`boytacean`, 160×144, 1 controller) and `NesCore` (pure-Rust NES crate such as `tetanes-core`, 256×240, configurable 1–4 controllers via `--controllers` or auto-defaulting to 2 for `.nes`).
-  - Keep anarchy (union of held buttons) *per controller slot*: extend viewer commands with an optional `controller` index (default `0`, backward-compatible with existing single-controller clients) and publish `controllers` count + per-slot `inputs` in `status`.
+  - Introduce a `Core` trait behind `emulator.rs` implemented by `GameBoyCore` (`boytacean`, 160×144, 59.727 Hz / 16,742 µs frame duration, 1 controller) and `NesCore` (pure-Rust NES crate such as `tetanes-core`, 256×240, NTSC ~60.0988 Hz / 16,639 µs frame duration, configurable 1–4 controllers via `--controllers`, defaulting to 2 for `.nes`). Have `Core` supply `width`, `height`, `frame_duration`, `audio_sample_rate`, and `controllers`, and drive `run_emulator`, `VideoEncoder`, and `AudioEncoder` from those properties rather than hardcoded GB constants.
+  - Keep anarchy (union of held buttons) *per controller slot* without breaking existing viewers:
+    - Extend viewer commands with an optional `controller` index (default `0`, backward-compatible with single-controller clients).
+    - Keep `status.inputs` keyed by viewer ID (for full backward compatibility with deployed `<moq-boy>` elements and `players.ts`), and add additive fields `controllers: u8` and `slots: BTreeMap<u8, BTreeMap<ViewerId, Vec<Button>>>` (or `slot_buttons` + `viewer_slots`) for multi-controller clients.
   - Allow `video.rs` to initialize `moq-video` at the active core's native resolution (160×144 for GB, 256×240 for NES; optionally 2× nearest-neighbor upscale for GB so 4:2:0 chroma subsampling stops blurring 1px pixel art).
   - Guard `reset` commands when multiple active viewers are present (cooldown or majority vote) so a single visitor cannot grief an active multiplayer session.
   - Update `boy/web/src/worker.ts` (`rom.moq.dev`) to serve `.nes` content type alongside `.gb`/`.gbc`.
 - **Web (`boy/web/`):**
+  - Derive pixel budget (`boy/web/src/game.ts`) and card aspect ratio (`boy/web/src/ui/styles/card.css`) from the stream's catalog/video dimensions rather than hardcoding 160×144 / 10:9, so both GB (10:9) and NES (16:15 or 4:3) display cleanly without letterboxing.
   - When `status.controllers > 1`, show a compact `P1 / P2` (up to `P4`) controller slot selector with live active-player counts per slot, and include the selected `controller` index on outgoing button commands.
   - Add Gamepad API polling (mirroring `carla/web`'s clean gamepad loop) so visitors with a USB/Bluetooth controller can play immediately.
   - Keep single-controller `.gb`/`.gbc` broadcasts completely unchanged in UX and wire compatibility.
-- Cover multi-slot anarchy union, disconnect cleanup, reset guard, and backward-compatible command parsing with unit tests in `boy/rs` and `boy/web`.
+- Cover multi-slot anarchy union, per-core timing/sample-rate, disconnect cleanup, reset guard, and backward-compatible schema parsing with unit tests in `boy/rs` and `boy/web`.
 
 ## Related
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Turning the camera off and on in `hang.live` always brings the picture back, including on Chromium before 160. Bump `@moq/publish` to the published npm version fixing [moq-dev/moq#14628](https://github.com/moq-dev/moq/issues/14628) and prove it with repeated on/off cycles.
+Turning the camera off and on in `hang.live` reliably restores the picture on the browsers upstream supports: bump `@moq/publish` to the published npm version fixing [moq-dev/moq#14628](https://github.com/moq-dev/moq/issues/14628) (covering pre-160 Chromium if upstream ships a workaround, or verifying on pinned Chromium 160+ and dropping this quest if upstream closes the issue as Chrome-160-fixed) and prove it with repeated on/off cycles.
 
 ## Plan
 
