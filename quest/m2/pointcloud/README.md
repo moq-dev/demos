@@ -11,7 +11,7 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 
 ### Shared Wire Contract (Producer & Viewer)
 
-Both `producer.md` and `viewer.md` build against this single contract (and document it in `pointcloud/README.md`):
+The producer (`pointcloud/rs`) and `viewer.md` build against this single contract, which `pointcloud/README.md` documents:
 
 - **Default broadcast path:** `pointcloud/warehouse` (configurable via `--broadcast` / `broadcast` attribute).
 - **`manifest` track (`moq-json` snapshot):**
@@ -19,15 +19,15 @@ Both `producer.md` and `viewer.md` build against this single contract (and docum
   {
     "version": 1,
     "bounds": { "min": [-24, 0, -24], "max": [24, 12, 24] },
-    "targetHz": 20,
+    "targetHz": 10,
     "tiles": [
       {
         "id": "0:0",
         "min": [-24, 0, -24],
         "max": [-12, 12, -12],
         "lods": {
-          "coarse": { "track": "tile/0/0/coarse", "maxPoints": 2048 },
-          "fine": { "track": "tile/0/0/fine", "maxPoints": 16384 }
+          "coarse": { "track": "tile/0/0/coarse", "maxPoints": 768 },
+          "fine": { "track": "tile/0/0/fine", "maxPoints": 4096 }
         }
       }
     ]

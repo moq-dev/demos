@@ -68,3 +68,43 @@ test("reactivation keeps visible holds from retired local routes out of remote c
 	const cleared = players({ buttons: [], latency: {} }, "third", [], shared.localIds);
 	expect(players(stale, "third", [], cleared.localIds).others).toBe(1);
 });
+
+test("each controller has its own players, and only its holds mark this viewer's buttons", () => {
+	const status = GameStatusSchema.parse({
+		buttons: ["left", "a"],
+		inputs: { self: ["a"], one: ["a"], two: ["left"] },
+		controllers: 2,
+		slots: { "0": { self: ["a"], one: ["a"] }, "1": { two: ["left"], idle: [] } },
+		latency: { self: [], one: [], two: [], idle: [] },
+	});
+	const first = players(status, "self", ["a"], undefined, 0);
+	expect([first.count(0), first.count(1), first.count(2)]).toEqual([2, 2, 0]);
+	expect(first.remote.map(({ id, controller }) => [id, controller])).toEqual([
+		["one", 0],
+		["two", 1],
+	]);
+	expect(first.button("a").otherPlayers.map((p) => p.id)).toEqual(["one"]);
+	expect(first.button("left").otherPlayers).toEqual([]);
+
+	// Switching counts at once, before the server moves us.
+	const second = players(status, "self", ["a"], undefined, 1);
+	expect([second.count(0), second.count(1)]).toEqual([1, 3]);
+	expect(second.button("a").otherPlayers).toEqual([]);
+	expect(second.button("left").otherPlayers.map((p) => p.id)).toEqual(["two"]);
+
+	// Once the server drops this viewer for idling, it is nobody's player.
+	const idle = players({ ...status, slots: { "0": {}, "1": {} }, latency: {} }, "self", [], new Set(["self"]), 0);
+	expect(idle.count(0)).toBe(0);
+
+	// A spectator is on no controller.
+	const spectator = players({ ...status, latency: { one: [], two: [], idle: [] } }, undefined, []);
+	expect(spectator.count(1)).toBe(2);
+	expect(players({ buttons: [], latency: {} }, undefined, []).count(0)).toBe(0);
+});
+
+test("a status from before controllers still parses", () => {
+	const status = GameStatusSchema.parse({ buttons: ["a"], latency: { one: [] }, inputs: { one: ["a"] } });
+	expect(status.controllers).toBeUndefined();
+	expect(status.slots).toBeUndefined();
+	expect(players(status, "self", []).button("a").otherPlayers).toHaveLength(1);
+});

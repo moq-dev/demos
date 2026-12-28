@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::emulator::Button;
+use crate::emulator::{Button, ResetVotes};
 use crate::stats::StatsReport;
 
 /// A single latency component measurement.
@@ -26,6 +26,14 @@ pub struct Status {
 	pub buttons: Vec<Button>,
 	/// Nonempty held buttons by viewer. Keep the empty object when everyone releases.
 	pub inputs: BTreeMap<crate::input::ViewerId, Vec<Button>>,
+	/// How many controllers are plugged in.
+	pub controllers: u8,
+	/// Every controller, counted from 0, with its viewers and the buttons each holds. Unlike
+	/// `inputs`, a viewer holding nothing is listed, so these count each controller's players.
+	pub slots: BTreeMap<u8, BTreeMap<crate::input::ViewerId, Vec<Button>>>,
+	/// The vote to reset in progress, if any.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub reset: Option<ResetVotes>,
 	/// Per-viewer latency breakdown: viewer id to its ordered components. The player count is
 	/// the number of keys.
 	pub latency: BTreeMap<crate::input::ViewerId, Vec<LatencyEntry>>,
