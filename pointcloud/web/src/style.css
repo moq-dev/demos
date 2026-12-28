@@ -1,0 +1,280 @@
+@import "@moq-demos/ui/embed.css";
+
+:host(:not([compact])) {
+	display: block;
+	max-width: 74rem;
+	margin-inline: auto;
+	color: var(--_ink-2);
+	font-family: var(--_font-sans);
+}
+
+.stage {
+	position: relative;
+	overflow: hidden;
+	aspect-ratio: 16 / 9;
+	container: embed / size;
+	background: radial-gradient(ellipse at 50% 42%, var(--_surface), var(--_bg) 80%);
+	border-radius: 16px;
+	--pad: clamp(10px, 2.2cqi, 24px);
+}
+
+:host([compact]) .stage {
+	height: 100%;
+	width: 100%;
+	border-radius: 0;
+}
+
+p {
+	text-align: center;
+	font-size: 0.875rem;
+	color: var(--_ink-3);
+}
+
+:host([compact]) p,
+.stage [hidden] {
+	display: none;
+}
+
+canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	outline-offset: -3px;
+	cursor: grab;
+	touch-action: none;
+}
+
+canvas:active {
+	cursor: grabbing;
+}
+
+:focus-visible {
+	outline: 2px solid var(--_accent);
+}
+
+.hud {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	background: linear-gradient(var(--_scrim), transparent 23%, transparent 77%, var(--_scrim));
+	font: 500 clamp(12px, 1.65cqi, 15px) / 1.35 var(--_font-mono);
+	color: var(--_ink);
+	font-variant-numeric: tabular-nums;
+	text-shadow: 0 1px 4px var(--_bg);
+}
+
+.tracks,
+.rates,
+.tools,
+#radar {
+	position: absolute;
+}
+
+.tracks {
+	left: var(--pad);
+	top: var(--pad);
+	border-radius: 9px;
+	background: var(--_scrim);
+	padding: 9px 12px;
+}
+
+.live {
+	font: 700 0.86em var(--_font-sans);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--_accent-ink);
+	border-right: 1px solid var(--_line-strong);
+	margin-right: 0.3em;
+	padding-right: 0.9em;
+}
+
+.live::before,
+.legend span::before {
+	display: inline-block;
+	content: "";
+	width: 0.56em;
+	height: 0.56em;
+	margin-right: 0.5em;
+	background: var(--_accent);
+}
+
+.live::before {
+	border-radius: 50%;
+	box-shadow: 0 0 8px var(--_accent);
+}
+
+.legend {
+	display: flex;
+	gap: 1em;
+	margin-top: 5px;
+	color: var(--_ink-2);
+	font-size: 0.91em;
+}
+
+#coarse::before {
+	background: var(--_marker);
+}
+
+#radar {
+	right: var(--pad);
+	top: var(--pad);
+	width: clamp(54px, 12cqi, 108px);
+	aspect-ratio: 1;
+	border: 1px solid var(--_line-strong);
+	border-radius: 8px;
+	background: var(--_scrim);
+	padding: 4px;
+}
+
+#radar rect {
+	fill: var(--_line);
+	stroke: var(--_bg);
+	stroke-width: 1.5px;
+	vector-effect: non-scaling-stroke;
+}
+
+#radar .fine {
+	fill: var(--_accent);
+}
+#radar .coarse {
+	fill: var(--_marker);
+}
+#radar path {
+	stroke: var(--_ink);
+	stroke-width: 1;
+	vector-effect: non-scaling-stroke;
+	fill: var(--_bg);
+	fill-opacity: 0.32;
+}
+
+#radar circle {
+	fill: var(--_ink);
+	stroke: var(--_bg);
+	stroke-width: 1;
+	vector-effect: non-scaling-stroke;
+}
+
+.rates,
+.tools {
+	display: flex;
+	align-items: center;
+	bottom: var(--pad);
+	background: var(--_scrim);
+	border: 1px solid var(--_line);
+	border-radius: 9px;
+	min-height: 38px;
+}
+
+.rates {
+	left: var(--pad);
+}
+
+.rates span {
+	padding: 0 0.9em;
+}
+
+.rates span + span {
+	border-left: 1px solid var(--_line-strong);
+}
+
+#saved {
+	color: var(--_accent-ink);
+	pointer-events: auto;
+}
+
+.tools {
+	right: var(--pad);
+	pointer-events: auto;
+}
+
+button {
+	display: grid;
+	place-items: center;
+	border: none;
+	height: 38px;
+	min-width: 38px;
+	background: transparent;
+	color: var(--_ink-2);
+	font: inherit;
+	cursor: pointer;
+	border-radius: 8px;
+}
+
+#color {
+	padding-inline: 12px;
+}
+
+button[aria-pressed="true"],
+button:hover {
+	background: var(--_accent-soft);
+	color: var(--_accent-ink);
+}
+
+button svg {
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+}
+
+.notice {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	align-content: center;
+	justify-items: center;
+	gap: 0.75rem;
+	font: 500 1rem var(--_font-sans);
+	pointer-events: none;
+}
+
+.notice svg {
+	width: 44px;
+	fill: none;
+	stroke: var(--_accent);
+	stroke-dasharray: 0.5 4;
+	stroke-linecap: round;
+	stroke-width: 2.8;
+}
+
+@container embed (max-width: 600px) {
+	.tracks {
+		padding: 5px 8px;
+	}
+	.rates,
+	.tools,
+	button {
+		min-height: 31px;
+		height: 31px;
+	}
+	button {
+		min-width: 31px;
+	}
+	#color {
+		padding-inline: 5px;
+	}
+	.rates span {
+		padding-inline: 0.45em;
+	}
+	.rates,
+	.tools {
+		font-size: 11px;
+	}
+}
+
+@container embed (max-width: 460px) {
+	.rates {
+		display: grid;
+		grid-template-columns: auto auto;
+		height: auto;
+		padding: 4px;
+	}
+
+	.rates #saved {
+		grid-column: span 2;
+		border: none;
+	}
+}

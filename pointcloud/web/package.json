@@ -1,0 +1,34 @@
+{
+	"name": "@moq/demo-pointcloud",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "Explore a live 3D point cloud over MoQ",
+	"license": "(MIT OR Apache-2.0)",
+	"exports": {
+		"./element": "./src/element.ts",
+		"./embed": "./src/embed.ts"
+	},
+	"sideEffects": [
+		"./src/element.ts"
+	],
+	"scripts": {
+		"dev": "vite --open",
+		"build": "vite build",
+		"check": "tsc --noEmit",
+		"test": "bun test --isolate --only-failures"
+	},
+	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
+		"@moq/json": "^0.22.2",
+		"@moq/net": "^0.22.3",
+		"gl-matrix": "^3.4.4",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@moq/clock": "^0.22.1",
+		"@types/bun": "^1.5.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6"
+	}
+}

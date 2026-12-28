@@ -80,6 +80,23 @@
         "wrangler": "^4.176.0",
       },
     },
+    "pointcloud/web": {
+      "name": "@moq/demo-pointcloud",
+      "version": "0.1.0",
+      "dependencies": {
+        "@moq-demos/ui": "workspace:*",
+        "@moq/json": "^0.22.2",
+        "@moq/net": "^0.22.3",
+        "gl-matrix": "^3.4.4",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@moq/clock": "^0.22.1",
+        "@types/bun": "^1.5.0",
+        "typescript": "7.1.2",
+        "vite": "^8.4.6",
+      },
+    },
     "shared/ui": {
       "name": "@moq-demos/ui",
       "version": "0.1.0",
@@ -393,6 +410,8 @@
 
     "@moq/demo-carla": ["@moq/demo-carla@workspace:carla/web"],
 
+    "@moq/demo-pointcloud": ["@moq/demo-pointcloud@workspace:pointcloud/web"],
+
     "@moq/demo-voice": ["@moq/demo-voice@workspace:voice"],
 
     "@moq/demo-world": ["@moq/demo-world@workspace:world/web"],
@@ -656,6 +675,8 @@
     "fsevents": ["fsevents@2.3.3", "", { "os": "darwin", "hasInstallScript": true }, "sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw=="],
 
     "gensync": ["gensync@1.0.0-beta.2", "", {}, "sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg=="],
+
+    "gl-matrix": ["gl-matrix@3.4.4", "", {}, "sha512-latSnyDNt/8zYUB6VIJ6PCh2jBjJX6gnDsoCZ7LyW7GkqrD51EWwa9qCoGixj8YqBtETQK/xY7OmpTF8xz1DdQ=="],
 
     "graceful-fs": ["graceful-fs@4.2.12", "", {}, "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw=="],
 

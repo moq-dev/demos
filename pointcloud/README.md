@@ -17,7 +17,9 @@ the same way by publishing the [tracks below](#tracks).
 With a relay listening on `http://localhost:4443`:
 
 ```bash
+just install
 just pointcloud-producer                                  # against the local relay
+just pointcloud-web                                       # in another terminal
 just pointcloud-producer https://relay.example.com/demo   # against another
 ```
 
@@ -37,6 +39,55 @@ just pointcloud-producer http://localhost:4443 --hz 20 --coarse-points 2048 --fi
 ```
 
 Nothing is computed for a tile nobody watches, and the producer sleeps while nobody watches any.
+
+## Viewer
+
+Drag to orbit, Shift-drag or use two fingers to pan, and scroll or pinch to zoom. With the canvas
+focused, use the arrow keys to orbit, WASD to move, +/− to zoom and Home to reset. The camera
+orbits until you take control, unless your system requests reduced motion. Use the orbit button
+to restart it. Click RGB to cycle through depth and LiDAR intensity.
+
+The map shows the camera direction and subscribed tiles from above. Cyan tiles are fine, amber
+ones are coarse, and dark ones cost no bandwidth. The HUD measures live points and tile payload
+bits per second. Savings are an estimate comparing the selected tracks' maximum frame sizes with
+all tiles at fine detail at the same tick rate. They exclude transport overhead.
+
+### Embed
+
+With Vite, import the browser element and give it a WebGL2-capable stage:
+
+```html
+<script type="module">
+    import "@moq/demo-pointcloud/element";
+</script>
+<moq-pointcloud compact url="https://relay.example.com/demo" broadcast="pointcloud/warehouse"></moq-pointcloud>
+```
+
+The default broadcast is `pointcloud/warehouse`. Omit `url` and set `element.connection` before
+mounting to share an existing connection. See the [embed contract](../shared/ui/EMBED.md) for
+pause, visibility, and theme behavior. For local testing the standalone page also accepts
+`?url=…&broadcast=…&compact&paused`.
+
+### Custom controls
+
+The headless controller borrows a `Moq.Connection`. Drive it with monotonic milliseconds and the
+viewport aspect ratio. Use the optional renderer with a dedicated WebGL2 context:
+
+```ts
+import { PointCloud, Renderer } from "@moq/demo-pointcloud/embed";
+
+const cloud = new PointCloud(connection);
+const renderer = new Renderer(gl);
+function draw(now: number) {
+    cloud.update(gl.drawingBufferWidth / gl.drawingBufferHeight, now);
+    renderer.draw(cloud.scene, "RGB");
+}
+```
+
+Call `draw` on each animation frame. Once the manifest arrives, `cloud.scene.camera` exposes
+`orbit`, `pan`, `move`, `zoom`, `reset`, and `auto`. Read `cloud.scene.tiles.active` and
+`cloud.scene.tiles.stats` for your own HUD, and `cloud.message` while waiting. Stop the loop and
+call `cloud.close()` and `renderer.close()` when done. The connection stays open.
 
 ## Tracks
 
