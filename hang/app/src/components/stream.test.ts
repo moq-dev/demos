@@ -49,8 +49,8 @@ const minted = (token: string, lifetime = LIFETIME): External => ({
 });
 
 // Mounts a button for `name`; tokens outlive it, so each test uses its own room.
-function mount(name: string): () => void {
-	const room = { space: { ordered: new Signal([]) } } as unknown as Room;
+function mount(name: string, connection?: object, tiles: object[] = []): () => void {
+	const room = { connection, space: { ordered: new Signal(tiles) } } as unknown as Room;
 	const close = render(() => createComponent(StreamButton, { name, room }), root);
 	closing.push(close);
 	return close;
@@ -129,4 +129,26 @@ test("tokens that arrive expired fail instead of minting in a loop", async () =>
 	await settle();
 	expect(alert()).toContain("expired before they arrived");
 	expect(mints.length).toBe(1);
+});
+
+test("only broadcasts on the room's own relay can be recorded", async () => {
+	const connection = {};
+	const tile = (path: string, connection: object) => {
+		const catalog = new Signal({ renditions: { video: {} } });
+		const source = {
+			role: "watch",
+			connection,
+			video: { catalog },
+			audio: { catalog },
+			user: { name: new Signal(path) },
+		};
+		return { path, source };
+	};
+	// The demo stream plays from another relay, where the room's tokens reach nothing.
+	mount("record", connection, [tile("bbb.hang", {}), tile("alice/camera", connection)]);
+	press();
+	mints[0]?.resolve(minted("record"));
+	await settle();
+	const options = [...root.querySelectorAll("option")].map((option) => option.value);
+	expect(options).toEqual(["alice/camera"]);
 });

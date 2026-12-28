@@ -1,8 +1,9 @@
 import * as Clock from "@moq/clock";
 import type * as Moq from "@moq/net";
-import { type Member, Room as MoqRoom, type Remote } from "@moq/room";
+import { Member, Room as MoqRoom, type Remote } from "@moq/room";
 import { type Dispose, Effect, Signal } from "@moq/signals";
 import type { Canvas } from "./canvas";
+import * as Demo from "./demo";
 import type { Local } from "./local";
 import { Locator } from "./locator";
 import { fallbackName } from "./name";
@@ -17,6 +18,8 @@ interface RoomProps {
 	connection: Moq.Connection;
 	canvas: Canvas;
 	local: Local;
+	/** Dials the demo stream's relay, the public one by default. */
+	dialDemo?: () => Moq.Connection;
 }
 
 // A joined room, which watches every peer and lays them out beside our own tiles.
@@ -28,6 +31,8 @@ export class Room {
 	readonly names = new Signal(new Map<Moq.Path.Valid, string>());
 	/** Watched audio contexts waiting for a visitor gesture. Each player owns its own context. */
 	readonly suspended = new Signal(new Set<AudioContext>());
+	/** The demo stream a visitor alone in the room may add. */
+	readonly demo: Demo.Demo;
 
 	// Whom the visitor muted or turned down, for as long as they stay in this room.
 	#volumes = new PeerVolumes();
@@ -84,6 +89,18 @@ export class Room {
 			}
 		});
 
+		// The demo is watched like any peer, but over its own connection and without joining the roster.
+		this.demo = new Demo.Demo(this.#signals, this.connection, this.names);
+		const dialDemo = props.dialDemo ?? Demo.dial;
+		this.#signals.run((effect) => {
+			if (!effect.get(this.demo.enabled)) return;
+			const connection = dialDemo();
+			effect.cleanup(() => connection.close());
+			const { origin, viewers } = connection;
+			const member = new Member({ kind: "camera", path: Demo.PATH, origin, viewers });
+			this.demo.watch(effect, connection, this.#addRemote(effect, member, connection, Demo.NAME));
+		});
+
 		// Keep one lock across changes of device, participant, or tile order while the call stays active.
 		const active = this.#signals.computed((effect) => {
 			if (!effect.get(this.space.canvas.visible)) return false;
@@ -106,7 +123,7 @@ export class Room {
 			effect.run((effect) => {
 				const member = effect.get(slot);
 				if (!member) return;
-				const watch = this.#addRemote(effect, member);
+				const watch = this.#addRemote(effect, member, this.connection);
 				// A screen has its own tile label. Keep the last camera name across reconnects.
 				if (member.kind === "camera") {
 					effect.watch(watch.user.name, (name) => {
@@ -117,10 +134,12 @@ export class Room {
 		}
 	}
 
-	#addRemote(effect: Effect, member: Member) {
+	// Watch `member` over `connection` in a new tile, called `fallback` while its broadcast names no user.
+	#addRemote(effect: Effect, member: Member, connection: Moq.Connection, fallback?: string) {
 		const watch = new WatchBroadcast({
 			member,
-			connection: this.connection,
+			connection,
+			fallback,
 			visible: this.space.canvas.visible,
 			...this.#volumes.use(effect, member.path),
 		});

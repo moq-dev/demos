@@ -5,6 +5,7 @@ import "@moq/publish/ui";
 
 import * as Broadcast from "../../lib/broadcast";
 import * as Message from "../../lib/message";
+import * as Share from "../../lib/share";
 import * as Try from "../../lib/try";
 
 const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.moq.dev";
@@ -61,8 +62,8 @@ function mount(broadcast: Broadcast.Broadcast, params: URLSearchParams) {
 
 	// Only here does moq.watch mint its own subscribe token. Share the bare path:
 	// this page's ?jwt= is a publish token, and would let anyone publish.
-	if (broadcast.project === "try" && !params.has("relay") && !params.has("cloudflare")) {
-		const share = new URL(Broadcast.path(broadcast), import.meta.env.PUBLIC_WATCH_URL);
+	const share = Share.url(broadcast, params, import.meta.env.PUBLIC_WATCH_URL);
+	if (share) {
 		const link = document.createElement("a");
 		link.href = share.href;
 		link.referrerPolicy = "no-referrer";
@@ -88,10 +89,30 @@ function mount(broadcast: Broadcast.Broadcast, params: URLSearchParams) {
 			}, 2000);
 		});
 
+		const qr = document.createElement("div");
+		qr.id = "share-qr";
+		qr.className = "qr";
+		qr.setAttribute("role", "img");
+		qr.setAttribute("aria-label", "QR code for the watch link");
+		qr.innerHTML = Share.qr(share);
+		// Start open only where there is room to spare beside the video, never on a phone or in an embed.
+		qr.hidden = window !== window.top || !window.matchMedia("(min-width: 56rem) and (min-height: 40rem)").matches;
+
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.textContent = "QR code";
+		toggle.setAttribute("aria-controls", qr.id);
+		toggle.setAttribute("aria-expanded", String(!qr.hidden));
+		toggle.addEventListener("click", () => {
+			qr.hidden = !qr.hidden;
+			toggle.setAttribute("aria-expanded", String(!qr.hidden));
+		});
+
 		const shareMessage = document.createElement("div");
 		shareMessage.className = "share";
-		shareMessage.append(link, copy);
+		shareMessage.append(link, copy, toggle);
 		if (window === window.top) shareMessage.append("Share the watch link. Keep the address bar private.");
+		shareMessage.append(qr);
 		document.body.prepend(shareMessage);
 	}
 }

@@ -11,6 +11,8 @@ interface WatchBroadcastProps extends PeerAudio {
 	member: Member;
 	connection: Moq.Connection;
 	visible: Getter<boolean>;
+	/** What to call a broadcast that names no user, instead of its path. */
+	fallback?: string;
 }
 
 /** A room member's media and metadata adapted for Hang's WebGL tile. */
@@ -37,7 +39,7 @@ export class WatchBroadcast {
 	readonly #player: Signal<Watch.Player>;
 	readonly #preserveMoves;
 
-	constructor({ member, connection, visible, muted, volume }: WatchBroadcastProps) {
+	constructor({ member, connection, visible, muted, volume, fallback }: WatchBroadcastProps) {
 		this.name = member.path;
 		this.connection = connection;
 		this.#member = member;
@@ -70,7 +72,7 @@ export class WatchBroadcast {
 		this.delay = new Derived([delay], (value) => value ?? Duration.ZERO);
 		this.status = this.#follow((player) => player.broadcast.out.status);
 		this.user = {
-			name: member.user.name,
+			name: new Derived([member.user.name], (name) => name ?? fallback),
 			avatar: member.user.avatar,
 			color: member.user.color,
 		};
