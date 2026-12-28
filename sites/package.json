@@ -18,10 +18,12 @@
 		"@moq-demos/ui": "workspace:*",
 		"@moq/libav": "^0.22.0",
 		"@moq/publish": "^0.22.1",
-		"@moq/watch": "^0.22.1"
+		"@moq/watch": "^0.22.1",
+		"uqr": "0.1.3"
 	},
 	"devDependencies": {
 		"@types/bun": "^1.5.0",
+		"jsqr": "1.4.0",
 		"typescript": "7.1.2",
 		"vite": "^8.4.6",
 		"wrangler": "^4.176.0"
