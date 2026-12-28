@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { transformAsync } from "@babel/core";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
@@ -25,7 +25,10 @@ await Bun.plugin({
 const getUserMedia = mock(async () => {
 	throw new DOMException("refused", "NotAllowedError");
 });
-Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+Object.defineProperty(navigator, "mediaDevices", {
+	value: Object.assign(new EventTarget(), { getUserMedia }),
+	configurable: true,
+});
 Object.assign(window, { isSecureContext: true });
 Object.assign(globalThis, { AudioWorkletNode: class {} });
 
@@ -100,6 +103,36 @@ test("only a click on Start asks for the microphone", async () => {
 	expect(find(".voice__stop")).not.toBeNull();
 	await until(() => find(".voice__failed"));
 	expect(find("[role=status]")?.textContent).toContain("No microphone access");
+});
+
+test("leaving the screen mid-call tells the agent before the call's elements go", async () => {
+	const sent: string[] = [];
+	const append = spyOn(Json.Stream.Producer.prototype, "append").mockImplementation((record) => {
+		sent.push((record as { type: string }).type);
+	});
+	const fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
+		Response.json({ project: "kit", id: "a".repeat(16), token: "token" })) as unknown as typeof fetch);
+	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
+	window.turnstile = {
+		render: (_container, { callback }) => {
+			queueMicrotask(() => callback("passed"));
+			return "widget";
+		},
+		remove: () => {},
+	};
+	try {
+		const { el, find } = open();
+		scroll(el, true);
+		(await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"))).click();
+		await until(() => sent.includes("client-ready"));
+
+		scroll(el, false);
+		expect(sent.at(-1)).toBe("session-ending");
+	} finally {
+		append.mockRestore();
+		fetched.mockRestore();
+		window.turnstile = undefined;
+	}
 });
 
 test("a page that sets up no relay or site key offers no call", () => {

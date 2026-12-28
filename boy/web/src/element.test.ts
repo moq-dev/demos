@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { type Installed, yieldNow } from "@moq/clock";
+import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
 import { hideTab, lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
 
+let clock: Manual;
 let installed: Installed;
 beforeEach(() => {
-	installed = new Manual().install();
+	clock = new Manual();
+	installed = clock.install();
 });
 afterEach(() => {
 	document.body.replaceChildren();
@@ -125,8 +127,28 @@ test("a compact element plays a lent connection's first game once on screen, and
 	scroll(el, false);
 	await settled();
 	expect(el.games.peek().size).toBe(0);
-	// Coming back returns to the same game.
+});
+
+test("a compact element returns to the viewer's game, or the first one if it is gone", async () => {
+	const { el, find, tuned, settled } = await compact("opossum", "tetris");
 	scroll(el, true);
+	await settled();
+	find(".boy__next").click();
+	await settled();
+	expect(tuned()?.sessionId).toBe("tetris");
+
+	// Rediscovery finds the first game before the chosen one.
+	scroll(el, false);
+	await settled();
+	scroll(el, true);
+	await settled();
+	expect(el.expanded.peek()).toBe("tetris");
+	expect(tuned()?.sessionId).toBe("tetris");
+
+	el.expanded.set("gone");
+	await settled();
+	expect(tuned()).toBeUndefined();
+	await clock.advance(Duration.secs(1));
 	await settled();
 	expect(tuned()?.sessionId).toBe("opossum");
 });
@@ -161,8 +183,15 @@ test("a compact element takes only the keys aimed at it", async () => {
 		expect(held()).toEqual([]);
 	}
 	const video = find(".boy__video");
-	expect(press(video, "keydown", "ArrowDown")).toBe(true);
-	expect(held()).toEqual(["down"]);
+	// Anywhere on the stage counts: a button just clicked, or what surrounds the screen.
+	for (const target of [video, find(".boy__next"), find(".boy__grid")]) {
+		expect(press(target, "keydown", "ArrowDown")).toBe(true);
+		expect(held()).toEqual(["down"]);
+		press(target, "keyup", "ArrowDown");
+		expect(held()).toEqual([]);
+	}
+	expect(find(".boy__grid").tabIndex).toBe(0);
+	press(video, "keydown", "ArrowDown");
 
 	// Nothing stays held once focus is back on the page.
 	video.dispatchEvent(new FocusEvent("focusout", { relatedTarget: input, bubbles: true, composed: true }));

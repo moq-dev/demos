@@ -48,13 +48,27 @@ export default class MoqVoice extends EmbedElement {
 				this.append(challenge);
 				const [siteKey] = this.#siteKey;
 				const [tokenUrl] = this.#tokenUrl;
+				let hangup: (() => void) | undefined;
 				const container = document.createElement("div");
 				root.append(container);
 				const dispose = render(
-					() => <VoiceDemo connection={connection} siteKey={siteKey()} tokenUrl={tokenUrl()} compact={{ challenge }} />,
+					() => (
+						<VoiceDemo
+							connection={connection}
+							siteKey={siteKey()}
+							tokenUrl={tokenUrl()}
+							compact={{
+								challenge,
+								hangup: (stop) => {
+									hangup = stop;
+								},
+							}}
+						/>
+					),
 					container,
 				);
 				return () => {
+					hangup?.();
 					dispose();
 					challenge.remove();
 				};

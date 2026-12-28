@@ -70,8 +70,16 @@ export interface VoiceProps {
 	siteKey?: string;
 	/** Where the page serves `@moq/demo-voice/worker` (default: "/voice/token"). */
 	tokenUrl?: string;
-	/** Fill a small stage instead, with the bot check in an element the page can reach. */
-	compact?: { challenge: HTMLElement };
+	/** Fill a small stage instead. */
+	compact?: {
+		/** Where the bot check renders, which must be reachable from the document. */
+		challenge: HTMLElement;
+		/**
+		 * Receives the function that hangs up. Call it before disposing the demo: Solid removes the
+		 * call's elements first, too late to tell the agent.
+		 */
+		hangup: (stop: () => void) => void;
+	};
 }
 
 // Unset where the demo isn't set up, which the page says instead of offering a call.
@@ -297,6 +305,7 @@ export default function VoiceDemo(props: VoiceProps) {
 		if (state().kind !== "idle") finish(undefined);
 	};
 	onCleanup(stop);
+	props.compact?.hangup(stop);
 
 	const start = async () => {
 		if (state().kind !== "idle") return;

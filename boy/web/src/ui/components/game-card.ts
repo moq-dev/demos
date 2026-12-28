@@ -9,12 +9,14 @@ import { statsPanel } from "./stats-panel.ts";
 /**
  * One game: its screen and players, plus the side panels while expanded.
  *
- * A `compact` card shares the page with others' controls, so it plays only the keys aimed at it.
+ * On a compact `stage`, which shares its page with others' controls, it plays only the keys aimed there.
  */
-export function gameCard(parent: Effect, game: Game, compact = false): HTMLElement {
+export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLElement {
 	const state = cardState(parent, game);
 
-	const canvas = DOM.create("canvas", { className: "boy__video", tabIndex: 0 });
+	const canvas = DOM.create("canvas", { className: "boy__video" });
+	// A compact stage takes the focus itself.
+	if (!stage) canvas.tabIndex = 0;
 	parent.event(canvas, "click", () => game.expanded.set(game.sessionId));
 	parent.event(canvas, "keydown", (e) => {
 		if (e.key !== " ") return;
@@ -41,7 +43,7 @@ export function gameCard(parent: Effect, game: Game, compact = false): HTMLEleme
 		]);
 	});
 
-	keyboard(parent, state, compact ? card : undefined);
+	keyboard(parent, state, stage);
 
 	// The game wires its canvas into the renderer.
 	game.canvas.set(canvas);
@@ -95,9 +97,12 @@ function keyboard(parent: Effect, { game, expanded }: CardState, scope?: HTMLEle
 
 	parent.event(window, "blur", release);
 	// Keys stop arriving once focus leaves, so let go of what is held.
-	scope?.addEventListener("focusout", ({ relatedTarget }) => {
-		if (!(relatedTarget instanceof Node && scope.contains(relatedTarget))) release();
-	});
+	if (scope) {
+		parent.event(scope, "focusout", (event) => {
+			const { relatedTarget } = event as FocusEvent;
+			if (!(relatedTarget instanceof Node && scope.contains(relatedTarget))) release();
+		});
+	}
 
 	// An inactive card gets no key-up.
 	parent.run((effect) => {

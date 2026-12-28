@@ -1,6 +1,13 @@
+import { Duration } from "@moq/clock";
 import { type Effect, Signal } from "@moq/signals";
 import * as DOM from "@moq-demos/ui/dom";
 import type MoqBoy from "../../element.ts";
+
+/**
+ * How long a chosen game may take to appear. Games are discovered one at a time, on every mount and
+ * reconnect, so another may well arrive before it.
+ */
+const GRACE = Duration.secs(1);
 
 /**
  * Keep one game on a compact stage, and offer the next one.
@@ -25,7 +32,9 @@ export function tuner(parent: Effect, { games, expanded }: Pick<MoqBoy, "games" 
 		const game = id === undefined ? undefined : online.get(id);
 		if (!game) {
 			const [first] = online.keys();
-			if (first !== undefined) tune(first);
+			if (first === undefined) return;
+			if (id === undefined) tune(first);
+			else effect.timer(() => tune(first), GRACE);
 			return;
 		}
 		if (tuned !== game) {
