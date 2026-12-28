@@ -32,7 +32,8 @@ export function players(
 		.filter(([id, buttons]) => !localIds.has(id) && buttons.length > 0)
 		.map(([id, buttons]) => ({ id, color: color(id), buttons, controller: slotOf.get(id) ?? 0 }));
 	const sharing = (slot: number) => slots.find((entry) => entry.slot === slot)?.ids.length ?? 0;
-	const joined = viewerId !== undefined || ids.length > others;
+	// The server drops an idle viewer, so its word decides whether this one is playing.
+	const joined = ids.length > others;
 
 	return {
 		localIds,

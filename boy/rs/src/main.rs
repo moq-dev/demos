@@ -387,6 +387,8 @@ fn run_emulator(
 		location: session.location.clone(),
 	};
 	let mut was_audio_active = false;
+	// The game crashed and was reset, releasing buttons the status still lists.
+	let mut crashed = false;
 
 	loop {
 		// Block when no viewers are watching. See state diagram in module docs.
@@ -418,7 +420,7 @@ fn run_emulator(
 			let elapsed = start.elapsed();
 			let encode_ms = u32::try_from(session.video_encoder.encode_duration().as_millis()).unwrap_or(u32::MAX);
 
-			let mut changed = false;
+			let mut changed = std::mem::take(&mut crashed);
 			while let Ok(cmd) = cmd_rx.try_recv() {
 				changed = true;
 				match cmd {
@@ -506,6 +508,8 @@ fn run_emulator(
 		if let Err(err) = emu.tick() {
 			tracing::error!(err = %format!("{err:#}"), "resetting after a crash");
 			emu.reset()?;
+			game_stats = stats::Stats::new();
+			crashed = true;
 		}
 
 		// Publish status (only if changed). It is updated in place, so a frame copies none of the

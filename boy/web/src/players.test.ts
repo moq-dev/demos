@@ -92,6 +92,10 @@ test("each controller has its own players, and only its holds mark this viewer's
 	expect(second.button("a").otherPlayers).toEqual([]);
 	expect(second.button("left").otherPlayers.map((p) => p.id)).toEqual(["two"]);
 
+	// Once the server drops this viewer for idling, it is nobody's player.
+	const idle = players({ ...status, slots: { "0": {}, "1": {} }, latency: {} }, "self", [], new Set(["self"]), 0);
+	expect(idle.count(0)).toBe(0);
+
 	// A spectator is on no controller.
 	const spectator = players({ ...status, latency: { one: [], two: [], idle: [] } }, undefined, []);
 	expect(spectator.count(1)).toBe(2);
