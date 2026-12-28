@@ -4,4 +4,9 @@ Planned work for `moq-dev/demos`.
 
 ## Goal
 
-Ship live demos that make [Media over QUIC](https://moq.dev) undeniable in five seconds, built only on published `moq-dev/moq` packages. See [`VISION.md`](../VISION.md) for scope and anti-goals.
+Ship live, anonymous-friendly, front-page-embeddable demos that make [Media over QUIC](https://moq.dev) undeniable in five seconds across `moq.dev`, `moq.pro`, and `kixel.ai`—built only on published `moq-dev/moq` packages. See [`VISION.md`](../VISION.md) for scope and anti-goals.
+
+## Plan
+
+- `m1`: Front-page embeddability across `moq.pro`/`moq.dev`/`kixel.ai`, quick evaluator-facing wins (Voice AI buffer visualizer + simulated outage, `moq.pub` QR handoff, `hang.live` solo demo tile), optional 2–4P NES anarchy multiplayer in `moq-boy`, and the Godot 4 vs Bevy+Rapier engine spike for replacing CARLA with a multi-robot/drone/car fleet teleop simulator.
+- `m2`: Client-rendered live streaming 3D point clouds over MoQ (frustum + LOD spatial tiles, keeping `world/` for video world-models), stateless full-featured conferencing on `hang.live` (migrated open quests + pre-join preview and layout modes), and follow-up fleet simulator quests once `m1/fleet-engine-spike.md` settles the engine.
