@@ -39,7 +39,7 @@ check-rs:
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
     just carla-bridge-check
-    just fleet-bridge-check
+    if [[ "$(uname -s)" == Linux ]]; then just fleet-bridge-check; fi
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
@@ -233,10 +233,8 @@ sites-deploy mode="staging":
 
 [working-directory("fleet/bridge")]
 fleet-bridge-check:
-    cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
-    cargo test
+    if [[ "$(uname -s)" == Linux ]]; then cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test; else echo 'fleet bridge checks require Linux'; fi
 
 [working-directory("fleet/bridge")]
 fleet-bridge-gpu:
-    cargo test -- --ignored
+    if [[ "$(uname -s)" == Linux ]]; then cargo test -- --ignored; else echo 'fleet bridge GPU checks require Linux'; fi

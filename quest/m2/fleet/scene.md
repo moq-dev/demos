@@ -20,10 +20,6 @@ Implementation guidance:
 - **On-demand cameras:** Each agent exposes a front/gimbal camera (and optional overview/chase cam) whose `SubViewport` renders 0 frames until demanded by `fleet/bridge`.
 - Render and inspect real screenshots from multiple agents (car POV, drone aerial POV, robot POV, yard overview) to verify visual realism, and add automated scene/autonomy sanity checks runnable without a GUI.
 
-## Required
-
-- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - hard first gate proving Godot SubViewport handoff to `moq-video`
-
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan

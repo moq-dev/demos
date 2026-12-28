@@ -7,11 +7,34 @@ ring, and deterministic encoder-capacity admission. It consumes only published
 
 ## Stop condition and evidence
 
-The Godot handoff is intentionally stopped. Godot 4.7.2's `RenderingDevice.get_driver_resource` can expose raw Vulkan handles, including a queue and texture image. The public `SubViewport` API has no setting that guarantees the color target includes `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`, and GDExtension has no supported hook that establishes renderer submission completion and inserts the required whole-image barrier before a `VK_QUEUE_FAMILY_EXTERNAL` release. The published `moq-video` contract also requires an acquire after its returned completion. Guessing handles would race Godot or use an image with incompatible usage. Calling `get_image()` would violate the zero-copy requirement, so the adapter refuses to start instead of introducing a CPU fallback. An upstream Godot API patch that declares the SubViewport transfer usage and synchronization boundary is required before this gate can be promoted.
+The Godot handoff is intentionally stopped. Godot 4.7.2's
+`RenderingDevice.get_driver_resource` can expose raw Vulkan handles, including a
+queue and texture image. The checked-in probe observed
+`rendering_device=<RenderingDevice#...>`, a non-zero `vk_image`, a non-zero
+`vk_queue`, and `usage_bits=139` on the RX 9070. Those bits include Godot's
+sampling, storage, and copy-from flags for this run, but the public SubViewport
+API does not promise that usage for every render target. More importantly,
+GDExtension has no supported hook that establishes the renderer's submission
+completion and inserts the required whole-image barrier before a
+`VK_QUEUE_FAMILY_EXTERNAL` release. The main RenderingDevice returned by
+`RenderingServer.get_rendering_device()` is not a local RenderingDevice, while
+Godot documents `submit()` and `sync()` as local-device-only operations. The
+published `moq-video` contract also requires an acquire after its returned
+completion. Guessing handles would race Godot or use an image with incompatible
+usage. Calling `get_image()` would violate the zero-copy requirement, so the
+adapter refuses to start instead of introducing a CPU fallback. An upstream
+Godot API patch that declares the SubViewport transfer usage and synchronization
+boundary is required before this gate can be promoted.
 
-The checked-in probe is `fleet/bridge/src/godot.rs`. It returns the exact
-blocker and has a test asserting that hot-path readback remains forbidden.
-There is no fake Vulkan handoff and no private `moq-video` fork.
+Run `fleet/bridge/godot-probe.sh` with pinned `godot` and `weston` binaries to
+repeat the probe on a Vulkan host. The observed Forward+ run printed
+`Godot Engine v4.7.2.stable.nixpkgs.ed1daf0bf`,
+`AMD Radeon RX 9070 (RADV GFX1201)`, `texture_rid=RID(...)`,
+`rendering_device=<RenderingDevice#...>`, non-zero image and queue handles, and
+`usage_bits=139`. A headless-only run printed `rendering_device=<Object#null>`.
+The checked-in Rust adapter returns the exact blocker and has a test asserting
+that hot-path readback remains forbidden. There is no fake Vulkan handoff and no
+private `moq-video` fork.
 
 ## Host and versions
 

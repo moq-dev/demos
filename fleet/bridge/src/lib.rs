@@ -16,7 +16,7 @@ pub mod protocol;
 pub mod slots;
 mod socket;
 pub mod vulkan;
-pub use socket::{BridgeServer, CameraDemand};
+pub use socket::{BridgeServer, CameraDemand, StreamConfig};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptureSample {

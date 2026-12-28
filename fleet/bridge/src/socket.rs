@@ -1,15 +1,19 @@
 //! Local Unix socket carrying camera demand and encoded H.264 packets.
 
-use crate::protocol::{self, Event, Request};
+use crate::capacity::{Admission, Decision, EncoderCapacity, Rendition, capacity_from_env};
+use crate::protocol::{self, Event, Rendition as WireRendition, Request};
 use anyhow::{Context, Result, bail};
+use bytes::Bytes;
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread::{self, JoinHandle};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,22 +26,72 @@ impl CameraDemand {
 		u8::from(self.sd) | (u8::from(self.hd) << 1)
 	}
 }
-
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamConfig {
+	pub name: String,
+	pub renditions: Vec<WireRendition>,
+}
+#[derive(Default)]
+struct State {
+	demands: HashMap<u32, CameraDemand>,
+	configs: HashMap<u32, StreamConfig>,
+	allocations: HashMap<u32, Vec<Decision>>,
+	owners: HashMap<u32, u64>,
+	admission: Admission,
+}
+impl State {
+	fn close(&mut self, id: u32, owner: u64) -> bool {
+		if self.owners.get(&id).copied() != Some(owner) {
+			return false;
+		}
+		if let Some(allocations) = self.allocations.remove(&id) {
+			for decision in allocations {
+				self.admission.release(decision);
+			}
+		}
+		self.demands.remove(&id);
+		self.configs.remove(&id);
+		self.owners.remove(&id);
+		true
+	}
+}
+struct Client {
+	tx: SyncSender<Bytes>,
+}
 #[derive(Default)]
 pub struct Output {
-	clients: Mutex<Vec<Arc<Mutex<UnixStream>>>>,
+	clients: Mutex<Vec<Arc<Client>>>,
 }
 impl Output {
-	fn add(&self, stream: UnixStream) -> Arc<Mutex<UnixStream>> {
-		let stream = Arc::new(Mutex::new(stream));
-		self.clients.lock().push(stream.clone());
-		stream
+	fn add(&self, stream: &UnixStream) -> std::io::Result<Arc<Client>> {
+		let (tx, rx) = sync_channel::<Bytes>(32);
+		let writer = stream.try_clone()?;
+		thread::Builder::new()
+			.name("fleet-bridge:writer".into())
+			.spawn(move || {
+				let mut writer = writer;
+				while let Ok(message) = rx.recv() {
+					if protocol::write(&mut writer, &message).is_err() {
+						break;
+					}
+				}
+			})
+			.expect("start bridge writer");
+		let client = Arc::new(Client { tx });
+		self.clients.lock().push(client.clone());
+		Ok(client)
 	}
 	pub fn send(&self, event: Event) {
 		let bytes = event.encode();
-		self.clients
-			.lock()
-			.retain(|client| protocol::write(&mut *client.lock(), &bytes).is_ok());
+		self.clients.lock().retain(|client| {
+			!matches!(
+				client.tx.try_send(bytes.clone()),
+				Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_))
+			)
+		});
+	}
+	fn direct(&self, client: &Client, event: Event) -> bool {
+		client.tx.try_send(event.encode()).is_ok()
 	}
 }
 
@@ -45,12 +99,15 @@ pub struct BridgeServer {
 	path: PathBuf,
 	listener: Option<JoinHandle<()>>,
 	output: Arc<Output>,
-	demands: Arc<Mutex<HashMap<u32, CameraDemand>>>,
+	state: Arc<Mutex<State>>,
 	closing: Arc<AtomicBool>,
 	_lock: File,
 }
 impl BridgeServer {
 	pub fn listen(path: impl Into<PathBuf>) -> Result<Self> {
+		Self::listen_with_capacity(path, capacity_from_env(EncoderCapacity::new(4, 8)))
+	}
+	pub fn listen_with_capacity(path: impl Into<PathBuf>, capacity: EncoderCapacity) -> Result<Self> {
 		let path = path.into();
 		let mut lock_path = path.clone().into_os_string();
 		lock_path.push(".lock");
@@ -62,8 +119,7 @@ impl BridgeServer {
 			.open(&lock_path)
 			.with_context(|| format!("open {}", lock_path.display()))?;
 		use std::os::unix::io::AsRawFd;
-		let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-		if rc != 0 {
+		if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
 			bail!("another fleet bridge owns {}", path.display());
 		}
 		match std::fs::symlink_metadata(&path) {
@@ -72,12 +128,17 @@ impl BridgeServer {
 			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
 			Err(e) => return Err(e.into()),
 		}
-		let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+		let listener = UnixListener::bind(&path)?;
 		listener.set_nonblocking(true)?;
 		let output = Arc::new(Output::default());
-		let demands = Arc::new(Mutex::new(HashMap::new()));
+		let state = Arc::new(Mutex::new(State {
+			admission: Admission::new(capacity),
+			..State::default()
+		}));
 		let thread_output = output.clone();
-		let thread_demands = demands.clone();
+		let thread_state = state.clone();
+		let next_owner = Arc::new(AtomicU64::new(1));
+		let thread_next_owner = next_owner.clone();
 		let thread_path = path.clone();
 		let closing = Arc::new(AtomicBool::new(false));
 		let thread_closing = closing.clone();
@@ -88,11 +149,12 @@ impl BridgeServer {
 					match listener.accept() {
 						Ok((stream, _)) => {
 							let output = thread_output.clone();
-							let demands = thread_demands.clone();
-							thread::spawn(move || handle(stream, output, demands));
+							let state = thread_state.clone();
+							let owner = thread_next_owner.fetch_add(1, Ordering::Relaxed);
+							thread::spawn(move || handle(stream, output, state, owner));
 						}
-						Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-							thread::sleep(std::time::Duration::from_millis(2));
+						Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+							thread::sleep(std::time::Duration::from_millis(2))
 						}
 						Err(_) => break,
 					}
@@ -103,7 +165,7 @@ impl BridgeServer {
 			path,
 			listener: Some(listener),
 			output,
-			demands,
+			state,
 			closing,
 			_lock: lock,
 		})
@@ -112,11 +174,15 @@ impl BridgeServer {
 		&self.path
 	}
 	pub fn demand(&self, id: u32) -> CameraDemand {
-		self.demands
+		self.state
 			.lock()
+			.demands
 			.get(&id)
 			.cloned()
 			.unwrap_or(CameraDemand { sd: false, hd: false })
+	}
+	pub fn config(&self, id: u32) -> Option<StreamConfig> {
+		self.state.lock().configs.get(&id).cloned()
 	}
 	pub fn publish(&self, frame: protocol::Frame) {
 		self.output.send(Event::Frame(frame));
@@ -140,21 +206,25 @@ impl Drop for BridgeServer {
 		let _ = std::fs::remove_file(&self.path);
 	}
 }
-fn handle(mut stream: UnixStream, output: Arc<Output>, demands: Arc<Mutex<HashMap<u32, CameraDemand>>>) {
-	let client = output.add(stream.try_clone().expect("clone Unix stream"));
+
+fn handle(mut stream: UnixStream, output: Arc<Output>, state: Arc<Mutex<State>>, owner: u64) {
+	let client = match output.add(&stream) {
+		Ok(client) => client,
+		Err(_) => return,
+	};
+	let mut owned = HashSet::new();
 	loop {
 		let Some((kind, body)) = (match protocol::read(&mut stream) {
 			Ok(value) => value,
 			Err(error) => {
-				let _ = protocol::write(
-					&mut *client.lock(),
-					&Event::Error {
+				output.direct(
+					&client,
+					Event::Error {
 						id: 0,
 						message: error.to_string(),
-					}
-					.encode(),
+					},
 				);
-				break;
+				None
 			}
 		}) else {
 			break;
@@ -162,62 +232,196 @@ fn handle(mut stream: UnixStream, output: Arc<Output>, demands: Arc<Mutex<HashMa
 		let request = match Request::decode(kind, body) {
 			Ok(request) => request,
 			Err(error) => {
-				let _ = protocol::write(
-					&mut *client.lock(),
-					&Event::Error {
+				output.direct(
+					&client,
+					Event::Error {
 						id: 0,
 						message: error.to_string(),
-					}
-					.encode(),
+					},
 				);
 				break;
 			}
 		};
 		match request {
 			Request::Hello { version } if version == protocol::VERSION => {
-				let _ = protocol::write(&mut *client.lock(), &Event::Hello { version }.encode());
+				output.direct(&client, Event::Hello { version });
 			}
 			Request::Hello { version } => {
-				let _ = protocol::write(
-					&mut *client.lock(),
-					&Event::Error {
+				output.direct(
+					&client,
+					Event::Error {
 						id: 0,
 						message: format!("protocol version {version} unsupported"),
-					}
-					.encode(),
+					},
 				);
 				break;
 			}
-			Request::Demand { id, renditions } => {
-				let demand = CameraDemand {
-					sd: renditions & 1 != 0,
-					hd: renditions & 2 != 0,
-				};
-				demands.lock().insert(id, demand.clone());
-				output.send(Event::Status {
+			Request::Open { id, name, renditions } => {
+				let mut shared = state.lock();
+				if let Some(existing) = shared.owners.get(&id).copied() {
+					if existing == owner {
+						shared.close(id, owner);
+					} else {
+						output.direct(
+							&client,
+							Event::Error {
+								id,
+								message: "stream id is already open on another connection".into(),
+							},
+						);
+						continue;
+					}
+				}
+				shared.configs.insert(
 					id,
-					sd: demand.sd,
-					hd: demand.hd,
-					message: "demand updated".into(),
-				});
+					StreamConfig {
+						name,
+						renditions: renditions.clone(),
+					},
+				);
+				shared.owners.insert(id, owner);
+				owned.insert(id);
+				for (index, _) in renditions.iter().enumerate() {
+					output.direct(
+						&client,
+						Event::Config {
+							id,
+							rendition: index as u8,
+							init: Bytes::new(),
+						},
+					);
+				}
+			}
+			Request::Demand { id, renditions } => {
+				let mut shared = state.lock();
+				if !owned.contains(&id) {
+					output.direct(
+						&client,
+						Event::Error {
+							id,
+							message: "demand for a stream not opened on this connection".into(),
+						},
+					);
+					continue;
+				}
+				let Some(config) = shared.configs.get(&id).cloned() else {
+					continue;
+				};
+				let valid_mask = if config.renditions.len() == 8 {
+					u8::MAX
+				} else {
+					(1u8 << config.renditions.len()) - 1
+				};
+				if renditions & !valid_mask != 0 {
+					output.direct(
+						&client,
+						Event::Error {
+							id,
+							message: "demand contains a rendition index not present in Open".into(),
+						},
+					);
+					continue;
+				}
+				if let Some(previous) = shared.allocations.remove(&id) {
+					for decision in previous {
+						shared.admission.release(decision);
+					}
+				}
+				let mut actual = CameraDemand { sd: false, hd: false };
+				let mut allocations = Vec::new();
+				let mut messages = Vec::new();
+				let wants = |name: &str| {
+					config
+						.renditions
+						.iter()
+						.enumerate()
+						.any(|(index, rendition)| renditions & (1 << index) != 0 && rendition.name == name)
+				};
+				if wants("hd") {
+					match shared.admission.request(true) {
+						Decision::Dedicated(Rendition::Hd) => {
+							actual.hd = true;
+							allocations.push(Decision::Dedicated(Rendition::Hd));
+						}
+						Decision::Dedicated(Rendition::Sd) => {
+							actual.sd = true;
+							allocations.push(Decision::Dedicated(Rendition::Sd));
+							{
+								messages.push("hd downgraded to sd");
+							}
+						}
+						Decision::Refused => messages.push("hd refused: encoder capacity exhausted"),
+						Decision::Shared(_) => unreachable!(),
+					}
+				}
+				if wants("sd") && !actual.sd {
+					match shared.admission.request(false) {
+						Decision::Dedicated(Rendition::Sd) => {
+							actual.sd = true;
+							allocations.push(Decision::Dedicated(Rendition::Sd));
+						}
+						Decision::Refused => messages.push("sd refused: encoder capacity exhausted"),
+						Decision::Dedicated(Rendition::Hd) | Decision::Shared(_) => unreachable!(),
+					}
+				}
+				let message = if messages.is_empty() {
+					"demand admitted".into()
+				} else {
+					messages.join("; ")
+				};
+				shared.demands.insert(id, actual.clone());
+				shared.allocations.insert(id, allocations);
+				output.direct(
+					&client,
+					Event::Status {
+						id,
+						sd: actual.sd,
+						hd: actual.hd,
+						message,
+					},
+				);
+			}
+			Request::Keyframe { id, rendition } => {
+				if !owned.contains(&id) {
+					output.direct(
+						&client,
+						Event::Error {
+							id,
+							message: "keyframe for a stream not opened on this connection".into(),
+						},
+					);
+				} else if state
+					.lock()
+					.configs
+					.get(&id)
+					.is_none_or(|config| rendition as usize >= config.renditions.len())
+				{
+					output.direct(
+						&client,
+						Event::Error {
+							id,
+							message: "unknown rendition".into(),
+						},
+					);
+				}
 			}
 			Request::Close { id } => {
-				demands.lock().remove(&id);
-				output.send(Event::Status {
-					id,
-					sd: false,
-					hd: false,
-					message: "camera parked".into(),
-				});
+				state.lock().close(id, owner);
+				owned.remove(&id);
+				output.direct(
+					&client,
+					Event::Status {
+						id,
+						sd: false,
+						hd: false,
+						message: "camera parked".into(),
+					},
+				);
 			}
-			Request::Open { id, .. } => {
-				demands
-					.lock()
-					.entry(id)
-					.or_insert(CameraDemand { sd: false, hd: false });
-			}
-			Request::Keyframe { .. } => {}
 		}
+	}
+	for id in owned {
+		state.lock().close(id, owner);
 	}
 }
 
@@ -229,7 +433,8 @@ mod tests {
 	#[test]
 	fn demand_updates_and_parks() {
 		let dir = tempfile::tempdir().unwrap();
-		let server = BridgeServer::listen(dir.path().join("bridge.sock")).unwrap();
+		let server =
+			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(1, 1)).unwrap();
 		let mut client = UnixStream::connect(server.path()).unwrap();
 		client
 			.write_all(
@@ -252,10 +457,85 @@ mod tests {
 		client
 			.write_all(&Request::Demand { id: 4, renditions: 3 }.encode())
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(10));
+		std::thread::sleep(std::time::Duration::from_millis(20));
 		assert_eq!(server.demand(4).mask(), 3);
 		client.write_all(&Request::Close { id: 4 }.encode()).unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(10));
+		std::thread::sleep(std::time::Duration::from_millis(20));
 		assert_eq!(server.demand(4).mask(), 0);
+	}
+	#[test]
+	fn saturation_downgrades_or_refuses() {
+		let dir = tempfile::tempdir().unwrap();
+		let server =
+			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(0, 0)).unwrap();
+		let mut client = UnixStream::connect(server.path()).unwrap();
+		client
+			.write_all(
+				&Request::Open {
+					id: 1,
+					name: "x".into(),
+					renditions: vec![protocol::Rendition::hd()],
+				}
+				.encode(),
+			)
+			.unwrap();
+		client
+			.write_all(&Request::Demand { id: 1, renditions: 2 }.encode())
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert_eq!(server.demand(1).mask(), 0);
+	}
+	#[test]
+	fn demand_cannot_select_an_unopened_rendition() {
+		let dir = tempfile::tempdir().unwrap();
+		let server =
+			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(1, 1)).unwrap();
+		let mut client = UnixStream::connect(server.path()).unwrap();
+		client
+			.write_all(
+				&Request::Open {
+					id: 2,
+					name: "x".into(),
+					renditions: vec![protocol::Rendition::sd()],
+				}
+				.encode(),
+			)
+			.unwrap();
+		client
+			.write_all(&Request::Demand { id: 2, renditions: 2 }.encode())
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert_eq!(server.demand(2).mask(), 0);
+	}
+	#[test]
+	fn stream_id_is_owned_by_one_connection() {
+		let dir = tempfile::tempdir().unwrap();
+		let server =
+			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(1, 1)).unwrap();
+		let mut first = UnixStream::connect(server.path()).unwrap();
+		first
+			.write_all(
+				&Request::Open {
+					id: 3,
+					name: "first".into(),
+					renditions: vec![protocol::Rendition::sd()],
+				}
+				.encode(),
+			)
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		let mut second = UnixStream::connect(server.path()).unwrap();
+		second
+			.write_all(
+				&Request::Open {
+					id: 3,
+					name: "second".into(),
+					renditions: vec![protocol::Rendition::hd()],
+				}
+				.encode(),
+			)
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert_eq!(server.config(3).unwrap().name, "first");
 	}
 }
