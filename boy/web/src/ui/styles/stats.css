@@ -9,7 +9,7 @@
 /* Location label */
 .boy__location {
 	width: 100%;
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.65rem;
 	text-align: center;
 }
@@ -29,7 +29,7 @@
 /* Encoding stats */
 .boy__stats-list {
 	width: 100%;
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.65rem;
 }
 
@@ -49,7 +49,7 @@
 }
 
 .boy__stats-note {
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.55rem;
 	color: var(--boy-text-dim);
 	text-align: center;
@@ -59,7 +59,7 @@
 /* Player latency list */
 .boy__latency-list {
 	width: 100%;
-	font-family: monospace;
+	font-family: var(--_font-mono);
 	font-size: 0.65rem;
 }
 

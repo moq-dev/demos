@@ -1,0 +1,30 @@
+/*
+ * Midnight Tide, private to each shadow root.
+ *
+ * Every alias reads the host page's semantic token first and falls back to Midnight Tide, so an
+ * embed takes on `moq.pro` or `moq.dev` branding with no setup. Never declare `--color-*` or
+ * `--font-*` here or in any demo: a declaration on `:host` replaces the value inherited from the
+ * page. Style with the `--_*` aliases instead. See ../EMBED.md.
+ */
+:host {
+	--_bg: var(--color-bg, #06121f);
+	--_surface: var(--color-surface, #0a1b2b);
+	--_surface-2: var(--color-surface-2, #102739);
+	--_line: var(--color-line, #1d3549);
+	--_line-strong: var(--color-line-strong, #325369);
+	--_ink: var(--color-ink, #fffaf0);
+	--_ink-2: var(--color-ink-2, #d5edf8);
+	--_ink-3: var(--color-ink-3, #a5c8dc);
+	--_accent: var(--color-accent, #6de3ff);
+	--_accent-ink: var(--color-accent-ink, #6de3ff);
+	--_accent-soft: var(--color-accent-soft, rgb(109 227 255 / 10%));
+	--_on-accent: var(--color-on-accent, #150e03);
+	/* Kit's gold, for calls to action and other people. A host may leave it unset. */
+	--_marker: var(--color-marker, #ffc14a);
+	--_danger: #f87171;
+	--_scrim: color-mix(in srgb, var(--_bg) 80%, transparent);
+
+	--_font-sans: var(--font-sans, "DM Sans", system-ui, sans-serif);
+	--_font-display: var(--font-display, "Outfit", "DM Sans", system-ui, sans-serif);
+	--_font-mono: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+}

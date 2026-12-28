@@ -4,6 +4,7 @@ import { Effect } from "@moq/signals";
 const url = import.meta.env.VITE_RELAY_URL || "http://localhost:4443";
 
 const boy = document.querySelector("moq-boy");
+if (new URLSearchParams(location.search).has("compact")) boy?.setAttribute("compact", "");
 if (boy) boy.url = url;
 
 const about = document.getElementById("about");

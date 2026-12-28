@@ -19,5 +19,4 @@ Implementation guidance:
 
 ## Related
 
-- [Standardize embeddable front-page demo surfaces](/quest/m1/front-page-embeds.md)
 - [Add simulated 3s network drop test to Voice AI](/quest/m2/voice-network-freeze.md)

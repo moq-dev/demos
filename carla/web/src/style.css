@@ -1,3 +1,4 @@
+@import "@moq-demos/ui/embed.css";
 @import "./calibration.css";
 * {
 	box-sizing: border-box;
@@ -5,24 +6,25 @@
 	padding: 0;
 }
 /*
- * The same palette as the MoQ Boy demo. A host page themes the player by setting
- * these on `moq-carla`, since outer rules beat `:host`. The element paints no
- * background of its own, so it sits on whatever page embeds it.
+ * The player's own names for the shared theme. A host page may set these on
+ * `moq-carla`, since outer rules beat `:host`, but its semantic `--color-*` tokens
+ * reach here without that. Unless compact, the element paints no background of its
+ * own, so it sits on whatever page embeds it.
  */
 :host {
 	color-scheme: dark;
-	--panel: #141414;
-	--line: #333;
-	--text: #e0e0e0;
-	--muted: #888;
-	--accent: #8bac0f;
-	--accent-hover: #b4d63a;
-	--danger: #ed7169;
-	--ok: #8bac0f;
-	--on-accent: #0a0a0a;
-	--map-bg: #202020;
-	--scrim: #0a0a0acc;
-	font-family: system-ui, sans-serif;
+	--panel: var(--_surface);
+	--line: var(--_line-strong);
+	--text: var(--_ink-2);
+	--muted: var(--_ink-3);
+	--accent: var(--_accent);
+	--accent-hover: color-mix(in srgb, var(--_accent) 80%, var(--_ink));
+	--danger: var(--_danger);
+	--ok: var(--_accent);
+	--on-accent: var(--_on-accent);
+	--map-bg: var(--_bg);
+	--scrim: var(--_scrim);
+	font-family: var(--_font-sans);
 	color: var(--text);
 	min-width: 320px;
 	display: flex;
@@ -65,9 +67,7 @@ button:disabled {
 	padding: 4px 8px;
 	border-radius: 4px;
 	background: var(--scrim);
-	font:
-		12px ui-monospace,
-		monospace;
+	font: 12px var(--_font-mono);
 	color: var(--muted);
 	display: flex;
 	align-items: center;
@@ -150,9 +150,7 @@ button:disabled {
 	position: absolute;
 	top: 20px;
 	right: 20px;
-	font:
-		10px ui-monospace,
-		monospace;
+	font: 10px var(--_font-mono);
 	color: #dddddd;
 	text-align: center;
 	filter: drop-shadow(0 1px 2px #000);
@@ -166,9 +164,7 @@ button:disabled {
 	left: 20px;
 	bottom: 20px;
 	color: #c7c7c7;
-	font:
-		10px ui-monospace,
-		monospace;
+	font: 10px var(--_font-mono);
 	filter: drop-shadow(0 1px 2px #000);
 }
 .bar {
@@ -233,9 +229,7 @@ button:disabled {
 	padding: 5px 7px;
 	border: 1px solid var(--line);
 	border-radius: 3px;
-	font:
-		10px ui-monospace,
-		monospace;
+	font: 10px var(--_font-mono);
 	white-space: nowrap;
 	pointer-events: none;
 	opacity: 0;
@@ -294,25 +288,23 @@ button:disabled {
 	border: 1px solid var(--muted);
 }
 .truck[data-remote="true"] .pin {
-	background: #ffb54c;
+	background: var(--_marker);
 	box-shadow:
-		0 0 0 4px #ffb54c55,
+		0 0 0 4px color-mix(in srgb, var(--_marker) 33%, transparent),
 		0 3px 12px #0008;
 }
 .truck[data-active="true"] .pin {
-	background: #50c8ff;
-	box-shadow: 0 0 0 4px #50c8ff55;
+	background: var(--_ink);
+	box-shadow: 0 0 0 4px var(--accent);
 }
 .driver-count,
 .driver-badge {
 	position: absolute;
-	background: #141414;
-	color: #ffb54c;
+	background: var(--panel);
+	color: var(--_marker);
 	border: 1px solid currentColor;
 	border-radius: 12px;
-	font:
-		bold 11px / 18px system-ui,
-		sans-serif;
+	font: bold 11px / 18px var(--_font-sans);
 	white-space: nowrap;
 }
 .driver-count {
@@ -651,9 +643,7 @@ kbd {
 .remote-inputs kbd {
 	color: inherit;
 	border-color: currentColor;
-	font:
-		bold 11px / 18px ui-monospace,
-		monospace;
+	font: bold 11px / 18px var(--_font-mono);
 	padding: 0 5px;
 }
 #preview-notice {
@@ -662,9 +652,7 @@ kbd {
 	padding: 10px 14px;
 	border: 1px solid var(--line);
 	border-radius: 8px;
-	font:
-		10px ui-monospace,
-		monospace;
+	font: 10px var(--_font-mono);
 	margin-bottom: 20px;
 }
 @media (max-width: 1000px) {
@@ -846,5 +834,138 @@ kbd {
 	}
 	.body {
 		padding: 12px;
+	}
+}
+
+/*
+ * The compact stage. The map or one truck's camera fills it, and everything positioned against the
+ * viewport in the full player is positioned against the stage instead.
+ */
+:host([compact]) main,
+:host([compact]) .map-panel,
+:host([compact]) #map {
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	max-height: none;
+	border: 0;
+	border-radius: 0;
+}
+:host([compact]) footer,
+:host([compact]) #backdrop {
+	display: none;
+}
+:host([compact]) #wheel-cal {
+	position: absolute;
+}
+:host([compact]) #offline {
+	padding: 1rem;
+	gap: 0.4rem;
+}
+:host([compact]) #offline p {
+	font-size: 0.75rem;
+	line-height: 1.5;
+}
+:host([compact]) .truck {
+	--preview-width: min(238px, 45cqw);
+}
+:host([compact]) .truck[data-focused="true"] .card {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	max-height: none;
+	overflow: hidden;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	transform: none;
+}
+:host([compact]) .truck[data-focused="true"] .card:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+:host([compact]) .truck[data-focused="true"] .video-wrap {
+	height: 100%;
+	aspect-ratio: auto;
+}
+/* The controls sit over the picture, between the pedals and the speed. */
+:host([compact]) .truck[data-focused="true"] .body {
+	position: absolute;
+	bottom: 0;
+	left: 50%;
+	display: flex;
+	flex-direction: column-reverse;
+	align-items: center;
+	gap: 0.25rem;
+	width: 46%;
+	padding: 0 0 0.75rem;
+	transform: translateX(-50%);
+	pointer-events: none;
+}
+:host([compact]) .body :is(.telemetry, .mode, .remote-inputs, .respawn-btn),
+:host([compact]) .guide-key {
+	display: none;
+}
+:host([compact]) .actions {
+	width: auto;
+	margin: 0;
+}
+:host([compact]) .actions button {
+	min-height: 32px;
+	padding: 0 12px;
+	pointer-events: auto;
+}
+:host([compact]) .truck[data-focused="true"] .hint {
+	margin: 0;
+	line-height: 1.35;
+	color: var(--_ink-2);
+	text-align: center;
+	text-shadow: 0 1px 4px #000;
+}
+@container embed (max-width: 640px) {
+	.truck[data-focused="true"] .hud-title {
+		top: 12px;
+		left: 12px;
+		gap: 3px;
+	}
+	.truck[data-focused="true"] .name {
+		font-size: 14px;
+	}
+	.truck[data-focused="true"] .hud-pedals {
+		bottom: 12px;
+		left: 12px;
+		width: 22%;
+		gap: 6px;
+	}
+	.truck[data-focused="true"] .metric > span:not(.pedal-track) {
+		font-size: 8px;
+	}
+	.truck[data-focused="true"] .metric strong {
+		font-size: 11px;
+	}
+	.truck[data-focused="true"] .hud-motion {
+		right: 12px;
+		bottom: 12px;
+		gap: 8px;
+	}
+	.truck[data-focused="true"] .speed-value {
+		font-size: 30px;
+	}
+	.truck[data-focused="true"] .gear {
+		width: 24px;
+		height: 30px;
+		font-size: 17px;
+	}
+	.truck[data-focused="true"] .close-btn {
+		top: 8px;
+		right: 8px;
+		width: 28px;
+		height: 28px;
+	}
+	.truck[data-focused="true"] .hint {
+		font-size: 10px;
+	}
+	:is(.compass, #scale) {
+		display: none;
 	}
 }

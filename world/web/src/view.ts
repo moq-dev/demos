@@ -6,7 +6,6 @@
 
 import * as Moq from "@moq/net";
 import { residual } from "./latency.ts";
-import style from "./style.css?inline";
 import template from "./view.html?raw";
 import type { World } from "./world.ts";
 
@@ -18,7 +17,9 @@ export function mount(
 	connection: Moq.Connection,
 	open: (canvas: HTMLCanvasElement) => World,
 ): () => void {
-	root.innerHTML = `<style>${style}</style>${template}`;
+	const content = document.createElement("template");
+	content.innerHTML = template;
+	root.append(content.content);
 
 	/** Required template nodes fail at startup instead of silently losing a control. */
 	function required<T extends HTMLElement = HTMLElement>(id: string): T {

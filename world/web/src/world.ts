@@ -15,7 +15,7 @@ import { MARKER_HEIGHT, MARKER_WIDTH, readMarker } from "./marker.ts";
 import { type Timing, TimingSchema } from "./schemas.ts";
 
 /** Inputs of {@link World}. */
-interface WorldProps {
+export interface WorldProps {
 	/** The relay connection, borrowed. */
 	connection: Moq.Connection;
 	/** Path of the world's broadcast. */

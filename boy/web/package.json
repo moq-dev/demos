@@ -6,13 +6,14 @@
 	"description": "MoQ Boy Demo - Crowd-controlled Game Boy streaming",
 	"license": "(MIT OR Apache-2.0)",
 	"exports": {
-		"./element": "./src/element.ts"
+		"./element": "./src/element.ts",
+		"./embed": "./src/embed.ts"
 	},
 	"scripts": {
 		"dev": "vite --open",
 		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --only-failures"
+		"test": "bun test --isolate --only-failures"
 	},
 	"dependencies": {
 		"@moq-demos/ui": "workspace:*",

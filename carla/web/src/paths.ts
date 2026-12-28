@@ -13,7 +13,7 @@ import * as Moq from "@moq/net";
 export const CAMERAS = Moq.Path.from("carla");
 
 /** One announced camera. */
-interface Camera {
+export interface Camera {
 	/** The truck publishing it, which is also its control scope. */
 	truck: string;
 	/** Stable per-camera id, e.g. "truck1/front". */

@@ -26,7 +26,7 @@ const KEYS: ReadonlySet<string> = new Set([
 const IDLE = Duration.secs(60);
 
 /** Inputs of {@link Controls}. */
-interface ControlsProps {
+export interface ControlsProps {
 	/** Where to publish, or undefined while disconnected. */
 	origin: Moq.Signals.Getter<Pick<Moq.Origin.Table, "route"> | undefined>;
 	/** The prefix viewers publish beneath. */
