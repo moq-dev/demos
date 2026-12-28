@@ -154,6 +154,8 @@
 
 .boy__next {
 	position: absolute;
+	/* Each game's card is appended after it and fills the stage. */
+	z-index: 1;
 	top: var(--edge);
 	right: var(--edge);
 }
