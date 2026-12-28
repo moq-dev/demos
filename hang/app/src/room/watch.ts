@@ -1,6 +1,6 @@
 import { Duration } from "@moq/clock";
 import type * as Moq from "@moq/net";
-import type { Member } from "@moq/room";
+import { type Member, Metadata } from "@moq/room";
 import { Derived, Effect, type Getter, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
 import Settings from "../settings";
@@ -71,10 +71,20 @@ export class WatchBroadcast {
 		const delay = this.#follow((player) => player.sync.out.delay);
 		this.delay = new Derived([delay], (value) => value ?? Duration.ZERO);
 		this.status = this.#follow((player) => player.broadcast.out.status);
+		// Member.user follows the canvas player we closed. Read profiles from the active headless
+		// player instead, including its replacement after Retry.
+		const user = Metadata.userFields();
+		this.#signals.run((effect) => {
+			const profile = Metadata.consume(effect.get(this.#player).broadcast);
+			effect.cleanup(() => profile.close());
+			effect.proxy(user.name, profile.user.name);
+			effect.proxy(user.avatar, profile.user.avatar);
+			effect.proxy(user.color, profile.user.color);
+		});
 		this.user = {
-			name: new Derived([member.user.name], (name) => name ?? fallback),
-			avatar: member.user.avatar,
-			color: member.user.color,
+			name: new Derived([user.name], (name) => name ?? fallback),
+			avatar: user.avatar,
+			color: user.color,
 		};
 
 		const out = {

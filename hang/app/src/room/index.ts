@@ -42,6 +42,7 @@ export class Room {
 	constructor(props: RoomProps) {
 		this.connection = props.connection;
 		this.local = props.local;
+		this.#signals.set(this.local.core.enabled, true, false);
 		this.space = new Space(props.canvas);
 
 		// Our camera's tile is up for as long as we're in the room, and our screen's while we share it.
@@ -53,7 +54,7 @@ export class Room {
 				if (!shown(effect)) return;
 
 				const path = effect.get(source.name);
-				const broadcast = this.space.add(path, source);
+				const broadcast = this.space.add(path, source, source === this.local.share);
 				effect.cleanup(() => void this.space.remove(path));
 
 				// Point out the new tile, briefly.
@@ -143,7 +144,7 @@ export class Room {
 			visible: this.space.canvas.visible,
 			...this.#volumes.use(effect, member.path),
 		});
-		this.space.add(member.path, watch);
+		this.space.add(member.path, watch, member.kind === "screen");
 		effect.cleanup(() => {
 			// The room closes the original member on departure. Stop a retry's replacement just as soon.
 			watch.member.close();

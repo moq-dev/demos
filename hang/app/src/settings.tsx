@@ -2,6 +2,7 @@ import { Effect, Signal } from "@moq/signals";
 import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
 import { randomAvatar, randomName } from "./random";
+import { layout } from "./room/layout";
 import * as Sanitize from "./room/sanitize";
 import * as Speaker from "./speaker";
 import { createSafeStorage } from "./storage";
@@ -9,6 +10,7 @@ import { solid } from "./util/solid";
 
 const effect = new Effect();
 const storage = createSafeStorage();
+const session = createSafeStorage(() => globalThis.sessionStorage);
 
 /** The pixel ratios offered by Settings for a display with device pixel ratio `dpr`. */
 export function pixelRatioOptions(dpr: number): number[] {
@@ -39,11 +41,12 @@ function renderScale() {
 function persisted<T extends string | number | boolean | undefined>(
 	key: string,
 	parse: (stored: string | null) => T,
+	store = storage,
 ): Signal<T> {
-	const signal = new Signal(parse(storage.getItem(key)));
+	const signal = new Signal(parse(store.getItem(key)));
 	effect.watch(signal, (value) => {
-		if (value === undefined || value === "") storage.removeItem(key);
-		else storage.setItem(key, value.toString());
+		if (value === undefined || value === "") store.removeItem(key);
+		else store.setItem(key, value.toString());
 	});
 	return signal;
 }
@@ -68,6 +71,7 @@ for (const key of ["settings.captions.render", "settings.captions.capture"]) {
 storage.removeItem("settings.render.scale");
 
 const Settings = {
+	layout: persisted("settings.layout", layout, session),
 	draggable: persisted("settings.draggable", (stored) => stored !== "false"),
 
 	audio: Speaker.load(storage, effect),

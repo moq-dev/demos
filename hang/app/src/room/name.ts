@@ -70,7 +70,7 @@ export class Name {
 		// A touch screen has no hover. Keep the name visible there, even between gestures.
 		const coarse = window.matchMedia?.("(pointer: coarse)");
 		effect.run((effect) => {
-			const hovering = effect.get(this.#hovering);
+			const hovering = effect.get(this.#hovering) || !!effect.get(this.broadcast.slot);
 			const update = () => {
 				root.style.opacity = hovering ? "1" : coarse?.matches ? "0.75" : "0";
 			};

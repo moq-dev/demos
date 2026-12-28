@@ -47,9 +47,10 @@ export class GLContext {
 		this.grid = new Mesh(gl, GRID_CELLS);
 	}
 
-	clear() {
+	clear(spatial: boolean) {
 		const gl = this.gl;
-		gl.clearColor(0, 0, 0, 1);
+		if (spatial) gl.clearColor(0, 0, 0, 1);
+		else gl.clearColor(6 / 255, 18 / 255, 31 / 255, 1);
 		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 	}
 

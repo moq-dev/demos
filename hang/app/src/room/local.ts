@@ -44,7 +44,8 @@ export class Local {
 			origin: props.connection.origin,
 			bandwidth: props.connection.allocator,
 			identity: this.identity,
-			enabled: true,
+			// The preview opens devices independently. Only a joined Room announces them.
+			enabled: false,
 			camera: { enabled: Settings.camera.enabled },
 			microphone: { enabled: Settings.microphone.enabled },
 			user: {

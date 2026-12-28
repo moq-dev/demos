@@ -35,7 +35,7 @@ export function DemoStream(props: { demo: Demo }): JSX.Element {
 				<button
 					type="button"
 					class={PILL}
-					title="Only you see this tile. Drag it to pan its sound, or scroll over it to zoom."
+					title="Only you see this tile. In Spatial, drag to pan its sound or scroll to zoom."
 					onClick={() => props.demo.enabled.set(false)}
 				>
 					<span class="icon-[mdi--close] text-lg text-link-hue" />

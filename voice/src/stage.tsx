@@ -1,12 +1,14 @@
 // The voice demo on a small 16:9 stage, down to 400px wide: the cat, one caption, one button.
 // Styled by stage.css inside `<moq-voice>`, whose light DOM fills the `challenge` slot, since
 // Turnstile looks its widget up from the document.
-import { Show } from "solid-js";
+import { type JSX, Show } from "solid-js";
 import Cat from "./cat";
 import type { Turn } from "./transcript";
 
 export interface StageProps {
 	voice?: AudioNode;
+	/** The live reply-buffer lead meter, shown beneath the cat. */
+	bufferLead?: JSX.Element;
 	state: "idle" | "checking" | "challenge" | "minting" | "dialing" | "live";
 	/** Whether a call can't start right now, which `status` explains. */
 	disabled: boolean;
@@ -25,7 +27,10 @@ export default function Stage(props: StageProps) {
 	const said = () => (props.state === "live" ? props.turn : undefined);
 	return (
 		<div class="voice" classList={{ "voice--challenge": props.state === "challenge" }}>
-			<Cat voice={props.voice} class="voice__cat" />
+			<div class="voice__visual">
+				<Cat voice={props.voice} class="voice__cat" />
+				{props.bufferLead}
+			</div>
 			<div class="voice__body">
 				<slot name="challenge" />
 				<div class="voice__caption" classList={{ "voice__caption--said": said() !== undefined }}>

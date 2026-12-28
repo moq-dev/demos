@@ -19,12 +19,16 @@ export function Logo(props: { connection?: Connection }) {
 	return (
 		<a
 			href="/"
-			class="rounded bg-black/80 backdrop-blur-sm px-4 py-2 text-2xl text-white hover:bg-gray-700 hover:text-gray-100 transition-all cursor-pointer flex gap-4"
+			class="max-sm:gap-2 max-sm:px-2 rounded bg-black/80 backdrop-blur-sm px-4 py-2 text-2xl text-white hover:bg-gray-700 hover:text-gray-100 transition-all cursor-pointer flex gap-4"
 		>
-			<img src="/image/hang/0.svg" alt="hang" class="w-24" />
+			<img src="/image/hang/0.svg" alt="hang" class="w-20 sm:w-24" />
 			<Show when={text()}>
 				{(text) => (
-					<img src={`/image/${text()}/0.svg`} alt={text()} class={text() === "offline" ? "w-20" : "w-10"} />
+					<img
+						src={`/image/${text()}/0.svg`}
+						alt={text()}
+						class={text() === "offline" ? "w-14 sm:w-20" : "w-8 sm:w-10"}
+					/>
 				)}
 			</Show>
 		</a>

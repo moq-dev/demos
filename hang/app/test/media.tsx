@@ -89,6 +89,8 @@ const player = params.has("viewer")
 const local = player ? undefined : new Room.Local({ connection, identity: Moq.Path.from("alice") });
 let dispose: (() => void) | undefined;
 if (local) {
+	// This harness publishes directly, without mounting the room.
+	local.core.enabled.set(true);
 	local.microphone.constraints.set({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
 	const controls = document.getElementById("controls");
 	if (!controls) throw new Error("Missing controls");
