@@ -13,15 +13,16 @@ Hang started with product ambitions and burned them down on purpose. There is **
 
 ## Bets Worth Defending
 
-- **Break out of the boring grid.** Keep the WebGL2 scene, wobbling tiles, spatial audio, datagram cursors, and moving each other's tiles. Owning the render loop instead of hiding behind `<video>` is the point.
+- **Stateless full-featured conferencing, zero login.** Keep `/@room` anonymous and friction-free (one stateless Worker signing short-lived tokens, per-tab guest identity, no accounts/OAuth/D1/R2), while providing the essentials needed to hand a link to a coworker: a fast pre-join device preview, grid/speaker and spatial layout modes, screen sharing, and on-demand live captions from `moq.pro`.
+- **Break out of the boring grid.** Keep the WebGL2 scene, wobbling tiles, spatial audio, datagram cursors, and moving each other's tiles as the signature default. Owning the render loop instead of hiding behind `<video>` is the point.
+- **Solo-testable in five seconds.** Let an anonymous visitor drop a live public MoQ test tile into their room so they can drag it, hear spatial panning, trigger `sd → hd` simulcast, and open **Inspect MoQ** before inviting anyone else.
 - **Open interop, no gateways.** A room is a signed prefix on `cdn.moq.dev`. Browsers, OBS, FFmpeg, GStreamer, and `moq` CLI publish as tiles or record any participant to MP4—no custom SFU.
 - **Pull-based and on-demand.** Nothing streams until subscribed: zooming pulls HD simulcast, and captions (then translation) come from `moq.pro` only while CC is on.
 - **Legible transport.** **Inspect MoQ** shows `QUIC`/`WS`, simulcast shifts (`sd → hd`), tracks, and health grades—with generic grading and stats moving upstream into `@moq/watch`.
-- **Radical simplicity.** One stateless Worker signs short-lived tokens, each tab gets its own guest identity, `/@room` joins directly with camera/mic off, and every merge ships to production through smoke-checked versions.
 
 ## Anti-Goals
 
-- **Product sprawl:** No accounts, OAuth, D1/R2, favorites, native/Tauri apps, self-hosted relays, E2EE, local AI speech (Whisper/TTS), memes, markdown chat, chimes, pre-join lobbies, or staging/release ceremony.
+- **Product sprawl:** No accounts, OAuth, D1/R2, favorites, native/Tauri apps, self-hosted relays, E2EE, local AI speech (Whisper/TTS), memes, markdown chat, chimes, or staging/release ceremony.
 - **Public rooms on `/`:** Keep `/` a clean start/join page—never drop strangers into an unmoderated live room.
-- **Local `@moq/*` shims:** Never copy what belongs in `moq-dev/moq` or depend on unexported internals; shrink Hang by upstreaming.
+- **Local `@moq/*` shims:** Never copy what belongs in `moq-dev/moq` or depend on unexported internals; shrink Hang by upstreaming and consuming published `@moq/*` packages.
 - **Over-hardening and speculative moonshots:** Prefer deleting 30–50% of code over clever state machines. Without demand from live calls, skip `?watch` town-hall modes, latency dials, DVR rewind, relay-cache clips, JSON diagnostic dumps, wall-clock latency guesswork, manual rendition pickers, and unprofiled GPU/ABR knobs.
