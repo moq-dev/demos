@@ -11,7 +11,7 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 
 ### Shared Wire Contract (Producer & Viewer)
 
-Both `producer.md` and `viewer.md` build against this single contract (and document it in `pointcloud/README.md`):
+The producer (`pointcloud/rs`) and `viewer.md` build against this single contract, which `pointcloud/README.md` documents:
 
 - **Default broadcast path:** `pointcloud/warehouse` (configurable via `--broadcast` / `broadcast` attribute).
 - **`manifest` track (`moq-json` snapshot):**
