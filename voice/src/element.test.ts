@@ -83,6 +83,7 @@ test("the stage idles off screen, and shows where the audio goes before a call c
 	scroll(el, true);
 	expect(find(".voice__start")?.textContent).toBe("Start talking");
 	expect(find(".voice__privacy")?.textContent).toContain("Deepgram");
+	expect(find(".buffer-lead")?.textContent).toContain("+0.0s buffered ahead");
 	scroll(el, false);
 	expect(find(".voice")).toBeNull();
 	// The bot check's slot leaves with the player.

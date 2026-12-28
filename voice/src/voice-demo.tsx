@@ -142,9 +142,9 @@ function BufferLead(props: { log?: CallLog; live: boolean }) {
 				class="buffer-lead__heading"
 				style={{
 					display: "flex",
-					"align-items": "baseline",
-					"justify-content": "space-between",
-					gap: "0.75rem",
+					"flex-direction": "column",
+					"align-items": "flex-start",
+					gap: "0.15rem",
 					"margin-bottom": "0.25rem",
 				}}
 			>
@@ -782,7 +782,7 @@ export default function VoiceDemo(props: VoiceProps) {
 								prop:volume={1}
 								prop:delay={Clock.Duration.millis(100)}
 								// The agent sends its reply up to ~25s ahead of real time; holding less drops it.
-								prop:lookahead={Clock.Duration.secs(30)}
+								prop:lookahead={Clock.Duration.secs(BUFFER_LEAD_WINDOW_SECS)}
 							/>
 						</>
 					);
