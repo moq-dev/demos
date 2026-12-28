@@ -3,6 +3,8 @@ import * as Clock from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
 import Settings from "../settings";
+import { Canvas } from "./canvas";
+import { Room } from "./index";
 import { Local } from "./local";
 
 // A capture track whose OS or hardware mute the test flips.
@@ -36,6 +38,9 @@ Object.assign(globalThis, {
 		async close() {}
 	},
 	MediaStream: class {},
+	MediaStreamTrackProcessor: class {
+		readonly readable = new ReadableStream();
+	},
 	MediaStreamAudioSourceNode: class {
 		disconnect() {}
 	},
@@ -74,13 +79,7 @@ beforeEach(() => {
 		configurable: true,
 		value: Object.assign(new EventTarget(), {
 			enumerateDevices: async () => devices,
-			getUserMedia: async ({
-				audio,
-				video,
-			}: {
-				audio?: MediaTrackConstraints;
-				video?: MediaTrackConstraints;
-			}) => {
+			getUserMedia: async ({ audio, video }: { audio?: MediaTrackConstraints; video?: MediaTrackConstraints }) => {
 				const kind = audio ? "audio" : "video";
 				const id = (audio ?? video)?.deviceId as ConstrainDOMStringParameters | undefined;
 				const track = new Track(kind, (id?.exact as string) ?? "browser-choice");
@@ -177,4 +176,37 @@ test("a saved microphone stays preferred until the devices are known", async () 
 	await settle();
 	expect(local.microphone.device.out.available.peek()).toBeUndefined();
 	expect(local.microphone.device.preferred.peek()).toBe("headset");
+});
+
+test("joining uses both live preview tracks and the chosen devices without another capture", async () => {
+	location.href = "https://hang.test/@room";
+	await plug(input("audio", "headset"), input("video", "webcam"));
+	expect(tracks).toHaveLength(0);
+	Settings.microphone.device.set("headset");
+	Settings.camera.device.set("webcam");
+	await settle();
+	Settings.camera.enabled.set(true);
+	Settings.microphone.enabled.set(true);
+	await settle();
+	const camera = local.webcam.out.source.peek()?.video;
+	const mic = local.microphone.out.source.peek()?.audio;
+	expect(local.core.enabled.peek()).toBe(false);
+	expect(tracks.map((track) => track.deviceId).sort()).toEqual(["headset", "webcam"]);
+	expect(camera).toBeDefined();
+	expect(mic).toBeDefined();
+
+	const canvas = new Canvas(document.createElement("canvas"));
+	const room = new Room({ connection, local, canvas });
+	try {
+		await settle();
+		expect(local.core.enabled.peek()).toBe(true);
+		expect(local.webcam.out.source.peek()?.video).toBe(camera);
+		expect(local.microphone.out.source.peek()?.audio).toBe(mic);
+		expect(tracks).toHaveLength(2);
+		expect(tracks.every((track) => track.readyState === "live")).toBe(true);
+	} finally {
+		room.close();
+		canvas.close();
+	}
+	expect(local.core.enabled.peek()).toBe(false);
 });

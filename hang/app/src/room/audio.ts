@@ -1,5 +1,5 @@
 import { Effect } from "@moq/signals";
-import type { Broadcast } from "./broadcast";
+import type { BroadcastSource } from "./broadcast";
 
 /** Smooth `previous` toward the RMS of `magnitudes`, each a sample's distance from silence in an analyser's bytes. */
 function smooth(previous: number, magnitudes: ArrayLike<number>): number {
@@ -22,7 +22,7 @@ export function detach(source: AudioNode, node: AudioNode) {
 
 /** A tile's volume ring, measured before the player's gain and pan. */
 export class Audio {
-	broadcast: Broadcast;
+	readonly #source: BroadcastSource;
 
 	#analyser?: AnalyserNode;
 	#analyserBuffer = new Uint8Array(1024);
@@ -32,11 +32,11 @@ export class Audio {
 
 	#signals = new Effect();
 
-	constructor(broadcast: Broadcast) {
-		this.broadcast = broadcast;
+	constructor(source: BroadcastSource) {
+		this.#source = source;
 
 		this.#signals.run((effect) => {
-			const root = effect.get(this.broadcast.source.audio.root);
+			const root = effect.get(this.#source.audio.root);
 			if (!root) return;
 
 			// We analyze the audio to get the volume before gain/pan.
@@ -48,7 +48,7 @@ export class Audio {
 			effect.cleanup(() => {
 				detach(root, analyser);
 				this.#analyser = undefined;
-				if (this.broadcast.source.role === "publish") this.broadcast.source.audio.level.set(0);
+				if (this.#source.role === "publish") this.#source.audio.level.set(0);
 			});
 		});
 	}
@@ -65,8 +65,8 @@ export class Audio {
 		}
 
 		this.volume = smooth(this.volume, buffer);
-		if (this.#analyser && this.broadcast.source.role === "publish") {
-			this.broadcast.source.audio.level.set(this.volume);
+		if (this.#analyser && this.#source.role === "publish") {
+			this.#source.audio.level.set(this.volume);
 		}
 	}
 

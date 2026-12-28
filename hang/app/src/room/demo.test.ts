@@ -6,6 +6,7 @@ import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { Effect, Signal } from "@moq/signals";
 import type * as Watch from "@moq/watch";
+import Settings from "../settings";
 import { Canvas } from "./canvas";
 import * as Demo from "./demo";
 import { Bounds, Vector } from "./geometry";
@@ -202,4 +203,26 @@ test("a demo that can't be played says why until it recovers or is removed", asy
 		expect(room.demo.problem.peek()).toBe(problem);
 	}
 	effect.close();
+});
+
+test("a solo demo takes the stage without redialing or moving the spatial tile", async () => {
+	const { tile, source } = await add();
+	const { player } = source;
+	const position = tile.position.peek();
+	try {
+		for (const mode of ["grid", "speaker", "spatial"] as const) {
+			Settings.layout.set(mode);
+			await settle();
+			expect(source.player).toBe(player);
+			expect(dialed).toHaveLength(1);
+			expect(tile.position.peek()).toEqual(position);
+			if (mode === "speaker") {
+				expect(tile.slot.peek()?.strip).toBe(false);
+				const local = room.space.lookup.get(room.local.camera.name.peek());
+				expect(local?.slot.peek()?.strip).toBe(true);
+			}
+		}
+	} finally {
+		Settings.layout.set("spatial");
+	}
 });
