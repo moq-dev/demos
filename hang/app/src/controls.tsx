@@ -17,23 +17,34 @@ import {
 import { StreamButton } from "./components/stream";
 import type { Room } from "./room";
 import type { Canvas } from "./room/canvas";
+import { layout } from "./room/layout";
 import type { HangLocalSource, Local } from "./room/local";
 import Settings, { Modal } from "./settings";
 import * as Speaker from "./speaker";
 import { onClickOutside, solid } from "./util/solid";
 
 // The room's toolbar for publishing, chat, and settings, which wraps onto rows on a narrow screen.
-export function Controls(props: { name: string; room: Room; local: Local; canvas: Canvas }): JSX.Element {
+export function Controls(props: {
+	name: string;
+	room: Room;
+	local: Local;
+	canvas: Canvas;
+	toolbar?: (element: HTMLDivElement) => void;
+}): JSX.Element {
 	return (
 		// Above what floats over the tiles (`Broadcast.overlay`), which would cover an open menu.
-		<div class="room-toolbar fixed bottom-0 inset-x-0 z-[901] p-2 pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] sm:p-4 sm:pl-[calc(1rem+env(safe-area-inset-left))] sm:pr-[calc(1rem+env(safe-area-inset-right))] flex flex-wrap items-end justify-between gap-1 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-4 text-shadow-lg text-xl leading-none pointer-events-none">
+		<div
+			ref={props.toolbar}
+			class="room-toolbar fixed bottom-0 inset-x-0 z-[901] p-2 pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] sm:p-4 sm:pl-[calc(1rem+env(safe-area-inset-left))] sm:pr-[calc(1rem+env(safe-area-inset-right))] flex flex-wrap items-end justify-between gap-1 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-4 text-shadow-lg text-xl leading-none pointer-events-none"
+		>
 			<div class="flex flex-wrap items-end sm:gap-1 md:gap-2 lg:gap-4">
 				<Microphone local={props.local} />
 				<Camera local={props.local} />
 				<Screen local={props.local} />
 			</div>
 
-			<div class="order-first basis-full flex justify-center sm:order-none sm:basis-auto">
+			<div class="order-first basis-full flex min-w-0 items-center justify-center gap-2 sm:order-none sm:basis-auto">
+				<LayoutPicker />
 				<Chat broadcast={props.local.camera} room={props.room} />
 			</div>
 
@@ -45,6 +56,35 @@ export function Controls(props: { name: string; room: Room; local: Local; canvas
 				<Fullscreen canvas={props.canvas} />
 			</div>
 		</div>
+	);
+}
+
+function LayoutPicker() {
+	const mode = solid(Settings.layout);
+	return (
+		<label class="relative flex items-center gap-1.5 rounded-full border border-white/25 bg-black/75 px-3 py-2 text-sm font-medium text-white pointer-events-auto focus-within:outline-2 focus-within:outline-cyan-300">
+			<span
+				class={
+					mode() === "spatial"
+						? "icon-[mdi--orbit]"
+						: mode() === "grid"
+							? "icon-[mdi--view-grid-outline]"
+							: "icon-[mdi--view-dashboard-outline]"
+				}
+			/>
+			{mode() === "spatial" ? "Spatial" : mode() === "grid" ? "Grid" : "Speaker"}
+			<span class="icon-[mdi--chevron-down]" />
+			<select
+				class="absolute inset-0 size-full cursor-pointer opacity-0"
+				aria-label="Layout"
+				value={mode()}
+				onChange={(event) => Settings.layout.set(layout(event.currentTarget.value))}
+			>
+				<option value="spatial">Spatial</option>
+				<option value="grid">Grid</option>
+				<option value="speaker">Speaker / Screen</option>
+			</select>
+		</label>
 	);
 }
 
@@ -190,6 +230,7 @@ function suspended(local: Local): Accessor<boolean> {
 
 // A toggle for one capture device and a menu to pick which, which retries a failed capture.
 function Device(props: {
+	preview?: boolean;
 	kind: Kind;
 	source: Source.Microphone | Source.Camera;
 	enabled: Signal<boolean>;
@@ -309,9 +350,7 @@ function Device(props: {
 				data-state={state()}
 				data-muted={muted() ? "true" : undefined}
 				aria-label={`Toggle ${name}`}
-				title={
-					state() === "unavailable" ? `No ${name} found` : enabled() ? `Disable ${name}` : `Enable ${name}`
-				}
+				title={state() === "unavailable" ? `No ${name} found` : enabled() ? `Disable ${name}` : `Enable ${name}`}
 				class={[
 					"relative border hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded",
 					{
@@ -334,6 +373,11 @@ function Device(props: {
 									: props.icons.off
 					}
 				/>
+				<Show when={props.preview}>
+					<span class="relative text-sm">
+						{kind === "Camera" ? "Camera" : "Mic"} {enabled() ? "on" : "off"}
+					</span>
+				</Show>
 			</button>
 			<Show when={props.menu(available()?.length ?? 0)}>
 				<button
@@ -397,9 +441,7 @@ function Device(props: {
 														{
 															"icon-[mdi--check]": dev.deviceId === active(),
 															"icon-[mdi--loading] animate-spin":
-																state() === "pending" &&
-																dev.deviceId === requested() &&
-																dev.deviceId !== active(),
+																state() === "pending" && dev.deviceId === requested() && dev.deviceId !== active(),
 														},
 													]}
 													style={{
@@ -424,7 +466,7 @@ function Device(props: {
 }
 
 // The microphone toggle, with its level behind the icon, and a menu with its gain and device.
-export function Microphone(props: { local: Local }): JSX.Element {
+export function Microphone(props: { local: Local; preview?: boolean }): JSX.Element {
 	const root = solid(props.local.camera.audio.root);
 	const suspendedMic = suspended(props.local);
 	const enabled = solid(props.local.core.microphone.enabled);
@@ -435,6 +477,7 @@ export function Microphone(props: { local: Local }): JSX.Element {
 	return (
 		<Device
 			kind="Microphone"
+			preview={props.preview}
 			source={props.local.microphone}
 			enabled={props.local.core.microphone.enabled}
 			setting={Settings.microphone.device}
@@ -465,9 +508,7 @@ export function Microphone(props: { local: Local }): JSX.Element {
 							aria-label="Microphone volume"
 						/>
 						<span class="icon-[mdi--volume-high] text-white/88 text-sm" />
-						<span class="text-xs text-white/80 min-w-[2.5rem] text-right">
-							{Math.round(volume() * 100)}%
-						</span>
+						<span class="text-xs text-white/80 min-w-[2.5rem] text-right">{Math.round(volume() * 100)}%</span>
 					</div>
 					<div class="h-px bg-white/10" />
 				</>
@@ -477,12 +518,13 @@ export function Microphone(props: { local: Local }): JSX.Element {
 }
 
 // The camera toggle and a menu with its device.
-export function Camera(props: { local: Local }): JSX.Element {
+export function Camera(props: { local: Local; preview?: boolean }): JSX.Element {
 	const muted = solid(props.local.cameraMuted);
 
 	return (
 		<Device
 			kind="Camera"
+			preview={props.preview}
 			source={props.local.webcam}
 			enabled={props.local.core.camera.enabled}
 			setting={Settings.camera.device}
@@ -582,6 +624,7 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 			["Tab", "Escape"].includes(e.key) ||
 			document.activeElement instanceof HTMLInputElement ||
 			document.activeElement instanceof HTMLTextAreaElement ||
+			document.activeElement instanceof HTMLSelectElement ||
 			document.activeElement?.getAttribute("contenteditable") !== null ||
 			e.key.length !== 1 || // Filters out keys like "ArrowLeft", "Escape", etc.
 			e.key === " "
@@ -619,7 +662,7 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 	};
 
 	return (
-		<div class="w-48 pointer-events-auto">
+		<div class="min-w-0 w-48 pointer-events-auto">
 			<form id="chat" onSubmit={submit}>
 				<input
 					type="text"

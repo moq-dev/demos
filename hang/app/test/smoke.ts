@@ -66,9 +66,7 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 				// Less the line where Cloudflare's Web Analytics inserts its beacon into pages served to browsers.
 				const served = (await response.text())
 					.split("\n")
-					.filter(
-						(line) => !line.startsWith('<script type="module" src="https://static.cloudflareinsights.com/'),
-					)
+					.filter((line) => !line.startsWith('<script type="module" src="https://static.cloudflareinsights.com/'))
 					.join("\n");
 				if (served === expected) return route.fulfill({ response });
 				if (performance.now() > deadline) {
@@ -86,15 +84,17 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 }
 
 // Both entry paths start with capture off, even on the narrow toolbar.
-async function enableCamera(page: Playwright.Page): Promise<void> {
+async function captureOff(page: Playwright.Page): Promise<void> {
 	for (const kind of ["camera", "microphone"]) {
 		if (
-			(await page.getByRole("switch", { name: `Toggle ${kind}`, exact: true }).getAttribute("aria-checked")) !==
-			"false"
+			(await page.getByRole("switch", { name: `Toggle ${kind}`, exact: true }).getAttribute("aria-checked")) !== "false"
 		) {
 			throw new Error(`${kind} was already enabled on entry`);
 		}
 	}
+}
+
+async function enableCamera(page: Playwright.Page): Promise<void> {
 	await page.getByRole("switch", { name: "Toggle camera", exact: true }).click();
 	await page.locator('[role="switch"][aria-label="Toggle camera"][data-state="live"]').waitFor();
 }
@@ -132,22 +132,30 @@ console.info(`smoke: ${url.href}`);
 try {
 	const chromiumA = await step("launch A's Chromium", launch);
 	const a = await step("A opens the landing page", () => open(chromiumA, "Smoke A", new URL("/", origin)));
-	await step("A starts the room and enables its camera", async () => {
+	await step("A joins muted and enables its camera in the room", async () => {
 		await a.getByRole("textbox", { name: "Room name", exact: true }).fill(room);
 		await a.getByRole("button", { name: "Join", exact: true }).click();
 		await a.waitForURL(url.href);
+		await captureOff(a);
+		await a.getByRole("button", { name: "Join muted", exact: true }).click();
 		await a.getByRole("textbox", { name: "Chat message", exact: true }).waitFor();
+		await captureOff(a);
 		await enableCamera(a);
 	});
 	const chromiumB = await step("launch B's Chromium", launch);
 	const b = await step("B opens the room's link", () => open(chromiumB, "Smoke B", url));
-	await step("B enters the room directly", () =>
-		b.getByRole("textbox", { name: "Chat message", exact: true }).waitFor(),
-	);
-	await step("A and B each list the other by name before B interacts", async () => {
+	await step("B previews its camera and joins with only that device enabled", async () => {
+		await captureOff(b);
+		await enableCamera(b);
+		await b.getByLabel("Camera preview").waitFor();
+		await b.getByRole("button", { name: "Join room", exact: true }).click();
+		await b.getByRole("textbox", { name: "Chat message", exact: true }).waitFor();
+		await b.locator('[role="switch"][aria-label="Toggle camera"][data-state="live"]').waitFor();
+		await b.locator('[role="switch"][aria-label="Toggle microphone"][aria-checked="false"]').waitFor();
+	});
+	await step("A and B each list the other by name", async () => {
 		await Promise.all([lists(a, "Smoke B"), lists(b, "Smoke A")]);
 	});
-	await step("B enables its camera in the room", () => enableCamera(b));
 	console.info("smoke passed");
 } catch (error) {
 	console.error(`smoke failed at step "${current}" on ${url.href}`);

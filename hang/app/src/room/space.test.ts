@@ -4,6 +4,7 @@ import { Manual } from "@moq/clock/test";
 import * as Catalog from "@moq/hang/catalog";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import { Metadata } from "@moq/room";
 import { Signal } from "@moq/signals";
 import Settings from "../settings";
 import { Canvas } from "./canvas";
@@ -81,16 +82,29 @@ function touch(type: string, xs: number[]) {
 	canvas.element.dispatchEvent(Object.assign(new Event(type), { targetTouches, changedTouches }));
 }
 
+// Deliver names over the actual catalog and profile track, including on a replacement player.
+function profile({ publisher, track }: Awaited<ReturnType<typeof peer>>) {
+	const user = publisher.createTrack(Metadata.TRACK.user, { timescale: Moq.Time.Timescale.MILLI });
+	if (!user) throw new Error("the profile track was refused");
+	const names = new Json.Snapshot.Producer({ track: user, deltas: false });
+	new Json.Snapshot.Producer({ track, deltas: false }).update(
+		{ hang: { user: { track: user.name } } },
+		Moq.Time.Timestamp.fromMillis(0),
+	);
+	let next = 0;
+	return (name?: string) => names.update({ name }, Moq.Time.Timestamp.fromMillis(next++));
+}
+
 test("a participant keeps one camera name across alias changes, screen shares and other arrivals", async () => {
 	const identity = "guest/0123456789abcdef";
 	const screen = await peer(`${identity}/screen`);
-	(screen.source.member.user.name as Signal<string | undefined>).set("Ada's Screen (screen)");
+	profile(screen)("Ada's Screen (screen)");
 	await settle();
 	expect(Object.fromEntries(room.names.peek())).toEqual({ [identity]: "guest/01234567" });
 
 	const camera = await peer(`${identity}/camera`);
-	const name = camera.source.member.user.name as Signal<string | undefined>;
-	name.set("Ada");
+	const name = profile(camera);
+	name("Ada");
 	const { publisher: alias } = announce(`${identity}/camera.hang`);
 	const bob = await peer("bob/camera");
 	expect(Object.fromEntries(room.names.peek())).toEqual({ [identity]: "Ada", bob: "bob" });
@@ -98,12 +112,12 @@ test("a participant keeps one camera name across alias changes, screen shares an
 	expect(room.space.lookup.has(`${identity}/camera.hang`)).toBe(false);
 
 	bob.publisher.close();
-	name.set(undefined);
+	name();
 	await settle();
 	expect(Object.fromEntries(room.names.peek())).toEqual({ [identity]: "Ada" });
 	camera.source.retry();
 	await settle();
-	(camera.source.member.user.name as Signal<string | undefined>).set("Grace");
+	name("Grace");
 	await settle();
 	expect(Object.fromEntries(room.names.peek())).toEqual({ [identity]: "Grace" });
 	camera.publisher.close();
@@ -540,4 +554,55 @@ test("closing a space resolves a removal even when the fade clock never advances
 	const before = clock.now();
 	expect(await clock.drive(leaving)).toBe(source);
 	expect(clock.now()).toEqual(before);
+});
+
+test("speaker follows sustained audio, prioritizes a share, then restores the speaker and spatial zoom", async () => {
+	const alice = await peer();
+	const bob = await peer("bob/camera");
+	const { player } = bob.source;
+	bob.tile.position.set({ x: -0.3, y: 0.25, s: 2 });
+	const frame = () => canvas.scene.peek()?.(0);
+	const focus = () => room.space.ordered.peek().find((tile) => tile.slot.peek()?.strip === false);
+	try {
+		Settings.layout.set("speaker");
+		await settle();
+		expect(focus()).toBe(alice.tile);
+		expect(bob.source.video.target.peek()?.pixels).toBeLessThanOrEqual(640 * 360);
+		bob.tile.audio.volume = 0.5;
+		frame();
+		await settle();
+		expect(focus()).toBe(alice.tile);
+		await clock.advance(Clock.Duration.millis(400));
+		frame();
+		await settle();
+		expect(focus()).toBe(bob.tile);
+		const large = bob.source.video.target.peek()?.pixels ?? 0;
+		expect(large).toBeGreaterThan(640 * 360);
+
+		const screen = announce("alice/screen.hang");
+		await settle();
+		expect(focus()?.path).toBe("alice/screen.hang");
+		expect(bob.source.video.target.peek()?.pixels).toBeLessThan(large);
+		screen.publisher.close();
+		await settle();
+		expect(focus()).toBe(bob.tile);
+		expect(bob.source.video.target.peek()?.pixels).toBe(large);
+
+		Settings.layout.set("grid");
+		await settle();
+		const before = bob.tile.bounds.peek();
+		bob.tile.z.set(100);
+		await settle();
+		expect(bob.tile.bounds.peek()).toEqual(before);
+		expect(bob.tile.bounds.peek().intersects(alice.tile.bounds.peek())).toBeUndefined();
+		expect(bob.source.player).toBe(player);
+		expect(bob.source.audio.pan.peek()).toBe(0);
+		expect(sessionStorage.getItem("settings.layout")).toBe("grid");
+		expect(localStorage.getItem("settings.layout")).toBeNull();
+	} finally {
+		Settings.layout.set("spatial");
+		await settle();
+	}
+	expect(bob.tile.slot.peek()).toBeUndefined();
+	expect(bob.tile.position.peek()).toEqual({ x: -0.3, y: 0.25, s: 2 });
 });

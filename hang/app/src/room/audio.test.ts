@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Signal } from "@moq/signals";
 import { Audio, detach } from "./audio";
-import type { Broadcast } from "./broadcast";
+import type { BroadcastSource } from "./broadcast";
 
 // A source node whose `disconnect` records the target and optionally throws.
 function source(error?: unknown) {
@@ -60,7 +60,7 @@ test("our level and ring follow the microphone, and fall silent with it", async 
 	const microphone = new FakeContext();
 	const root = new Signal<AudioNode | undefined>(new FakeNode(microphone) as unknown as AudioNode);
 	const level = new Signal(0);
-	const audio = new Audio({ source: { role: "publish", audio: { root, level } } } as unknown as Broadcast);
+	const audio = new Audio({ role: "publish", audio: { root, level } } as unknown as BroadcastSource);
 	await settle();
 
 	audio.tick();

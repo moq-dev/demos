@@ -433,9 +433,7 @@ Test.test(
 				await page.waitForFunction(
 					({ previous, since }) => {
 						const { remotes } = window.roomTest.state();
-						return (
-							remotes.length === 1 && remotes[0].textures !== previous && (remotes[0].drawn ?? -1) > since
-						);
+						return remotes.length === 1 && remotes[0].textures !== previous && (remotes[0].drawn ?? -1) > since;
 					},
 					{ previous, since },
 					{ timeout: 10_000 },
@@ -523,10 +521,7 @@ Test.test(
 						// missing picture can be its own camera's fault, so report every page.
 						const pages = browser.contexts().flatMap((context) => context.pages());
 						const states = await Promise.all(
-							pages.map(async (page) => [
-								new URL(page.url()).searchParams.get("name"),
-								await report(page),
-							]),
+							pages.map(async (page) => [new URL(page.url()).searchParams.get("name"), await report(page)]),
 						);
 						const name = new URL(page.url()).searchParams.get("name");
 						throw new Error(
@@ -759,6 +754,56 @@ function refusingRelay(onDial: () => void) {
 
 // These budgets include launching Chromium, which a loaded host can stretch past bun's 5 s default.
 Test.test(
+	"the private preview hands live devices to the room without opening them again",
+	async () => {
+		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		try {
+			const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+			let joins = 0;
+			await page.route("**/room/preview/join", (route) => {
+				joins++;
+				return route.fulfill({ json: { relay: relayUrl, path: "preview", token: "test" } });
+			});
+			await page.goto(new URL("@preview", base).href);
+			await page.getByRole("button", { name: "Join muted" }).waitFor();
+			const tracks = await page.evaluateHandle(() => {
+				const opened: MediaStreamTrack[] = [];
+				const media = navigator.mediaDevices;
+				const capture = media.getUserMedia.bind(media);
+				media.getUserMedia = async (constraints) => {
+					const stream = await capture(constraints);
+					opened.push(...stream.getTracks());
+					return stream;
+				};
+				return opened;
+			});
+			for (const kind of ["camera", "microphone"]) {
+				await page.getByRole("switch", { name: `Toggle ${kind}` }).click();
+				await page.locator(`[aria-label="Toggle ${kind}"][data-state="live"]`).waitFor();
+			}
+			await page.waitForFunction(() => (document.querySelector("video")?.videoWidth ?? 0) > 0);
+			await page.getByRole("meter", { name: "Microphone level" }).waitFor();
+			Test.expect(joins).toBe(0);
+			const devices = () => tracks.evaluate((all) => all.map((track) => [track.id, track.readyState]));
+			const before = await devices();
+			Test.expect(before.length).toBeGreaterThanOrEqual(2);
+			await page.getByRole("button", { name: "Join room" }).click();
+			await page.getByRole("textbox", { name: "Chat message" }).waitFor();
+			await page.locator('[aria-label="Toggle microphone"][data-state="live"]').waitFor();
+			await page.locator('[aria-label="Toggle camera"][data-state="live"]').waitFor();
+			Test.expect(await devices()).toEqual(before);
+			Test.expect(joins).toBe(1);
+			await page.getByRole("link", { name: "Leave room" }).click();
+			await page.getByRole("textbox", { name: "Room name" }).waitFor();
+			await page.waitForFunction((tracks) => tracks.every((track) => track.readyState === "ended"), tracks);
+		} finally {
+			await browser.close();
+		}
+	},
+	30_000,
+);
+
+Test.test(
 	"Inspect MoQ stays below a wrapped room header and Retry redials with the same grant",
 	async () => {
 		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
@@ -774,6 +819,7 @@ Test.test(
 				});
 			});
 			await page.goto(new URL("@offline", base).href);
+			await page.getByRole("button", { name: "Join muted" }).click();
 			const banner = page.getByRole("alert").filter({ hasText: "Couldn't connect to this hang" });
 			await Promise.all([banner.waitFor(), refused.promise]);
 			await page.getByRole("button", { name: /Offline.*Inspect MoQ/ }).click();
@@ -855,10 +901,7 @@ Test.test(
 			// A guard left by another entry bundle, as from the deploy before, must not block this page's reload.
 			await page.addInitScript(() => {
 				if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type !== "reload") {
-					sessionStorage.setItem(
-						"hang-reload",
-						JSON.stringify(["https://hang.live/assets/index-previous.js"]),
-					);
+					sessionStorage.setItem("hang-reload", JSON.stringify(["https://hang.live/assets/index-previous.js"]));
 				}
 			});
 			await page.goto(base.href);

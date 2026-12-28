@@ -53,6 +53,7 @@
         "@moq/clock": "^0.22.1",
         "@moq/hang": "^0.22.2",
         "@moq/json": "^0.22.2",
+        "@moq/libav": "^0.22.0",
         "@moq/net": "^0.22.3",
         "@moq/publish": "^0.22.1",
         "@moq/room": "^0.22.1",

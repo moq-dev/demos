@@ -66,7 +66,7 @@ export class Locator {
 
 		// Control opacity based on visible signal
 		effect.run((effect) => {
-			const visible = effect.get(this.#visible);
+			const visible = effect.get(this.#visible) && !effect.get(this.broadcast.slot);
 			root.style.opacity = visible ? "1" : "0";
 		});
 
