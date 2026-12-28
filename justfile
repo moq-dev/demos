@@ -30,6 +30,7 @@ build:
     bun run --cwd world/web build
     bun run --cwd hang/app build
     bun run --cwd sites build
+    bun run --cwd voice build
 
 # Rust workspace + CARLA bridge checks.
 check-rs:
@@ -40,6 +41,8 @@ check-rs:
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
+    bun run --cwd shared/ui check
+    bun run --cwd shared/ui test
     bun run --cwd boy/web check
     bun run --cwd boy/web test
     bun run --cwd carla/web check

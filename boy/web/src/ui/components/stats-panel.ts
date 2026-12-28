@@ -1,6 +1,6 @@
+import * as DOM from "@moq-demos/ui/dom";
 import { Duration } from "@moq/clock";
 import type { Effect } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { CardState } from "../state.ts";
 
 /** Right-side panel showing location, encoding stats, buffer slider, and per-viewer latency. */
@@ -90,7 +90,9 @@ function latency(parent: Effect, { game, players }: CardState): HTMLElement {
 	parent.run((effect) => {
 		const rows = (effect.get(entries) ?? []).map(({ label, ms }) => entry("boy__latency-entry", label, `${ms}ms`));
 		if (rows.length === 0) {
-			rows.push(DOM.create("div", { className: "boy__stats-note" }, "Press a button to see your latency breakdown."));
+			rows.push(
+				DOM.create("div", { className: "boy__stats-note" }, "Press a button to see your latency breakdown."),
+			);
 		}
 		root.replaceChildren(DOM.create("div", { className: "boy__latency-header" }, "Your latency"), ...rows);
 	});

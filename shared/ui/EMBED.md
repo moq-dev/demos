@@ -1,0 +1,117 @@
+# Embedding a demo
+
+Every interactive demo is a custom element another page can mount on a small stage: no page chrome, no `<iframe>`, and the page's own colors.
+
+```html
+<script type="module">
+	import "@moq/demo-boy/element";
+</script>
+
+<moq-boy compact url="https://relay.example.com/demo"></moq-boy>
+```
+
+| Package | `./element` | `./embed` |
+| --- | --- | --- |
+| `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP` |
+| `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
+| `@moq/demo-voice` | `<moq-voice>` | `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
+| `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
+
+- `./element` registers the element and default-exports its class. Import it in the browser only: it needs `HTMLElement`.
+- `./embed` is the demo without its UI, for a page that draws its own controls. It registers nothing and touches no DOM.
+
+Import only these subpaths. Files under `src/` move without notice.
+
+## Attributes
+
+Each element adds its own attributes, listed on its class. All of them share three:
+
+| Attribute | Meaning |
+| --- | --- |
+| `url` | Relay URL of the element's own connection. Unset, it dials nothing. |
+| `compact` | Fill a 16:9 stage instead of laying out a page section. |
+| `paused` | Stay idle and show a play button, which removes the attribute. |
+
+Each is also a property (`el.url`, `el.compact`, `el.paused`).
+
+## When it plays
+
+An idle element dials nothing, subscribes to nothing, publishes nothing, and listens for no input. It is idle while any of these hold:
+
+- it is outside the document,
+- it is `paused`,
+- an attribute holds an invalid value,
+- it is `compact` and either off screen or in a hidden tab.
+
+Going idle releases held controls and ends a voice call. Start a stage `paused` to spend nothing until the visitor asks.
+
+A compact stage shares its page, so it also:
+
+- starts without sound,
+- takes only the keys aimed at it, and never takes focus by itself,
+- leaves the page's URL alone,
+- asks for a microphone only after a click.
+
+## Lending a connection
+
+A page with its own `Moq.Connection` can lend it, so several demos share one session:
+
+```ts
+const stage = document.createElement("moq-world");
+stage.compact = true;
+stage.connection = connection; // assign undefined to take it back
+```
+
+The element never dials, configures, or closes a lent connection, and its own stays idle meanwhile. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
+
+## Size
+
+A compact element fills its container's width at 16:9 and is laid out for 400px and up. Size it like any element; the page's rules win over the element's own:
+
+```css
+moq-boy {
+	height: 100%;
+	aspect-ratio: auto;
+}
+```
+
+Never put padding on a compact element. It shrinks the stage.
+
+## Theme
+
+Set these on any ancestor, usually `:root`, and the demo takes them on. Each falls back to Midnight Tide.
+
+| Tokens | Used for |
+| --- | --- |
+| `--color-bg`, `--color-surface`, `--color-surface-2` | Backgrounds |
+| `--color-line`, `--color-line-strong` | Borders |
+| `--color-ink`, `--color-ink-2`, `--color-ink-3` | Text, strongest first |
+| `--color-accent`, `--color-accent-ink`, `--color-accent-soft`, `--color-on-accent` | Actions, live state, and text on them |
+| `--color-marker` | Other people and warnings (optional) |
+| `--font-sans`, `--font-display`, `--font-mono` | Type |
+
+Tailwind drops theme variables that no class uses, and a demo's shadow root is not scanned. Declare them with `@theme static`.
+
+**Never declare `--color-*` or `--font-*` inside a demo.** Custom properties inherit through a shadow root, but a declaration on `:host` replaces the inherited value, and the page's branding with it. [`theme.css`](src/theme.css) reads each token once into a private alias (`--_bg: var(--color-bg, #06121f)`). Style with the aliases.
+
+## Host build
+
+- The packages ship TypeScript source and use Vite's `?inline`, `?raw`, and `?no-inline` imports, so bundle them with Vite.
+- `@moq/watch` and `@moq/publish` load their worklets from `blob:` URLs. Under a CSP that forbids those, host the files and call each package's `assets("/assets/")` once.
+
+### Voice
+
+- `<moq-voice>` is Solid 1 JSX. Add `vite-plugin-solid`, scoped to this package if the page uses another JSX runtime.
+- It has only a compact layout, so it sets `compact` itself.
+- `url`, or the lent connection, is the voice relay project, read only for whether the agent is free. Each call dials its own connection with a one-call token.
+- Tokens come from `@moq/demo-voice/worker`, served by the page's own origin at `token-url` (default `/voice/token`). The Worker sends no CORS headers.
+- `site-key` is the page's Turnstile site key. The widget renders in the element's light DOM, where Turnstile can find it.
+- The package's `.` entry is `moq.dev`'s full page, and expects worklets at `/assets/`. Embed `./element` instead.
+
+## Adding a demo
+
+1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. The base handles every rule under "When it plays" about being idle.
+2. Never set the connection's `url` or `enabled`, or close it, in the player. It may be the page's.
+3. Import `@moq-demos/ui/embed.css` from the stylesheet and use its `--_*` aliases. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
+4. Export `./element` and `./embed`.
+5. Test with `@moq-demos/ui/test-dom`: the exports, that page tokens win inside the shadow root, and that a lent connection is neither dialed nor closed.

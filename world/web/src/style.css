@@ -168,6 +168,13 @@ dd {
 	.stage:focus-within ~ .row {
 		opacity: 0;
 	}
+	/* The hint has the whole bottom edge. */
+	:host([compact]) .total {
+		top: 0.5rem;
+		right: auto;
+		bottom: auto;
+		left: 0.5rem;
+	}
 	label[for="latency"] {
 		position: absolute;
 		width: 1px;

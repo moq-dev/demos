@@ -23,10 +23,6 @@ Implementation guidance:
   - Compact overlay (and optional mini top-down frustum map) showing `N / M tiles subscribed`, `coarse vs fine`, points/sec, and live bitrate—making MoQ's pull-on-demand spatial fanout obvious within 5 seconds.
 - Cover frustum culling, LOD hysteresis/debounce, binary chunk decoding against the shared wire contract, and track lifecycle cleanup with unit tests in `pointcloud/web`, and wire `check`/`test`/`build` into the root `justfile` and `package.json`.
 
-## Required
-
-- [Standardize embeddable front-page demo surfaces](/quest/m1/front-page-embeds.md) - establishes `shared/ui/EMBED.md` and shared semantic theme tokens
-
 ## Related
 
 - [Build moq-pointcloud dynamic LiDAR/RGB-D spatial-tile producer](/quest/m2/pointcloud/producer.md)

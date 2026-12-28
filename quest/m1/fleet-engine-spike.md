@@ -25,5 +25,4 @@ Deliverable:
 
 ## Related
 
-- [Standardize embeddable front-page demo surfaces](/quest/m1/front-page-embeds.md)
 - [Build `moq-pointcloud` dynamic LiDAR/RGB-D spatial-tile producer](/quest/m2/pointcloud/producer.md)

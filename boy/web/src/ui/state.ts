@@ -20,7 +20,9 @@ export function cardState(parent: Effect, game: Game): CardState {
 
 	parent.run((effect) => {
 		lastViewerId = effect.get(game.viewerId) ?? lastViewerId;
-		current.set(players(effect.get(game.status), lastViewerId, effect.get(game.localButtons), current.peek().localIds));
+		current.set(
+			players(effect.get(game.status), lastViewerId, effect.get(game.localButtons), current.peek().localIds),
+		);
 	});
 
 	return {

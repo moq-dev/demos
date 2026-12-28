@@ -99,7 +99,9 @@ describe("Truck status", () => {
 
 		try {
 			const available = truck.statusState.changed();
-			(truck.broadcast.out.active as Moq.Signals.Signal<Moq.Broadcast.Consumer | undefined>).set(broadcast.consume());
+			(truck.broadcast.out.active as Moq.Signals.Signal<Moq.Broadcast.Consumer | undefined>).set(
+				broadcast.consume(),
+			);
 			producer.update(status(0.5), key());
 			expect(await available).toBe("available");
 			expect(truck.status.peek()?.accepted.throttle).toBe(0.5);

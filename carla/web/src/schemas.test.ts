@@ -12,7 +12,9 @@ describe("TruckStatusSchema", () => {
 		const parsed = TruckStatusSchema.parse(status);
 		expect(parsed.autonomy).toBe("unknown");
 		expect(parsed.estop_by).toBeUndefined();
-		expect(TruckStatusSchema.parse({ ...status, estopped: true, estop_by: "bystander" }).estop_by).toBe("bystander");
+		expect(TruckStatusSchema.parse({ ...status, estopped: true, estop_by: "bystander" }).estop_by).toBe(
+			"bystander",
+		);
 	});
 
 	test("ignores fields it does not know", () => {

@@ -4,8 +4,10 @@
  */
 :host([compact]) {
 	/* Three across fit a gutter, and stay a 24px target on the smallest stage. */
-	--key: clamp(1.5rem, 13cqh, 3.5rem);
+	--key: clamp(1.5rem, 10cqh, 3.5rem);
 	--edge: clamp(0.25rem, 2cqh, 1rem);
+	/* What centers three keys in a gutter: half the width a 10:9 screen leaves, minus the keys. */
+	--inset: max(1px, (50cqw - 55.6cqh - 3 * var(--key)) / 2);
 }
 
 :host([compact]) .boy__grid {
@@ -67,7 +69,7 @@
 :host([compact]) .boy__dpad {
 	position: absolute;
 	top: 50%;
-	left: var(--edge);
+	left: var(--inset);
 	grid-template: repeat(3, var(--key)) / repeat(3, var(--key));
 	gap: 0;
 	transform: translateY(-50%);
@@ -76,7 +78,7 @@
 :host([compact]) .boy__ab-buttons {
 	position: absolute;
 	top: 50%;
-	right: var(--edge);
+	right: var(--inset);
 	gap: calc(var(--key) / 4);
 	transform: translateY(-50%);
 }
@@ -167,4 +169,15 @@
 :host([compact]) button:focus-visible {
 	outline: 2px solid var(--_ink);
 	outline-offset: 1px;
+}
+
+/* A narrow gutter fits one small button across. */
+@container embed (max-width: 40rem) {
+	.boy__meta-buttons {
+		flex-direction: column;
+	}
+
+	.boy__next {
+		padding: 0 0.25rem;
+	}
 }

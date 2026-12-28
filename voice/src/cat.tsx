@@ -5,6 +5,11 @@
 // the box sits at (108,265) in the cat's 420x420 favicon box, just under the eyes. Draw on
 // transparent: the cat's slate shows through.
 import { createEffect, createSignal, For, onCleanup, onMount } from "solid-js";
+import bigD from "../public/voice/mouth/big-d.svg?no-inline";
+import bigO from "../public/voice/mouth/big-o.svg?no-inline";
+import rest from "../public/voice/mouth/rest.svg?no-inline";
+import slit from "../public/voice/mouth/slit.svg?no-inline";
+import smallO from "../public/voice/mouth/small-o.svg?no-inline";
 import { isStill } from "./motion";
 import { centroid, ease, follow, level, pick, SHAPES, type Shape } from "./mouth";
 
@@ -18,6 +23,9 @@ const EYES = [
 const FAVICON = "translate(0 420) scale(0.1 -0.1)";
 // Squash the eyes toward their middle row.
 const BLINK = "translate(0 230) scale(1 0.15) translate(0 -230)";
+
+// Imported, so a page that embeds the cat need not host them.
+const MOUTHS: Record<Shape, string> = { rest, slit, "small-o": smallO, "big-d": bigD, "big-o": bigO };
 
 // Mouths on twos at 24 fps.
 const MOUTH_MS = 83;
@@ -145,7 +153,7 @@ export default function Cat(props: { voice?: AudioNode; babble?: boolean; class?
 			<For each={SHAPES}>
 				{(s) => (
 					<image
-						href={`/voice/mouth/${s}.svg`}
+						href={MOUTHS[s]}
 						x="108"
 						y="265"
 						width="200"

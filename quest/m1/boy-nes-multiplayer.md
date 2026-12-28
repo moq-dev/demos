@@ -24,7 +24,3 @@ Implementation guidance:
   - Add Gamepad API polling (mirroring `carla/web`'s clean gamepad loop) so visitors with a USB/Bluetooth controller can play immediately.
   - Keep single-controller `.gb`/`.gbc` broadcasts completely unchanged in UX and wire compatibility.
 - Cover multi-slot anarchy union, per-core timing/sample-rate, disconnect cleanup, reset guard, and backward-compatible schema parsing with unit tests in `boy/rs` and `boy/web`.
-
-## Related
-
-- [Standardize embeddable front-page demo surfaces](/quest/m1/front-page-embeds.md)
