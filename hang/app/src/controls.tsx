@@ -59,6 +59,11 @@ export function Controls(props: {
 	);
 }
 
+// A printable key can start a chat message unless a control needs it for keyboard navigation.
+function chatKey(event: KeyboardEvent) {
+	return !event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1 && event.key !== " ";
+}
+
 function LayoutPicker() {
 	const mode = solid(Settings.layout);
 	// A mouse selection should give typing back to chat. Keyboard users can keep navigating the list.
@@ -83,7 +88,13 @@ function LayoutPicker() {
 				onPointerDown={() => {
 					pointer = true;
 				}}
-				onKeyDown={() => {
+				onBlur={() => {
+					pointer = false;
+				}}
+				onKeyDown={(event) => {
+					// Dismissing the menu or picking the same option fires no change.
+					if (!pointer || event.key === "Shift") return;
+					if (event.key === "Escape" || chatKey(event)) event.currentTarget.blur();
 					pointer = false;
 				}}
 				onChange={({ currentTarget }) => {
@@ -629,16 +640,11 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 
 	const keydown = (e: KeyboardEvent) => {
 		if (
-			e.ctrlKey ||
-			e.altKey ||
-			e.metaKey ||
-			["Tab", "Escape"].includes(e.key) ||
+			!chatKey(e) ||
 			document.activeElement instanceof HTMLInputElement ||
 			document.activeElement instanceof HTMLTextAreaElement ||
 			document.activeElement instanceof HTMLSelectElement ||
-			document.activeElement?.getAttribute("contenteditable") !== null ||
-			e.key.length !== 1 || // Filters out keys like "ArrowLeft", "Escape", etc.
-			e.key === " "
+			document.activeElement?.getAttribute("contenteditable") !== null
 		)
 			return;
 

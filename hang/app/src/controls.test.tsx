@@ -137,8 +137,14 @@ test("settings keep keys out of chat and Escape returns focus to the trigger", a
 	picker.value = "spatial";
 	picker.dispatchEvent(new Event("change", { bubbles: true }));
 	expect(Settings.layout.peek()).toBe("spatial");
-	// After a pointer selection, typing still focuses chat.
+	// A pointer selection and a dismissal without any change both give typing back to chat.
+	expect(document.activeElement).not.toBe(picker);
 	press("x");
+	expect(document.activeElement?.getAttribute("aria-label")).toBe("Chat message");
+	picker.focus();
+	picker.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+	press("Shift");
+	press("S");
 	expect(document.activeElement?.getAttribute("aria-label")).toBe("Chat message");
 });
 
