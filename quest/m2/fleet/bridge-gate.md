@@ -2,30 +2,32 @@
 
 ## Goal
 
-A minimal, clean-checkout Godot 4 GDExtension + Rust bridge (`fleet/bridge`) copies a headless Godot 4 Forward+ `SubViewport` Vulkan render target into an exportable `moq-video` `frame::vulkan::Slot` with **zero CPU pixel readback**, encodes H.264 (`sd` 426×240 and `hd` 1280×720) through published `moq-video`, measures end-to-end capture-to-MoQ latency on AMD RADV (`vulkan-video`) and documents the NVIDIA NVENC path, and proves graceful negative-capacity fallback when encoder sessions saturate.
+A thin Godot 4 C++ engine module + minimal reproducible engine patch (mirroring `carla/build/plugin/MoqBridge` and sharing `fleet/bridge/include/fleet_bridge.h`) copies a headless Godot 4 Forward+ `SubViewport` Vulkan render target on Godot's rendering queue into `fleet/bridge`'s exportable `moq-video` `frame::vulkan::Slot` with **zero CPU pixel readback**, encodes H.264 (`sd` 426×240 and `hd` 1280×720) through published `moq-video`, proves real frames decode over a local `moq-relay`, and records pinned versions plus capture-to-MoQ latency in `fleet/README.md`.
 
 ## Plan
 
 Hard first gate for the Godot 4 fleet simulator (from `docs/fleet-engine-spike.md` and [issue #21](https://github.com/moq-dev/demos/issues/21)).
 
-Implementation guidance:
-- Reuse the architectural pattern of `carla/bridge` (single C ABI header or clean Rust/C GDExtension boundary, bounded slot ring, demand-driven camera park/resume) while depending strictly on published `moq-video` / `moq-net` crates—never copying internal `moq-video` implementations.
-- **Zero-copy Vulkan handoff proof:**
-  - Copy each active Godot `SubViewport` color texture on Godot's Vulkan rendering queue into a dedicated single-mip UNORM exportable image (`TRANSFER_DST | SAMPLED | STORAGE`) with a timeline semaphore, transition to `GENERAL` and release to `VK_QUEUE_FAMILY_EXTERNAL`, hand the `frame::vulkan::Slot` to published `moq-video` (`vulkan` / `vulkan-video` on RADV, `nvenc` on NVIDIA), and acquire back only after the returned completion fires.
-  - Prove zero CPU readback (no `get_image()` / staging buffer download on the hot path) and verify frames decode cleanly over a real local `moq-relay` with `@moq/watch` or `moq` CLI.
-  - Record exact pinned Godot, driver, Mesa/Vulkan, and `moq-video` versions plus measured p50/p95/p99 capture-to-encode-to-publish latency in `fleet/README.md`.
-- **Negative-capacity / saturation behavior:**
-  - Probe available hardware encoder session budget at startup (remembering the RTX 3070 Ti spike hit OOM after 5 concurrent 720p NVENC sessions under shared load) and implement deterministic fallback when demand exceeds capacity (downgrade additional active streams to `sd`, share camera renditions, or deny extra HD streams cleanly with status reporting instead of crashing).
-- **Fallback stop condition:** If Godot 4 cannot expose the required Vulkan image/semaphore synchronization cleanly without an upstream Godot patch or private `moq-video` fork, stop, document the exact blocker and measurements, and return the evidence rather than faking zero-copy via CPU readback.
-- Add offline unit tests (protocol, slot ring lifecycle, negative-capacity admission/fallback, demand wake/park) wired into `just ci` (skipping hardware GPU tests cleanly on non-GPU hosts, mirroring `carla/bridge`).
+Decided 2026-12-28 (maintainer, `/quest-back`):
+- ✅ Build a thin Godot 4 C++ engine module + minimal Vulkan sync patch (mirroring `carla/build/plugin/MoqBridge`) rather than waiting on Godot upstream GDExtension APIs or pivoting to Rust Vulkan/wgpu / Bevy (rejected: waiting on Godot upstream; pivoting to Bevy/custom wgpu; faking zero-copy via CPU `get_image()` readback). Why: PR #23's probe proved stock Godot 4.7.2 GDExtension lacks external-semaphore export and main-device `submit()`/`sync()`, while Godot 4 Forward+ already hits 60 fps at 16 agents / 32 cameras in 960 MiB VRAM.
+
+Already landed on `main` (PR #23):
+- `fleet/bridge/` Rust crate with C ABI header (`include/fleet_bridge.h`), Unix-socket demand/packet server, bounded slot ring, deterministic negative-capacity admission/fallback, offline unit tests wired into `just ci`, and the baseline RX 9070 probe (`fleet/bridge/godot-probe.sh`).
+
+Remaining work to close this gate:
+- **Thin Godot 4 C++ module + reproducible build (`fleet/build/`):**
+  - Keep the patch/module minimal and auditable against pinned Godot 4.7.2 source (reproducible via Nix derivation or Containerfile, far smaller and faster than UE4.26 CARLA).
+  - Inside Godot's Vulkan renderer (`RenderingDeviceDriverVulkan` / `RendererSceneRenderRD`), declare `TRANSFER_SRC` (or copy-safe usage) for registered bridge `SubViewport` targets, copy each demanded camera's render target on Godot's graphics queue into `fleet/bridge`'s dedicated single-mip UNORM exportable image (`TRANSFER_DST | SAMPLED | STORAGE`), transition to `GENERAL`, release to `VK_QUEUE_FAMILY_EXTERNAL` with timeline-semaphore signaling, and acquire back only after `fleet/bridge` signals completion from published `moq-video`.
+  - Keep zero CPU readback strictly enforced (no `get_image()` or staging-buffer download on the hot path).
+- **Live zero-copy encode + relay decode proof:**
+  - Wire `fleet/bridge` to drive published `moq-video` (`vulkan` / `vulkan-video` on AMD RADV, `nvenc` selected on NVIDIA) and stream Annex-B H.264 packets over `fleet/bridge`'s Unix socket to a standalone MoQ test publisher (`fleet/bridge/examples/smoke.rs` or small publisher binary) into a local `moq-relay`, verifying frames decode cleanly with `@moq/watch` or `moq` CLI.
+  - Exercise encoder saturation / negative-capacity fallback cleanly without crashing.
+  - Update `fleet/README.md` with pinned Godot/Mesa/Vulkan/`moq-video` versions, reproducible build instructions, and measured p50/p95/p99 capture-to-encode-to-MoQ latency on AMD RADV (`desktop`) plus NVIDIA NVENC notes.
+- Keep offline checks (`just fleet-bridge-check`, patch/build preflight scripts) passing in `just ci` on non-GPU hosts, and gate the live Vulkan encode/decode check behind `just fleet-bridge-gpu`.
 
 ## Hosts
 
-- linux - requires a Linux Vulkan GPU host (AMD RADV `desktop` or NVIDIA) to prove the headless Godot SubViewport to `moq-video` zero-copy handoff
-
-## Waiting
-
-- Godot upstream: expose a supported GDExtension synchronization boundary for a Forward+ `SubViewport` image, including declared transfer usage and renderer completion before an external queue-family release. Verify by rerunning `fleet/bridge/godot-probe.sh` and completing the published `moq-video` encode and relay decode smoke path without CPU readback.
+- linux - requires a Linux Vulkan GPU host (AMD RADV `desktop` or NVIDIA) to build the Godot module and prove headless zero-copy `SubViewport` to `moq-video` encoding
 
 ## Related
 
