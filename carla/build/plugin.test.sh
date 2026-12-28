@@ -6,6 +6,10 @@
 # and c++).
 # Usage: ./plugin.test.sh [test name substring]
 set -euo pipefail
+if [ "$(uname -s)" != Linux ]; then
+    echo "plugin.test.sh: SKIPPED, needs Linux" >&2
+    exit 0
+fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tests="$here/tests/plugin"
 header="$here/../include/carla_bridge.h"
