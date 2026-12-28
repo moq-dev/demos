@@ -40,6 +40,8 @@ moq-tokio = { version = "0.22.6", features = ["env-filter", "watch"] }
 moq-video = { version = "0.22.11", features = ["nvidia", "vaapi"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The NES core. It turns on tracing's `release_max_level_info`, so a release build of anything sharing
+# its feature resolution drops debug and trace logs whatever RUST_LOG says.
 tetanes-core = "1"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync"] }
 tracing = "0.1"
