@@ -161,8 +161,8 @@ carla-wait-port host port tries="60":
 boy-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
-boy-start rom url='http://localhost:4443':
-    cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost
+boy-start rom url='http://localhost:4443' *args:
+    cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost {{ args }}
 
 [working-directory("boy/web")]
 boy-deploy:

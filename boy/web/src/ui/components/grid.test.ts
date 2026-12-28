@@ -13,7 +13,8 @@ class FakeNode extends EventTarget {
 	textContent = "";
 	hidden = false;
 	dataset: Record<string, string> = {};
-	style = { setProperty() {} };
+	readonly properties = new Map<string, string>();
+	style = { setProperty: (name: string, value: string) => void this.properties.set(name, value) };
 	classList = {
 		toggle: (name: string, on: boolean) => {
 			const names = new Set(this.className.split(" ").filter(Boolean));
@@ -41,8 +42,10 @@ class FakeNode extends EventTarget {
 		this.children.push(node);
 	}
 
-	append(...nodes: FakeNode[]) {
-		for (const node of nodes) this.appendChild(node);
+	append(...nodes: (FakeNode | string)[]) {
+		for (const node of nodes) {
+			this.appendChild(typeof node === "string" ? Object.assign(new FakeNode(), { textContent: node }) : node);
+		}
 	}
 
 	replaceChildren(...nodes: FakeNode[]) {
@@ -70,10 +73,11 @@ const settle = async () => {
 	for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => queueMicrotask(resolve));
 };
 
-test("a card keeps its nodes while other games come and go, and releases its buttons on close", async () => {
-	const clock = new Manual().install();
-	onTestFinished(() => clock.close());
-	using _dom = stubGlobals({
+/** Install the browser globals a card reaches, returning a way to run the pending animation frames. */
+function stubDom(navigator: object = {}) {
+	const frames = new Map<number, () => void>();
+	let id = 0;
+	const dom = stubGlobals({
 		Node: FakeNode,
 		DocumentFragment: class {},
 		IntersectionObserver: class {
@@ -81,11 +85,30 @@ test("a card keeps its nodes while other games come and go, and releases its but
 			disconnect() {}
 		},
 		window: new EventTarget(),
+		navigator,
+		requestAnimationFrame: (fn: () => void) => {
+			frames.set(++id, fn);
+			return id;
+		},
+		cancelAnimationFrame: (id: number) => frames.delete(id),
 		document: Object.assign(new EventTarget(), {
+			hasFocus: () => true,
 			createElement: (tag: string) => new FakeNode(tag),
 			createTextNode: (textContent: string) => Object.assign(new FakeNode(), { textContent }),
 		}),
 	});
+	const frame = () => {
+		const pending = [...frames.values()];
+		frames.clear();
+		for (const fn of pending) fn();
+	};
+	return { frame, [Symbol.dispose]: () => dom[Symbol.dispose]() };
+}
+
+test("a card keeps its nodes while other games come and go, and releases its buttons on close", async () => {
+	const clock = new Manual().install();
+	onTestFinished(() => clock.close());
+	using _dom = stubDom();
 
 	const connection = new Moq.Connection({ enabled: false });
 	const origin = new Moq.Origin.Producer();
@@ -163,6 +186,115 @@ test("a card keeps its nodes while other games come and go, and releases its but
 	} finally {
 		effect.close();
 		for (const game of [a, b, c]) game.close();
+		origin.close();
+		connection.close();
+	}
+});
+
+test("a multiplayer game offers its controllers, and a gamepad plays the active card", async () => {
+	const clock = new Manual().install();
+	onTestFinished(() => clock.close());
+	const pad = { index: 0, mapping: "standard", axes: [0, 0], buttons: [{ pressed: false }, { pressed: false }] };
+	using dom = stubDom({ getGamepads: () => [pad] });
+
+	const connection = new Moq.Connection({ enabled: false });
+	const origin = new Moq.Origin.Producer();
+	const expanded = new Signal<string | undefined>("nes");
+	const game = new Game({ sessionId: "nes", connection, origin, expanded, gamePrefix: "game", viewerPrefix: "viewer" });
+	const effect = new Effect();
+	try {
+		const element: unknown = grid(effect, {
+			games: new Signal<ReadonlyMap<string, InstanceType<typeof Game>>>(new Map([["nes", game]])),
+			expanded,
+			connection: { status: new Signal<"connected">("connected") },
+		});
+		if (!(element instanceof FakeNode)) throw new Error("not built on the fake document");
+		await settle();
+
+		// One shared controller offers no choice, and the reset is immediate.
+		const picker = element.find("boy__slots")[0];
+		const reset = element.find("boy__util-btn--reset")[0];
+		game.status.set({ buttons: [], latency: {} });
+		await settle();
+		expect(picker.hidden).toBe(true);
+		expect(picker.children).toHaveLength(0);
+		expect(reset.textContent).toBe("Reset");
+
+		const status = {
+			buttons: ["a", "b"],
+			inputs: { one: ["a"], two: ["b"] },
+			controllers: 2,
+			slots: { 0: { one: ["a"] }, 1: { two: ["b"], idle: [] } },
+			latency: { one: [], two: [], idle: [] },
+		};
+		game.status.set({ ...status, reset: { votes: 1, needed: 2 } });
+		await settle();
+		expect(picker.hidden).toBe(false);
+		const slots = picker.find("boy__slot");
+		const counts = () => slots.map((slot) => slot.find("boy__slot-count")[0].textContent);
+		expect(slots.map((slot) => slot.children[0].textContent)).toEqual(["P1", "P2"]);
+		expect(counts()).toEqual(["1", "2"]);
+		expect(slots[0].className).toContain("boy__slot--selected");
+		expect(element.find("boy__mode")[0].textContent).toBe("P1 · +1 other player");
+		expect(reset.textContent).toBe("Reset 1/2");
+
+		const held = () => element.find("boy__player").map((row) => row.children.at(-1)?.textContent);
+		expect(held()).toEqual(["P1 A", "P2 B"]);
+
+		// Only holds on the picked controller mark its buttons.
+		const [b, a] = element.find("boy__ab-btn");
+		expect(a.className).toContain("boy__btn--remote");
+		expect(b.className).not.toContain("boy__btn--remote");
+		slots[1].dispatchEvent(new Event("click"));
+		await settle();
+		expect(game.controller.peek()).toBe(1);
+		expect(slots[1].className).toContain("boy__slot--selected");
+		expect(element.find("boy__mode")[0].textContent).toBe("P2 · +2 other players");
+		expect(a.className).not.toContain("boy__btn--remote");
+		expect(b.className).toContain("boy__btn--remote");
+
+		// Later statuses keep the same buttons, so a click is never cut short.
+		game.status.set({ ...status, buttons: [] });
+		await settle();
+		expect(picker.find("boy__slot")[0]).toBe(slots[0]);
+		expect(reset.textContent).toBe("Reset");
+
+		// The pad and a key can hold the same button, which stays down until both let go.
+		pad.buttons[1].pressed = true;
+		dom.frame();
+		expect(game.localButtons.peek()).toEqual(["a"]);
+		document.dispatchEvent(Object.assign(new Event("keydown"), { key: "x" }));
+		pad.buttons[1].pressed = false;
+		dom.frame();
+		expect(game.localButtons.peek()).toEqual(["a"]);
+		document.dispatchEvent(Object.assign(new Event("keyup"), { key: "x" }));
+		expect(game.localButtons.peek()).toEqual([]);
+
+		// Another window's pad input is not ours, and one held on returning counts again.
+		pad.buttons[0].pressed = true;
+		dom.frame();
+		expect(game.localButtons.peek()).toEqual(["b"]);
+		document.hasFocus = () => false;
+		dom.frame();
+		expect(game.localButtons.peek()).toEqual([]);
+		document.hasFocus = () => true;
+		dom.frame();
+		expect(game.localButtons.peek()).toEqual(["b"]);
+
+		// Leaving the game lets go and stops polling.
+		expanded.set(undefined);
+		await settle();
+		expect(game.localButtons.peek()).toEqual([]);
+		dom.frame();
+		expect(game.localButtons.peek()).toEqual([]);
+
+		const canvas = element.find("boy__video")[0];
+		game.dimensions.set({ width: 256, height: 240 });
+		await settle();
+		expect(Number(canvas.properties.get("--boy-aspect"))).toBeCloseTo(16 / 15);
+	} finally {
+		effect.close();
+		game.close();
 		origin.close();
 		connection.close();
 	}

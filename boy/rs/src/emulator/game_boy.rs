@@ -1,0 +1,173 @@
+//! The Game Boy (Color) core, wrapping `boytacean`.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use anyhow::Result;
+use boytacean::gb::{AudioProvider, GameBoy, GameBoyMode};
+use boytacean::pad::PadKey;
+
+use super::{Button, Core};
+
+const WIDTH: u32 = 160;
+const HEIGHT: u32 = 144;
+
+/// Gain from raw APU levels to 16-bit PCM.
+///
+/// The APU emits the sum of four 4-bit channels (at most 60), not full-scale audio.
+/// Boytacean's web player treats 100 as full scale.
+const AUDIO_GAIN: i16 = i16::MAX / 100;
+
+impl Button {
+	fn to_pad_key(self) -> PadKey {
+		match self {
+			Button::Up => PadKey::Up,
+			Button::Down => PadKey::Down,
+			Button::Left => PadKey::Left,
+			Button::Right => PadKey::Right,
+			Button::A => PadKey::A,
+			Button::B => PadKey::B,
+			Button::Start => PadKey::Start,
+			Button::Select => PadKey::Select,
+		}
+	}
+}
+
+/// A Game Boy Color with its single built-in controller.
+pub struct GameBoyCore {
+	gb: GameBoy,
+	rom: Vec<u8>,
+}
+
+impl GameBoyCore {
+	pub fn new(rom: Vec<u8>) -> Result<Self> {
+		let mut core = Self {
+			gb: GameBoy::new(Some(GameBoyMode::Cgb)),
+			rom,
+		};
+		core.load()?;
+		Ok(core)
+	}
+
+	fn load(&mut self) -> Result<()> {
+		self.gb
+			.load(false)
+			.map_err(|e| anyhow::anyhow!("failed to initialize emulator: {e}"))?;
+		self.gb
+			.load_rom(&self.rom, None)
+			.map_err(|e| anyhow::anyhow!("failed to load ROM: {e}"))?;
+		self.gb.load_boot_state();
+		// A=0x11 signals CGB (Color Game Boy) mode to the ROM.
+		// The boot ROM normally sets this, but we skip boot.
+		self.gb.cpu().a = 0x11;
+		Ok(())
+	}
+}
+
+impl Core for GameBoyCore {
+	fn width(&self) -> u32 {
+		WIDTH
+	}
+
+	fn height(&self) -> u32 {
+		HEIGHT
+	}
+
+	/// 59.727 Hz: a 4194304 Hz CPU at 70224 cycles per frame.
+	fn frame_duration(&self) -> Duration {
+		Duration::from_micros(16_742)
+	}
+
+	fn audio_sample_rate(&self) -> u32 {
+		44_100
+	}
+
+	fn controllers(&self) -> u8 {
+		1
+	}
+
+	fn reset(&mut self) -> Result<()> {
+		self.gb.reset();
+		self.load()
+	}
+
+	fn tick(&mut self) -> Result<()> {
+		self.gb.next_frame();
+		Ok(())
+	}
+
+	fn framebuffer(&mut self) -> Vec<u8> {
+		let rgb = self.gb.frame_buffer();
+		let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+
+		for pixel in rgb.as_chunks::<3>().0 {
+			rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+		}
+
+		rgba
+	}
+
+	fn audio_samples(&mut self) -> Vec<i16> {
+		let samples = self
+			.gb
+			.audio_buffer()
+			.iter()
+			.map(|sample| sample.saturating_mul(AUDIO_GAIN))
+			.collect();
+		self.gb.clear_audio_buffer();
+		samples
+	}
+
+	fn set_buttons(&mut self, _controller: u8, held: &BTreeSet<Button>) {
+		for button in Button::ALL {
+			if held.contains(&button) {
+				self.gb.key_press(button.to_pad_key());
+			} else {
+				self.gb.key_lift(button.to_pad_key());
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn describes_the_hardware() {
+		// An empty ROM, as in GameBoy::load_rom_empty.
+		let mut core = GameBoyCore::new(vec![0; 32 * 1024]).unwrap();
+		assert_eq!((core.width(), core.height(), core.controllers()), (160, 144, 1));
+		assert_eq!(core.frame_duration(), Duration::from_micros(16_742));
+		assert_eq!(core.audio_sample_rate(), 44_100);
+		core.tick().unwrap();
+		assert_eq!(core.framebuffer().len(), 160 * 144 * 4);
+	}
+
+	#[test]
+	fn audio_is_scaled_to_16_bit_pcm() {
+		let mut core = GameBoyCore::new(vec![0; 32 * 1024]).unwrap();
+
+		// Play a full-volume tone on channel 1: sound on, 50% duty, volume 15, trigger.
+		for (register, value) in [
+			(0xff26, 0x80),
+			(0xff11, 0x80),
+			(0xff12, 0xf0),
+			(0xff13, 0),
+			(0xff14, 0x87),
+		] {
+			core.gb.write_memory(register, value);
+		}
+		core.audio_samples();
+		core.tick().unwrap();
+		let samples = core.audio_samples();
+		let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
+		// One of four channels swings by 15 of the web player's 100 full scale.
+		assert!((3_000..=5_000).contains(&peak), "peak {peak}");
+
+		// All four channels at full volume fit, and anything louder saturates instead of wrapping.
+		core.gb.apu().audio_buffer_mut().extend([60, -60, 101, -101]);
+		assert_eq!(core.audio_samples(), [19_620, -19_620, i16::MAX, i16::MIN]);
+		assert!(core.audio_samples().is_empty());
+	}
+}

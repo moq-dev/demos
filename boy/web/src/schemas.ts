@@ -26,6 +26,12 @@ export const GameStatusSchema = z.object({
 	buttons: z.array(z.string()),
 	/** Held buttons by viewer, absent on servers reporting only the union. */
 	inputs: z.optional(z.record(z.string(), z.array(z.string()))),
+	/** How many controllers viewers can pick between, absent on servers with a single shared one. */
+	controllers: z.optional(z.number()),
+	/** Every viewer's held buttons by controller, counted from 0. Unlike `inputs`, idle viewers are listed. */
+	slots: z.optional(z.record(z.string(), z.record(z.string(), z.array(z.string())))),
+	/** The vote to reset in progress, if any. */
+	reset: z.optional(z.object({ votes: z.number(), needed: z.number() })),
 	/** Each viewer's latency breakdown, keyed by viewer id. The player count is the number of keys. */
 	latency: z.record(z.string(), z.array(LatencyEntrySchema)),
 	location: z.optional(z.string()),
