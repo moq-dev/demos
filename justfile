@@ -39,6 +39,7 @@ check-rs:
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
     just carla-bridge-check
+    just fleet-bridge-check
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
@@ -226,3 +227,16 @@ sites-deploy mode="staging":
     bun run "build:{{ mode }}"
     bun wrangler deploy --config pub/wrangler.jsonc --env "{{ mode }}"
     bun wrangler deploy --config watch/wrangler.jsonc --env "{{ mode }}"
+
+
+# --- Fleet bridge gate ---
+
+[working-directory("fleet/bridge")]
+fleet-bridge-check:
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+
+[working-directory("fleet/bridge")]
+fleet-bridge-gpu:
+    cargo test -- --ignored
