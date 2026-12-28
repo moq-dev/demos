@@ -1942,6 +1942,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moq-pointcloud"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kio",
+ "moq-json",
+ "moq-net",
+ "moq-tokio",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "usage-rs",
+]
+
+[[package]]
 name = "moq-tokio"
 version = "0.22.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
