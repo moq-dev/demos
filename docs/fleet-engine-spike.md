@@ -64,8 +64,9 @@ window, and VRAM is the maximum `mem_info_vram_used` sample.
 
 The same Godot scene also ran on the NVIDIA host through Vulkan 1.4.312. It was
 capped at 60 fps with the same 0, 1, 4, and 16 active-agent cases. CPU is the
-Godot process percentage. GPU is the sampled NVIDIA utilization. VRAM is total
-GPU usage, including the resident CARLA process noted above.
+Godot process percentage. GPU is the sampled NVIDIA utilization, which includes
+the resident CARLA process and therefore does not isolate Godot or show headroom.
+VRAM is total GPU usage, including that same CARLA process.
 
 | Engine | active agents | cameras | fps | p50 ms | p95 ms | p99 ms | CPU | GPU | VRAM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -73,6 +74,12 @@ GPU usage, including the resident CARLA process noted above.
 | Godot Forward+ on RTX 3070 Ti | 1 | 2 | 60.00 | 16.665 | 16.792 | 16.857 | 27.9% | 89.1% | 5,933 MiB |
 | Godot Forward+ on RTX 3070 Ti | 4 | 8 | 60.00 | 16.666 | 16.765 | 16.847 | 27.9% | 92.7% | 6,220 MiB |
 | Godot Forward+ on RTX 3070 Ti | 16 | 32 | 60.00 | 16.666 | 16.807 | 16.866 | 41.1% | 99.0% | 6,540 MiB |
+
+Bevy was not run on the RTX 3070 Ti. Its 16-agent comparison rows are AMD
+RADV measurements only. The NVIDIA table verifies that the Godot scene carried
+its frame rate to the available NVENC host, but it is not a cross-engine NVIDIA
+comparison. The renderer recommendation is therefore based on the like-for-like
+AMD rows, with the NVIDIA Godot run as a portability check.
 
 The retained 16-agent Bevy runs reached 13.59 fps with 359 of 360 frames over
 33.3 ms, 17.34 fps with 332 of 360 over the budget, and 18.87 fps with 357 of 360
@@ -85,6 +92,15 @@ requirement. Godot held its 60 fps cap with one frame over 33.3 ms in the
 Godot scene import took 187.9 ms with no agents, 207.6 ms with one agent, 243.8
 ms with four agents, and 420.5 ms with 16 agents. Its `load ms` value is asset
 import and scene creation, not a network or encoder measurement.
+
+Both prototypes used 16 mixed box agents with dynamic bodies and deterministic
+scripted circular patrol. Godot used `RigidBody3D` bodies, a static floor,
+gravity for cars and ground robots, and zero gravity for the drone stand-ins.
+Bevy used Rapier3D dynamic bodies, colliders, gravity scales, and a fixed 60 Hz
+schedule. Neither prototype implemented autonomous navigation or a nav mesh,
+and neither used final vehicle, robot, or drone dynamics. This is a renderer and
+basic body-stepping comparison, not a complete autonomy benchmark. Autonomous
+navigation and final agent dynamics remain acceptance work in issue #21.
 
 ## Published `moq-video` interop
 
@@ -111,15 +127,18 @@ contract. The bridge work is a focused GDExtension and C ABI adapter, not a copy
 of `moq-video`, and its Godot handoff remains unproven here.
 
 The direct Rust route is simpler in principle because Bevy systems can call
-published `moq-video` APIs in one process. This spike did not prove that Bevy's
-wgpu device exposes the allocation and timeline handles required by the public
-Vulkan slot contract, so it is an unmeasured alternative. Godot's route needs a
+published `moq-video` APIs in one process. The published
+`render::export::Exporter` copies a wgpu texture into an exportable image and
+timeline-semaphore slot and returns `Surface::Vulkan`, while
+`render::request_device` enables the required external semaphore extension.
+Bevy's `RenderCreation::Manual` can supply an existing wgpu device, but this
+prototype did not wire the exporter or prove that handoff. Godot's route needs a
 GDExtension and C ABI boundary, but it keeps the renderer and asset runtime that
-met the camera target. If the Godot handoff fails, revisit the direct Rust route
-with a focused Bevy handle-export experiment before accepting a replacement
-architecture.
+met the camera target. If the Godot handoff fails, try the published Bevy
+exporter path before accepting a replacement architecture.
 
-The `vulkan` backend measured above is RADV-specific in `moq-video` 0.22.11. The
+The `vulkan` backend measured above is RADV-specific in `moq-video` 0.22.11 and
+requires its non-default `vulkan-video` Cargo feature. The
 NVIDIA host must select the published `nvenc` backend with the same Vulkan
 external-image input. On the RTX 3070 Ti inventory host, the same probe reached
 4.880 ms p50, 7.923 ms p95, and 8.111 ms p99 at 1280x720, and 1.315 ms p50,
@@ -136,9 +155,11 @@ For the AMD VA-API path, FFmpeg's `h264_vaapi` test encoded 300 1280x720 frames
 from a CPU-generated frame uploaded to VA-API in 1.53 s, or about 196 fps. This
 does not call `moq-video` and does not prove the Vulkan-to-DMA-BUF bridge. The
 published `moq-video` source contains the DMA-BUF import, GPU resize, and VA-API
-encode path, which needs a separate DMA-BUF export acceptance test. A full
-PipeWire capture-to-MoQ latency measurement was outside this host's available
-compositor capture setup and remains a follow-up acceptance test.
+encode path, but its public API still needs a DMA-BUF constructor before a Godot
+export can feed that path. The first bridge work package must either land that
+upstream API or use PipeWire and CPU-upload fallback. A full PipeWire
+capture-to-MoQ latency measurement was outside this host's available compositor
+capture setup and remains a follow-up acceptance test.
 
 ## Packaging and follow-up plan
 
@@ -159,15 +180,12 @@ state. Third, add the anonymous teleoperation relay, fleet map and grid, and
 on-demand camera demand model. Fourth, add the Nix and container smoke test,
 asset license manifest, and a 16-agent acceptance benchmark on both this AMD
 VA-API host and the NVIDIA NVENC host. The bridge and acceptance quests are
-gates before a user-facing fleet launch.
+work gates before a user-facing fleet launch.
 
-This is an implementation PR for the completed spike. The Quest guide requires
-implementation PRs to add no quests except moves and rollovers, with verified
-out-of-scope follow-ups filed as GitHub issues. Keeping the follow-up files on
-this branch made `quest pr ready 16` reject the head with `add quests only on
-quest-plan/* or quest-import/* branches`. The completed m1 quest is therefore
-deleted here, while issue #21 preserves the four implementation work packages
-for a later quest-plan or quest-import PR.
+The Quest guide requires implementation PRs to add no quests except moves and
+rollovers, with verified out-of-scope follow-ups filed as GitHub issues. Issue
+#21 preserves the four implementation work packages for a later quest-plan or
+quest-import PR.
 
 Visual realism remains unverified against CARLA. The yard has licensed PBR
 surfaces and shadows, but the agent meshes are colored boxes and the scene is a
@@ -179,7 +197,9 @@ fleet is promoted as a realistic CARLA replacement.
 
 The throwaway prototypes used the following commands from the worktree. The
 prototype sources stay in `.tmp/` by design, so these commands describe the
-measurement harness rather than a checked-in reproduction artifact.
+measurement harness rather than a checked-in reproduction artifact. They assume
+the throwaway `.tmp/` harness already exists and are not standalone commands for
+a fresh checkout.
 
 ```text
 nix shell nixpkgs#godot nixpkgs#mesa nixpkgs#vulkan-tools --command bash -lc \
