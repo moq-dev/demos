@@ -1,0 +1,7 @@
+[application]
+config/name="Fleet Godot Vulkan probe"
+run/main_scene="res://probe.tscn"
+
+[display]
+window/size/viewport_width=64
+window/size/viewport_height=64

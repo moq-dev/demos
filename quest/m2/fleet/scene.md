@@ -22,7 +22,7 @@ Implementation guidance:
 
 ## Required
 
-- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - hard first gate proving Godot SubViewport handoff to `moq-video`
+- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - the scene remains blocked until the documented Godot Vulkan synchronization boundary is available, so no simulator work may promote a CPU-readback or guessed-handle path.
 
 ## Related
 

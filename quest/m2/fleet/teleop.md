@@ -25,4 +25,4 @@ Implementation guidance:
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
-- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md)
+- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - the worker cannot advertise camera tracks until the bridge handoff is unblocked.

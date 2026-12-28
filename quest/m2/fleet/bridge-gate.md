@@ -23,6 +23,10 @@ Implementation guidance:
 
 - linux - requires a Linux Vulkan GPU host (AMD RADV `desktop` or NVIDIA) to prove the headless Godot SubViewport to `moq-video` zero-copy handoff
 
+## Waiting
+
+- Godot upstream: expose a supported GDExtension synchronization boundary for a Forward+ `SubViewport` image, including declared transfer usage and renderer completion before an external queue-family release. Verify by rerunning `fleet/bridge/godot-probe.sh` and completing the published `moq-video` encode and relay decode smoke path without CPU readback.
+
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
