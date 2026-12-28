@@ -50,6 +50,10 @@ enum RawCommand {
 	Buttons {
 		#[serde(default)]
 		buttons: Vec<Button>,
+		/// The controller to hold them on, counted from 0. Viewers of a single-controller game,
+		/// and those that predate the choice, leave it out.
+		#[serde(default)]
+		controller: u8,
 		/// Ordered media timestamps at each pipeline stage.
 		#[serde(default)]
 		timestamps: Vec<RawTimestamp>,
@@ -67,15 +71,16 @@ pub enum Command {
 	/// Full button state for a viewer.
 	Buttons {
 		viewer: ViewerId,
+		/// The controller they are held on, not yet checked against those plugged in.
+		controller: u8,
 		buttons: Vec<Button>,
 		/// Ordered media timestamps at each pipeline stage.
 		timestamps: Vec<TimestampEntry>,
 	},
-	Reset,
+	/// A viewer wants the game reset.
+	Reset { viewer: ViewerId },
 	/// A viewer stopped publishing, went offline, or its command track failed.
-	Left {
-		viewer: ViewerId,
-	},
+	Left { viewer: ViewerId },
 }
 
 /// Read the commands of every viewer broadcast announced in `viewers`.
@@ -192,14 +197,21 @@ async fn read_commands(
 		};
 
 		let command = match command {
-			RawCommand::Buttons { buttons, timestamps } => Command::Buttons {
+			RawCommand::Buttons {
+				buttons,
+				controller,
+				timestamps,
+			} => Command::Buttons {
 				viewer: viewer.to_string(),
+				controller,
 				buttons,
 				timestamps: stages(timestamps),
 			},
 			RawCommand::Reset {} => {
 				tracing::info!(%viewer, "reset");
-				Command::Reset
+				Command::Reset {
+					viewer: viewer.to_string(),
+				}
 			}
 		};
 		if cmd_tx.send(command).await.is_err() {
@@ -287,6 +299,7 @@ mod tests {
 
 		let Command::Buttons {
 			viewer: from,
+			controller,
 			buttons,
 			timestamps,
 		} = recv(&mut rx).await
@@ -294,6 +307,8 @@ mod tests {
 			panic!("the viewer's commands ended at an unknown command");
 		};
 		assert_eq!(from, "alice");
+		// A viewer that names no controller plays the first.
+		assert_eq!(controller, 0);
 		assert_eq!(buttons, vec![Button::A]);
 		// Only known stages, the first of each, in pipeline order, without the one no Duration holds.
 		let timestamps: Vec<_> = timestamps.iter().map(|t| (t.label, t.ts)).collect();
@@ -304,6 +319,32 @@ mod tests {
 				("rendered", Duration::from_millis(3000))
 			]
 		);
+	}
+
+	/// A command names its controller, and dropping the field returns the viewer to the first.
+	#[tokio::test(start_paused = true)]
+	async fn commands_name_their_controller() {
+		let (origin, mut rx) = setup();
+		let mut viewer = Viewer::new(&origin, "alice");
+		kio::clock::sleep(Duration::from_millis(100)).await;
+
+		for (command, expected) in [
+			(r#"{"type":"buttons","buttons":["a"],"controller":1}"#, 1),
+			(r#"{"type":"buttons","buttons":["a"],"controller":255}"#, 255),
+			(r#"{"type":"buttons","buttons":["a"]}"#, 0),
+		] {
+			viewer.send(command);
+			let Command::Buttons { controller, .. } = recv(&mut rx).await else {
+				panic!("not a button command");
+			};
+			assert_eq!(controller, expected);
+		}
+
+		viewer.send(r#"{"type":"reset"}"#);
+		let Command::Reset { viewer } = recv(&mut rx).await else {
+			panic!("not a reset");
+		};
+		assert_eq!(viewer, "alice");
 	}
 
 	/// However many timestamps a viewer sends, the shared status retains at most one per stage.
@@ -404,7 +445,7 @@ mod tests {
 		assert_eq!(viewer, "alice");
 
 		bob.send(r#"{"type":"reset"}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Reset));
+		assert!(matches!(recv(&mut rx).await, Command::Reset { .. }));
 	}
 
 	/// A restarted viewer whose new broadcast takes over the path while the old one is still live
@@ -424,7 +465,7 @@ mod tests {
 		assert_eq!(viewer, "alice");
 
 		new.send(r#"{"type":"reset"}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Reset));
+		assert!(matches!(recv(&mut rx).await, Command::Reset { .. }));
 		drop(old);
 	}
 
@@ -445,6 +486,6 @@ mod tests {
 		let mut viewer = Viewer::new(&origin, "alice");
 		kio::clock::sleep(Duration::from_secs(1)).await;
 		viewer.send(r#"{"type":"reset"}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Reset));
+		assert!(matches!(recv(&mut rx).await, Command::Reset { .. }));
 	}
 }

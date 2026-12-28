@@ -6,16 +6,21 @@
 	"description": "MoQ Voice AI Demo - Talk to a Pipecat voice agent over MoQ",
 	"license": "(MIT OR Apache-2.0)",
 	"exports": {
-		".": "./src/voice-demo.tsx",
+		".": "./src/index.ts",
+		"./element": "./src/element.tsx",
+		"./embed": "./src/embed.ts",
 		"./cat": "./src/cat.tsx",
 		"./lib": "./src/lib.ts",
 		"./worker": "./worker/voice.ts"
 	},
 	"scripts": {
+		"dev": "vite --open",
+		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --only-failures"
+		"test": "bun test --isolate --conditions=browser --only-failures"
 	},
 	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
 		"@moq/auth": "^0.22.1",
 		"@moq/clock": "^0.22.1",
 		"@moq/json": "^0.22.2",
@@ -24,8 +29,13 @@
 		"solid-js": "^1.9.21"
 	},
 	"devDependencies": {
+		"@babel/core": "^7.28.0",
+		"@moq/libav": "^0.22.0",
+		"@types/babel__core": "^7.20.5",
 		"@types/bun": "^1.5.0",
+		"babel-preset-solid": "^1.9.19",
 		"typescript": "7.1.2",
-		"vite": "^8.4.6"
+		"vite": "^8.4.6",
+		"vite-plugin-solid": "^2.11.17"
 	}
 }

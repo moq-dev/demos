@@ -36,7 +36,6 @@ import { CAMERAS, parseCamera } from "./paths.ts";
 import template from "./player.html?raw";
 import { presence } from "./presence.ts";
 import type { Collision, Gear, Pose, TruckStatus } from "./schemas.ts";
-import style from "./style.css?inline";
 import { shiftGear, Truck } from "./truck.ts";
 import {
 	applyWheel,
@@ -57,12 +56,17 @@ export const PREVIEW = import.meta.env.DEV && new URLSearchParams(location.searc
  *
  * Everything it starts, window listeners and the input loop included, stops
  * when the returned function is called.
+ *
+ * A `compact` player is one part of someone else's page: it opens on a truck's camera, and leaves
+ * the page's URL, focus, and keys alone until the viewer is inside it.
  */
-export function mount(root: ShadowRoot, connection: Moq.Connection): () => void {
-	root.innerHTML = `<style>${style}</style>${template}`;
+export function mount(root: ShadowRoot, connection: Moq.Connection, compact: boolean): () => void {
+	const content = document.createElement("template");
+	content.innerHTML = template;
+	root.append(content.content);
 	preloadAerials();
 
-	const interaction = new Interaction(focusFromHash(window.location.hash));
+	const interaction = new Interaction(compact ? undefined : focusFromHash(window.location.hash));
 	const { driving, focused, hovered } = interaction;
 	const signals = new Moq.Signals.Effect();
 	// Window listeners outlive the shadow root, so they stop with the player.
@@ -109,6 +113,8 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 	// --- Discovery: maintain a Truck per announced camera broadcast. ---
 	const tiles = new Map<string, TruckTile>();
 	const vehicles = new Moq.Signals.Signal(0);
+	// Whether the next truck to appear takes a compact stage, until the viewer picks for themselves.
+	let tuning = compact;
 
 	signals.run((effect) => {
 		// Connection retracts old announcements on disconnect, so stale trucks are removed
@@ -129,18 +135,31 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 					const truck = new Truck({ broadcastId: entry.prefix, connection, driving, focused, hovered });
 					tiles.set(entry.prefix, new TruckTile(truck));
 					vehicles.set(tiles.size);
-					refreshFocusLayout();
+					added(truck);
 				} else if (entry.kind === "absent") {
 					const tile = tiles.get(entry.prefix);
 					tile?.dispose();
 					tiles.delete(entry.prefix);
 					vehicles.set(tiles.size);
-					if (tile && interaction.remove(tile.truck.id)) navigateFocus(undefined);
+					if (tile && interaction.remove(tile.truck.id)) departed();
 					refreshFocusLayout();
 				}
 			}
 		});
 	});
+
+	function added(truck: Truck) {
+		if (tuning && !focused.peek()) applyFocus(truck.id);
+		else refreshFocusLayout();
+	}
+
+	/** The focused truck left: a compact stage moves on to another, or waits for one. */
+	function departed() {
+		if (!compact) return navigateFocus(undefined);
+		const [next] = tiles.values();
+		tuning = true;
+		applyFocus(next?.truck.id);
+	}
 
 	// --- Offline state: say why the map is empty instead of showing nothing. ---
 	signals.run((effect) => {
@@ -400,10 +419,7 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 			if (candidate.root.hidden) return false;
 			const other = required(".pin", candidate.root).getBoundingClientRect();
 			return (
-				bounds.left < other.right &&
-				bounds.right > other.left &&
-				bounds.top < other.bottom &&
-				bounds.bottom > other.top
+				bounds.left < other.right && bounds.right > other.left && bounds.top < other.bottom && bounds.bottom > other.top
 			);
 		});
 		if (neighbours.length < 2) {
@@ -439,8 +455,11 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 	}
 
 	function navigateFocus(id: string | undefined) {
-		const hash = hashWithFocus(window.location.hash, id);
-		if (hash !== window.location.hash) window.location.hash = hash;
+		tuning = false;
+		if (!compact) {
+			const hash = hashWithFocus(window.location.hash, id);
+			if (hash !== window.location.hash) window.location.hash = hash;
+		}
 		applyFocus(id);
 	}
 
@@ -455,21 +474,26 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 	function refreshFocusLayout() {
 		const id = focused.peek();
 		const open = hasTruck(id);
+		// Read before `inert` drops it. A compact player only moves focus it already has.
+		const focusable = !compact || root.activeElement !== null;
 		els.backdrop.hidden = !open;
 		for (const el of root.querySelectorAll<HTMLElement>("main, footer")) el.inert = open;
 		if (id !== previousFocus) {
 			const last = previousFocus;
 			previousFocus = id;
-			requestAnimationFrame(() => {
-				if (open) els.inspector.querySelector<HTMLButtonElement>(".close-btn")?.focus();
-				else if (last) [...tiles.values()].find((tile) => tile.truck.id === last)?.focusMarker();
-			});
+			if (focusable)
+				requestAnimationFrame(() => {
+					if (open) els.inspector.querySelector<HTMLButtonElement>(".close-btn")?.focus();
+					else if (last) [...tiles.values()].find((tile) => tile.truck.id === last)?.focusMarker();
+				});
 		}
 		// Keep markers aligned when the layout changes.
 		scheduleRefit();
 	}
 
-	window.addEventListener("hashchange", () => applyFocus(focusFromHash(window.location.hash)), listen);
+	if (!compact) {
+		window.addEventListener("hashchange", () => applyFocus(focusFromHash(window.location.hash)), listen);
+	}
 
 	// --- Keyboard steering for the active truck. ---
 	const held = new Set<string>();
@@ -497,7 +521,7 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 			// The window sees the host element as the target, so read the focused node
 			// inside the shadow root instead.
 			const target = e.composedPath()[0];
-			if (!ownsKey(target, root)) return;
+			if (!ownsKey(target, root, compact)) return;
 			// The calibration dialog owns the player's keys while it's up, so that
 			// working the pedals to bind them can't also steer.
 			if (calibration) {
@@ -506,10 +530,10 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 				return;
 			}
 			if (e.metaKey || e.ctrlKey || e.altKey) return;
-			if (k === "tab" && hasTruck(focused.peek())) {
-				const controls = [
-					...els.inspector.querySelectorAll<HTMLElement>("button:not(:disabled), summary"),
-				].filter((el) => el.getClientRects().length > 0);
+			if (k === "tab" && !compact && hasTruck(focused.peek())) {
+				const controls = [...els.inspector.querySelectorAll<HTMLElement>("button:not(:disabled), summary")].filter(
+					(el) => el.getClientRects().length > 0,
+				);
 				const first = controls[0];
 				const last = controls[controls.length - 1];
 				if (e.shiftKey && root.activeElement === first) {
@@ -624,7 +648,8 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 		// A new run must arm independently, even after releasing with a pedal down.
 		if (!held.size) source.set(arbitrate(driving.peek() ? source.peek() : "keyboard", sample));
 		const wheelInput = source.peek() === "wheel" ? sample : undefined;
-		if (!driving.peek() && wheelInput?.moved) intentTruck();
+		// A compact stage opens on a truck nobody picked, so a wheel must be aimed at it too.
+		if (!driving.peek() && wheelInput?.moved && (!compact || root.activeElement)) intentTruck();
 		if (wheelInput) wheelButtons(wheelInput);
 
 		const truck = activeTruck();
@@ -812,6 +837,8 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 			this.root.hidden = true;
 			els.markers.appendChild(this.root);
 			this.#card = this.root.querySelector(".card") as HTMLDivElement;
+			// Clicking anywhere on a compact card must give it the keys.
+			if (compact) this.#card.tabIndex = 0;
 			this.#panel.className = "truck";
 			els.inspector.appendChild(this.#panel);
 
@@ -923,9 +950,9 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 				const isHovered = effect.get(hovered) === this.truck.id && !effect.get(focused);
 				this.root.dataset.preview = String(isHovered);
 				q(".card").hidden = !isFocused && !isHovered;
-				q(".card").setAttribute("role", isFocused ? "dialog" : "region");
+				q(".card").setAttribute("role", isFocused && !compact ? "dialog" : "region");
 				q(".card").setAttribute("aria-label", this.truck.id);
-				q(".card").setAttribute("aria-modal", String(isFocused));
+				q(".card").setAttribute("aria-modal", String(isFocused && !compact));
 				const status = effect.get(this.truck.status);
 				const { self, others, count } = partition(status?.drivers ?? {}, effect.get(this.truck.driverId));
 				this.#others.set(others);
@@ -983,8 +1010,7 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 			// Camera readiness is separate from telemetry and control ownership.
 			this.#signals.run((effect) => {
 				const visible =
-					effect.get(focused) === this.truck.id ||
-					(!effect.get(focused) && effect.get(hovered) === this.truck.id);
+					effect.get(focused) === this.truck.id || (!effect.get(focused) && effect.get(hovered) === this.truck.id);
 				const decoded = effect.get(this.truck.videoDecoder.out.timestamp) !== undefined;
 				const stalled = effect.get(this.truck.videoDecoder.out.stalled);
 				const live = visible && decoded && !stalled;
@@ -1019,9 +1045,7 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 				const mine = me ? s?.media_pipeline[me] : undefined;
 				const roundTrip = effect.get(this.truck.roundTripMs);
 				q(".rtt").textContent = roundTrip == null ? "Not measured" : `${Math.round(roundTrip)} ms`;
-				q(".lat").textContent = mine?.length
-					? mine.map((l) => `${l.label} ${l.ms} ms`).join(" · ")
-					: "Not measured";
+				q(".lat").textContent = mine?.length ? mine.map((l) => `${l.label} ${l.ms} ms`).join(" · ") : "Not measured";
 				this.#renderCollision(s);
 			});
 
@@ -1186,7 +1210,7 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 				const tile = new TruckTile(truck);
 				tiles.set(path, tile);
 				vehicles.set(tiles.size);
-				refreshFocusLayout();
+				added(truck);
 				return truck;
 			});
 			signals.cleanup(cleanup);
@@ -1203,9 +1227,8 @@ export function mount(root: ShadowRoot, connection: Moq.Connection): () => void 
 	window.addEventListener(
 		"pagehide",
 		(event) => {
-			if (event.persisted) return;
-			dispose();
-			connection.close();
+			// The connection ends its own sessions, and may be the page's.
+			if (!event.persisted) dispose();
 		},
 		listen,
 	);

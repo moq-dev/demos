@@ -57,9 +57,7 @@
 	gap: 0.5rem;
 }
 .cal-actions button {
-	font:
-		0.7rem ui-monospace,
-		monospace;
+	font: 0.7rem var(--_font-mono);
 	color: var(--text);
 	background: #000;
 	border: 1px solid var(--line);

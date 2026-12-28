@@ -1,10 +1,10 @@
 [package]
 name = "moq-boy"
-description = "MoQ Boy - Crowd-controlled Game Boy streaming"
+description = "MoQ Boy - Crowd-controlled Game Boy and NES streaming"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
-keywords = ["moq", "gameboy", "streaming", "emulator", "live"]
+keywords = ["moq", "gameboy", "nes", "streaming", "emulator"]
 categories = ["multimedia::video", "emulators", "network-programming"]
 
 version = "0.5.12"
@@ -40,6 +40,9 @@ moq-tokio = { version = "0.22.6", features = ["env-filter", "watch"] }
 moq-video = { version = "0.22.11", features = ["nvidia", "vaapi"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The NES core. It turns on tracing's `release_max_level_info`, so a release build of anything sharing
+# its feature resolution drops debug and trace logs whatever RUST_LOG says.
+tetanes-core = "1"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync"] }
 tracing = "0.1"
 usage-rs = { version = "7.3.0", features = ["completions", "config"] }

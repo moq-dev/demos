@@ -17,6 +17,7 @@ test("a touch user can read a peer's name without hovering", async () => {
 	using media = spyOn(window, "matchMedia").mockReturnValue(coarse);
 	const name = new Name({
 		path: "peer/camera.hang",
+		slot: new Signal(undefined),
 		source: { role: "watch", user: { name: new Signal("Ada") } },
 		overlay: () => () => {},
 	} as unknown as Broadcast);

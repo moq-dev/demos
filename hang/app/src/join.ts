@@ -1,3 +1,4 @@
+import { yieldNow } from "@moq/clock";
 import * as Moq from "@moq/net";
 import { type Getter, Signal } from "@moq/signals";
 import type * as Protocol from "./protocol";
@@ -21,12 +22,15 @@ interface JoinProps {
 	wake?: Getter<number>;
 }
 
-function redial(connection: JoinProps["connection"]): void {
+export function redial(connection: Pick<JoinProps["connection"], "retry" | "enabled">): void {
 	if (connection.retry) {
 		connection.retry();
 	} else if (connection.enabled?.peek()) {
-		connection.enabled.set(false);
-		connection.enabled.set(true);
+		// A failed dial resets only after MoQ sees the handle disabled. In one turn the signal
+		// would coalesce the off/on pair and leave the failed URL in place.
+		const { enabled } = connection;
+		enabled.set(false);
+		void yieldNow().then(() => enabled.set(true));
 	}
 }
 

@@ -2,6 +2,7 @@ import type * as Moq from "@moq/net";
 import type { Signal } from "@moq/signals";
 import type { JSX } from "@solidjs/web";
 import { type Accessor, createMemo, Show } from "solid-js";
+import { redial } from "../join";
 import Settings from "../settings";
 import { solid } from "../util/solid";
 import { Banner } from "./banner";
@@ -11,15 +12,6 @@ export type Connection = Pick<Moq.Connection, "status" | "transport" | "liveness
 	enabled?: Signal<boolean>;
 	retry?: () => void;
 };
-
-function redial(connection: Connection): void {
-	if (connection.retry) {
-		connection.retry();
-	} else if (connection.enabled?.peek()) {
-		connection.enabled.set(false);
-		connection.enabled.set(true);
-	}
-}
 
 /** Where the room's connection stands, as a visitor sees it. */
 type Status =

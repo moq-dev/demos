@@ -1,5 +1,5 @@
 /**
- * The non-UI Game Boy session backend.
+ * The non-UI game session backend.
  *
  * Lives in its own module (not the package entry) so UI components can import
  * `Game`/`KEY_MAP` without pulling in `index.ts`, which re-exports the element.
@@ -20,13 +20,19 @@ export interface GameConfig {
 	/** MoQ connection to the relay. */
 	connection: Moq.Connection;
 	/** The origin viewer broadcasts are published into and the game broadcast arrives in. */
-	origin: Moq.Origin.Producer;
+	origin: Moq.Origin.Table;
 	/** Shared signal tracking which game is currently expanded. */
 	expanded: Moq.Signals.Signal<string | undefined>;
 	/** MoQ path prefix for game broadcasts (e.g. "anon/boy/game"). */
 	gamePrefix: string;
 	/** MoQ path prefix for viewer broadcasts (e.g. "anon/boy/viewer"). */
 	viewerPrefix: string;
+}
+
+/** The parts of the catalog's video section that size the picture. */
+interface Catalog {
+	display?: Dimensions;
+	renditions: Record<string, { codedWidth?: number; codedHeight?: number }>;
 }
 
 /** A command with captured timestamps, published via the command signal. */
@@ -41,12 +47,30 @@ interface Command {
 // Stop publishing commands after 60s of no input.
 const FEEDBACK_IDLE = Duration.secs(60);
 
-// Game Boy native resolution.
-const GB_WIDTH = 160;
-const GB_HEIGHT = 144;
-const GB_PIXELS = GB_WIDTH * GB_HEIGHT;
+// The most controllers any supported console has.
+const MAX_CONTROLLERS = 4;
 
-/** Key mapping from keyboard keys to Game Boy buttons. */
+/** A picture size in pixels. */
+export interface Dimensions {
+	/** The width in pixels. */
+	width: number;
+	/** The height in pixels. */
+	height: number;
+}
+
+/** The console's native resolution: the catalog's display size, or else its largest rendition. */
+export function nativeDimensions(catalog: Catalog | undefined): Dimensions | undefined {
+	const sizes = Object.values(catalog?.renditions ?? {}).map(({ codedWidth = 0, codedHeight = 0 }) => ({
+		width: codedWidth,
+		height: codedHeight,
+	}));
+	const { width, height } =
+		catalog?.display ??
+		sizes.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a), { width: 0, height: 0 });
+	return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
+/** Key mapping from keyboard keys to console buttons. */
 export const KEY_MAP: Record<string, string> = {
 	ArrowUp: "up",
 	w: "up",
@@ -69,7 +93,7 @@ export const KEY_MAP: Record<string, string> = {
 };
 
 /**
- * A Game Boy streaming session for the non-UI backend.
+ * A game streaming session for the non-UI backend.
  *
  * Manages video/audio playback, input commands, and status tracking
  * for a single game session. The UI layer reads signals from this
@@ -96,6 +120,12 @@ export class Game {
 	readonly volume = new Moq.Signals.Signal(0.25);
 	/** The latest status the emulator published, or undefined before the first. */
 	readonly status = new Moq.Signals.Signal<GameStatus | undefined>(undefined);
+	/** How many controllers viewers can pick between. */
+	readonly controllers = new Moq.Signals.Signal(1);
+	/** The controller this viewer plays, counted from 0. */
+	readonly controller = new Moq.Signals.Signal(0);
+	/** The native resolution of the video, or undefined before the catalog arrives. */
+	readonly dimensions = new Moq.Signals.Signal<Dimensions | undefined>(undefined);
 	/** The identifier of this viewer's command broadcast while it publishes. */
 	readonly viewerId = new Moq.Signals.Signal<string | undefined>(undefined);
 
@@ -122,7 +152,7 @@ export class Game {
 	/** Plays decoded audio. */
 	readonly audioEmitter: Watch.Audio.Emitter;
 
-	/** The Game Boy buttons currently held down. */
+	/** The console buttons currently held down. */
 	readonly heldButtons = new Set<string>();
 	/** Snapshot of heldButtons at the last send, for immediate local feedback. */
 	readonly localButtons = new Moq.Signals.Signal<readonly string[]>([]);
@@ -166,6 +196,7 @@ export class Game {
 		this.sync = new Watch.Sync({ delay: this.delay });
 		this.#signals.cleanup(() => this.sync.close());
 
+		this.#signals.run((effect) => this.dimensions.set(nativeDimensions(effect.get(this.videoSource.out.catalog))));
 		this.#signals.run(this.#runPixelBudget.bind(this));
 
 		const videoEnabled = new Moq.Signals.Signal(true);
@@ -215,6 +246,7 @@ export class Game {
 
 		// Subscribe to status track.
 		this.#signals.run(this.#runStatus.bind(this));
+		this.#signals.run(this.#runControllers.bind(this));
 
 		// The command broadcast, published while this viewer gives input.
 		this.#signals.run(this.#runCommands.bind(this, connection, config.origin));
@@ -225,7 +257,16 @@ export class Game {
 	sendButtons() {
 		const buttons = [...this.heldButtons];
 		this.localButtons.set(buttons);
-		this.sendCommand({ type: "buttons", buttons });
+		// Named only where there is a choice, so a single-controller game's commands stay as they always were.
+		const controller = this.controllers.peek() > 1 ? { controller: this.controller.peek() } : {};
+		this.sendCommand({ type: "buttons", buttons, ...controller });
+	}
+
+	/** Play another controller, taking any held buttons along. */
+	selectController(controller: number) {
+		this.controller.set(controller);
+		// Joins right away, so the other players see it before the first press.
+		this.sendButtons();
 	}
 
 	/** Send a command to the emulator. Dropped while disconnected, since it would land late and out of context. */
@@ -265,9 +306,24 @@ export class Game {
 
 	#runPixelBudget(effect: Moq.Signals.Effect) {
 		const exp = effect.get(this.expanded);
-		// Native GB is 160x144 = 23040 pixels. When expanded, allow 4x for quality.
-		const pixels = exp === this.sessionId ? GB_PIXELS * 4 : GB_PIXELS;
+		const native = effect.get(this.dimensions);
+		if (!native) {
+			this.#target.set(undefined);
+			return;
+		}
+		// Native on the grid. When expanded, allow 4x for quality.
+		const pixels = native.width * native.height * (exp === this.sessionId ? 4 : 1);
 		this.#target.set({ pixels });
+	}
+
+	#runControllers(effect: Moq.Signals.Effect) {
+		const status = effect.get(this.status);
+		if (!status) return;
+
+		const controllers = Math.min(Math.max(Math.trunc(status.controllers ?? 1), 1), MAX_CONTROLLERS);
+		this.controllers.set(controllers);
+		// The game can come back with fewer controllers than the one picked.
+		if (this.controller.peek() >= controllers) this.controller.set(0);
 	}
 
 	#runVideoEnabled(videoEnabled: Moq.Signals.Signal<boolean>, effect: Moq.Signals.Effect) {
@@ -319,7 +375,7 @@ export class Game {
 		effect.timer(() => this.#feedbackActive.set(false), FEEDBACK_IDLE);
 	}
 
-	#runCommands(connection: Moq.Connection, origin: Moq.Origin.Producer, effect: Moq.Signals.Effect) {
+	#runCommands(connection: Moq.Connection, origin: Moq.Origin.Table, effect: Moq.Signals.Effect) {
 		// Publishing goes through the origin, but gate on a live connection anyway: a command broadcast
 		// for a game nobody is connected to is feedback into the void. Losing it or deactivating drops
 		// pending input, which would otherwise replay on the next broadcast.

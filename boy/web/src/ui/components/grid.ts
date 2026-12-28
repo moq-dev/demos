@@ -1,5 +1,5 @@
-import * as DOM from "@moq-demos/ui/dom";
 import type { Dispose, Effect } from "@moq/signals";
+import * as DOM from "@moq-demos/ui/dom";
 import type MoqBoy from "../../element.ts";
 import type { Game } from "../../game.ts";
 import { gameCard } from "./game-card.ts";
@@ -7,9 +7,11 @@ import { gameCard } from "./game-card.ts";
 /** What the grid reads from the element. */
 type GridSource = Pick<MoqBoy, "games" | "expanded"> & { connection: Pick<MoqBoy["connection"], "status"> };
 
-/** Every discovered game, or why there is none. */
-export function grid(parent: Effect, boy: GridSource): HTMLElement {
+/** Every discovered game, or why there is none. When `compact`, it takes focus and the game's keys. */
+export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElement {
 	const root = DOM.create("div", { className: "boy__grid" });
+	// Clicking anywhere on a compact stage must give it the keys.
+	if (compact) root.tabIndex = 0;
 
 	parent.run((effect) => {
 		root.classList.toggle("boy__grid--expanded", effect.get(boy.expanded) !== undefined);
@@ -39,7 +41,7 @@ export function grid(parent: Effect, boy: GridSource): HTMLElement {
 			if (cards.has(game)) continue;
 			cards.set(
 				game,
-				parent.run((card) => DOM.render(card, root, gameCard(card, game))),
+				parent.run((card) => DOM.render(card, root, gameCard(card, game, compact ? root : undefined))),
 			);
 		}
 	});

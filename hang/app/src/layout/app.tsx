@@ -8,7 +8,7 @@ import { StatusBanner, StatusPill } from "./status";
 // The layout inside a room, under its header.
 export default function App(props: { children: JSX.Element; connection: Moq.Connection; retry: () => void }) {
 	return (
-		<div class="p-4 mx-auto w-full flex flex-col min-h-dvh">
+		<div class="px-4 pt-4 mx-auto w-full flex flex-col min-h-dvh">
 			<Header connection={props.connection} />
 			<StatusBanner connection={props.connection} retry={props.retry} />
 			{props.children}
@@ -18,7 +18,7 @@ export default function App(props: { children: JSX.Element; connection: Moq.Conn
 
 function Header(props: { connection: Moq.Connection }) {
 	return (
-		<header class="flex flex-wrap items-center justify-between leading-none text-xl">
+		<header class="relative z-[890] pointer-events-none [&_a]:pointer-events-auto [&_button]:pointer-events-auto flex flex-wrap items-center justify-between leading-none text-xl">
 			<Logo connection={props.connection} />
 			<StatusPill connection={props.connection} />
 			<RoomNav />
@@ -77,10 +77,7 @@ export function RoomNav() {
 				<span class="icon-[mdi--share-variant]" />
 			</button>
 			{/* Mounted even while empty, since a screen reader only announces changes to a region it already knows. */}
-			<span
-				role="status"
-				class="absolute top-full right-0 w-max max-w-[calc(100vw-2rem)] px-2 text-sm text-right"
-			>
+			<span role="status" class="absolute top-full right-0 w-max max-w-[calc(100vw-2rem)] px-2 text-sm text-right">
 				{copied() === "copied"
 					? "Copied to clipboard"
 					: copied() === "failed"

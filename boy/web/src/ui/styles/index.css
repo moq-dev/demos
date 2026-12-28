@@ -1,5 +1,7 @@
+@import "@moq-demos/ui/embed.css";
 @import "./variables.css";
 @import "./grid.css";
 @import "./card.css";
 @import "./controls.css";
 @import "./stats.css";
+@import "./compact.css";

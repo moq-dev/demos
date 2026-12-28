@@ -190,8 +190,9 @@ export class Canvas {
 
 			const scene = effect.get(this.scene);
 			const draw = (now: DOMHighResTimeStamp) => {
-				context.clear();
-				background.render(now);
+				const spatial = Settings.layout.peek() === "spatial";
+				context.clear(spatial);
+				if (spatial) background.render(now);
 				scene?.(now);
 			};
 

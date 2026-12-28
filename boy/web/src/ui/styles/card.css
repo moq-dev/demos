@@ -44,7 +44,8 @@
 /* Video canvas */
 .boy__video {
 	width: 100%;
-	aspect-ratio: 10 / 9;
+	/* Set from the video's dimensions once known. A Game Boy's until then. */
+	aspect-ratio: var(--boy-aspect, 10 / 9);
 	cursor: pointer;
 	object-fit: contain;
 	display: block;
@@ -60,14 +61,15 @@
 .boy__card--expanded .boy__video {
 	height: 100%;
 	min-height: 0;
-	max-height: 576px;
+	/* The height at the screen's max-width. */
+	max-height: calc(640px / (var(--boy-aspect, 10 / 9)));
 }
 
 /* Reserve space below the canvas so live input never covers the game or shifts the grid. */
 .boy__players {
-	background: var(--color-black-alpha-85);
-	color: var(--color-white);
-	font: 0.75rem / 1.5 monospace;
+	background: var(--_surface);
+	color: var(--_ink);
+	font: 0.75rem / 1.5 var(--_font-mono);
 	border-radius: var(--spacing-8);
 	padding: var(--spacing-8);
 }
@@ -98,8 +100,8 @@
 
 .boy__mode {
 	flex: none;
-	color: var(--color-white);
-	background: var(--color-white-alpha-15);
+	color: var(--_ink);
+	background: var(--_surface-2);
 	padding: var(--spacing-2) var(--spacing-8);
 	border-radius: 1rem;
 }

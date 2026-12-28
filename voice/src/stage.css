@@ -1,0 +1,200 @@
+@import "@moq-demos/ui/embed.css";
+
+:host {
+	color-scheme: dark;
+}
+
+/* The media elements carrying the call. */
+.hidden {
+	display: none;
+}
+
+p {
+	margin: 0;
+}
+
+.voice {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	grid-template: minmax(0, 1fr) auto / 36% minmax(0, 1fr);
+	gap: 3cqh 4cqw;
+	padding: 5cqh 4cqw 4cqh;
+}
+
+.voice__visual {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	min-width: 0;
+	min-height: 0;
+}
+
+.voice__cat {
+	width: min(100%, 22rem);
+	height: auto;
+	aspect-ratio: 1;
+	flex: none;
+}
+
+.buffer-lead {
+	width: min(100%, 22rem);
+	margin: 0.5rem auto 0;
+	color: var(--_ink);
+	font: clamp(0.55rem, 2.8cqh, 0.75rem) var(--_font-mono);
+}
+
+.buffer-lead__heading {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.15rem;
+	margin-bottom: 0.25rem;
+}
+
+.buffer-lead__label {
+	color: var(--_ink-2);
+	text-transform: uppercase;
+	letter-spacing: 0.16em;
+}
+
+.buffer-lead__value {
+	color: var(--_accent);
+	white-space: nowrap;
+}
+
+.buffer-lead__track {
+	height: 0.375rem;
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--_surface-2);
+	box-shadow: inset 0 0 0 1px var(--_line);
+}
+
+.buffer-lead__fill {
+	height: 100%;
+	border-radius: inherit;
+	background: var(--_accent);
+	transition: width 100ms linear;
+}
+
+.voice__body {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 5cqh;
+	min-width: 0;
+	min-height: 0;
+}
+
+.voice__caption {
+	font-size: clamp(0.8rem, 5.5cqh, 1.4rem);
+	line-height: 1.4;
+}
+
+/* What was said replaces the status, keeping its newest words in view. */
+.voice__caption--said [role="status"] {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.voice__caption--said {
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	max-height: 5.6em;
+	overflow: hidden;
+}
+
+.voice__said {
+	color: var(--_ink);
+	overflow-wrap: anywhere;
+}
+
+.voice__said b {
+	color: var(--_accent);
+	font: 0.8em var(--_font-mono);
+}
+
+.voice__interim,
+.voice__privacy {
+	color: var(--_ink-3);
+}
+
+.voice__failed {
+	color: var(--_marker);
+}
+
+.voice__actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 1rem;
+}
+
+.voice button {
+	min-height: 2.75rem;
+	padding: 0 clamp(1rem, 4cqw, 2rem);
+	border: 1px solid var(--_accent);
+	border-radius: 0.6rem;
+	background: var(--_accent);
+	color: var(--_on-accent);
+	font: 700 clamp(0.9rem, 5cqh, 1.25rem) var(--_font-sans);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.voice button.voice__stop {
+	border-color: var(--_line-strong);
+	background: var(--_surface);
+	color: var(--_ink);
+}
+
+.voice button:hover {
+	border-color: var(--_ink);
+}
+
+.voice button:focus-visible {
+	outline: 2px solid var(--_ink);
+	outline-offset: 3px;
+}
+
+.voice button:disabled {
+	border-color: transparent;
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.voice__clock {
+	color: var(--_ink-3);
+	font: 0.9rem var(--_font-mono);
+}
+
+.voice__privacy {
+	grid-column: 1 / -1;
+	font-size: clamp(0.625rem, 3cqh, 0.8rem);
+	line-height: 1.35;
+	text-align: center;
+}
+
+/* Turnstile's widget needs 300px, so the bot check takes the cat's place. */
+.voice--challenge {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.voice--challenge .voice__visual {
+	display: none;
+}
+
+.voice--challenge .voice__body {
+	align-items: center;
+	text-align: center;
+}
+
+::slotted([slot="challenge"]) {
+	width: min(100%, 22rem);
+}
