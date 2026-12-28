@@ -4,6 +4,7 @@ use std::f32::consts::TAU;
 
 use super::actor::Posed;
 use super::shape::{self, Solid};
+use crate::grid::BOUNDS;
 use crate::wire::{Aabb, Point, Vec3};
 
 const BEAMS: usize = 16;
@@ -79,7 +80,9 @@ pub fn scan(solids: &[Solid], posed: &[Posed], tiles: &[Aabb], seconds: f64, mut
 					.filter_map(|target| target.range(elevation))
 					.min_by(f32::total_cmp);
 				if let Some(range) = range.filter(|range| *range <= RANGE) {
-					let position = std::array::from_fn(|axis| origin[axis] + direction[axis] * range);
+					let mut position: Vec3 = std::array::from_fn(|axis| origin[axis] + direction[axis] * range);
+					// Rounding can put a return from the ground just beneath it, outside every tile.
+					position[1] = position[1].max(BOUNDS.min[1]);
 					push(shade(position, range / RANGE, age), rank);
 				}
 			}

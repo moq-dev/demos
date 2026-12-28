@@ -95,3 +95,27 @@ fn the_lidar_casts_shadows_within_the_watched_tiles() {
 	assert!(blocked.iter().all(|x| *x < -10.51), "the wall was seen through the box");
 	assert!(scan(&[wall], &[15]).is_empty(), "cast toward a tile nobody watches");
 }
+
+/// Rounding can put a return just beneath the floor, which would drop a whole ring. Which heights do
+/// that depends on the platform's `sin`, so try many.
+#[test]
+fn every_ground_return_lands_in_a_tile() {
+	let ground = Solid::new([0.0, -0.1, 0.0], [48.0, 0.1, 48.0], [0; 3]);
+	let tiles: Vec<_> = (0..TILES).map(grid::tile).collect();
+	let model = actor::Model::new(vec![Solid::new([0.0; 3], [0.1; 3], [0; 3])], 0.0);
+	for step in 0..50 {
+		let actor = Actor {
+			model: model.clone(),
+			motion: actor::Motion::Fixed([0.0; 3]),
+			attachments: Vec::new(),
+			lidar: Some(1.0 + step as f32 * 0.02),
+		};
+		let posed: Vec<_> = actor.pose(0.0).collect();
+		let mut returns = 0;
+		lidar::scan(&[ground], &posed, &tiles, 0.0, |point, _| {
+			returns += 1;
+			assert!(grid::locate(point.position).is_some(), "{point:?}");
+		});
+		assert!(returns > 0);
+	}
+}

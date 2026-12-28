@@ -19,15 +19,15 @@ The producer (`pointcloud/rs`) and `viewer.md` build against this single contrac
   {
     "version": 1,
     "bounds": { "min": [-24, 0, -24], "max": [24, 12, 24] },
-    "targetHz": 20,
+    "targetHz": 10,
     "tiles": [
       {
         "id": "0:0",
         "min": [-24, 0, -24],
         "max": [-12, 12, -12],
         "lods": {
-          "coarse": { "track": "tile/0/0/coarse", "maxPoints": 2048 },
-          "fine": { "track": "tile/0/0/fine", "maxPoints": 16384 }
+          "coarse": { "track": "tile/0/0/coarse", "maxPoints": 768 },
+          "fine": { "track": "tile/0/0/fine", "maxPoints": 4096 }
         }
       }
     ]

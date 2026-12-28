@@ -30,7 +30,11 @@ just pointcloud-producer https://relay.example.com/demo   # against another
 
 A watched track costs `points × 80 × hz` bits per second. By default that is 0.6 Mbps for a coarse
 tile, 3.3 Mbps for a fine one, and 9.9 Mbps for the whole scene in coarse, which is what a zoomed-out
-viewer pulls. On a fast network, try `--hz 20 --coarse-points 2048 --fine-points 16384`.
+viewer pulls. On a fast network, try more:
+
+```bash
+just pointcloud-producer http://localhost:4443 --hz 20 --coarse-points 2048 --fine-points 16384
+```
 
 Nothing is computed for a tile nobody watches, and the producer sleeps while nobody watches any.
 
@@ -103,5 +107,8 @@ the newest without waiting for anything older. All integers are little-endian.
 - Points come in no useful order, and one has no identity from frame to frame.
 - The reference producer timestamps frames with Unix time, and frames from one tick share a
   timestamp across tiles.
-- A relay may first hand a new subscriber the last frame from before the tile went to sleep. Its
-  timestamp tells: skip a frame well behind the other tiles.
+- The first frame a new subscriber gets may be the tile's last from before it went to sleep, however
+  long ago, and every tile may have slept at once. Treat a tile as live once its timestamp advances.
+- A superseded frame stays deliverable for one second. A subscriber skips it by default, so on a link
+  slower than its tiles, frames can be cut off before they finish. Such a viewer should pull fewer
+  tiles, or allow some delay in its subscription.

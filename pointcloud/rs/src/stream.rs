@@ -16,6 +16,11 @@ use crate::scene::Scene;
 /// The most points a tile may be given. 10 MB a frame is already far past any real link.
 const MAX_POINTS: u32 = 1 << 20;
 
+/// How long a superseded frame may still be delivered. Viewers skip to the newest by default, but one
+/// on a link slower than its tiles can ask for this much slack, so each frame finishes instead of
+/// being cut off by the next.
+const MAX_AGE: Duration = Duration::from_secs(1);
+
 /// How to publish the scene.
 pub struct Options {
 	/// Frames per second of each watched track.
@@ -70,7 +75,7 @@ impl Stream {
 			for lod in [Lod::Coarse, Lod::Fine] {
 				let name = grid::track_name(tile, lod);
 				let track = broadcast
-					.create_track(name.as_str(), info.clone())
+					.create_track(name.as_str(), info.clone().with_max_age(MAX_AGE))
 					.with_context(|| format!("duplicate {name} track"))?;
 				layers.push(Layer { tile, lod, track });
 			}
