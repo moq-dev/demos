@@ -115,8 +115,9 @@ published `moq-video` APIs in one process. This spike did not prove that Bevy's
 wgpu device exposes the allocation and timeline handles required by the public
 Vulkan slot contract, so it is an unmeasured alternative. Godot's route needs a
 GDExtension and C ABI boundary, but it keeps the renderer and asset runtime that
-met the camera target. The bridge quest compares both routes before it accepts
-the architecture.
+met the camera target. If the Godot handoff fails, revisit the direct Rust route
+with a focused Bevy handle-export experiment before accepting a replacement
+architecture.
 
 The `vulkan` backend measured above is RADV-specific in `moq-video` 0.22.11. The
 NVIDIA host must select the published `nvenc` backend with the same Vulkan
@@ -149,7 +150,7 @@ The first Bevy render build was about two minutes with the workspace compiler
 cache warm. A clean toolchain build was not measured. The spike prototypes remain
 under `.tmp/` and are not part of the change.
 
-The follow-up plan is four independently landable `m2/fleet` quests. First,
+The follow-up plan is four ordered `m2/fleet` quests. First,
 prove the Godot-to-Vulkan-slot handoff, reuse the existing CARLA bridge, select
 the `moq-video` backend, and add a PipeWire and DMA-BUF fallback. Second, create
 the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic agent

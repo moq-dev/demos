@@ -20,9 +20,10 @@ Ship a clean Nix and container smoke path for the fleet and record a reproducibl
 
 ## Waiting
 
-- moq-dev/demos: `/quest/m2/fleet/bridge.md` and `/quest/m2/fleet/scene.md` - the handoff and
-  final scene must be complete before this cross-GPU acceptance run. Check both
-  quests' recorded evidence.
+- moq-dev/demos: `/quest/m2/fleet/bridge.md`, `/quest/m2/fleet/scene.md`, and
+  `/quest/m2/fleet/teleop.md` - the handoff, final scene, and demand path must be
+  complete before this cross-GPU acceptance run. Check all three quests'
+  recorded evidence.
 
 ## Related
 

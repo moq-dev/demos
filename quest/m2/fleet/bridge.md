@@ -11,7 +11,10 @@ Prove that a Godot `SubViewport` frame can reach the public `moq-video` Vulkan o
 - Select the RADV `vulkan` backend on AMD and the published `nvenc` backend on NVIDIA. Add a DMA-BUF path for VA-API when the Godot device cannot share Vulkan handles.
 - Reuse and generalise the existing `carla/bridge` slot ring, C ABI, demand parking, and SD/HD publisher instead of creating a second GPU bridge. Limit new code to the Godot-side copy and handle export plus backend selection.
 - Fail the quest with recorded evidence if Godot cannot expose the required synchronization. Do not copy private `moq-video` code into the demo.
-- Measure one frame, then the maximum concurrent encoder budget beside the 16-agent scene. Define a shared-camera, lower-rendition, or spectator fallback when NVIDIA demand exceeds the host's encoder budget.
+- Measure one frame, then the maximum concurrent encoder budget beside the
+  spike's generated stand-in yard or the completed 16-agent scene. Define a
+  shared-camera, lower-rendition, or spectator fallback when NVIDIA demand
+  exceeds the host's encoder budget.
 
 ## Hosts
 
