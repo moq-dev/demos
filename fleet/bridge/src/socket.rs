@@ -37,6 +37,7 @@ struct State {
 	configs: HashMap<u32, StreamConfig>,
 	allocations: HashMap<u32, Vec<Decision>>,
 	owners: HashMap<u32, u64>,
+	keyframes: HashSet<(u32, u8)>,
 	admission: Admission,
 }
 impl State {
@@ -52,6 +53,7 @@ impl State {
 		self.demands.remove(&id);
 		self.configs.remove(&id);
 		self.owners.remove(&id);
+		self.keyframes.retain(|(stream, _)| *stream != id);
 		true
 	}
 }
@@ -187,6 +189,12 @@ impl BridgeServer {
 	pub fn publish(&self, frame: protocol::Frame) {
 		self.output.send(Event::Frame(frame));
 	}
+	pub fn publish_config(&self, id: u32, rendition: u8, init: Bytes) {
+		self.output.send(Event::Config { id, rendition, init });
+	}
+	pub fn take_keyframe(&self, id: u32, rendition: u8) -> bool {
+		self.state.lock().keyframes.remove(&(id, rendition))
+	}
 	pub fn status(&self, id: u32, demand: CameraDemand, message: impl Into<String>) {
 		self.output.send(Event::Status {
 			id,
@@ -281,16 +289,6 @@ fn handle(mut stream: UnixStream, output: Arc<Output>, state: Arc<Mutex<State>>,
 				);
 				shared.owners.insert(id, owner);
 				owned.insert(id);
-				for (index, _) in renditions.iter().enumerate() {
-					output.direct(
-						&client,
-						Event::Config {
-							id,
-							rendition: index as u8,
-							init: Bytes::new(),
-						},
-					);
-				}
 			}
 			Request::Demand { id, renditions } => {
 				let mut shared = state.lock();
@@ -403,6 +401,8 @@ fn handle(mut stream: UnixStream, output: Arc<Output>, state: Arc<Mutex<State>>,
 							message: "unknown rendition".into(),
 						},
 					);
+				} else {
+					state.lock().keyframes.insert((id, rendition));
 				}
 			}
 			Request::Close { id } => {
@@ -537,5 +537,29 @@ mod tests {
 			.unwrap();
 		std::thread::sleep(std::time::Duration::from_millis(20));
 		assert_eq!(server.config(3).unwrap().name, "first");
+	}
+	#[test]
+	fn keyframe_requests_are_queued_for_the_encoder() {
+		let dir = tempfile::tempdir().unwrap();
+		let server =
+			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(1, 1)).unwrap();
+		let mut client = UnixStream::connect(server.path()).unwrap();
+		client
+			.write_all(
+				&Request::Open {
+					id: 4,
+					name: "x".into(),
+					renditions: vec![protocol::Rendition::sd()],
+				}
+				.encode(),
+			)
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		client
+			.write_all(&Request::Keyframe { id: 4, rendition: 0 }.encode())
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(server.take_keyframe(4, 0));
+		assert!(!server.take_keyframe(4, 0));
 	}
 }
