@@ -3,6 +3,7 @@ import { Signal } from "@moq/signals";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import * as Api from "./api";
+import { DemoStream } from "./components/demo";
 import { Controls } from "./controls";
 import { Join } from "./join";
 import AppLayout from "./layout/app";
@@ -170,6 +171,7 @@ function App(props: {
 				{/* Keyed by identity, so a rename updates its entry in place. */}
 				<For each={[...names().keys()]}>{(identity) => <li>{names().get(identity)}</li>}</For>
 			</ul>
+			<DemoStream demo={room.demo} />
 			<CanvasBanner outage={props.canvas.outage} />
 			{diagnostics}
 			<Controls name={props.room} room={room} local={props.local} canvas={props.canvas} />
