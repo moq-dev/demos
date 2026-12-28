@@ -3,7 +3,7 @@ import type { Camera } from "./camera.ts";
 /** Input stays on the canvas. A second finger pans and changes the orbit radius. */
 export function controls(canvas: HTMLCanvasElement, current: () => Camera | undefined, signal: AbortSignal) {
 	const pointers = new Map<number, PointerEvent>();
-	const keys = new Set<string>();
+	const keys = new Map<string, string>();
 	canvas.addEventListener(
 		"pointerdown",
 		(event) => {
@@ -55,12 +55,10 @@ export function controls(canvas: HTMLCanvasElement, current: () => Camera | unde
 			const camera = current();
 			if (!camera) return;
 			if (event.key === "Home") camera.reset();
-			else if (
-				["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD", "Equal", "Minus"].includes(
-					event.code,
-				)
-			)
-				keys.add(event.code);
+			else if (event.key === "+" || event.key === "=") keys.set(event.code, "in");
+			else if (event.key === "-") keys.set(event.code, "out");
+			else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code))
+				keys.set(event.code, event.code);
 			else return;
 			event.preventDefault();
 		},
@@ -76,7 +74,8 @@ export function controls(canvas: HTMLCanvasElement, current: () => Camera | unde
 		const step = camera.span * 0.25 * seconds;
 		camera.move(step * axis("KeyD", "KeyA"), step * axis("KeyW", "KeyS"));
 		camera.orbit(seconds * axis("ArrowRight", "ArrowLeft"), seconds * axis("ArrowDown", "ArrowUp"));
-		const zoom = axis("Minus", "Equal");
+		const actions = [...keys.values()];
+		const zoom = Number(actions.includes("out")) - Number(actions.includes("in"));
 		if (zoom) camera.zoom(Math.exp(zoom * seconds));
 	};
 }

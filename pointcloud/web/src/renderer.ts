@@ -102,7 +102,7 @@ export class Renderer {
 		gl.uniformMatrix4fv(this.#matrix, false, scene.camera.matrix);
 		gl.uniform1f(this.#span, scene.camera.span);
 		gl.uniform1i(this.#mode, SHADING.indexOf(mode));
-		for (const [tile, { frame, lod }] of scene.tiles.active) {
+		for (const [tile, { frame }] of scene.tiles.active) {
 			if (!frame) continue;
 			const entry = this.#buffers.get(tile);
 			const buffer = entry?.buffer ?? gl.createBuffer();
@@ -116,7 +116,7 @@ export class Renderer {
 			gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, STRIDE, 6);
 			gl.uniform3fv(this.#lower, tile.min);
 			gl.uniform3fv(this.#upper, tile.max);
-			gl.uniform1f(this.#size, (gl.drawingBufferHeight / 480) * (lod === "coarse" ? 1.8 : 1.1));
+			gl.uniform1f(this.#size, (gl.drawingBufferHeight / 480) * (frame.lod === "coarse" ? 1.8 : 1.1));
 			gl.drawArrays(gl.POINTS, 0, frame.count);
 		}
 	}

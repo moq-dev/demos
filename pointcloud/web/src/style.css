@@ -1,6 +1,6 @@
 @import "@moq-demos/ui/embed.css";
 
-:host(:not([compact])) {
+:host(:not([compact], [hidden])) {
 	display: block;
 	max-width: 74rem;
 	margin-inline: auto;
@@ -40,11 +40,14 @@ canvas {
 	width: 100%;
 	height: 100%;
 	outline-offset: -3px;
+}
+
+canvas.interactive {
 	cursor: grab;
 	touch-action: none;
 }
 
-canvas:active {
+canvas.interactive:active {
 	cursor: grabbing;
 }
 
@@ -187,7 +190,7 @@ canvas:active {
 	pointer-events: auto;
 }
 
-button {
+.tools button {
 	display: grid;
 	place-items: center;
 	border: none;
@@ -204,13 +207,13 @@ button {
 	padding-inline: 12px;
 }
 
-button[aria-pressed="true"],
-button:hover {
+.tools button[aria-pressed="true"],
+.tools button:hover {
 	background: var(--_accent-soft);
 	color: var(--_accent-ink);
 }
 
-button svg {
+.tools svg {
 	width: 20px;
 	height: 20px;
 	fill: none;
@@ -246,11 +249,11 @@ button svg {
 	}
 	.rates,
 	.tools,
-	button {
+	.tools button {
 		min-height: 31px;
 		height: 31px;
 	}
-	button {
+	.tools button {
 		min-width: 31px;
 	}
 	#color {

@@ -162,4 +162,5 @@ the newest without waiting for anything older. All integers are little-endian.
   long ago, and every tile may have slept at once. Treat a tile as live once its timestamp advances.
 - A superseded frame stays deliverable for one second. A subscriber skips it by default, so on a link
   slower than its tiles, frames can be cut off before they finish. Such a viewer should pull fewer
-  tiles, or allow some delay in its subscription.
+  tiles, or allow some delay in its subscription. This viewer joins at the live edge and allows up
+  to that second for in-flight frames. A newer complete frame immediately replaces an older one.

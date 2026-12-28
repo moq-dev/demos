@@ -21,12 +21,16 @@ export class PointCloud {
 
 	constructor(connection: Moq.Connection, broadcast = DEFAULT_BROADCAST) {
 		this.broadcast = new Moq.Signals.Signal(Moq.Path.from(broadcast));
+		// A publisher restart replaces every subscription, but the same world keeps its pose.
+		let camera: Camera | undefined;
+		let path: Moq.Path.Valid | undefined;
 		this.#effects.run((effect) => {
 			const origin = effect.get(connection.origin);
 			const status = effect.get(connection.status);
 			this.#message = status === "connecting" ? "Connecting…" : "Relay offline";
 			if (!origin || status !== "connected") return;
-			const following = origin.follow(effect.get(this.broadcast));
+			const name = effect.get(this.broadcast);
+			const following = origin.follow(name);
 			effect.cleanup(() => following.close());
 			effect.run((session) => {
 				const active = session.get(following.active);
@@ -48,7 +52,10 @@ export class PointCloud {
 							this.#message = "Manifest unavailable";
 							return;
 						}
-						const camera = new Camera(snapshot.value.bounds);
+						if (path !== name || !camera?.covers(snapshot.value.bounds)) {
+							path = name;
+							camera = new Camera(snapshot.value.bounds);
+						}
 						this.#scene = { camera, tiles: new Tiles(active, snapshot.value) };
 					} catch {
 						if (!session.abort.aborted) this.#message = "Invalid manifest";

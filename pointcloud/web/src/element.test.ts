@@ -15,7 +15,10 @@ Object.assign(globalThis, {
 		repaint = undefined;
 	},
 });
-Object.assign(HTMLCanvasElement.prototype, { getContext: () => ({}) });
+let released = 0;
+Object.assign(HTMLCanvasElement.prototype, {
+	getContext: () => ({ getExtension: () => ({ loseContext: () => released++ }) }),
+});
 mock.module("./renderer.ts", () => ({
 	SHADING: ["RGB"],
 	Renderer: class {
@@ -78,9 +81,11 @@ test("a compact stage releases all borrowed demand on pause, scroll, hide, chang
 	el.connection = connection;
 	el.url = "https://should-not-dial.example.com/";
 	document.body.append(el);
+	let now = 0;
 	const check = async (wanted: boolean) => {
 		await yieldNow();
-		repaint?.(1000);
+		now += 110;
+		repaint?.(now);
 		await yieldNow();
 		expect(own.enabled.peek()).toBe(false);
 		expect(points.demand().wanted.peek()).toBe(wanted);
@@ -92,7 +97,17 @@ test("a compact stage releases all borrowed demand on pause, scroll, hide, chang
 		await check(false);
 		el.shadowRoot?.querySelector("button")?.click();
 		await check(true);
+		const orbit = el.shadowRoot?.querySelector<HTMLButtonElement>("#orbit");
+		expect(orbit?.getAttribute("aria-pressed")).toBe("true");
+		orbit?.click();
+		route.withdraw();
+		await check(false);
+		route.announce();
+		await check(true);
+		expect(orbit?.getAttribute("aria-pressed")).toBe("false");
+		const before = released;
 		hideTab(true);
+		expect(released).toBe(before + 1);
 		await check(false);
 		hideTab(false);
 		await check(true);
@@ -106,6 +121,7 @@ test("a compact stage releases all borrowed demand on pause, scroll, hide, chang
 		await check(true);
 		el.broadcast = "other";
 		await check(false);
+		expect(el.shadowRoot?.querySelector("canvas")?.classList.contains("interactive")).toBe(false);
 		expect(el.shadowRoot?.querySelector(".notice")?.textContent).toContain("Producer offline");
 		el.removeAttribute("broadcast");
 		await check(true);

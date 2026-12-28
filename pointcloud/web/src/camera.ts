@@ -49,6 +49,10 @@ export class Camera {
 		this.reset();
 	}
 
+	covers(bounds: Box) {
+		return this.#bounds.min.every((x, i) => x === bounds.min[i] && this.#bounds.max[i] === bounds.max[i]);
+	}
+
 	reset() {
 		const { min, max } = this.#bounds;
 		vec3.lerp(this.target, min, max, 0.5);

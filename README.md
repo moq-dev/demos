@@ -9,7 +9,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 | [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-bridge`, `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoQBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
 | [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Multiplayer (anarchy) Game Boy and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
 | [`world/`](world/) | local (`just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
-| [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`) | `moq-pointcloud` | Live LiDAR and RGB-D point clouds of a warehouse, streamed as spatial tiles that are only computed while watched. |
+| [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Explore a live LiDAR and RGB-D warehouse in WebGL2. The camera selects which tiles to stream and at what detail. |
 | [`hang/`](hang/) | [hang.live](https://hang.live) | `@hang/live` | Real-time WebGL2 spatial conferencing app built on MoQ with zero WebRTC. |
 | [`sites/`](sites/) | [moq.pub](https://moq.pub), [moq.watch](https://moq.watch) | `@moq-demos/sites` | Bare-bones MoQ publisher (`moq.pub`) and player (`moq.watch`) sites. |
 | [`voice/`](voice/) | [moq.dev/voice](https://moq.dev/voice) | `@moq/demo-voice` | Voice AI demo frontend and `/voice/token` Cloudflare Worker for the Pipecat MoQ voice agent. |

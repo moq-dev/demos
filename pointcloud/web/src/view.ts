@@ -1,6 +1,7 @@
 import type * as Moq from "@moq/net";
 import { formatBitrate } from "@moq-demos/ui";
 import type { Stage } from "@moq-demos/ui/embed";
+import type { Camera } from "./camera.ts";
 import { controls } from "./controls.ts";
 import { PointCloud } from "./embed.ts";
 import { radar } from "./radar.ts";
@@ -32,9 +33,9 @@ export function mount({ root, connection }: Stage, broadcast: Moq.Signals.Getter
 	const map = find<SVGSVGElement>("#radar");
 	const lifetime = new AbortController();
 	let stop: (() => void) | undefined;
+	const gl = canvas.getContext("webgl2", { antialias: true });
 
 	function start() {
-		const gl = canvas.getContext("webgl2", { antialias: true });
 		let renderer: Renderer;
 		try {
 			if (!gl) throw new Error("No WebGL2 context");
@@ -72,12 +73,17 @@ export function mount({ root, connection }: Stage, broadcast: Moq.Signals.Getter
 		let refresh = 0;
 		let request = 0;
 		let scene: PointCloud["scene"];
+		let camera: Camera | undefined;
 		let drawMap: ReturnType<typeof radar> | undefined;
 		function animate(now: number) {
 			if (scene !== cloud.scene) {
 				scene = cloud.scene;
 				if (!scene) renderer.draw(undefined);
-				if (scene) scene.camera.auto = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+				canvas.classList.toggle("interactive", !!scene);
+				if (scene && camera !== scene.camera) {
+					camera = scene.camera;
+					camera.auto = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+				}
 				drawMap = scene && radar(map, scene.tiles);
 				refresh = 0;
 			}
@@ -131,6 +137,7 @@ export function mount({ root, connection }: Stage, broadcast: Moq.Signals.Getter
 		(event) => {
 			event.preventDefault();
 			stop?.();
+			canvas.classList.remove("interactive");
 			hud.hidden = true;
 			notice.hidden = false;
 			message.textContent = "Graphics interrupted";
@@ -142,5 +149,7 @@ export function mount({ root, connection }: Stage, broadcast: Moq.Signals.Getter
 	return () => {
 		lifetime.abort();
 		stop?.();
+		// The embed base replaces the canvas on resume. Free this context before that.
+		gl?.getExtension("WEBGL_lose_context")?.loseContext();
 	};
 }

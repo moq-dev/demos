@@ -15,7 +15,7 @@ const manifest: Manifest = { version: 1, bounds, tiles: [tile], targetHz: 10 };
 
 function setup() {
 	const source = new Moq.Broadcast.Producer();
-	const info = { timescale: Moq.Time.Timescale.MICRO };
+	const info = { timescale: Moq.Time.Timescale.MICRO, maxAge: Moq.Clock.Duration.secs(1) };
 	const fine = source.createTrack("sensors/high", info);
 	const coarse = source.createTrack("overview", info);
 	if (!fine || !coarse) throw new Error("Cannot open test tracks");
@@ -92,9 +92,9 @@ test("skip a sleeping tile's first frame and an unfinished superseded group, the
 	expect(tiles.active.get(tile)?.frame).toBeUndefined();
 	const stalled = fine.appendFrame({ size: 26, timestamp: Moq.Time.Timestamp.fromMicros(2) });
 	await yieldNow();
-	fine.writeFrame(frame(12345678));
+	fine.writeFrame(frame(200002));
 	await yieldNow();
-	expect(tiles.active.get(tile)?.frame?.timestamp).toBe(12345678n);
+	expect(tiles.active.get(tile)?.frame?.timestamp).toBe(200002n);
 	stalled.abort();
 	tiles.update(camera, 500);
 	expect(tiles.stats.pointsPerSecond).toBe(2);
@@ -117,4 +117,25 @@ test("closing during an incomplete group releases demand and ignores late bytes"
 	pending.finish().finish();
 	await yieldNow();
 	expect(tiles.active.size).toBe(0);
+});
+
+test("a frame can finish a tick late while the next one is incomplete", async () => {
+	using fixture = setup();
+	const { fine, tiles, camera } = fixture;
+	fine.writeFrame(frame(1));
+	await yieldNow();
+	const slow = frame(100001);
+	const older = fine.appendFrame({ size: 26, timestamp: slow.timestamp });
+	await yieldNow();
+	const newer = fine.appendFrame({ size: 26, timestamp: frame(200001).timestamp });
+	await yieldNow();
+	older.write(slow.payload);
+	older.finish().finish();
+	await yieldNow();
+	expect(tiles.active.get(tile)?.frame?.timestamp).toBe(100001n);
+	camera.eye[0] = 5;
+	tiles.update(camera, 300);
+	expect(tiles.active.get(tile)?.lod).toBe("coarse");
+	expect(tiles.active.get(tile)?.frame?.lod).toBe("fine");
+	newer.abort();
 });

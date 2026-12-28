@@ -1,4 +1,4 @@
-import type * as Moq from "@moq/net";
+import * as Moq from "@moq/net";
 import { type Camera, detail, visible } from "./camera.ts";
 import { decode, type Frame, HEADER, type Lod, type Manifest, STRIDE, type Tile } from "./wire.ts";
 
@@ -6,12 +6,13 @@ const LEAVE_MS = 250;
 
 export interface DrawTile {
 	lod: Lod;
-	frame?: Frame;
+	frame?: Frame & { lod: Lod };
 }
 
 interface Pull extends DrawTile {
 	track: Moq.Track.Subscriber;
-	group?: Moq.Group.Consumer;
+	pending: Set<Moq.Group.Consumer>;
+	last?: bigint;
 	outsideSince?: number;
 	received?: number;
 }
@@ -25,7 +26,7 @@ export interface Stats {
 	saved: number;
 }
 
-/** A single broadcast incarnation. At most one subscription and one pending frame per tile. */
+/** A single broadcast incarnation. At most one subscription and one displayed frame per tile. */
 export class Tiles {
 	readonly active: ReadonlyMap<Tile, DrawTile>;
 	readonly stats: Stats = { fine: 0, coarse: 0, pointsPerSecond: 0, bitsPerSecond: 0, saved: 1 };
@@ -60,9 +61,12 @@ export class Tiles {
 				if (!pull || lod !== pull.lod) {
 					if ((this.#retry.get(tile) ?? 0) > now) continue;
 					if (pull) this.#drop(tile, pull);
-					const track = this.#broadcast.track(tile.lods[lod].track).subscribe();
+					// Join at the edge. Let a slow frame finish within the producer's
+					// retention window, unless a newer frame finishes first.
+					const live = { min: Moq.Clock.Duration.ZERO, max: Moq.Clock.Duration.secs(1) };
+					const track = this.#broadcast.track(tile.lods[lod].track).subscribe({ ranges: [{ start: { live } }] });
 					// Keep the previous layer's last live frame while the new one wakes.
-					pull = { track, lod, frame: pull?.frame, received: pull?.received };
+					pull = { track, lod, pending: new Set(), frame: pull?.frame, received: pull?.received };
 					this.#pulls.set(tile, pull);
 					void this.#read(tile, pull);
 				}
@@ -93,32 +97,16 @@ export class Tiles {
 	}
 
 	async #read(tile: Tile, pull: Pull) {
-		let last: bigint | undefined;
 		try {
 			while (this.#pulls.get(tile) === pull) {
-				// The default zero-delay subscription skips superseded groups, including
-				// rejecting an incomplete read when a newer group overtakes it.
 				const group = await pull.track.recvGroup();
 				if (!group) break;
-				try {
-					if (this.#pulls.get(tile) !== pull) return;
-					pull.group = group;
-					const raw = await group.readFrame().catch(() => undefined);
-					if (!raw || this.#pulls.get(tile) !== pull) continue;
-					this.#bytes += raw.payload.byteLength;
-					const frame = decode(raw.payload, tile.lods[pull.lod].maxPoints);
-					if (!frame || frame.timestamp !== group.start || (last !== undefined && frame.timestamp <= last)) continue;
-					// The first frame can predate a long sleep. Never compare producer and client clocks.
-					const awake = last !== undefined;
-					last = frame.timestamp;
-					if (!awake || (pull.frame && frame.timestamp <= pull.frame.timestamp)) continue;
-					pull.frame = frame;
-					pull.received = this.#now;
-					this.#points += frame.count;
-				} finally {
+				if (this.#pulls.get(tile) !== pull || (pull.last !== undefined && group.start <= pull.last)) {
 					group.close();
-					pull.group = undefined;
+					continue;
 				}
+				pull.pending.add(group);
+				void this.#receive(tile, pull, group);
 			}
 		} catch {
 			// A failed tile can be retried independently of all the others.
@@ -130,9 +118,32 @@ export class Tiles {
 		}
 	}
 
+	// Read groups independently so an incomplete older picture cannot hold up the newest.
+	async #receive(tile: Tile, pull: Pull, group: Moq.Group.Consumer) {
+		try {
+			const raw = await group.readFrame().catch(() => undefined);
+			if (!raw || this.#pulls.get(tile) !== pull) return;
+			this.#bytes += raw.payload.byteLength;
+			const frame = decode(raw.payload, tile.lods[pull.lod].maxPoints);
+			if (!frame || frame.timestamp !== group.start || (pull.last !== undefined && frame.timestamp <= pull.last))
+				return;
+			for (const older of pull.pending) if (older.start < group.start) older.close();
+			// The first frame can predate a long sleep. Never compare producer and client clocks.
+			const awake = pull.last !== undefined;
+			pull.last = frame.timestamp;
+			if (!awake || (pull.frame && frame.timestamp <= pull.frame.timestamp)) return;
+			pull.frame = { ...frame, lod: pull.lod };
+			pull.received = this.#now;
+			this.#points += frame.count;
+		} finally {
+			pull.pending.delete(group);
+			group.close();
+		}
+	}
+
 	#drop(tile: Tile, pull: Pull) {
 		this.#pulls.delete(tile);
-		pull.group?.close();
+		for (const group of pull.pending) group.close();
 		pull.track.close();
 	}
 
