@@ -104,17 +104,18 @@ function BufferLead(props: { log?: CallLog; live: boolean }) {
 
 	const lead = createMemo(() => {
 		tick();
+		if (!props.live) return 0;
 		return Math.max(0, props.log?.bufferLead ?? 0);
 	});
 	const percent = createMemo(() => Math.min(100, (lead() / BUFFER_LEAD_WINDOW_SECS) * 100));
 
 	return (
-		<div class="mx-auto mt-2 w-full max-w-sm" style={{ color: "var(--color-ink, #e6f4ff)" }}>
+		<div class="mx-auto mt-2 mb-5 w-full max-w-sm" style={{ color: "var(--color-ink, #e6f4ff)" }}>
 			<div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
-				<span class="font-mono uppercase tracking-[0.16em]" style={{ color: "var(--color-line, #6b8ca3)" }}>
+				<span class="font-mono uppercase tracking-[0.16em]" style={{ color: "var(--color-ink-2, #94a3b8)" }}>
 					Reply buffer
 				</span>
-				<span class="font-mono" style={{ color: "var(--color-accent, #6de3ff)" }} aria-live="polite">
+				<span class="font-mono" style={{ color: "var(--color-accent, #6de3ff)" }}>
 					+{lead().toFixed(1)}s buffered ahead
 				</span>
 			</div>
@@ -674,7 +675,7 @@ export default function VoiceDemo() {
 
 	return (
 		<div class="not-prose my-8 rounded-2xl border border-slate-700 bg-slate-950 p-5 shadow-xl sm:p-6">
-			<Cat voice={voice()} class="mx-auto mb-5 block h-40 w-40" />
+			<Cat voice={voice()} class="mx-auto mb-2 block h-40 w-40" />
 			<BufferLead log={log()} live={call() !== undefined} />
 			<div class="flex flex-wrap items-center gap-3">
 				<Show
@@ -764,7 +765,7 @@ export default function VoiceDemo() {
 								prop:volume={1}
 								prop:delay={Clock.Duration.millis(100)}
 								// The agent sends its reply up to ~25s ahead of real time; holding less drops it.
-								prop:lookahead={Clock.Duration.secs(30)}
+								prop:lookahead={Clock.Duration.secs(BUFFER_LEAD_WINDOW_SECS)}
 							/>
 						</>
 					);

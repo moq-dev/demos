@@ -37,6 +37,11 @@ export interface BufferedRange {
 	end: number;
 }
 
+// @moq/watch can briefly split the decoded floor from the still-encoded tail while a packet and
+// Opus pre-skip cross the decoder handoff. Keep that packet-sized seam in the visible lead while
+// leaving real gaps distinct.
+const BUFFER_LEAD_GAP_TOLERANCE_MS = 250;
+
 export interface ReplyFrame {
 	media: number; // reply media time
 	arrive: number; // local
@@ -123,7 +128,7 @@ export function calculateBufferLead(
 	while (extended) {
 		extended = false;
 		for (const range of valid) {
-			if (range.start <= end && range.end > end) {
+			if (range.start <= end + BUFFER_LEAD_GAP_TOLERANCE_MS && range.end > end) {
 				end = range.end;
 				extended = true;
 			}
@@ -193,9 +198,6 @@ export class CallLog {
 	#head?: number;
 	// `reset()` marks a barge-in before the player reports its replacement playhead.
 	#leadReset = false;
-	// Undefined is the initial state, allowing buffered ranges in an existing log to be inspected in
-	// tests and after a reconnect. Once the player reports stalled, lead is zero until it plays again.
-	#playing?: boolean;
 
 	// The fastest transit each way, each including the clock offset.
 	minUp?: number; // agent - local
@@ -361,7 +363,7 @@ export class CallLog {
 	/** Seconds of contiguous reply audio buffered ahead of the current playhead. */
 	get bufferLead(): number {
 		if (this.#leadReset) return 0;
-		return calculateBufferLead(this.#head, this.buffered, this.#playing !== false);
+		return calculateBufferLead(this.#head, this.buffered, this.#replying);
 	}
 
 	/** Clear the displayed lead immediately when the player drops a reply on barge-in. */
@@ -397,7 +399,6 @@ export class CallLog {
 	replying(playing: boolean, at: number) {
 		if (this.#replying && !playing) this.#replyStopped = at;
 		this.#replying = playing;
-		this.#playing = playing;
 	}
 
 	/**
