@@ -6,8 +6,12 @@
 	/* Three across fit a gutter, and stay a 24px target on the smallest stage. */
 	--key: clamp(1.5rem, 10cqh, 3.5rem);
 	--edge: clamp(0.25rem, 2cqh, 1rem);
-	/* What centers three keys in a gutter: half the width a 10:9 screen leaves, minus the keys. */
-	--inset: max(1px, (50cqw - 55.6cqh - 3 * var(--key)) / 2);
+}
+
+/* The card knows its screen's shape, which decides the gutters. */
+:host([compact]) .boy__card {
+	/* What centers three keys in a gutter: half the width the screen leaves, minus the keys. */
+	--inset: max(1px, (50cqw - 50cqh * (var(--boy-aspect, 10 / 9)) - 3 * var(--key)) / 2);
 }
 
 :host([compact]) .boy__grid {
@@ -73,6 +77,24 @@
 	grid-template: repeat(3, var(--key)) / repeat(3, var(--key));
 	gap: 0;
 	transform: translateY(-50%);
+}
+
+/* Above the D-pad and below the name, two across. */
+:host([compact]) .boy__slots:not([hidden]) {
+	position: absolute;
+	bottom: calc(50% + 1.5 * var(--key) + var(--edge));
+	left: var(--inset);
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	width: calc(3 * var(--key));
+}
+
+:host([compact]) .boy__slot {
+	align-items: center;
+	min-height: 1.5rem;
+	padding: 0;
+	border: 0;
+	font-size: clamp(0.6rem, 3cqh, 0.8rem);
 }
 
 :host([compact]) .boy__ab-buttons {

@@ -12,7 +12,7 @@ Every interactive demo is a custom element another page can mount on a small sta
 
 | Package | `./element` | `./embed` |
 | --- | --- | --- |
-| `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP` |
+| `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP`, `Gamepads` |
 | `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
 | `@moq/demo-voice` | `<moq-voice>` | `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
@@ -48,7 +48,7 @@ Going idle releases held controls and ends a voice call. Start a stage `paused` 
 A compact stage shares its page, so it also:
 
 - starts without sound,
-- takes only the keys aimed at it, and never takes focus by itself,
+- takes keys only when aimed at it and gamepads only while it has focus, and never takes focus by itself,
 - leaves the page's URL alone,
 - asks for a microphone only after a click.
 

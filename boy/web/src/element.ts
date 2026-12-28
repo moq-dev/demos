@@ -1,5 +1,5 @@
 /**
- * The `<moq-boy>` custom element: discovers Game Boy sessions on a relay and renders them.
+ * The `<moq-boy>` custom element: discovers Game Boy and NES sessions on a relay and renders them.
  *
  * Side-effectful: importing this registers the element.
  *
@@ -18,7 +18,7 @@ const OBSERVED = [...EMBED_ATTRIBUTES, "prefix", "prefix-game", "prefix-viewer"]
 const DEFAULT_PREFIX = Moq.Path.from("boy");
 
 /**
- * `<moq-boy>` web component - discovers and manages Game Boy streaming sessions,
+ * `<moq-boy>` web component - discovers and manages Game Boy and NES streaming sessions,
  * and renders the interactive UI in a Shadow DOM.
  *
  * Attributes, beside `url`, `compact`, and `paused` of {@link EmbedElement}:

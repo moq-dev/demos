@@ -648,7 +648,8 @@ export function mount(root: ShadowRoot, connection: Moq.Connection, compact: boo
 		// A new run must arm independently, even after releasing with a pedal down.
 		if (!held.size) source.set(arbitrate(driving.peek() ? source.peek() : "keyboard", sample));
 		const wheelInput = source.peek() === "wheel" ? sample : undefined;
-		if (!driving.peek() && wheelInput?.moved) intentTruck();
+		// A compact stage opens on a truck nobody picked, so a wheel must be aimed at it too.
+		if (!driving.peek() && wheelInput?.moved && (!compact || root.activeElement)) intentTruck();
 		if (wheelInput) wheelButtons(wheelInput);
 
 		const truck = activeTruck();

@@ -13,11 +13,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-use crate::emulator::{HEIGHT, WIDTH};
-
-/// The Game Boy's 59.727 Hz, rounded: the encoder's time base and the framerate the catalog
-/// advertises.
-const FRAMERATE: u32 = 60;
+use crate::emulator::Core;
 
 /// Handle to the video encoding thread.
 ///
@@ -45,13 +41,26 @@ enum EncoderMsg {
 impl VideoEncoder {
 	/// Publish the catalog rendition, then hand the encoder to a worker thread. The returned
 	/// handle feeds it frames; the emulator never blocks on it.
-	pub async fn spawn(broadcast: moq_net::broadcast::Producer, catalog: moq_mux::catalog::Producer) -> Self {
+	///
+	/// The frames are at `core`'s native resolution.
+	pub async fn spawn(
+		broadcast: moq_net::broadcast::Producer,
+		catalog: moq_mux::catalog::Producer,
+		core: &dyn Core,
+	) -> Self {
 		let (tx, rx) = tokio::sync::mpsc::channel(4);
 
-		// Game Boy is 160x144; force the openh264 software encoder since hardware
-		// encoders can reject such tiny resolutions.
-		let mut config =
-			moq_video::encode::Config::new(WIDTH, HEIGHT, moq_video::FrameRate::new(FRAMERATE, 1).unwrap());
+		let size = moq_video::Size::new(core.width(), core.height());
+		// Rounded: the encoder's time base and the framerate the catalog advertises.
+		let framerate = (1.0 / core.frame_duration().as_secs_f64()).round() as u32;
+
+		// Force the openh264 software encoder, since hardware encoders can reject resolutions as
+		// tiny as a Game Boy's 160x144.
+		let mut config = moq_video::encode::Config::new(
+			size.width,
+			size.height,
+			moq_video::FrameRate::new(framerate, 1).unwrap(),
+		);
 		config.backend = moq_video::encode::Backend::Software;
 
 		// The rendition is probed before the emulator has run a frame, so a viewer can discover
@@ -71,7 +80,7 @@ impl VideoEncoder {
 		let runtime = tokio::runtime::Handle::current();
 		let thread = std::thread::Builder::new()
 			.name("video-encoder".into())
-			.spawn(move || runtime.block_on(encoder_thread(rx, producer, fk, ed)))
+			.spawn(move || runtime.block_on(encoder_thread(rx, producer, size, fk, ed)))
 			.expect("failed to spawn video encoder thread");
 
 		Self {
@@ -122,6 +131,7 @@ impl VideoEncoder {
 async fn encoder_thread(
 	mut rx: tokio::sync::mpsc::Receiver<EncoderMsg>,
 	mut producer: moq_video::encode::Producer,
+	size: moq_video::Size,
 	force_keyframe: Arc<AtomicBool>,
 	encode_duration: Arc<AtomicU64>,
 ) {
@@ -149,7 +159,7 @@ async fn encoder_thread(
 			return;
 		}
 		let start = Instant::now();
-		let surface = match moq_video::Surface::rgba(&rgba, moq_video::Size::new(WIDTH, HEIGHT)) {
+		let surface = match moq_video::Surface::rgba(&rgba, size) {
 			Ok(surface) => surface,
 			// A single bad frame is tolerable; keep going.
 			Err(e) => {

@@ -10,7 +10,7 @@ mock.module("../../../js/watch/src/audio/render-worklet.ts?worklet", () => ({
 	default: async () => "blob:fake-render",
 }));
 
-const { Game } = await import("./game");
+const { Game, nativeDimensions } = await import("./game");
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 async function settle(times = 5): Promise<void> {
@@ -225,4 +225,66 @@ test("a command sent while disconnected is dropped, not replayed on reconnect", 
 		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
 		else Reflect.deleteProperty(globalThis, "document");
 	}
+});
+
+test("a command names the picked controller only where there is a choice", async () => {
+	onTestFinished(new Manual().install().close);
+	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+	Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
+
+	const connection = new Moq.Connection({ enabled: false });
+	Object.defineProperty(connection, "status", { value: new Moq.Signals.Signal("connected") });
+	const origin = new Moq.Origin.Producer();
+	const game = new Game({
+		sessionId: "test",
+		connection,
+		origin,
+		expanded: new Moq.Signals.Signal<string | undefined>(undefined),
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+
+	try {
+		game.hovered.set(true);
+		game.status.set({ buttons: [], latency: {}, controllers: 2 });
+		await settle();
+		expect(game.controllers.peek()).toBe(2);
+
+		// Picking a controller joins it, taking a held button along.
+		game.heldButtons.add("a");
+		game.selectController(1);
+		await settle();
+		const reader = await commands(origin, game.viewerId.peek() as string);
+		const buttons = { type: "buttons", buttons: ["a"], timestamps: [] };
+		expect((await reader.next())?.value).toEqual({ ...buttons, controller: 1, seq: 1 });
+
+		// The game restarts with a single controller.
+		game.status.set({ buttons: [], latency: {} });
+		await settle();
+		expect(game.controller.peek()).toBe(0);
+		game.sendButtons();
+		expect((await reader.next())?.value).toEqual({ ...buttons, seq: 2 });
+
+		game.status.set({ buttons: [], latency: {}, controllers: 1e9 });
+		await settle();
+		expect(game.controllers.peek()).toBe(4);
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+		else Reflect.deleteProperty(globalThis, "document");
+	}
+});
+
+test("native dimensions come from the catalog", () => {
+	expect(nativeDimensions(undefined)).toBeUndefined();
+	expect(nativeDimensions({ renditions: {} })).toBeUndefined();
+	expect(nativeDimensions({ renditions: { video: {} } })).toBeUndefined();
+	const renditions = {
+		low: { codedWidth: 128, codedHeight: 120 },
+		high: { codedWidth: 256, codedHeight: 240 },
+	};
+	expect(nativeDimensions({ renditions })).toEqual({ width: 256, height: 240 });
+	expect(nativeDimensions({ renditions, display: { width: 320, height: 240 } })).toEqual({ width: 320, height: 240 });
 });

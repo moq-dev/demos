@@ -202,6 +202,32 @@ test("a compact element takes only the keys aimed at it", async () => {
 	expect(tuned()?.sessionId).toBe("opossum");
 });
 
+test("a gamepad plays a compact element only while it has focus", async () => {
+	const pad = { index: 0, mapping: "standard", axes: [0, 0], buttons: [{ pressed: false }, { pressed: true }] };
+	Object.defineProperty(navigator, "getGamepads", { value: () => [pad], configurable: true });
+	const frames = async () => {
+		for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+	};
+	try {
+		const { el, input, find, tuned, settled } = await compact("opossum");
+		scroll(el, true);
+		await settled();
+		input.focus();
+		await frames();
+		expect(tuned()?.localButtons.peek()).toEqual([]);
+
+		find(".boy__grid").focus();
+		await frames();
+		expect(tuned()?.localButtons.peek()).toEqual(["a"]);
+
+		input.focus();
+		await frames();
+		expect(tuned()?.localButtons.peek()).toEqual([]);
+	} finally {
+		Reflect.deleteProperty(navigator, "getGamepads");
+	}
+});
+
 test("the element takes the page's tokens and shadows none", () => {
 	document.body.innerHTML = `<moq-boy></moq-boy><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-boy></moq-boy></div>`;
 	const [alone, branded] = document.querySelectorAll("moq-boy");

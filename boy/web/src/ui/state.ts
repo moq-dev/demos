@@ -16,12 +16,20 @@ export interface CardState {
 export function cardState(parent: Effect, game: Game): CardState {
 	// Leaving a hovered card withdraws the command route before the server reports the release.
 	let lastViewerId = game.viewerId.peek();
-	const current = new Signal(players(game.status.peek(), lastViewerId, game.localButtons.peek()));
+	const current = new Signal(
+		players(game.status.peek(), lastViewerId, game.localButtons.peek(), undefined, game.controller.peek()),
+	);
 
 	parent.run((effect) => {
 		lastViewerId = effect.get(game.viewerId) ?? lastViewerId;
 		current.set(
-			players(effect.get(game.status), lastViewerId, effect.get(game.localButtons), current.peek().localIds),
+			players(
+				effect.get(game.status),
+				lastViewerId,
+				effect.get(game.localButtons),
+				current.peek().localIds,
+				effect.get(game.controller),
+			),
 		);
 	});
 

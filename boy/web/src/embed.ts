@@ -6,6 +6,7 @@
  * @module
  */
 
-export { Game, type GameConfig, KEY_MAP } from "./game.ts";
+export { type Dimensions, Game, type GameConfig, KEY_MAP } from "./game.ts";
+export { Gamepads, type PadLike } from "./gamepad.ts";
 export { players } from "./players.ts";
 export { type GameStatus, GameStatusSchema } from "./schemas.ts";
