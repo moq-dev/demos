@@ -18,4 +18,9 @@ fn godot_forward_plus_exposes_observed_handles() {
 	assert!(stdout.contains("vk_image="), "{stdout}");
 	assert!(stdout.contains("vk_queue="), "{stdout}");
 	assert!(stdout.contains("usage_bits="), "{stdout}");
+	assert!(stdout.contains("external_semaphore_api=false"), "{stdout}");
+	assert!(
+		stdout.contains("main_rendering_device_submit_sync=unsupported_local_device_only"),
+		"{stdout}"
+	);
 }

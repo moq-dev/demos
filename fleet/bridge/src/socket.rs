@@ -7,6 +7,7 @@ use bytes::Bytes;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::net::Shutdown;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -59,41 +60,64 @@ impl State {
 }
 struct Client {
 	tx: SyncSender<Bytes>,
+	socket: Arc<UnixStream>,
+	owner: u64,
+}
+impl Client {
+	fn close(&self) {
+		let _ = self.socket.shutdown(Shutdown::Both);
+	}
 }
 #[derive(Default)]
 pub struct Output {
 	clients: Mutex<Vec<Arc<Client>>>,
 }
 impl Output {
-	fn add(&self, stream: &UnixStream) -> std::io::Result<Arc<Client>> {
+	fn add(&self, stream: &UnixStream, owner: u64) -> std::io::Result<Arc<Client>> {
 		let (tx, rx) = sync_channel::<Bytes>(32);
 		let writer = stream.try_clone()?;
+		let socket = Arc::new(stream.try_clone()?);
 		thread::Builder::new()
 			.name("fleet-bridge:writer".into())
 			.spawn(move || {
 				let mut writer = writer;
 				while let Ok(message) = rx.recv() {
 					if protocol::write(&mut writer, &message).is_err() {
+						let _ = writer.shutdown(Shutdown::Both);
 						break;
 					}
 				}
 			})
 			.expect("start bridge writer");
-		let client = Arc::new(Client { tx });
+		let client = Arc::new(Client { tx, socket, owner });
 		self.clients.lock().push(client.clone());
 		Ok(client)
 	}
-	pub fn send(&self, event: Event) {
+	fn send_for(&self, owner: u64, event: Event) {
 		let bytes = event.encode();
 		self.clients.lock().retain(|client| {
-			!matches!(
-				client.tx.try_send(bytes.clone()),
-				Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_))
-			)
+			if client.owner != owner {
+				return true;
+			}
+			match client.tx.try_send(bytes.clone()) {
+				Ok(()) => true,
+				Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+					client.close();
+					false
+				}
+			}
 		});
 	}
+	fn remove(&self, client: &Arc<Client>) {
+		self.clients.lock().retain(|candidate| !Arc::ptr_eq(candidate, client));
+		client.close();
+	}
 	fn direct(&self, client: &Client, event: Event) -> bool {
-		client.tx.try_send(event.encode()).is_ok()
+		let sent = client.tx.try_send(event.encode()).is_ok();
+		if !sent {
+			client.close();
+		}
+		sent
 	}
 }
 
@@ -107,7 +131,10 @@ pub struct BridgeServer {
 }
 impl BridgeServer {
 	pub fn listen(path: impl Into<PathBuf>) -> Result<Self> {
-		Self::listen_with_capacity(path, capacity_from_env(EncoderCapacity::new(4, 8)))
+		// Until the Godot handoff supplies a real Vulkan device, no encoder
+		// session is admitted. Operators may provide measured startup capacity
+		// explicitly for a standalone producer with FLEET_ENCODER_* variables.
+		Self::listen_with_capacity(path, capacity_from_env(EncoderCapacity::new(0, 0)))
 	}
 	pub fn listen_with_capacity(path: impl Into<PathBuf>, capacity: EncoderCapacity) -> Result<Self> {
 		let path = path.into();
@@ -187,21 +214,30 @@ impl BridgeServer {
 		self.state.lock().configs.get(&id).cloned()
 	}
 	pub fn publish(&self, frame: protocol::Frame) {
-		self.output.send(Event::Frame(frame));
+		self.send_to(frame.id, Event::Frame(frame));
 	}
 	pub fn publish_config(&self, id: u32, rendition: u8, init: Bytes) {
-		self.output.send(Event::Config { id, rendition, init });
+		self.send_to(id, Event::Config { id, rendition, init });
 	}
 	pub fn take_keyframe(&self, id: u32, rendition: u8) -> bool {
 		self.state.lock().keyframes.remove(&(id, rendition))
 	}
 	pub fn status(&self, id: u32, demand: CameraDemand, message: impl Into<String>) {
-		self.output.send(Event::Status {
+		self.send_to(
 			id,
-			sd: demand.sd,
-			hd: demand.hd,
-			message: message.into(),
-		});
+			Event::Status {
+				id,
+				sd: demand.sd,
+				hd: demand.hd,
+				message: message.into(),
+			},
+		);
+	}
+	fn send_to(&self, id: u32, event: Event) {
+		let Some(owner) = self.state.lock().owners.get(&id).copied() else {
+			return;
+		};
+		self.output.send_for(owner, event);
 	}
 }
 impl Drop for BridgeServer {
@@ -216,7 +252,7 @@ impl Drop for BridgeServer {
 }
 
 fn handle(mut stream: UnixStream, output: Arc<Output>, state: Arc<Mutex<State>>, owner: u64) {
-	let client = match output.add(&stream) {
+	let client = match output.add(&stream, owner) {
 		Ok(client) => client,
 		Err(_) => return,
 	};
@@ -336,7 +372,8 @@ fn handle(mut stream: UnixStream, output: Arc<Output>, state: Arc<Mutex<State>>,
 						.any(|(index, rendition)| renditions & (1 << index) != 0 && rendition.name == name)
 				};
 				if wants("hd") {
-					match shared.admission.request(true) {
+					let has_sd_fallback = config.renditions.iter().any(|rendition| rendition.name == "sd");
+					match shared.admission.request_with_fallback(true, has_sd_fallback) {
 						Decision::Dedicated(Rendition::Hd) => {
 							actual.hd = true;
 							allocations.push(Decision::Dedicated(Rendition::Hd));
@@ -423,6 +460,7 @@ fn handle(mut stream: UnixStream, output: Arc<Output>, state: Arc<Mutex<State>>,
 	for id in owned {
 		state.lock().close(id, owner);
 	}
+	output.remove(&client);
 }
 
 #[cfg(test)]
@@ -474,16 +512,38 @@ mod tests {
 				&Request::Open {
 					id: 1,
 					name: "x".into(),
+					renditions: vec![protocol::Rendition::hd(), protocol::Rendition::sd()],
+				}
+				.encode(),
+			)
+			.unwrap();
+		client
+			.write_all(&Request::Demand { id: 1, renditions: 1 }.encode())
+			.unwrap();
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert_eq!(server.demand(1).mask(), 0);
+	}
+	#[test]
+	fn hd_only_open_does_not_reserve_an_unopened_sd_fallback() {
+		let dir = tempfile::tempdir().unwrap();
+		let server =
+			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(0, 1)).unwrap();
+		let mut client = UnixStream::connect(server.path()).unwrap();
+		client
+			.write_all(
+				&Request::Open {
+					id: 5,
+					name: "x".into(),
 					renditions: vec![protocol::Rendition::hd()],
 				}
 				.encode(),
 			)
 			.unwrap();
 		client
-			.write_all(&Request::Demand { id: 1, renditions: 2 }.encode())
+			.write_all(&Request::Demand { id: 5, renditions: 1 }.encode())
 			.unwrap();
 		std::thread::sleep(std::time::Duration::from_millis(20));
-		assert_eq!(server.demand(1).mask(), 0);
+		assert_eq!(server.demand(5).mask(), 0);
 	}
 	#[test]
 	fn demand_cannot_select_an_unopened_rendition() {

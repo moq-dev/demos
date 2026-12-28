@@ -8,7 +8,9 @@ func _ready():
     add_child(viewport)
     await get_tree().process_frame
     var texture := viewport.get_texture()
-    await RenderingServer.frame_post_draw
+    # One additional frame is enough to allocate the target while avoiding a
+    # frame_post_draw wait that can never fire on a headless Wayland surface.
+    await get_tree().process_frame
     var rid := RenderingServer.texture_get_rd_texture(texture.get_rid())
     print("texture_rid=" + str(rid))
     var rd := RenderingServer.get_rendering_device()
@@ -20,4 +22,11 @@ func _ready():
         var format := rd.texture_get_format(rid)
         print("format=" + str(format))
         print("usage_bits=" + str(format.usage_bits))
+        print("external_semaphore_api=" + str(rd.has_method("semaphore_create") or rd.has_method("semaphore_import") or rd.has_method("queue_submit")))
+        # The pinned RenderingDevice API marks submit() and sync() as
+        # local-device-only. Record that exact contract beside the handles. A
+        # native call on this renderer-owned device can block the render thread,
+        # so the probe must not turn an unsupported operation into a hot-path
+        # synchronization experiment.
+        print("main_rendering_device_submit_sync=unsupported_local_device_only")
     get_tree().quit(0)

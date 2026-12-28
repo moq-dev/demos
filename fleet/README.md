@@ -31,7 +31,13 @@ repeat the probe on a Vulkan host. The observed Forward+ run printed
 `Godot Engine v4.7.2.stable.nixpkgs.ed1daf0bf`,
 `AMD Radeon RX 9070 (RADV GFX1201)`, `texture_rid=RID(...)`,
 `rendering_device=<RenderingDevice#...>`, non-zero image and queue handles, and
-`usage_bits=139`. A headless-only run printed `rendering_device=<Object#null>`.
+`usage_bits=139`. The probe also records
+`external_semaphore_api=false`, because the pinned `RenderingDevice` method
+surface has no semaphore import/export or queue-submit method, and records
+`main_rendering_device_submit_sync=unsupported_local_device_only`, matching the
+pinned `RenderingDevice.xml` contract that `submit()` and `sync()` are only
+available for local devices. A headless-only run printed
+`rendering_device=<Object#null>`.
 The checked-in Rust adapter returns the exact blocker and has a test asserting
 that hot-path readback remains forbidden. There is no fake Vulkan handoff and no
 private `moq-video` fork.
@@ -44,8 +50,9 @@ published crate is pinned to `moq-video` 0.22.11 with its `vulkan-video` and
 `nvidia` features. The NVIDIA notes from the spike remain applicable to the
 future adapter path. RTX 3070 Ti driver 580.196.07 used Vulkan 1.4.312 and
 showed NVENC OOM after five concurrent 1280x720 sessions under the shared
-CARLA load. The admission planner therefore downgrades to SD, shares an
-existing rendition, or refuses cleanly and emits a status event.
+CARLA load. The admission planner therefore downgrades to an opened SD
+rendition or refuses cleanly and emits a status event. It does not claim
+implicit sharing.
 
 No capture-to-encode-to-MoQ latency is claimed for this gate. The existing
 throwaway probe measured the published backend only, without Godot capture.
@@ -58,8 +65,12 @@ exclude the unavailable Godot synchronization leg.
 ## Offline and live checks
 
 `just fleet-bridge-check` runs formatting, clippy, and unit tests for the
-standalone crate. `just fleet-bridge-gpu` is reserved for the future Godot/Vulkan
-smoke test and runs ignored tests only. `fleet/bridge/examples/smoke.rs`
-round-trips the socket vectors. A live decode acceptance command will start a
-local `moq-relay`, feed the bridge's Annex-B frames into the worker, and inspect
-the track with `moq watch` or `@moq/watch` after the Godot handle patch lands.
+standalone crate. `just fleet-bridge-gpu` runs the checked-in ignored Forward+
+probe on Linux with Weston and a Vulkan GPU. It verifies the live texture and
+queue handles, usage bits, and the headless `RenderingDevice` result. It does
+not claim a handoff because the main device has no supported external barrier
+or semaphore boundary. `fleet/bridge/examples/smoke.rs` round-trips the socket
+vectors. A live decode acceptance command remains blocked until an upstream
+Godot synchronization API patch lands. At that point it will start a local
+`moq-relay`, feed the bridge's Annex-B frames into the worker, and inspect the
+track with `moq watch` or `@moq/watch`.

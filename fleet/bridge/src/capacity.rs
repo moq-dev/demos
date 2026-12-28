@@ -61,11 +61,17 @@ impl Admission {
 	/// full. A second camera is refused until a future shared-session API can
 	/// retain camera identity and final-consumer lifetime correctly.
 	pub fn request(&mut self, want_hd: bool) -> Decision {
+		self.request_with_fallback(want_hd, true)
+	}
+	/// Reserve a session, optionally allowing an HD request to downgrade to SD.
+	/// The fallback is only valid when the opened stream includes an SD rendition
+	/// that the producer can actually configure and publish.
+	pub fn request_with_fallback(&mut self, want_hd: bool, allow_sd_fallback: bool) -> Decision {
 		if want_hd && self.used_hd < self.capacity.hd {
 			self.used_hd += 1;
 			return Decision::Dedicated(Rendition::Hd);
 		}
-		if self.used_sd < self.capacity.sd {
+		if (!want_hd || allow_sd_fallback) && self.used_sd < self.capacity.sd {
 			self.used_sd += 1;
 			return Decision::Dedicated(Rendition::Sd);
 		}
@@ -111,5 +117,11 @@ mod tests {
 		let mut a = Admission::new(EncoderCapacity::new(0, 0));
 		assert_eq!(a.request(true), Decision::Refused);
 		assert_eq!(a.request(false), Decision::Refused);
+	}
+	#[test]
+	fn hd_downgrade_requires_an_open_sd_rendition() {
+		let mut a = Admission::new(EncoderCapacity::new(0, 1));
+		assert_eq!(a.request_with_fallback(true, false), Decision::Refused);
+		assert_eq!(a.request_with_fallback(true, true), Decision::Dedicated(Rendition::Sd));
 	}
 }
