@@ -28,6 +28,7 @@ build:
     bun run --cwd boy/web build
     bun run --cwd carla/web build
     bun run --cwd world/web build
+    bun run --cwd pointcloud/web build
     bun run --cwd hang/app build
     bun run --cwd sites build
     bun run --cwd voice build
@@ -49,6 +50,8 @@ check-js:
     bun run --cwd carla/web test
     bun run --cwd world/web check
     bun run --cwd world/web test
+    bun run --cwd pointcloud/web check
+    bun run --cwd pointcloud/web test
     bun run --cwd hang/app check
     bun run --cwd hang/app test
     bun run --cwd sites check
@@ -184,6 +187,10 @@ world-web url='http://localhost:4443':
 
 pointcloud-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
+
+[working-directory("pointcloud/web")]
+pointcloud-web url='http://localhost:4443':
+    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- hang.live ---
 
