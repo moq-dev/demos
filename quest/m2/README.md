@@ -1,5 +1,5 @@
-# m2: Spatial 3D point clouds, stateless full-featured conferencing, and next-gen fleet
+# m2: Godot 4 fleet simulator and upstream-gated demo upgrades
 
 ## Goal
 
-Expand the demo portfolio with client-rendered live streaming 3D point clouds over MoQ (keeping `world/` for video-streamed world models), complete stateless full-featured conferencing on `hang.live`, and land the follow-up multi-robot/drone/car fleet simulator described in `/docs/fleet-engine-spike.md` and tracked by [issue #21](https://github.com/moq-dev/demos/issues/21).
+Replace CARLA/UE4.26 with a realistic, high-performance Godot 4 Forward+ multi-robot, drone, and vehicle fleet teleoperation simulator (starting with the zero-copy `moq-video` Vulkan bridge gate), and finish the remaining upstream-gated upgrades for `hang.live` and Voice AI.

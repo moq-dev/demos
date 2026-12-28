@@ -1,0 +1,28 @@
+# [M] Build fleet teleop relay worker and embeddable web player
+
+## Goal
+
+A Rust MoQ fleet worker (`fleet/worker`) and browser package `@moq/demo-fleet` (`fleet/web`) let anonymous visitors monitor 16+ simulated cars, drones, and robots on a live fleet map/grid, hover for 240p previews, click into a 720p POV stream, and take exclusive remote control of any free agent (with keyboard or Gamepad and automatic watchdog handback to autonomy, while extra viewers watch in spectator mode)—cleanly embeddable on `moq.pro`, `moq.dev`, and `kixel.ai` front pages per `shared/ui/EMBED.md`.
+
+## Plan
+
+Implementation guidance:
+- **Worker (`fleet/worker`, Rust, added to root `Cargo.toml`):**
+  - Consumes published `moq-net`, `moq-mux`, `moq-json`, and `fleet/bridge` (no browser imports, no private `moq` shims).
+  - Publishes per-agent camera broadcasts (`fleet/{agentId}/{cam}.hang`, `sd` + `hd` driven by `track::Demand`) and a live fleet `status` JSON snapshot track (`agents` map with kind, pose, velocity, autonomy/lease state, active driver ID, capacity/spectator notices).
+  - Follows anonymous viewer control broadcasts under `viewer/fleet/{agentId}/{driverId}` (`control` track), enforcing **exclusive control leases** (first active claimant holds the lease, 250 ms heartbeats, 1 s watchdog expiry returning the agent smoothly to autonomy, instant `estop` and `respawn`, spectators notified cleanly without stealing the wheel).
+- **Web player (`fleet/web`, `@moq/demo-fleet`):**
+  - Implements `shared/ui/EMBED.md` verbatim: `./element` (`<moq-fleet>`) and `./embed` (headless controller + compact 16:9 front-page stage with borrowed `Moq.Connection`, `paused` attribute, idle when off-screen/hidden, inherited semantic CSS tokens with Midnight Tide fallbacks via `var(...)` private aliases).
+  - Full mode: interactive 2D fleet map/grid showing all 16+ agents color-coded by kind (cars, drones, robots) and lease state (autonomous / piloted / spectator), hover for instant `sd` preview, select for `hd` POV + telemetry HUD (RTT, control round-trip ms, active rendition, encoder-capacity notice).
+  - Adaptive controls by agent kind: WASD/Arrows + Space brake for cars/robots, plus altitude/yaw (`Q`/`E`/`Shift`/`Space`) for drones, plus Gamepad API support.
+  - Compact mode: 16:9 single-agent POV with quick agent-switcher cycling across cars, drones, and robots so `moq.pro`'s front page ("Fly a drone in Tokyo from São Paulo") works in one click.
+- Wire `check`/`test`/`build` into root `justfile` and `package.json`, with unit tests covering lease arbitration, watchdog expiry, spectator downgrade, control mapping per agent kind, and `shared/ui/EMBED.md` contract compliance.
+
+## Required
+
+- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - hard first gate proving Godot SubViewport handoff to `moq-video`
+
+## Related
+
+- [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
+- [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md)
