@@ -1,0 +1,24 @@
+# Godot 4 multi-robot, drone, and vehicle fleet simulator
+
+## Goal
+
+Replace CARLA/UE4.26 with a fast, realistic, open-source Godot 4 Forward+ fleet teleoperation simulator (`fleet/`) supporting 16+ simultaneously simulated vehicles, wheeled robots, and quadcopter drones that anonymous visitors on `moq.pro`, `moq.dev`, and `kixel.ai` can monitor on a live map/grid and remotely take over with zero login.
+
+## Plan
+
+Decided 2026-12-28 (orchestrator, delegated AFK authority, from `docs/fleet-engine-spike.md` and [issue #21](https://github.com/moq-dev/demos/issues/21)):
+- ✅ Adopt **Godot 4 Forward+** as the renderer/scene/asset runtime (60 fps at 16 agents / 32 on-demand cameras on both AMD RX 9070 at 960 MiB VRAM and NVIDIA RTX 3070 Ti, vs Bevy + Rapier3D missing 30 fps across all 16-agent runs).
+- ✅ Keep the **Godot-to-`moq-video` Vulkan zero-copy bridge** (`bridge-gate.md`) as a hard prerequisite gating `scene.md` → `teleop.md` → `packaging-and-acceptance.md` in order. If Godot cannot expose the required Vulkan synchronization cleanly on published `moq-video`, stop and bring evidence back before promoting the rest of the epic.
+- ✅ Use **exclusive control leases per agent with automatic watchdog handback + spectator mode** (rather than CARLA's shared input averaging), because averaged 3D drone thrust/pitch/yaw inputs make multi-robot/drone control unflyable, and with 16+ agents visitors can pick a free vehicle or spectate an active pilot cleanly (MoQ Boy keeps anarchy for crowd-control demos).
+
+### Shared Fleet Architecture & Wire Contract
+
+- **Process boundary (mirroring `carla/bridge` + `carla/sim`):**
+  - `fleet/bridge` (loaded inside Godot 4 via GDExtension) owns GPU render-target copy, hardware H.264 encode via published `moq-video`, encoder session-budget gating, and a local Unix-socket server carrying camera demand toggles and compressed H.264 packets (`bridge-gate.md` proves this end-to-end with a standalone MoQ test publisher).
+  - `fleet/sim` (Godot 4 scene, `scene.md`) owns the 30 Hz physics/autonomy world and exposes a local Unix-socket JSON control/pose channel (pose snapshots out, per-agent drive/twist/drone/estop/respawn commands and world park/wake in).
+  - `fleet/worker` (Rust, `teleop.md`) owns the MoQ relay connection: it consumes compressed video packets from `fleet/bridge`, exchanges poses/commands with `fleet/sim`, publishes all MoQ broadcasts, and enforces exclusive control leases.
+- **MoQ Broadcasts:**
+  - `fleet/{agentId}/{camera}.hang` — H.264 renditions `sd` (426×240, map previews) and `hd` (1280×720, focused POV), encoded strictly on demand (0 frames rendered/encoded while unwatched).
+  - `fleet/status` — JSON snapshot (`moq-json`) carrying agent IDs, kind (`car` | `robot` | `drone`), pose (`x`, `y`, `z`, `yaw`, `pitch`, `roll`, `speed`), autonomy/lease state (without leaking spoofable lease secrets), and encoder capacity/fallback state.
+  - `viewer/fleet/{agentId}/{driverId}` — anonymous viewer control broadcast (`control` JSON track) claiming an exclusive lease keyed by `(driverId, publisher identity)` while active and releasing automatically on idle/disconnect.
+- **Embeddability:** `@moq/demo-fleet` follows `shared/ui/EMBED.md` (`./element` + `./embed`, compact 16:9 stage, borrowed `Moq.Connection`, inherited semantic CSS tokens with Midnight Tide defaults).
