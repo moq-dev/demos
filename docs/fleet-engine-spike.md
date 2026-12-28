@@ -161,6 +161,14 @@ asset license manifest, and a 16-agent acceptance benchmark on both this AMD
 VA-API host and the NVIDIA NVENC host. The bridge and acceptance quests are
 gates before a user-facing fleet launch.
 
+This is an implementation PR for the completed spike. The Quest guide requires
+implementation PRs to add no quests except moves and rollovers, with verified
+out-of-scope follow-ups filed as GitHub issues. Keeping the follow-up files on
+this branch made `quest pr ready 16` reject the head with `add quests only on
+quest-plan/* or quest-import/* branches`. The completed m1 quest is therefore
+deleted here, while issue #21 preserves the four implementation work packages
+for a later quest-plan or quest-import PR.
+
 Visual realism remains unverified against CARLA. The yard has licensed PBR
 surfaces and shadows, but the agent meshes are colored boxes and the scene is a
 small generated yard. The first scene quest must replace those stand-ins with
