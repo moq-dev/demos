@@ -1,8 +1,8 @@
-//! MoQ Boy: a crowd-controlled Game Boy Color emulator that streams over MoQ.
+//! MoQ Boy: a crowd-controlled Game Boy Color and NES emulator that streams over MoQ.
 //!
 //! Architecture:
-//! - **Emulator thread** (blocking): runs the Game Boy at ~59.73fps, captures
-//!   framebuffers and audio samples, publishes status JSON.
+//! - **Emulator thread** (blocking): runs the console at its native frame rate,
+//!   captures framebuffers and audio samples, publishes status JSON.
 //! - **Video encoder thread**: receives RGBA frames, converts to H.264, publishes.
 //! - **Audio encoder** (on emulator thread): resamples and encodes to Opus.
 //! - **Monitor tasks** (async): watch video/audio track subscriptions to
@@ -46,9 +46,13 @@ mod video;
 #[usage(name = "moq-boy")]
 #[usage(completion, settings, unknown_env(prefix = "MOQ_"))]
 pub struct Config {
-	/// Path to the Game Boy ROM file.
-	#[usage(long, value_hint = usage_rs::ValueHint::FilePath, extensions("gb", "gbc"))]
+	/// Path to the ROM file: a Game Boy game, or an NES one if it ends in .nes.
+	#[usage(long, value_hint = usage_rs::ValueHint::FilePath, extensions("gb", "gbc", "nes"))]
 	pub rom: PathBuf,
+
+	/// Controllers viewers can pick between, 1 to 4. Defaults to 2 for an NES game; a Game Boy has 1.
+	#[usage(long)]
+	pub controllers: Option<u8>,
 
 	/// Session name (used in broadcast path). Defaults to ROM filename.
 	#[usage(long)]
@@ -269,8 +273,9 @@ async fn run(config: &Config) -> Result<()> {
 			.to_string()
 	});
 
-	tracing::info!(rom = %rom_path.display(), %name, "starting Game Boy emulator");
+	tracing::info!(rom = %rom_path.display(), %name, "starting emulator");
 	check_name(&name)?;
+	let emu = emulator::Emulator::new(&rom_path, config.controllers)?;
 
 	let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<input::Command>(64);
 	let url = config.client.target.url.clone().context("--connect is required")?;
@@ -297,9 +302,13 @@ async fn run(config: &Config) -> Result<()> {
 	// Set up catalog and encoders before connecting, so a viewer that discovers the route
 	// finds its tracks.
 	let catalog = moq_mux::catalog::Producer::new(&mut route.broadcast().clone(), moq_mux::catalog::Config::default())?;
-	let video_encoder = video::VideoEncoder::spawn(route.broadcast().clone(), catalog.clone()).await;
+	let video_encoder = video::VideoEncoder::spawn(route.broadcast().clone(), catalog.clone(), emu.core()).await;
 
-	let audio_encoder = audio::AudioEncoder::new(route.broadcast().clone(), catalog.clone(), 44100)?;
+	let audio_encoder = audio::AudioEncoder::new(
+		route.broadcast().clone(),
+		catalog.clone(),
+		emu.core().audio_sample_rate(),
+	)?;
 
 	let video_track = video_encoder.demand.clone();
 	let audio_track = audio_encoder.demand();
@@ -333,7 +342,7 @@ async fn run(config: &Config) -> Result<()> {
 	// Run the emulator on a blocking thread.
 	let emulator_handle = tokio::task::spawn_blocking({
 		let session = session.clone();
-		move || run_emulator(session, &rom_path, audio_encoder, status_publisher, cmd_rx)
+		move || run_emulator(session, emu, audio_encoder, status_publisher, cmd_rx)
 	});
 
 	// Keep the result out of the `select!` arms (a `?` there would return before
@@ -354,26 +363,25 @@ async fn run(config: &Config) -> Result<()> {
 
 /// The main emulator loop, running on a blocking thread.
 ///
-/// Ticks the Game Boy at ~59.73fps (the real hardware rate), captures
+/// Ticks the console at the real hardware rate, captures
 /// video/audio, publishes status, and handles pause/resume.
 fn run_emulator(
 	session: Arc<Session>,
-	rom_path: &std::path::Path,
+	mut emu: emulator::Emulator,
 	mut audio_encoder: audio::AudioEncoder,
 	mut status_publisher: status::StatusPublisher,
 	mut cmd_rx: tokio::sync::mpsc::Receiver<input::Command>,
 ) -> Result<()> {
-	let mut emu = emulator::Emulator::new(rom_path)?;
 	let start = Instant::now();
-
-	// Game Boy runs at exactly 59.727 Hz (4194304 Hz CPU / 70224 cycles per frame).
-	// 1/59.727 ≈ 16742 microseconds per frame.
-	let frame_duration = Duration::from_micros(16_742);
+	let frame_duration = emu.core().frame_duration();
 	let mut next_frame = Instant::now();
 	let mut game_stats = stats::Stats::new();
 	let mut status = status::Status {
 		buttons: Vec::new(),
 		inputs: BTreeMap::new(),
+		controllers: emu.core().controllers(),
+		slots: emu.slots(),
+		reset: None,
 		latency: BTreeMap::new(),
 		stats: game_stats.report(),
 		location: session.location.clone(),
@@ -415,11 +423,12 @@ fn run_emulator(
 				changed = true;
 				match cmd {
 					input::Command::Buttons {
-						buttons,
 						viewer,
+						controller,
+						buttons,
 						timestamps,
 					} => {
-						emu.set_buttons(&viewer, buttons.into_iter().collect());
+						emu.set_buttons(&viewer, controller, buttons.into_iter().collect());
 
 						let mut breakdown = Vec::new();
 						let entry = |label: &str, ms: u32| status::LatencyEntry {
@@ -451,16 +460,25 @@ fn run_emulator(
 						emu.viewer_left(&viewer);
 						status.latency.remove(&viewer);
 					}
-					input::Command::Reset => {
-						tracing::info!("resetting emulator (viewer request)");
-						emu.reset()?;
-						game_stats = stats::Stats::new();
+					input::Command::Reset { viewer } => {
+						if emu.vote_reset(viewer, Instant::now())? {
+							tracing::info!("reset emulator (viewer request)");
+							game_stats = stats::Stats::new();
+						}
 					}
 				}
 			}
-			// Rebuild both views once per batch, without copying held inputs on idle frames.
+			// A vote also settles when players leave, or expires.
+			if emu.settle_votes(Instant::now())? {
+				tracing::info!("reset emulator (viewer vote)");
+				changed = true;
+				game_stats = stats::Stats::new();
+			}
+			status.reset = emu.reset_votes();
+			// Rebuild every view once per batch, without copying held inputs on idle frames.
 			if changed {
 				status.inputs = emu.viewer_buttons();
+				status.slots = emu.slots();
 				status.buttons = emu.pressed_buttons().into_iter().collect();
 			}
 		}
@@ -484,8 +502,11 @@ fn run_emulator(
 		} = session.pause.get();
 		game_stats.tick(is_video, is_audio);
 
-		// Tick the emulator.
-		emu.tick();
+		// Tick the emulator. A crowd can crash a game, which shouldn't take the stream down with it.
+		if let Err(err) = emu.tick() {
+			tracing::error!(err = %format!("{err:#}"), "resetting after a crash");
+			emu.reset()?;
+		}
 
 		// Publish status (only if changed). It is updated in place, so a frame copies none of the
 		// viewers' latency breakdowns just to serialize them.

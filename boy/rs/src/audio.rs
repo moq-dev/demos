@@ -1,4 +1,4 @@
-//! Audio: stereo signed-16-bit PCM (Game Boy APU) -> Opus -> MoQ.
+//! Audio: stereo signed-16-bit PCM (the console's APU) -> Opus -> MoQ.
 //!
 //! A thin wrapper over [`moq_audio::encode::Producer`], which resamples to
 //! 48 kHz, encodes Opus, and anchors timestamps to a wall clock so audio stays
@@ -11,8 +11,7 @@ use std::time::Duration;
 use anyhow::Result;
 use bytes::Bytes;
 
-/// The Game Boy APU outputs stereo audio.
-/// 64 kbps is reasonable for stereo Game Boy audio (simple waveforms).
+/// 64 kbps is reasonable for stereo 8-bit console audio (simple waveforms).
 const OPUS_BITRATE: moq_net::bandwidth::Rate = moq_net::bandwidth::Rate::from_kbps(64);
 
 pub struct AudioEncoder {
