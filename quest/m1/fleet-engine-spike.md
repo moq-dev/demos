@@ -22,7 +22,3 @@ Deliverable:
 ## Hosts
 
 - linux - requires an NVIDIA Vulkan host to benchmark headless GPU rendering and zero-copy `moq-video` encoding
-
-## Related
-
-- [Build `moq-pointcloud` dynamic LiDAR/RGB-D spatial-tile producer](/quest/m2/pointcloud/producer.md)

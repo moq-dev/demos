@@ -180,6 +180,11 @@ world-producer url='http://localhost:4443' *args:
 world-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
+# --- MoQ Point Cloud ---
+
+pointcloud-producer url='http://localhost:4443' *args:
+    cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
+
 # --- hang.live ---
 
 [working-directory("hang/app")]
