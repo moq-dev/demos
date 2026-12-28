@@ -13,6 +13,8 @@ interface Pull extends DrawTile {
 	track: Moq.Track.Subscriber;
 	pending: Set<Moq.Group.Consumer>;
 	last?: bigint;
+	since: number;
+	frames: number;
 	outsideSince?: number;
 	received?: number;
 }
@@ -34,6 +36,8 @@ export class Tiles {
 	#broadcast: Moq.Broadcast.Consumer;
 	#pulls = new Map<Tile, Pull>();
 	#retry = new Map<Tile, number>();
+	#limited = new Set<Tile>();
+	#nextProbe = 0;
 	#since?: number;
 	#now = 0;
 	#bytes = 0;
@@ -57,16 +61,27 @@ export class Tiles {
 			all += HEADER + STRIDE * tile.lods.fine.maxPoints;
 			let pull = this.#pulls.get(tile);
 			if (visible(tile, camera.matrix, pull ? 0.08 : 0)) {
-				const lod = detail(tile, camera.eye, pull?.lod);
+				const lod = this.#lod(tile, camera, pull);
 				if (!pull || lod !== pull.lod) {
 					if ((this.#retry.get(tile) ?? 0) > now) continue;
 					if (pull) this.#drop(tile, pull);
 					// Join at the edge. Let a slow frame finish within the producer's
 					// retention window, unless a newer frame finishes first.
 					const live = { min: Moq.Clock.Duration.ZERO, max: Moq.Clock.Duration.secs(1) };
-					const track = this.#broadcast.track(tile.lods[lod].track).subscribe({ ranges: [{ start: { live } }] });
+					const priority = lod === "coarse" ? 1 : 0;
+					const track = this.#broadcast
+						.track(tile.lods[lod].track)
+						.subscribe({ ranges: [{ start: { live }, priority }] });
 					// Keep the previous layer's last live frame while the new one wakes.
-					pull = { track, lod, pending: new Set(), frame: pull?.frame, received: pull?.received };
+					pull = {
+						track,
+						lod,
+						since: now,
+						frames: 0,
+						pending: new Set(),
+						frame: pull?.frame,
+						received: pull?.received,
+					};
 					this.#pulls.set(tile, pull);
 					void this.#read(tile, pull);
 				}
@@ -94,6 +109,31 @@ export class Tiles {
 			this.#since = now;
 			this.#bytes = this.#points = 0;
 		}
+	}
+
+	#lod(tile: Tile, camera: Camera, pull?: Pull): Lod {
+		if (detail(tile, camera.eye, pull?.lod) === "coarse") return "coarse";
+
+		// Newer groups may repeatedly preempt a fine tile on a slow link. Count
+		// complete, advancing frames, including the case where none arrive at all.
+		const window = Math.max(1000, 3000 / this.manifest.targetHz);
+		if (pull?.lod === "fine" && this.#now - pull.since >= window) {
+			const expected = ((this.#now - pull.since) * this.manifest.targetHz) / 1000;
+			if (pull.frames < expected * 0.5) {
+				this.#nextProbe = this.#now + 8000;
+				this.#limited.add(tile);
+			}
+			pull.since = this.#now;
+			pull.frames = 0;
+		}
+
+		if (this.#limited.has(tile)) {
+			// Keep coarse coverage while testing one upgrade at a time.
+			if (this.#now < this.#nextProbe || !pull?.frame) return "coarse";
+			this.#limited.delete(tile);
+			this.#nextProbe = this.#now + 3 * window;
+		}
+		return "fine";
 	}
 
 	async #read(tile: Tile, pull: Pull) {
@@ -134,6 +174,7 @@ export class Tiles {
 			if (!awake || (pull.frame && frame.timestamp <= pull.frame.timestamp)) return;
 			pull.frame = { ...frame, lod: pull.lod };
 			pull.received = this.#now;
+			pull.frames++;
 			this.#points += frame.count;
 		} finally {
 			pull.pending.delete(group);

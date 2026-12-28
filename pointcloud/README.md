@@ -52,6 +52,11 @@ ones are coarse, and dark ones cost no bandwidth. The HUD measures live points a
 bits per second. Savings are an estimate comparing the selected tracks' maximum frame sizes with
 all tiles at fine detail at the same tick rate. They exclude transport overhead.
 
+Coarse tracks have higher priority to keep the scene visible on slower links. If a nearby tile
+delivers fewer than half its target frames over a second (at least three ticks), the viewer switches
+it to coarse for at least eight seconds, then retries fine detail one tile at a time. If even coarse tiles
+exceed the available bandwidth, lower the producer's point budget or tick rate.
+
 ### Embed
 
 With Vite, import the browser element and give it a WebGL2-capable stage:
@@ -161,6 +166,6 @@ the newest without waiting for anything older. All integers are little-endian.
 - The first frame a new subscriber gets may be the tile's last from before it went to sleep, however
   long ago, and every tile may have slept at once. Treat a tile as live once its timestamp advances.
 - A superseded frame stays deliverable for one second. A subscriber skips it by default, so on a link
-  slower than its tiles, frames can be cut off before they finish. Such a viewer should pull fewer
-  tiles, or allow some delay in its subscription. This viewer joins at the live edge and allows up
-  to that second for in-flight frames. A newer complete frame immediately replaces an older one.
+  slower than its tiles, frames can be cut off before they finish. This viewer joins at the live
+  edge and allows up to that second for in-flight frames to absorb short delays. A newer complete
+  frame immediately replaces an older one. Sustained congestion calls for fewer or smaller tiles.

@@ -139,3 +139,29 @@ test("a frame can finish a tick late while the next one is incomplete", async ()
 	expect(tiles.active.get(tile)?.frame?.lod).toBe("fine");
 	newer.abort();
 });
+
+test("a starved fine subscription yields to higher-priority coarse coverage before a later upgrade", async () => {
+	using fixture = setup();
+	const { fine, coarse, tiles, camera } = fixture;
+	const priority = fine.subscription.peek()?.ranges?.[0].priority ?? 0;
+	fine.writeFrame(frame(1));
+	await yieldNow();
+	const pending = fine.appendFrame({ size: 26, timestamp: frame(100001).timestamp });
+	tiles.update(camera, 999);
+	expect(tiles.active.get(tile)?.lod).toBe("fine");
+	tiles.update(camera, 1000);
+	await yieldNow();
+	expect(fine.subscription.peek()).toBeUndefined();
+	expect(coarse.subscription.peek()?.ranges?.[0].priority).toBeGreaterThan(priority);
+	pending.abort();
+	tiles.update(camera, 8900);
+	coarse.writeFrame(frame(200001));
+	await yieldNow();
+	coarse.writeFrame(frame(300001));
+	await yieldNow();
+	tiles.update(camera, 8999);
+	expect(tiles.active.get(tile)?.lod).toBe("coarse");
+	tiles.update(camera, 9000);
+	expect(tiles.active.get(tile)?.lod).toBe("fine");
+	expect(tiles.active.get(tile)?.frame?.lod).toBe("coarse");
+});
