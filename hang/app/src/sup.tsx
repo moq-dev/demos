@@ -1,7 +1,7 @@
 import * as Moq from "@moq/net";
 import { Signal } from "@moq/signals";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import * as Api from "./api";
 import { DemoStream } from "./components/demo";
 import { Controls } from "./controls";
@@ -9,9 +9,11 @@ import { Join } from "./join";
 import AppLayout from "./layout/app";
 import { Banner } from "./layout/banner";
 import WebLayout from "./layout/web";
+import { Prejoin } from "./prejoin";
 import { Room } from "./room";
 import type { Canvas } from "./room/canvas";
 import { NetworkDebug } from "./room/debug";
+import { Bounds } from "./room/geometry";
 import { Local } from "./room/local";
 import { solid } from "./util/solid";
 import { wakes } from "./util/wake";
@@ -20,7 +22,7 @@ import "@moq/watch/support/element";
 import "@moq/publish/support/element";
 import Settings from "./settings";
 
-// Mount a fresh page per room and enter as soon as its grant arrives.
+// One set of local devices per room, shared by its private preview and the call.
 export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 	if (!props.canvas.supported) return <WebGLUnsupported />;
 
@@ -32,8 +34,7 @@ export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 	const local = new Local({ connection });
 	onCleanup(() => local.close());
 
-	// Stop capture whenever the toolbar goes away, including while requesting a fresh grant
-	// after a refused redirect. An ordinary redial leaves the room and its controls mounted.
+	// A room switch, failed grant or refused redirect releases the devices. A normal redial keeps them.
 	const stopCapture = () => {
 		local.core.camera.enabled.set(false);
 		local.core.microphone.enabled.set(false);
@@ -47,7 +48,8 @@ export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 	// A retry abandons any request still in flight.
 	createEffect(
 		() => ({ room: props.room, attempt: attempt() }),
-		({ room }) => {
+		({ room, attempt }) => {
+			if (!attempt) return;
 			const abort = new AbortController();
 			// Every renewal names the same identity, as this tab's secret derives it.
 			join.start(() => Api.join(room, abort.signal), abort.signal);
@@ -72,27 +74,16 @@ export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 		<Show
 			when={state().kind === "granted"}
 			fallback={
-				<div class="relative mx-auto mt-6 flex max-w-full flex-wrap items-center justify-center gap-3 rounded-xl border border-white/20 bg-black/80 px-4 py-2 text-sm shadow-lg">
-					<Show when={error()} fallback={<span role="status">Connecting…</span>}>
-						{(message) => (
-							<>
-								<span role="alert" class="wrap-anywhere text-red-300">
-									Couldn't join this hang: {message()}
-								</span>
-								<a href="/" class="px-2 py-2 hover:text-white">
-									Home
-								</a>
-							</>
-						)}
-					</Show>
-					<button
-						type="button"
-						class="flex cursor-pointer items-center gap-1 rounded-md bg-white/10 px-3 py-2 font-medium hover:bg-white/20"
-						onClick={rejoin}
-					>
-						<span class="icon-[mdi--refresh]" /> Retry
-					</button>
-				</div>
+				<Prejoin
+					room={props.room}
+					local={local}
+					error={error()}
+					pending={attempt() > 0 && state().kind === "pending"}
+					join={(muted) => {
+						if (muted) stopCapture();
+						setAttempt((n) => n + 1);
+					}}
+				/>
 			}
 		>
 			<App
@@ -141,6 +132,21 @@ function App(props: {
 	element.classList.add("touch-none");
 	onCleanup(() => element.classList.remove("touch-none"));
 
+	// Measure the space left by the wrapping header, demo prompt and toolbar, including phone safe areas.
+	const stage = (<div class="flex-1 pointer-events-none" />) as HTMLElement;
+	let toolbar: HTMLDivElement;
+	onSettled(() => {
+		const observer = new ResizeObserver(() => {
+			const rect = stage.getBoundingClientRect();
+			const top = props.canvas.relative(rect.left, rect.top);
+			const bottom = props.canvas.relative(rect.right, toolbar.getBoundingClientRect().top);
+			room.space.area.set(new Bounds(top, bottom.sub(top)));
+		});
+		observer.observe(stage);
+		observer.observe(toolbar);
+		return () => observer.disconnect();
+	});
+
 	const names = solid(room.names);
 
 	const audioEnabled = solid(Settings.audio.enabled);
@@ -174,7 +180,16 @@ function App(props: {
 			<DemoStream demo={room.demo} />
 			<CanvasBanner outage={props.canvas.outage} />
 			{diagnostics}
-			<Controls name={props.room} room={room} local={props.local} canvas={props.canvas} />
+			{stage}
+			<Controls
+				toolbar={(element) => {
+					toolbar = element;
+				}}
+				name={props.room}
+				room={room}
+				local={props.local}
+				canvas={props.canvas}
+			/>
 		</AppLayout>
 	);
 }
@@ -186,9 +201,7 @@ function CanvasBanner(props: { outage: Canvas["outage"] }): JSX.Element {
 		<Show when={outage()}>
 			{(outage) => (
 				<Banner action="Reload" onAction={() => location.reload()}>
-					{outage() === "lost"
-						? "Graphics context lost — restoring…"
-						: "Couldn't restore the graphics context"}
+					{outage() === "lost" ? "Graphics context lost — restoring…" : "Couldn't restore the graphics context"}
 				</Banner>
 			)}
 		</Show>

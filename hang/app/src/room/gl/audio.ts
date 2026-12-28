@@ -23,7 +23,7 @@ export class AudioRenderer {
 	}
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, now: DOMHighResTimeStamp) {
-		const border = 12 * broadcast.zoom.peek();
+		const border = broadcast.border;
 		const volume = broadcast.audio.volume;
 
 		// Expand bounds by 1.5x border to leave room for the ripple, behind all videos.

@@ -4,6 +4,7 @@ import { Audio } from "./audio";
 import { type Canvas, fade, timestamp } from "./canvas";
 import { Chat, text } from "./chat";
 import { Bounds, targetPixels, Vector } from "./geometry";
+import { pixels, type Slot } from "./layout";
 import type { HangLocalSource } from "./local";
 import type * as Metadata from "./metadata";
 import { Name } from "./name";
@@ -27,6 +28,7 @@ type Position = {
 interface BroadcastProps<T extends BroadcastSource = BroadcastSource> {
 	/** Where the broadcast sits beneath the room. */
 	path: string;
+	screen?: boolean;
 	source: T;
 	canvas: Canvas;
 	scale: Signal<number>;
@@ -35,6 +37,7 @@ interface BroadcastProps<T extends BroadcastSource = BroadcastSource> {
 // One tile in the room: a broadcast's placement, video, audio, chat, and name.
 export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	readonly path: string;
+	readonly screen: boolean;
 	source: T;
 	canvas: Canvas;
 
@@ -49,6 +52,13 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	message = new Signal<HTMLElement | undefined>(undefined);
 
 	bounds: Signal<Bounds>; // 0 to canvas
+	// A viewer-local layout overrides the drawing bounds, never the shared spatial position.
+	readonly slot = new Signal<Slot | undefined>(undefined);
+
+	get border() {
+		const slot = this.slot.peek();
+		return slot ? Math.min(7, slot.bounds.size.x / 12, slot.bounds.size.y / 12) : 12 * this.zoom.peek();
+	}
 	velocity = Vector.create(0, 0); // in pixels per ?
 
 	// Drag point in normalized coordinates (0-1) relative to the broadcast
@@ -86,6 +96,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 	constructor(props: BroadcastProps<T>) {
 		this.path = props.path;
+		this.screen = !!props.screen;
 		this.source = props.source;
 		this.canvas = props.canvas;
 		this.scale = props.scale;
@@ -101,7 +112,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		this.position = new Signal(position);
 
 		this.video = new Video(this);
-		this.audio = new Audio(this);
+		this.audio = new Audio(this.source);
 		this.chat = new Chat(this);
 		this.name = new Name(this);
 
@@ -170,13 +181,18 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 	// Decides the simulcast size to use based on the number of pixels.
 	#runTarget(source: WatchBroadcast, settled: Getter<number | undefined>, effect: Effect) {
+		const slot = effect.get(this.slot);
+		const ratio = effect.get(Settings.render.scale);
+		if (slot) {
+			effect.set(source.video.target, { pixels: pixels(slot, ratio) });
+			return;
+		}
 		const display = effect.get(source.video.display);
 		if (!display) return;
 
 		const scale = effect.get(this.scale);
 		const zoom = effect.get(settled);
 		if (zoom === undefined) return;
-		const ratio = effect.get(Settings.render.scale);
 
 		effect.set(source.video.target, { pixels: targetPixels(display, scale, zoom, ratio) });
 	}

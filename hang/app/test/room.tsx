@@ -159,7 +159,7 @@ function cameraTrack(): MediaStreamTrack | undefined {
 }
 // Everything between our camera's switch and the peers, in order, so a missing picture names the step that lost it.
 function camera() {
-	const { capture, broadcast, error } = local.core.camera;
+	const { capture, broadcast } = local.core.camera;
 	const state = local.webcam.out.state.peek();
 	const track = cameraTrack();
 	const renditions = [...(broadcast.out.renditions?.peek().values() ?? [])];
@@ -169,7 +169,6 @@ function camera() {
 		track: track && { readyState: track.readyState, muted: track.muted, settings: track.getSettings() },
 		published: published && { ...published },
 		display: capture.out.display.peek(),
-		error: error?.peek()?.message,
 		// Whether the catalog offers each rendition, or undefined while it leaves one out.
 		enabled: Object.fromEntries(
 			renditions.flatMap((rendition) => {

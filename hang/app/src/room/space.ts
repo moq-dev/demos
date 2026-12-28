@@ -1,14 +1,18 @@
 import * as Clock from "@moq/clock";
 import { Effect, Signal } from "@moq/signals";
+import Settings from "../settings";
 import { Broadcast, type BroadcastSource } from "./broadcast";
 import type { Canvas } from "./canvas";
 import { Cursor } from "./cursor";
 import { Debug } from "./debug";
+import * as Demo from "./demo";
+import { Bounds, Vector } from "./geometry";
 import * as Gesture from "./gesture";
 import { AudioRenderer } from "./gl/audio";
 import { BorderRenderer } from "./gl/border";
 import { BroadcastRenderer } from "./gl/broadcast";
 import type { GLContext } from "./gl/context";
+import { grid, type Slot, Speaker, stage } from "./layout";
 import type { HangLocalSource } from "./local";
 import { LIVE_EXPIRY, type Point, type Position } from "./metadata";
 import * as Physics from "./physics";
@@ -25,6 +29,11 @@ export class Space {
 	#rip: Broadcast[] = [];
 
 	canvas: Canvas;
+
+	/** Canvas space between the room header and controls, once measured. */
+	readonly area = new Signal<Bounds | undefined>(undefined);
+	#speaker = new Signal<Broadcast | undefined>(undefined);
+	#activity = new Speaker<Broadcast>();
 
 	#hovering: Broadcast | undefined = undefined;
 	#stack = new Gesture.Stack();
@@ -52,35 +61,92 @@ export class Space {
 
 		this.#signals.run(this.#runRenderers.bind(this));
 
-		// Use the new eventListener helper that automatically handles cleanup
-		this.#signals.event(canvas.element, "mousedown", this.#onMouseDown.bind(this));
+		this.#signals.run(this.#arrange.bind(this));
 		this.#signals.event(canvas.element, "mousemove", this.#onMouseMove.bind(this));
-		// Releasing the button and leaving the canvas both end a drag.
-		this.#signals.event(canvas.element, "mouseup", this.#onMouseUp.bind(this));
 		this.#signals.event(canvas.element, "mouseleave", this.#onMouseLeave.bind(this));
-		this.#signals.event(canvas.element, "wheel", this.#onMouseWheel.bind(this), { passive: false });
-
-		// lib.dom marks the touch handlers optional, which hides their event type from `Effect.event`.
-		const touch = canvas.element as HTMLCanvasElement &
-			Required<Pick<GlobalEventHandlers, "ontouchstart" | "ontouchmove" | "ontouchend" | "ontouchcancel">>;
-		this.#signals.event(touch, "touchstart", this.#onTouchStart.bind(this), { passive: false });
-		this.#signals.event(touch, "touchmove", this.#onTouchMove.bind(this), { passive: false });
-		this.#signals.event(touch, "touchend", this.#onTouchEnd.bind(this), { passive: false });
-		this.#signals.event(touch, "touchcancel", this.#onTouchCancel.bind(this), { passive: false });
+		this.#signals.run((effect) => {
+			if (effect.get(Settings.layout) !== "spatial") {
+				this.#pointer = undefined;
+				this.#release(this.#gesture.touchCancel());
+				document.body.style.cursor = "default";
+				this.#stream();
+				// Spatial departures must not linger on top of a rearranged grid.
+				for (const tile of this.#rip) tile.close();
+				this.#rip = [];
+				return;
+			}
+			this.#spatialInput(effect);
+		});
 
 		this.#signals.run(this.#runScale.bind(this));
 
 		// Physics steps with each rendered frame, so it pauses whenever the canvas is hidden.
 		this.#signals.set(this.canvas.scene, this.#frame.bind(this));
 
-		// Frames stop while hidden or without a GL context, so end the drag and drop the pointer instead of
-		// streaming stale ones that no frame would clear.
+		// End any drag that a hidden or lost canvas can no longer draw.
 		this.#signals.run((effect) => {
 			if (effect.get(this.canvas.visible) && effect.get(this.canvas.context)) return;
 			this.#pointer = undefined;
-			// Ends a mouse drag as well as a touch one, publishing where the tile landed.
 			this.#release(this.#gesture.touchCancel());
 			this.#stream();
+		});
+	}
+
+	#spatialInput(effect: Effect) {
+		const canvas = this.canvas;
+		effect.event(canvas.element, "mousedown", this.#onMouseDown.bind(this));
+		// Releasing the button and leaving the canvas both end a drag.
+		effect.event(canvas.element, "mouseup", this.#onMouseUp.bind(this));
+		effect.event(canvas.element, "wheel", this.#onMouseWheel.bind(this), { passive: false });
+
+		// lib.dom marks the touch handlers optional, which hides their event type from `Effect.event`.
+		const touch = canvas.element as HTMLCanvasElement &
+			Required<Pick<GlobalEventHandlers, "ontouchstart" | "ontouchmove" | "ontouchend" | "ontouchcancel">>;
+		effect.event(touch, "touchstart", this.#onTouchStart.bind(this), { passive: false });
+		effect.event(touch, "touchmove", this.#onTouchMove.bind(this), { passive: false });
+		effect.event(touch, "touchend", this.#onTouchEnd.bind(this), { passive: false });
+		effect.event(touch, "touchcancel", this.#onTouchCancel.bind(this), { passive: false });
+	}
+
+	#arrange(effect: Effect) {
+		const mode = effect.get(Settings.layout);
+		if (mode === "spatial") {
+			for (const tile of this.lookup.values()) tile.slot.set(undefined);
+			return;
+		}
+		// Chat, device changes and dragging raise a tile. Keep the grid in stable join order.
+		effect.get(this.ordered);
+		const tiles = [...this.lookup.values()];
+
+		const viewport = effect.get(this.canvas.viewport);
+		const measured = effect.get(this.area);
+		const area =
+			measured && measured.size.x > 0 && measured.size.y > 0 ? measured : new Bounds(new Vector(0, 0), viewport);
+		if (!tiles.length || !area.area()) return;
+		const aspects = tiles.map((tile) => {
+			const size = effect.get(tile.video.targetSize);
+			return size.x / size.y;
+		});
+		let slots: Slot[];
+		if (mode === "grid") {
+			slots = grid(area, aspects);
+		} else {
+			const speaker = effect.get(this.#speaker);
+			// Most recent share wins, with the last speaker ready to return when it ends.
+			const focus =
+				tiles.findLast((tile) => tile.screen) ??
+				speaker ??
+				tiles.find((tile) => tile.source.role === "watch" && tile.path !== Demo.PATH) ??
+				tiles.find((tile) => tile.source.role === "watch") ??
+				tiles[0];
+			slots = stage(area, aspects, tiles.indexOf(focus));
+		}
+		tiles.forEach((tile, i) => {
+			tile.slot.set(slots[i]);
+			tile.bounds.set(slots[i].bounds);
+			tile.velocity = new Vector(0, 0);
+			tile.deform = new Physics.Deform();
+			if (tile.source.role === "watch") tile.source.audio.pan.set(0);
 		});
 	}
 
@@ -125,12 +191,14 @@ export class Space {
 
 	#onMouseMove(e: MouseEvent) {
 		const mouse = this.canvas.relative(e.clientX, e.clientY);
+		if (Settings.layout.peek() !== "spatial") {
+			this.#hover(this.#gesture.at(mouse));
+			return;
+		}
 		const viewport = this.canvas.viewport.peek();
 		// Before the first resize the viewport is empty, and dividing by it would publish NaN.
 		this.#pointer =
-			viewport.x > 0 && viewport.y > 0
-				? { x: mouse.x / viewport.x - 0.5, y: mouse.y / viewport.y - 0.5 }
-				: undefined;
+			viewport.x > 0 && viewport.y > 0 ? { x: mouse.x / viewport.x - 0.5, y: mouse.y / viewport.y - 0.5 } : undefined;
 		if (this.#gesture.move(mouse)) return;
 
 		const broadcast = this.#gesture.at(mouse);
@@ -201,10 +269,11 @@ export class Space {
 	}
 
 	/** Add a tile for `source` under `id`, which must be new. */
-	add<T extends BroadcastSource>(id: string, source: T): Broadcast<T> {
+	add<T extends BroadcastSource>(id: string, source: T, screen = false): Broadcast<T> {
 		const broadcast = new Broadcast({
 			path: id,
 			source,
+			screen,
 			canvas: this.canvas,
 			scale: this.#scale,
 		});
@@ -263,8 +332,11 @@ export class Space {
 		this.#runHeld(broadcast);
 
 		if (source.role === "watch") {
-			const cursor = new Cursor(broadcast, source);
-			broadcast.signals.cleanup(() => cursor.close());
+			broadcast.signals.run((effect) => {
+				if (effect.get(Settings.layout) !== "spatial") return;
+				const cursor = new Cursor(broadcast, source);
+				effect.cleanup(() => cursor.close());
+			});
 
 			// A peer dragging its own window streams where it is.
 			broadcast.signals.run((effect) => {
@@ -324,6 +396,11 @@ export class Space {
 
 		// Move it from the main list to the rip list.
 		this.ordered.update((prev) => prev.filter((b) => b !== broadcast));
+		if (this.#speaker.peek() === broadcast) this.#speaker.set(undefined);
+		if (Settings.layout.peek() !== "spatial") {
+			broadcast.close();
+			return broadcast.source;
+		}
 		this.#rip.push(broadcast);
 
 		// Keep the source for the fade, unless the entire space closes first.
@@ -426,10 +503,23 @@ export class Space {
 
 	// Step the physics for the time since the last frame, then draw it.
 	#frame(now: DOMHighResTimeStamp) {
-		this.#stream();
-
+		const mode = Settings.layout.peek();
 		const steps = this.#stepper.advance();
-		for (let i = 0; i < steps; i++) this.#step();
+		if (mode === "spatial") {
+			this.#stream();
+			for (let i = 0; i < steps; i++) this.#step();
+		} else {
+			// No collisions or panning in a fixed layout. Keep the same analysers and volume rings.
+			let loudest: Broadcast | undefined;
+			for (const tile of this.lookup.values()) {
+				tile.audio.tick();
+				if (mode !== "speaker" || tile.screen || tile.path === Demo.PATH) continue;
+				if (tile.source.role !== "watch" || tile.source.muted.peek()) continue;
+				if (tile.audio.volume > (loudest?.audio.volume ?? 0.05)) loudest = tile;
+			}
+			const speaker = this.#activity.update(loudest);
+			if (speaker && speaker !== this.#speaker.peek()) this.#speaker.set(speaker);
+		}
 
 		for (const broadcast of this.#rip) broadcast.tick(now);
 		for (const broadcast of this.ordered.peek()) broadcast.tick(now);
