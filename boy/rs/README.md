@@ -8,11 +8,22 @@
 
 # moq-boy
 
-A crowd-controlled Game Boy Color emulator that streams video and audio over [Media over QUIC](https://moq.dev).
+A crowd-controlled Game Boy Color and NES emulator that streams video and audio over [Media over QUIC](https://moq.dev).
 
 Viewers connect via the `<moq-boy>` element in [`demo/boy`](https://github.com/moq-dev/moq/tree/main/demo/boy), watch the stream with sub-second latency, and collectively send button inputs back to the emulator. The emulator auto-pauses when nobody is watching.
 
 See the [demo](https://github.com/moq-dev/moq/tree/main/demo/boy) for the orchestration `justfile` and ROM hosting setup.
+
+## Consoles
+
+The ROM's extension picks the console:
+
+| ROM | Console | Controllers |
+| --- | --- | --- |
+| `.gb`, `.gbc` | Game Boy Color, 160×144 | 1 |
+| `.nes` | NES, 256×240 | 2, or 1 to 4 with `--controllers` |
+
+Everyone on a controller shares it: a button is pressed while any of them holds it. Viewers of an NES game pick which controller to play, and resetting it takes a majority of the players.
 
 ## Install
 
@@ -20,4 +31,4 @@ See the [demo](https://github.com/moq-dev/moq/tree/main/demo/boy) for the orches
 cargo install moq-boy --features openh264
 ```
 
-The `openh264` feature is required: a Game Boy frame is below every hardware encoder's minimum size, so Cargo refuses to build or install the binary without the software encoder.
+The `openh264` feature is required: a console's frame can be below every hardware encoder's minimum size, so Cargo refuses to build or install the binary without the software encoder.

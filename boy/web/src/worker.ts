@@ -1,4 +1,4 @@
-// Cloudflare Worker for rom.moq.dev - serves Game Boy ROMs from R2.
+// Cloudflare Worker for rom.moq.dev - serves Game Boy and NES ROMs from R2.
 
 interface Env {
 	ROM: R2Bucket;
@@ -7,6 +7,7 @@ interface Env {
 const CONTENT_TYPES: Record<string, string> = {
 	".gb": "application/octet-stream",
 	".gbc": "application/octet-stream",
+	".nes": "application/x-nes-rom",
 };
 
 export default {

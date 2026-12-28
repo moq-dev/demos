@@ -26,7 +26,3 @@ Implementation guidance:
 ## Required
 
 - [Standardize embeddable front-page demo surfaces](/quest/m1/front-page-embeds.md) - establishes `shared/ui/EMBED.md` and shared semantic theme tokens
-
-## Related
-
-- [Build moq-pointcloud dynamic LiDAR/RGB-D spatial-tile producer](/quest/m2/pointcloud/producer.md)

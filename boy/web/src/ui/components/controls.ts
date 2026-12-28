@@ -4,7 +4,7 @@ import type { CardState } from "../state.ts";
 
 // Listeners here let events bubble: the game resumes audio on the first gesture that reaches the document.
 
-/** All game controls: D-pad, A/B, Start/Select, Mute, Volume, Reset, Key hints. */
+/** All game controls: controller picker, D-pad, A/B, Start/Select, Mute, Volume, Reset, Key hints. */
 export function controls(parent: Effect, state: CardState): HTMLElement {
 	const { game } = state;
 
@@ -27,13 +27,22 @@ export function controls(parent: Effect, state: CardState): HTMLElement {
 		mute.textContent = muted ? "Unmute" : "Mute";
 	});
 
-	const reset = DOM.create("button", { type: "button", className: "boy__util-btn boy__util-btn--reset" }, "Reset");
+	const reset = DOM.create("button", { type: "button", className: "boy__util-btn boy__util-btn--reset" });
 	parent.event(reset, "click", () => game.sendCommand({ type: "reset" }));
+	const vote = parent.computed((effect) => effect.get(game.status)?.reset);
+	parent.run((effect) => {
+		const current = effect.get(vote);
+		reset.textContent = current ? `Reset ${current.votes}/${current.needed}` : "Reset";
+	});
+	parent.run((effect) => {
+		reset.title = effect.get(game.controllers) > 1 ? "Resets once most players ask to" : "";
+	});
 
 	return DOM.create(
 		"div",
 		{ className: "boy__controls" },
 		back,
+		controllerPicker(parent, state),
 		DOM.create(
 			"div",
 			{ className: "boy__dpad" },
@@ -62,9 +71,44 @@ export function controls(parent: Effect, state: CardState): HTMLElement {
 			DOM.create("div", {}, "Arrows or WASD: D-pad"),
 			DOM.create("div", {}, "Z: B \u00a0 X: A"),
 			DOM.create("div", {}, "Enter: Start \u00a0 Shift: Select"),
+			DOM.create("div", {}, "Or use a gamepad"),
 			DOM.create("div", {}, "Esc: Back"),
 		),
 	);
+}
+
+/** Picks which controller to play, with how many players each has. Hidden while there is only one. */
+function controllerPicker(parent: Effect, { game, players }: CardState): HTMLElement {
+	const root = DOM.create("div", {
+		className: "boy__slots",
+		attributes: { role: "group", "aria-label": "Controller" },
+	});
+
+	parent.run((effect) => {
+		const controllers = effect.get(game.controllers);
+		root.hidden = controllers <= 1;
+		if (root.hidden) return;
+
+		for (let slot = 0; slot < controllers; slot++) {
+			const count = DOM.create("span", { className: "boy__slot-count" });
+			const button = DOM.create("button", { type: "button", className: "boy__slot" }, `P${slot + 1}`, count);
+			effect.event(button, "click", () => game.selectController(slot));
+			effect.run((nested) => {
+				const selected = nested.get(game.controller) === slot;
+				button.classList.toggle("boy__slot--selected", selected);
+				button.ariaPressed = `${selected}`;
+			});
+			const playing = effect.computed((nested) => nested.get(players).count(slot));
+			effect.run((nested) => {
+				const total = nested.get(playing) ?? 0;
+				count.textContent = `${total}`;
+				button.ariaLabel = `Controller ${slot + 1}, ${total} playing`;
+			});
+			DOM.render(effect, root, button);
+		}
+	});
+
+	return root;
 }
 
 function volume(parent: Effect, { game }: CardState): HTMLElement {
