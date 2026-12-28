@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Duration, Wall } from "@moq/clock";
-import { align, CallLog, Timeline } from "./call";
+import { align, CallLog, calculateBufferLead, Timeline } from "./call";
 
 // Millisecond ticks, so media times read as written.
 const arrival = (capture: number, arrive: number) => ({
@@ -35,6 +35,62 @@ describe("clock", () => {
 		const log = synced();
 		expect(log.offset).toBe(1000);
 		expect(log.error).toBe(10);
+	});
+});
+
+describe("buffer lead", () => {
+	test("is zero when idle or empty", () => {
+		expect(calculateBufferLead(undefined, [])).toBe(0);
+		expect(calculateBufferLead(1000, [])).toBe(0);
+		expect(calculateBufferLead(1000, [{ start: 1000, end: 5000 }], false)).toBe(0);
+		const log = new CallLog();
+		log.replying(true, 1000);
+		log.playhead(1000);
+		log.buffer([{ start: 1000, end: 5000 }]);
+		log.replying(false, 1000);
+		expect(log.bufferLead).toBe(0);
+	});
+
+	test("joins contiguous ranges covering the playhead", () => {
+		expect(
+			calculateBufferLead(1000, [
+				{ start: 1000, end: 2500 },
+				{ start: 2500, end: 5200 },
+				{ start: 8000, end: 9000 },
+			]),
+		).toBeCloseTo(4.2);
+	});
+
+	test("stops at a disjoint range", () => {
+		expect(
+			calculateBufferLead(1000, [
+				{ start: 1000, end: 2500 },
+				{ start: 4000, end: 9000 },
+			]),
+		).toBeCloseTo(1.5);
+	});
+
+	test("bridges the decoder handoff seam", () => {
+		expect(
+			calculateBufferLead(1000, [
+				{ start: 1000, end: 1130 },
+				{ start: 1150, end: 5200 },
+			]),
+		).toBeCloseTo(4.2);
+	});
+
+	test("resets to zero on barge-in", () => {
+		const log = new CallLog();
+		log.replying(true, 0);
+		log.playhead(1000);
+		log.buffer([{ start: 1000, end: 5200 }]);
+		expect(log.bufferLead).toBeCloseTo(4.2);
+		log.reset();
+		expect(log.bufferLead).toBe(0);
+		log.buffer([{ start: 1000, end: 5200 }]);
+		expect(log.bufferLead).toBe(0);
+		log.playhead(1000);
+		expect(log.bufferLead).toBeCloseTo(4.2);
 	});
 });
 

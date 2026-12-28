@@ -109,6 +109,92 @@ const RECONNECT_GRACE_MS = 5_000;
 // How soon to read the status again after a read fails, doubling up to the max.
 const STATUS_RETRY_MS = 1_000;
 const STATUS_RETRY_MAX_MS = 30_000;
+// Keep the visual scale in line with the watcher's maximum lookahead.
+const BUFFER_LEAD_WINDOW_SECS = 30;
+const BUFFER_LEAD_REDRAW_MS = 100;
+
+function BufferLead(props: { log?: CallLog; live: boolean }) {
+	const [tick, setTick] = createSignal(0);
+	createEffect(() => {
+		if (!props.live) return;
+		const timer = setInterval(() => setTick((value) => value + 1), BUFFER_LEAD_REDRAW_MS);
+		onCleanup(() => clearInterval(timer));
+	});
+
+	const lead = createMemo(() => {
+		tick();
+		if (!props.live) return 0;
+		return Math.max(0, props.log?.bufferLead ?? 0);
+	});
+	const percent = createMemo(() => Math.min(100, (lead() / BUFFER_LEAD_WINDOW_SECS) * 100));
+
+	return (
+		<div
+			class="buffer-lead"
+			style={{
+				width: "min(100%, 22rem)",
+				margin: "0.5rem auto 0",
+				color: "var(--_ink, var(--color-ink, #e6f4ff))",
+				font: "clamp(0.55rem, 2.8cqh, 0.75rem) var(--_font-mono, var(--font-mono, ui-monospace, monospace))",
+			}}
+		>
+			<div
+				class="buffer-lead__heading"
+				style={{
+					display: "flex",
+					"flex-direction": "column",
+					"align-items": "flex-start",
+					gap: "0.15rem",
+					"margin-bottom": "0.25rem",
+				}}
+			>
+				<span
+					class="buffer-lead__label"
+					style={{
+						color: "var(--_ink-2, var(--color-ink-2, #94a3b8))",
+						"text-transform": "uppercase",
+						"letter-spacing": "0.16em",
+					}}
+				>
+					Reply buffer
+				</span>
+				<span
+					class="buffer-lead__value"
+					style={{ color: "var(--_accent, var(--color-accent, #6de3ff))", "white-space": "nowrap" }}
+				>
+					+{lead().toFixed(1)}s buffered ahead
+				</span>
+			</div>
+			<div
+				class="buffer-lead__track"
+				style={{
+					height: "0.375rem",
+					overflow: "hidden",
+					"border-radius": "999px",
+					background: "var(--_surface-2, var(--color-surface-2, #102739))",
+					"box-shadow": "inset 0 0 0 1px var(--_line, var(--color-line, #1d3549))",
+				}}
+				role="progressbar"
+				aria-valuemin="0"
+				aria-valuemax={BUFFER_LEAD_WINDOW_SECS}
+				aria-valuenow={Math.min(BUFFER_LEAD_WINDOW_SECS, lead())}
+				aria-valuetext={`${lead().toFixed(1)} seconds buffered ahead`}
+				aria-label="Reply audio buffered ahead of playback"
+			>
+				<div
+					class="buffer-lead__fill"
+					style={{
+						width: `${percent()}%`,
+						height: "100%",
+						"border-radius": "inherit",
+						background: "var(--_accent, var(--color-accent, #6de3ff))",
+						transition: "width 100ms linear",
+					}}
+				/>
+			</div>
+		</div>
+	);
+}
 
 function parseAgentStatus(raw: unknown): AgentStatus | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
@@ -459,6 +545,7 @@ export default function VoiceDemo(props: VoiceProps) {
 			case "user-started-speaking":
 				// Barge-in: drop the reply already buffered ahead instead of letting it drain.
 				el.reset();
+				current.log.reset();
 				break;
 			case "user-transcription":
 				if (typeof text === "string") say("you", text, data?.final === true);
@@ -695,7 +782,7 @@ export default function VoiceDemo(props: VoiceProps) {
 								prop:volume={1}
 								prop:delay={Clock.Duration.millis(100)}
 								// The agent sends its reply up to ~25s ahead of real time; holding less drops it.
-								prop:lookahead={Clock.Duration.secs(30)}
+								prop:lookahead={Clock.Duration.secs(BUFFER_LEAD_WINDOW_SECS)}
 							/>
 						</>
 					);
@@ -706,7 +793,8 @@ export default function VoiceDemo(props: VoiceProps) {
 
 	const full = () => (
 		<div class="not-prose my-8 rounded-2xl border border-slate-700 bg-slate-950 p-5 shadow-xl sm:p-6">
-			<Cat voice={voice()} class="mx-auto mb-5 block h-40 w-40" />
+			<Cat voice={voice()} class="mx-auto mb-2 block h-40 w-40" />
+			<BufferLead log={log()} live={call() !== undefined} />
 			<div class="flex flex-wrap items-center gap-3">
 				<Show
 					when={state().kind !== "idle"}
@@ -763,6 +851,7 @@ export default function VoiceDemo(props: VoiceProps) {
 			<Show when={props.compact} fallback={full()}>
 				<Stage
 					voice={voice()}
+					bufferLead={<BufferLead log={log()} live={call() !== undefined} />}
 					state={state().kind}
 					disabled={disabled()}
 					status={summary()}
