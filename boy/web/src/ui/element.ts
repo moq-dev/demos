@@ -1,12 +1,14 @@
-import * as DOM from "@moq-demos/ui/dom";
 import { Effect } from "@moq/signals";
+import * as DOM from "@moq-demos/ui/dom";
 import type MoqBoy from "../element.ts";
 import { grid } from "./components/grid.ts";
-import styles from "./styles/index.css?inline";
+import { tuner } from "./components/tuner.ts";
 
 /** Render the UI for `boy` into `root`, returning the function that removes it. */
-export function mount(boy: MoqBoy, root: ShadowRoot): () => void {
+export function mount(boy: MoqBoy, root: ShadowRoot, compact: boolean): () => void {
 	const effect = new Effect();
-	DOM.render(effect, root, [DOM.create("style", {}, styles), grid(effect, boy)]);
+	const stage = grid(effect, boy, compact);
+	DOM.render(effect, root, stage);
+	if (compact) DOM.render(effect, stage, tuner(effect, boy));
 	return () => effect.close();
 }

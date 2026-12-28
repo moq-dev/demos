@@ -12,5 +12,6 @@ if (world) {
 	}
 	const single = params.get("singleViewer");
 	world.toggleAttribute("single-viewer", single !== null && single !== "0" && single !== "false");
+	world.toggleAttribute("compact", params.has("compact"));
 	world.setAttribute("url", params.get("url") ?? import.meta.env.VITE_RELAY_URL ?? "http://localhost:4443");
 }

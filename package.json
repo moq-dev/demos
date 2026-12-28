@@ -14,7 +14,7 @@
 	"scripts": {
 		"check": "bun run --filter='*' check",
 		"test": "bun run --filter='*' test",
-		"build": "bun run --cwd boy/web build && bun run --cwd carla/web build && bun run --cwd world/web build && bun run --cwd hang/app build && bun run --cwd sites build"
+		"build": "bun run --cwd boy/web build && bun run --cwd carla/web build && bun run --cwd world/web build && bun run --cwd hang/app build && bun run --cwd sites build && bun run --cwd voice build"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.12",

@@ -20,7 +20,7 @@ export interface GameConfig {
 	/** MoQ connection to the relay. */
 	connection: Moq.Connection;
 	/** The origin viewer broadcasts are published into and the game broadcast arrives in. */
-	origin: Moq.Origin.Producer;
+	origin: Moq.Origin.Table;
 	/** Shared signal tracking which game is currently expanded. */
 	expanded: Moq.Signals.Signal<string | undefined>;
 	/** MoQ path prefix for game broadcasts (e.g. "anon/boy/game"). */
@@ -375,7 +375,7 @@ export class Game {
 		effect.timer(() => this.#feedbackActive.set(false), FEEDBACK_IDLE);
 	}
 
-	#runCommands(connection: Moq.Connection, origin: Moq.Origin.Producer, effect: Moq.Signals.Effect) {
+	#runCommands(connection: Moq.Connection, origin: Moq.Origin.Table, effect: Moq.Signals.Effect) {
 		// Publishing goes through the origin, but gate on a live connection anyway: a command broadcast
 		// for a game nobody is connected to is feedback into the void. Losing it or deactivating drops
 		// pending input, which would otherwise replay on the next broadcast.

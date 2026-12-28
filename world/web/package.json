@@ -6,7 +6,8 @@
 	"description": "MoQ World Demo - Steer an interactive world model over MoQ",
 	"license": "(MIT OR Apache-2.0)",
 	"exports": {
-		"./element": "./src/element.ts"
+		"./element": "./src/element.ts",
+		"./embed": "./src/embed.ts"
 	},
 	"sideEffects": [
 		"./src/element.ts"
@@ -15,10 +16,11 @@
 		"dev": "vite --open",
 		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --only-failures",
+		"test": "bun test --isolate --only-failures",
 		"smoke": "bun run smoke.ts"
 	},
 	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
 		"@moq/clock": "^0.22.1",
 		"@moq/json": "^0.22.2",
 		"@moq/net": "^0.22.3",

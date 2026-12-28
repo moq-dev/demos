@@ -1,10 +1,11 @@
 import type { GameStatus } from "./schemas.ts";
 
-// Keep the hue away from the local olive accent, with light colors on dark chips.
+// Blue through red to yellow, away from the accents marking our own input: Midnight Tide's cyan (191)
+// and moq.dev's green (142). Light colors, for dark chips.
 function color(id: string) {
 	let hash = 0;
 	for (let i = 0; i < id.length; i++) hash = (Math.imul(hash, 31) + id.charCodeAt(i)) >>> 0;
-	return `hsl(${165 + ((Math.imul(hash, 137) >>> 0) % 210)} 95% 74%)`;
+	return `hsl(${(215 + ((Math.imul(hash, 137) >>> 0) % 200)) % 360} 95% 74%)`;
 }
 
 /** Split immediate local input from server-reported remote holds, for a viewer playing `controller`. */

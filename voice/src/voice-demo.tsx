@@ -5,21 +5,17 @@
 // `transcript.json.z` side track in each direction. A hidden <moq-watch> follows the public status
 // broadcast for live capacity.
 import * as Json from "@moq/json";
-import { Clock, MediaClock, Net, assets as publishAssets, Signals } from "@moq/publish";
+import { Clock, MediaClock, Net, Signals } from "@moq/publish";
 import "@moq/publish/element";
 import type MoqPublish from "@moq/publish/element";
-import { assets as watchAssets } from "@moq/watch";
 import "@moq/watch/element";
 import type MoqWatch from "@moq/watch/element";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { type AgentRecord, CallLog, Timeline } from "./call";
 import Cat from "./cat";
 import * as Voice from "./lib";
+import Stage, { clock, PRIVACY } from "./stage";
 import Transcript, { type Turn } from "./transcript";
-
-// Load the worklets the build emits to /assets/ rather than blob: URLs.
-publishAssets("/assets/");
-watchAssets("/assets/");
 
 type Turnstile = {
 	render: (
@@ -62,6 +58,29 @@ type AgentStatus = {
 	budget_exhausted: boolean;
 	max_duration_secs: number;
 };
+
+/** How a page other than moq.dev sets up the demo. Each default comes from moq.dev's build. */
+export interface VoiceProps {
+	/**
+	 * The connection to the voice relay project, which carries the agent's live capacity and names
+	 * the project calls use. Borrowed: each call still dials its own, since its token is its own.
+	 */
+	connection?: Net.Connection;
+	/** The page's Turnstile site key. */
+	siteKey?: string;
+	/** Where the page serves `@moq/demo-voice/worker` (default: "/voice/token"). */
+	tokenUrl?: string;
+	/** Fill a small stage instead. */
+	compact?: {
+		/** Where the bot check renders, which must be reachable from the document. */
+		challenge: HTMLElement;
+		/**
+		 * Receives the function that hangs up. Call it before disposing the demo: Solid removes the
+		 * call's elements first, too late to tell the agent.
+		 */
+		hangup: (stop: () => void) => void;
+	};
+}
 
 // Unset where the demo isn't set up, which the page says instead of offering a call.
 const PROJECT = import.meta.env.PUBLIC_VOICE_PROJECT;
@@ -163,12 +182,12 @@ function parseAgentStatus(raw: unknown): AgentStatus | undefined {
 }
 
 // What POST /voice/token answered, checked before its token goes anywhere.
-function parseTicket(raw: unknown): Voice.Ticket {
+function parseTicket(raw: unknown, project: string | undefined): Voice.Ticket {
 	const ticket = raw as Partial<Voice.Ticket> | undefined;
 	if (
 		!ticket ||
-		!PROJECT ||
-		ticket.project !== PROJECT ||
+		!project ||
+		ticket.project !== project ||
 		typeof ticket.id !== "string" ||
 		!Voice.SESSION_ID.test(ticket.id) ||
 		typeof ticket.token !== "string" ||
@@ -292,11 +311,12 @@ function unavailable(state: AgentStatus | undefined): Outcome | undefined {
 	return undefined;
 }
 
-function clock(secs: number): string {
-	return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
-}
+export default function VoiceDemo(props: VoiceProps) {
+	const [lentUrl, setLentUrl] = createSignal(props.connection?.url.peek());
+	if (props.connection) onCleanup(props.connection.url.subscribe(setLentUrl));
+	const relayUrl = () => (props.connection ? lentUrl() : RELAY_URL);
+	const siteKey = () => props.siteKey ?? SITE_KEY;
 
-export default function VoiceDemo() {
 	const [state, setState] = createSignal<State>({ kind: "idle" });
 	const [agentStatus, setAgentStatus] = createSignal<AgentStatus>();
 	const [relayConnected, setRelayConnected] = createSignal(false);
@@ -335,6 +355,7 @@ export default function VoiceDemo() {
 		if (state().kind !== "idle") finish(undefined);
 	};
 	onCleanup(stop);
+	props.compact?.hangup(stop);
 
 	const start = async () => {
 		if (state().kind !== "idle") return;
@@ -354,14 +375,15 @@ export default function VoiceDemo() {
 	// The bot check, shown while it runs and removed with the state.
 	createEffect(() => {
 		const challenge = state();
-		if (challenge.kind !== "challenge" || !SITE_KEY) return;
+		const sitekey = siteKey();
+		if (challenge.kind !== "challenge" || !sitekey) return;
 		let widget: { api: Turnstile; id: string } | undefined;
 		onCleanup(() => widget?.api.remove(widget.id));
 		loadTurnstile().then(
 			(api) => {
 				if (state() !== challenge) return;
-				const id = api.render(turnstileContainer, {
-					sitekey: SITE_KEY,
+				const id = api.render(props.compact?.challenge ?? turnstileContainer, {
+					sitekey,
 					theme: "dark",
 					size: "flexible",
 					callback: (token) => {
@@ -379,28 +401,29 @@ export default function VoiceDemo() {
 	const dial = async (challenge: string) => {
 		const minting: State = { kind: "minting" };
 		setState(minting);
+		const relay = relayUrl();
 		let ticket: Voice.Ticket;
 		try {
-			const res = await fetch("/voice/token", {
+			const res = await fetch(props.tokenUrl ?? "/voice/token", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ challenge }),
 			});
 			if (state() !== minting) return;
 			if (!res.ok) return finish(refusal(await res.json().catch(() => undefined)));
-			ticket = parseTicket(await res.json());
+			ticket = parseTicket(await res.json(), relay?.pathname.slice(1));
 		} catch (err) {
 			console.error("voice: no ticket", err);
 			if (state() === minting) finish("unavailable");
 			return;
 		}
-		if (state() !== minting || !RELAY_URL) return;
+		if (state() !== minting || !relay) return;
 
 		const latest = agentStatus();
 		const busy = unavailable(latest);
 		if (busy) return finish(busy);
 
-		const url = new URL(RELAY_URL);
+		const url = new URL(relay);
 		url.searchParams.set("jwt", ticket.token);
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(
 			"",
@@ -511,7 +534,7 @@ export default function VoiceDemo() {
 
 	const bindStatus = (el: MoqWatch) => {
 		statusEffects.run((effect) => {
-			setRelayConnected(effect.get(el.connection.status) === "connected");
+			setRelayConnected(effect.get(effect.get(el.out.connection).status) === "connected");
 		});
 		statusEffects.run((effect) => {
 			const active = effect.get(el.broadcast.out.active);
@@ -655,13 +678,19 @@ export default function VoiceDemo() {
 		}
 	};
 
+	/** What a compact stage says: the call's progress, why the last one ended, or whether one can start. */
+	const summary = () => {
+		const why = outcome();
+		return status() ?? (why ? OUTCOMES[why] : idleHint());
+	};
+
 	const outcome = () => {
 		const s = state();
 		return s.kind === "idle" ? s.outcome : undefined;
 	};
 
 	const idleHint = () => {
-		if (!RELAY_URL || !SITE_KEY) return UNCONFIGURED;
+		if (!relayUrl() || !siteKey()) return UNCONFIGURED;
 		const agent = agentStatus();
 		if (!agent) {
 			return relayConnected() ? OUTCOMES.offline : "Connecting to relay...";
@@ -673,7 +702,60 @@ export default function VoiceDemo() {
 		return `${limit}, English, self-hosted preview (${agent.active}/${agent.max} active). Needs your microphone.`;
 	};
 
-	return (
+	const disabled = () => !siteKey() || unavailable(agentStatus()) !== undefined;
+
+	// What carries the call. None of it shows.
+	const elements = () => (
+		<>
+			{/* Hidden status watcher so availability updates live over MoQ without polling. */}
+			<Show when={relayUrl()}>
+				{(url) => (
+					<moq-watch
+						ref={bindStatus}
+						class="hidden"
+						// A URL is for the player's own connection, which it would dial beside a lent one.
+						prop:url={props.connection ? undefined : url()}
+						prop:connection={props.connection}
+						prop:name={Net.Path.from(Voice.STATUS)}
+						prop:muted={true}
+					/>
+				)}
+			</Show>
+
+			<Show when={call()} keyed>
+				{(current) => {
+					const effects = new Signals.Effect();
+					onCleanup(() => effects.close());
+					return (
+						<>
+							<moq-publish
+								ref={(el: MoqPublish) => bindPublish(effects, el, current)}
+								class="hidden"
+								prop:url={current.url}
+								prop:name={Net.Path.from(Voice.caller(current.ticket.id))}
+								prop:source="camera"
+								prop:visible="never"
+								// Without this, an idle camera source still opens the camera.
+								prop:idle="release"
+							/>
+							<moq-watch
+								ref={(el: MoqWatch) => bindWatch(effects, el, current)}
+								class="hidden"
+								prop:url={current.url}
+								prop:name={Net.Path.from(Voice.agent(current.ticket.id))}
+								prop:volume={1}
+								prop:delay={Clock.Duration.millis(100)}
+								// The agent sends its reply up to ~25s ahead of real time; holding less drops it.
+								prop:lookahead={Clock.Duration.secs(30)}
+							/>
+						</>
+					);
+				}}
+			</Show>
+		</>
+	);
+
+	const full = () => (
 		<div class="not-prose my-8 rounded-2xl border border-slate-700 bg-slate-950 p-5 shadow-xl sm:p-6">
 			<Cat voice={voice()} class="mx-auto mb-2 block h-40 w-40" />
 			<BufferLead log={log()} live={call() !== undefined} />
@@ -684,7 +766,7 @@ export default function VoiceDemo() {
 						<button
 							type="button"
 							onClick={start}
-							disabled={!SITE_KEY || unavailable(agentStatus()) !== undefined}
+							disabled={disabled()}
 							class="rounded-lg bg-green-500 px-5 py-3 font-bold text-slate-950 transition hover:bg-green-400 disabled:cursor-not-allowed disabled:opacity-50"
 						>
 							Start talking
@@ -720,57 +802,30 @@ export default function VoiceDemo() {
 				</Show>
 			</div>
 
-			<p class="mt-3 mb-0 text-xs text-slate-500">
-				Your microphone goes to Deepgram, and the conversation to OpenAI and Cartesia. Don't share private information.
-			</p>
+			<p class="mt-3 mb-0 text-xs text-slate-500">{PRIVACY}</p>
 
 			<div ref={turnstileContainer} classList={{ "mt-4": state().kind === "challenge" }} />
 
 			<Transcript turns={transcript()} log={log()} live={call() !== undefined} />
-
-			{/* Hidden status watcher so availability updates live over MoQ without polling. */}
-			<Show when={RELAY_URL}>
-				{(url) => (
-					<moq-watch
-						ref={bindStatus}
-						class="hidden"
-						prop:url={url()}
-						prop:name={Net.Path.from(Voice.STATUS)}
-						prop:muted={true}
-					/>
-				)}
-			</Show>
-
-			<Show when={call()} keyed>
-				{(current) => {
-					const effects = new Signals.Effect();
-					onCleanup(() => effects.close());
-					return (
-						<>
-							<moq-publish
-								ref={(el: MoqPublish) => bindPublish(effects, el, current)}
-								class="hidden"
-								prop:url={current.url}
-								prop:name={Net.Path.from(Voice.caller(current.ticket.id))}
-								prop:source="camera"
-								prop:visible="never"
-								// Without this, an idle camera source still opens the camera.
-								prop:idle="release"
-							/>
-							<moq-watch
-								ref={(el: MoqWatch) => bindWatch(effects, el, current)}
-								class="hidden"
-								prop:url={current.url}
-								prop:name={Net.Path.from(Voice.agent(current.ticket.id))}
-								prop:volume={1}
-								prop:delay={Clock.Duration.millis(100)}
-								// The agent sends its reply up to ~25s ahead of real time; holding less drops it.
-								prop:lookahead={Clock.Duration.secs(BUFFER_LEAD_WINDOW_SECS)}
-							/>
-						</>
-					);
-				}}
-			</Show>
 		</div>
+	);
+
+	return (
+		<>
+			<Show when={props.compact} fallback={full()}>
+				<Stage
+					voice={voice()}
+					state={state().kind}
+					disabled={disabled()}
+					status={summary()}
+					failed={outcome() !== undefined && outcome() !== "time_up"}
+					remaining={remaining()}
+					turn={transcript().at(-1)}
+					onStart={start}
+					onStop={stop}
+				/>
+			</Show>
+			{elements()}
+		</>
 	);
 }
