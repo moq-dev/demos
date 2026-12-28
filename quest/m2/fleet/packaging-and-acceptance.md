@@ -25,4 +25,4 @@ Implementation guidance:
 
 ## Closes
 
-- https://github.com/moq-dev/demos/issues/21
+- [#21](https://github.com/moq-dev/demos/issues/21)
