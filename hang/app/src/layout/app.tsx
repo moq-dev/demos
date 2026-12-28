@@ -18,7 +18,7 @@ export default function App(props: { children: JSX.Element; connection: Moq.Conn
 
 function Header(props: { connection: Moq.Connection }) {
 	return (
-		<header class="relative z-[890] flex flex-wrap items-center justify-between leading-none text-xl">
+		<header class="relative z-[890] pointer-events-none [&_a]:pointer-events-auto [&_button]:pointer-events-auto flex flex-wrap items-center justify-between leading-none text-xl">
 			<Logo connection={props.connection} />
 			<StatusPill connection={props.connection} />
 			<RoomNav />

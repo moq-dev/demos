@@ -61,6 +61,8 @@ export function Controls(props: {
 
 function LayoutPicker() {
 	const mode = solid(Settings.layout);
+	// A mouse selection should give typing back to chat. Keyboard users can keep navigating the list.
+	let pointer = false;
 	return (
 		<label class="relative flex items-center gap-1.5 rounded-full border border-white/25 bg-black/75 px-3 py-2 text-sm font-medium text-white pointer-events-auto focus-within:outline-2 focus-within:outline-cyan-300">
 			<span
@@ -78,7 +80,16 @@ function LayoutPicker() {
 				class="absolute inset-0 size-full cursor-pointer opacity-0"
 				aria-label="Layout"
 				value={mode()}
-				onChange={(event) => Settings.layout.set(layout(event.currentTarget.value))}
+				onPointerDown={() => {
+					pointer = true;
+				}}
+				onKeyDown={() => {
+					pointer = false;
+				}}
+				onChange={({ currentTarget }) => {
+					Settings.layout.set(layout(currentTarget.value));
+					if (pointer) currentTarget.blur();
+				}}
 			>
 				<option value="spatial">Spatial</option>
 				<option value="grid">Grid</option>
@@ -492,7 +503,7 @@ export function Microphone(props: { local: Local; preview?: boolean }): JSX.Elem
 			suspended={suspendedMic}
 			menu={() => enabled()}
 			missing="No microphone found. Connect one to be heard."
-			meter={<Meter level={level()} />}
+			meter={!props.preview && <Meter level={level()} />}
 			extra={
 				<>
 					<div class="flex items-center gap-2">

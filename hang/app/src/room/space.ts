@@ -514,7 +514,7 @@ export class Space {
 			for (const tile of this.lookup.values()) {
 				tile.audio.tick();
 				if (mode !== "speaker" || tile.screen || tile.path === Demo.PATH) continue;
-				if (tile.source.role === "watch" && tile.source.muted.peek()) continue;
+				if (tile.source.role !== "watch" || tile.source.muted.peek()) continue;
 				if (tile.audio.volume > (loudest?.audio.volume ?? 0.05)) loudest = tile;
 			}
 			const speaker = this.#activity.update(loudest);

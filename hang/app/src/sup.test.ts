@@ -49,6 +49,8 @@ test("a room link previews privately and joins muted with the edited name in one
 		click("Join muted");
 		await settle();
 		expect(join.mock.calls.map(([room]) => room)).toEqual(["a"]);
+		// A slow grant must not let a second click turn a muted join into a live one.
+		expect(root.querySelector("fieldset")?.disabled).toBe(true);
 		expect(Settings.account.name.peek()).toBe("Ada");
 		expect(localStorage.getItem("settings.account.name")).toBe("Ada");
 		expect(Settings.camera.enabled.peek()).toBe(false);

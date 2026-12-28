@@ -568,6 +568,10 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 		await settle();
 		expect(focus()).toBe(alice.tile);
 		expect(bob.source.video.target.peek()?.pixels).toBeLessThanOrEqual(640 * 360);
+		// Speaking locally must not demote the person we're watching.
+		const self = room.space.lookup.get(room.local.camera.name.peek());
+		if (!self) throw new Error("missing local camera");
+		self.audio.volume = 1;
 		bob.tile.audio.volume = 0.5;
 		frame();
 		await settle();

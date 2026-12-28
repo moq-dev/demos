@@ -68,10 +68,10 @@ export function Prejoin(props: {
 							<span class="icon-[mdi--lock-outline]" /> Only you
 						</span>
 					</div>
-					<div class="preview-devices">
+					<fieldset class="preview-devices" disabled={props.pending}>
 						<Microphone local={local} preview />
 						<Camera local={local} preview />
-					</div>
+					</fieldset>
 					<Show when={mic()}>
 						<meter
 							class="absolute left-1/4 mt-2 w-1/2"

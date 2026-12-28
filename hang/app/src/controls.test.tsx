@@ -125,7 +125,19 @@ test("settings keep keys out of chat and Escape returns focus to the trigger", a
 			expect(document.activeElement).toBe(trigger);
 		}
 	}
-	// With the popover closed, typing still focuses chat.
+	const picker = document.querySelector<HTMLSelectElement>('select[aria-label="Layout"]');
+	if (!picker) throw new Error("Missing layout picker");
+	picker.focus();
+	press("g");
+	picker.value = "grid";
+	picker.dispatchEvent(new Event("change", { bubbles: true }));
+	expect(Settings.layout.peek()).toBe("grid");
+	expect(document.activeElement).toBe(picker);
+	picker.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+	picker.value = "spatial";
+	picker.dispatchEvent(new Event("change", { bubbles: true }));
+	expect(Settings.layout.peek()).toBe("spatial");
+	// After a pointer selection, typing still focuses chat.
 	press("x");
 	expect(document.activeElement?.getAttribute("aria-label")).toBe("Chat message");
 });
