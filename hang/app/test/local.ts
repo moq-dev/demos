@@ -34,7 +34,7 @@ try {
 	cleanup.defer(() => auth.close());
 	const relay = startRelay(await auth.ready);
 	cleanup.defer(() => relay.close());
-	process.env.RELAY_URL = `ws://${await relay.ready}`;
+	process.env.RELAY_URL = `http://${await relay.ready}`;
 	process.env.RELAY_SECRET = readFileSync(key, "utf8");
 
 	// In standalone mode Vite handles SIGTERM by exiting before the other services can shut down.
