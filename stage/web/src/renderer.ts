@@ -1,6 +1,7 @@
 import type { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import type { AssetLevel, LoadedAsset } from "./assets.ts";
 import type { CameraController, Pose } from "./camera.ts";
 
@@ -172,7 +173,7 @@ export class StageRenderer {
 				if (entity.assetId !== id) continue;
 				const group = this.#entities.get(entity.id);
 				if (!group) continue;
-				const next = scene.clone(true);
+				const next = cloneSkeleton(scene);
 				const previous = this.#geometry.get(entity.id);
 				if (previous) dispose(previous);
 				group.add(next);
@@ -260,7 +261,14 @@ export class StageRenderer {
 				this.warning = "WebGL2 rendering failed";
 				return;
 			}
-			this.#spark.removeFromParent();
+			const splats = this.#splats;
+			this.#splats = undefined;
+			splats?.removeFromParent();
+			splats?.dispose();
+			const spark = this.#spark;
+			this.#spark = undefined;
+			spark.removeFromParent();
+			spark.dispose();
 			this.warning = "Splats unavailable · mesh view";
 		}
 		this.#raf = requestAnimationFrame(this.#render);

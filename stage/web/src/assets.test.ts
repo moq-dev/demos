@@ -61,7 +61,8 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 		});
 		publish(broadcast, manifest.assets.panel.lods[level].track, frames);
 	}
-	const loader = new AssetLoader(broadcast, scene);
+	const shared = new Map<string, Uint8Array>();
+	const loader = new AssetLoader(broadcast, scene, () => {}, shared);
 	const renderer = new StageRenderer(new CameraController(scene));
 	const anchor = renderer.entityObject(panel.id);
 	if (!anchor) throw new Error("Missing entity");
@@ -86,6 +87,15 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 			},
 		);
 		expect(levels).toEqual(["coarse", "fine"]);
+		loader.close();
+		const replacement = new AssetLoader(broadcast, scene, () => {}, shared);
+		try {
+			expect((await replacement.load("panel", "fine")).bytes).toEqual(
+				readFileSync(new URL("../../fixtures/fine.glb", import.meta.url)),
+			);
+		} finally {
+			replacement.close();
+		}
 	} finally {
 		loader.close();
 		renderer.close();

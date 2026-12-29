@@ -78,14 +78,19 @@ export class Stage {
 					.ordered();
 				let loader: AssetLoader | undefined;
 				let currentGroup: bigint | undefined;
+				const assetCache = new Map<string, Uint8Array>();
 				const initial = Promise.withResolvers<void>();
 				let manifestChanged = Promise.withResolvers<void>();
+				let manifestEnded = false;
 				session.cleanup(() => {
+					manifestEnded = true;
 					initial.resolve();
+					manifestChanged.resolve();
 					state.close();
 					statuses.close();
 					manifests.close();
 					loader?.close();
+					assetCache.clear();
 					this.#renderer?.close(false);
 					this.#renderer = undefined;
 					this.#camera = undefined;
@@ -118,11 +123,18 @@ export class Stage {
 							if (session.abort.aborted) return;
 							if (manifest.revision <= manifestRevision) continue;
 							manifestRevision = manifest.revision;
+							const previous = this.#camera;
 							loader?.close();
 							this.#renderer?.close(false);
 							const camera = new CameraController(manifest);
+							if (previous) camera.adoptInteraction(previous);
 							this.#camera = camera;
 							currentGroup = undefined;
+							const wanted = new Set<string>();
+							for (const asset of Object.values(manifest.assets)) {
+								for (const ref of Object.values(asset.lods)) if (ref) wanted.add(ref.sha256);
+							}
+							for (const digest of assetCache.keys()) if (!wanted.has(digest)) assetCache.delete(digest);
 							manifestChanged.resolve();
 							manifestChanged = Promise.withResolvers<void>();
 							initial.resolve();
@@ -130,9 +142,14 @@ export class Stage {
 							this.#assetWarning = "";
 							const renderer = options.canvas ? new StageRenderer(camera, options.canvas) : undefined;
 							this.#renderer = renderer;
-							const assets = new AssetLoader(active, manifest, (n) => {
-								this.stats.assetBytes += n;
-							});
+							const assets = new AssetLoader(
+								active,
+								manifest,
+								(n) => {
+									this.stats.assetBytes += n;
+								},
+								assetCache,
+							);
 							loader = assets;
 							session.spawn(() =>
 								assets.stream(
@@ -156,6 +173,8 @@ export class Stage {
 							state.close();
 						}
 					} finally {
+						manifestEnded = true;
+						manifestChanged.resolve();
 						manifests.close();
 						initial.resolve();
 					}
@@ -163,25 +182,80 @@ export class Stage {
 				session.spawn(async () => {
 					await initial.promise;
 					if (session.abort.aborted) return;
+					let buffered: { revision: number; group: bigint; payloads: Uint8Array[] } | undefined;
+					let nextGroup = state.nextGroup();
+					const applyBuffered = () => {
+						const pending = buffered;
+						const camera = this.#camera;
+						if (!pending || camera?.manifest.revision !== pending.revision) return false;
+						try {
+							for (const [frameIndex, payload] of pending.payloads.entries()) {
+								const decoded = decodeState(payload, camera.manifest);
+								if (decoded.keyframe !== (frameIndex === 0) || !camera.apply(decoded))
+									throw new Error("Missing matching keyframe");
+							}
+							currentGroup = pending.group;
+							this.#message = "";
+						} catch {
+							camera.invalidateGroup();
+							currentGroup = undefined;
+							this.#message = "Waiting for keyframe…";
+						} finally {
+							buffered = undefined;
+						}
+						return true;
+					};
 					try {
 						for (;;) {
-							const group = await state.nextGroup();
-							if (session.abort.aborted) {
-								group?.close();
-								return;
+							if (buffered) {
+								const camera = this.#camera;
+								if (camera?.manifest.revision === buffered.revision) applyBuffered();
+								else if (manifestEnded || (camera && camera.manifest.revision > buffered.revision))
+									buffered = undefined;
 							}
+							if (session.abort.aborted) return;
+							const result = manifestEnded
+								? { kind: "group" as const, group: await nextGroup }
+								: await Promise.race([
+										nextGroup.then((group) => ({ kind: "group" as const, group })),
+										manifestChanged.promise.then(() => ({ kind: "manifest" as const })),
+									]);
+							if (result.kind === "manifest") continue;
+							nextGroup = state.nextGroup();
+							const group = result.group;
 							if (!group) break;
 							let index = 0;
-							let buffered: { revision: number; payloads: Uint8Array[] } | undefined;
+							let pendingForGroup: { revision: number; group: bigint; payloads: Uint8Array[] } | undefined;
+							let pendingFrame = group.readFrame();
 							try {
 								for (;;) {
-									const frame = await group.readFrame();
+									const result = manifestEnded
+										? { kind: "frame" as const, frame: await pendingFrame }
+										: await Promise.race([
+												pendingFrame.then((frame) => ({ kind: "frame" as const, frame })),
+												manifestChanged.promise.then(() => ({ kind: "manifest" as const })),
+											]);
+									if (result.kind === "manifest") {
+										if (pendingForGroup) {
+											const camera = this.#camera;
+											if (camera?.manifest.revision === pendingForGroup.revision) {
+												buffered = pendingForGroup;
+												applyBuffered();
+												pendingForGroup = undefined;
+											} else if (camera && camera.manifest.revision > pendingForGroup.revision) {
+												pendingForGroup = undefined;
+											}
+										}
+										continue;
+									}
+									const frame = result.frame;
 									if (session.abort.aborted) return;
 									if (!frame) break;
+									pendingFrame = group.readFrame();
 									this.stats.stateBytes += frame.payload.byteLength;
 									this.sample();
-									if (buffered) {
-										buffered.payloads.push(frame.payload);
+									if (pendingForGroup) {
+										pendingForGroup.payloads.push(frame.payload);
 										index++;
 										continue;
 									}
@@ -196,14 +270,27 @@ export class Stage {
 										index++;
 										continue;
 									}
+									if (camera && header.manifestRevision < camera.manifest.revision) {
+										index++;
+										continue;
+									}
 									if (
 										index === 0 &&
 										header.keyframe &&
 										(!camera || header.manifestRevision !== camera.manifest.revision)
 									) {
-										buffered = { revision: header.manifestRevision, payloads: [frame.payload] };
-										index++;
-										continue;
+										if (!camera || header.manifestRevision > camera.manifest.revision) {
+											camera?.invalidateGroup();
+											currentGroup = undefined;
+											this.#message = "Waiting for keyframe…";
+											pendingForGroup = {
+												revision: header.manifestRevision,
+												group: group.start,
+												payloads: [frame.payload],
+											};
+											index++;
+											continue;
+										}
 									}
 									if (camera && (index === 0 || currentGroup === group.start)) {
 										try {
@@ -227,35 +314,8 @@ export class Stage {
 							} finally {
 								group.close();
 							}
-							if (buffered) {
-								while (!session.abort.aborted) {
-									const camera = this.#camera;
-									if (camera?.manifest.revision === buffered.revision) break;
-									if (camera && camera.manifest.revision > buffered.revision) {
-										buffered = undefined;
-										break;
-									}
-									const changed = manifestChanged.promise;
-									await changed;
-								}
-								if (session.abort.aborted) return;
-								const camera = this.#camera;
-								if (buffered && camera?.manifest.revision === buffered.revision) {
-									try {
-										for (const [frameIndex, payload] of buffered.payloads.entries()) {
-											const decoded = decodeState(payload, camera.manifest);
-											if (decoded.keyframe !== (frameIndex === 0) || !camera.apply(decoded))
-												throw new Error("Missing matching keyframe");
-										}
-										currentGroup = group.start;
-										this.#message = "";
-									} catch {
-										camera.invalidateGroup();
-										currentGroup = undefined;
-										this.#message = "Waiting for keyframe…";
-									}
-								}
-							}
+							if (pendingForGroup && (!buffered || pendingForGroup.revision >= buffered.revision))
+								buffered = pendingForGroup;
 						}
 					} catch (error) {
 						if (!session.abort.aborted) console.warn("Stage state unavailable", error);

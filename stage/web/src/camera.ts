@@ -114,6 +114,23 @@ export class CameraController {
 		this.#free.pos = this.#free.pos.map((v, i) => clamp(v + delta[i], bounds, i)) as Vec3;
 		if (quat) this.#free.quat = quat;
 	}
+	/** Carry visitor-selected controls across an immutable manifest revision. */
+	adoptInteraction(previous: CameraController) {
+		if (previous.#manual && this.manifest.cameras.some((camera) => camera.id === previous.#manual)) {
+			this.#manual = previous.#manual;
+		}
+		if (previous.#free && this.manifest.cameraPolicy.allowFreeCam) {
+			const pose = previous.#free;
+			this.#free = {
+				pos: pose.pos.map((value, axis) => clamp(value, this.manifest.cameraPolicy.freeCamBounds, axis)) as Vec3,
+				quat: [...pose.quat] as Quat,
+				uniformScale: pose.uniformScale,
+				fovDeg: pose.fovDeg,
+				near: pose.near,
+				far: pose.far,
+			};
+		}
+	}
 	invalidateGroup() {
 		this.#ready = false;
 	}

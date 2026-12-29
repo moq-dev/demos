@@ -73,13 +73,19 @@ export async function validateAsset(ref: AssetRef, bytes: Uint8Array, kind?: "gl
 /** Share a transfer across references to the same digest. */
 export class AssetLoader {
 	#tracks = new Map<Moq.Track.Subscriber, Moq.Group.Consumer | undefined>();
-	#cache = new Map<string, Promise<Uint8Array>>();
+	readonly #cache: Map<string, Uint8Array>;
+	readonly #pending = new Map<string, Promise<Uint8Array>>();
+	readonly #shared: boolean;
 	#closed = false;
 	constructor(
 		private broadcast: Pick<Moq.Broadcast.Consumer, "track">,
 		readonly manifest: Manifest,
 		private received: (bytes: number) => void = () => {},
-	) {}
+		cache?: Map<string, Uint8Array>,
+	) {
+		this.#shared = !!cache;
+		this.#cache = cache ?? new Map();
+	}
 
 	async load(id: string, level: AssetLevel): Promise<LoadedAsset> {
 		if (this.#closed) throw new Error("Asset loader closed");
@@ -90,8 +96,22 @@ export class AssetLoader {
 			throw new Error("Invalid asset length");
 		let bytes = this.#cache.get(ref.sha256);
 		if (!bytes) {
-			bytes = this.#read(ref, asset.kind, level);
-			this.#cache.set(ref.sha256, bytes);
+			let pending = this.#pending.get(ref.sha256);
+			if (!pending) {
+				pending = this.#read(ref, asset.kind, level);
+				this.#pending.set(ref.sha256, pending);
+				void pending
+					.then(
+						(value) => {
+							if (!this.#closed) this.#cache.set(ref.sha256, value);
+						},
+						() => {},
+					)
+					.then(() => {
+						if (this.#pending.get(ref.sha256) === pending) this.#pending.delete(ref.sha256);
+					});
+			}
+			bytes = await pending;
 		}
 		return { bytes: await bytes, level, ref };
 	}
@@ -162,7 +182,7 @@ export class AssetLoader {
 		for (const id of ids) if (!this.manifest.assets[id].lods.coarse) upgrade(id);
 		await Promise.all(coarse);
 		await fine;
-		this.#cache.clear();
+		if (!this.#shared) this.#cache.clear();
 	}
 
 	close() {
@@ -172,6 +192,7 @@ export class AssetLoader {
 			track.close();
 		}
 		this.#tracks.clear();
-		this.#cache.clear();
+		this.#pending.clear();
+		if (!this.#shared) this.#cache.clear();
 	}
 }

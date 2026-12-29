@@ -32,6 +32,34 @@ test("manifest policy locks free camera and camera changes do not compound attac
 	expect(controller.activeCamera).toBe("arm/wrist");
 });
 
+test("carries manual selection and permitted free-camera pose across revisions", () => {
+	const first = manifestSchema.parse(manifest);
+	const previous = new CameraController(first);
+	previous.apply(keyframe(), 10);
+	previous.selectCamera("arm/wrist");
+	const selected = new CameraController({ ...first, revision: first.revision + 1 });
+	selected.adoptInteraction(previous);
+	expect(selected.activeCamera).toBe("arm/wrist");
+
+	previous.selectCamera();
+	previous.setFreeCam(true);
+	previous.moveFreeCam([1, 2, 3], [0, 0.5, 0, 0.5]);
+	const pose = previous.view;
+	const free = new CameraController({ ...first, revision: first.revision + 2 });
+	free.adoptInteraction(previous);
+	expect(free.freeCam).toBe(true);
+	expect(free.view.pos).toEqual(pose.pos);
+	expect(free.view.quat).toEqual(pose.quat);
+
+	const locked = new CameraController({
+		...first,
+		revision: first.revision + 3,
+		cameraPolicy: { ...first.cameraPolicy, allowFreeCam: false },
+	});
+	locked.adoptInteraction(previous);
+	expect(locked.freeCam).toBe(false);
+});
+
 test("rejects parent cycles and wrong-revision deltas", () => {
 	const invalid = structuredClone(manifest);
 	invalid.entities[0].parentId = invalid.entities[1].id;
