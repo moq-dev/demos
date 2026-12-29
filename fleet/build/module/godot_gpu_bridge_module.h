@@ -18,6 +18,7 @@ struct Camera {
     VkDevice device = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     uint32_t family = 0;
+    RID target;
     GpuBridgeSource *source = nullptr;
     VkImage image = VK_NULL_HANDLE;
     VkExtent2D extent{};

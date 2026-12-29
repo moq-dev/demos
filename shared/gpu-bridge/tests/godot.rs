@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
@@ -43,7 +43,7 @@ fn stats(name: &str, stage: &str, mut samples: Vec<u64>) {
 	);
 }
 
-fn receive(name: &str, mut output: impl Read, frames: mpsc::Receiver<Frame>, file: PathBuf) -> Result<()> {
+fn receive(name: &str, mut output: ChildStdout, frames: mpsc::Receiver<Frame>, file: PathBuf) -> Result<ChildStdout> {
 	let mut received = std::fs::File::create(file)?;
 	let mut samples = Vec::new();
 	for frame in frames {
@@ -62,7 +62,7 @@ fn receive(name: &str, mut output: impl Read, frames: mpsc::Receiver<Frame>, fil
 	}
 	ensure!(samples.len() == SAMPLES, "not enough relayed {name} frames");
 	stats(name, "MoQ subscriber", samples);
-	Ok(())
+	Ok(output)
 }
 
 #[test]
@@ -165,9 +165,13 @@ fn godot_to_moq() -> Result<()> {
 		times.truncate(SAMPLES);
 		stats(&profile.name, "encoded packet", times);
 	}
+	// Keep the subscriber pipes open until their processes exit. The CLI
+	// may still emit the extra picture sent to delimit the measured frames.
+	let mut outputs = Vec::new();
 	for reader in readers {
-		reader.join().expect("subscriber panicked")?;
+		outputs.push(reader.join().expect("subscriber panicked")?);
 	}
 	socket.write_all(&Request::Close { id: 1 }.encode()?)?;
+	drop(children);
 	Ok(())
 }
