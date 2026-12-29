@@ -39,5 +39,5 @@ bun run --cwd sites test
 
 Per-mode relay and API endpoints live in `.env.development`, `.env.staging`, and `.env.live`.
 
-- **Staging** (`new.moq.pub`, `new.moq.watch`, `NOINDEX=true`): any push to `main` matching the paths in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys `hang.live` (live) and both sites (staging).
-- **Live** (`moq.pub`, `moq.watch`): deployed via `workflow_dispatch` with `sites_env=live` (which also redeploys `hang.live`) or locally with `just sites-deploy live`.
+- **Staging** (`new.moq.pub`, `new.moq.watch`, `NOINDEX=true`): [Deploy Sites](../.github/workflows/deploy-sites.yml) publishes both sites on pushes to `main` that change the sites, shared UI, root package files, or the workflow itself.
+- **Live** (`moq.pub`, `moq.watch`): run **Deploy Sites** with `sites_env=live` or run `just sites-deploy live` locally.

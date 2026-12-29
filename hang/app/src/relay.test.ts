@@ -44,11 +44,7 @@ test("renews once half of each token's lifetime passed", async () => {
 });
 
 test("a failed renewal retries while the token still works", async () => {
-	const { calls, sign } = signer([
-		{ token: "a", lifetime: 600 },
-		new Error("offline"),
-		{ token: "b", lifetime: 600 },
-	]);
+	const { calls, sign } = signer([{ token: "a", lifetime: 600 }, new Error("offline"), { token: "b", lifetime: 600 }]);
 	const grants = renew(sign, new AbortController().signal);
 	await grants.next();
 	expect((await clock.drive(grants.next())).value?.token).toBe("b");
@@ -76,11 +72,7 @@ test("renewals outlasting the token back off until the API answers again", async
 });
 
 test("waking from a sleep past the renewal renews within seconds, retrying soon while the network returns", async () => {
-	const { calls, sign } = signer([
-		{ token: "a", lifetime: 600 },
-		new Error("offline"),
-		{ token: "b", lifetime: 600 },
-	]);
+	const { calls, sign } = signer([{ token: "a", lifetime: 600 }, new Error("offline"), { token: "b", lifetime: 600 }]);
 	const grants = renew(sign, new AbortController().signal);
 	await grants.next();
 	const next = grants.next();
