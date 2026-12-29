@@ -6,7 +6,7 @@ A browser package `@moq/demo-fleet` (`fleet/web`, wired into root `package.json`
 
 ## Plan
 
-Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`worker.md`](/quest/m2/fleet/worker.md) once `bridge-gate.md` passes; live integration against the real simulator and worker runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
+Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and `worker.md` once `bridge-gate.md` passes; live integration against the real simulator and worker runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
 
 Implementation guidance:
 - **Embeddable surface (`fleet/web`, `@moq/demo-fleet`):**
@@ -24,5 +24,4 @@ Implementation guidance:
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
-- [Build Rust fleet teleop relay worker](/quest/m2/fleet/worker.md) - parallel MoQ relay worker speaking the same `fleet/status` and `viewer/fleet` contract
 - [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - parallel simulator implementation

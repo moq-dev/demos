@@ -23,5 +23,4 @@ Implementation guidance:
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
-- [Build Rust fleet teleop relay worker](/quest/m2/fleet/worker.md) - parallel worker speaking the same NDJSON IPC contract from `quest/m2/fleet/README.md`
 - [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - parallel browser player integrated in `packaging-and-acceptance.md`
