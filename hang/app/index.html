@@ -36,8 +36,8 @@
 		// While a deploy spreads, Cloudflare serves the old and new app versions side by side and answers a file
 		// the version lacks with this page, so the entry bundle or a lazy chunk can fail to load. Reload once, as a best effort: the guard remembers every entry bundle that already reloaded,
 		// so the same page failing again shows its error instead of looping (even when old and new pages alternate),
-		// while a page from a later deploy (another entry bundle) may reload again. `just ship` publishes a page only
-		// after its assets spread, so this covers what its check cannot see, such as a location that updates late.
+		// while a page from a later deploy (another entry bundle) may reload again. The Deploy Hang workflow smokes a
+		// version on its preview URL before promoting it, so this covers what that cannot see, such as a location that updates late.
 		(() => {
 			// Vite injects the entry bundle, and in development its client, as same-origin module scripts; a failing
 			// third-party script, such as one an extension or Cloudflare injects, is not a deploy's.
