@@ -85,7 +85,9 @@ impl Worker {
 	}
 
 	fn send(&mut self, request: Request) {
-		self.socket.write_all(&request.encode()).expect("write to the bridge");
+		self.socket
+			.write_all(&request.encode().unwrap())
+			.expect("write to the bridge");
 	}
 
 	fn next(&mut self) -> Event {
