@@ -29,11 +29,15 @@ async def expect(stream, prefix):
     raise RuntimeError(f"process exited before {prefix!r}")
 
 
-async def wait_relay(url):
+async def wait_relay(url, relay):
     endpoint = f"{url.rstrip('/')}/certificate.sha256"
     for _ in range(100):
+        if relay.returncode is not None:
+            raise RuntimeError("local relay exited before becoming ready")
         try:
             await asyncio.to_thread(urllib.request.urlopen, endpoint, timeout=1)
+            if relay.returncode is not None:
+                raise RuntimeError("local relay exited while becoming ready")
             return
         except (OSError, urllib.error.URLError):
             await asyncio.sleep(0.05)
@@ -64,7 +68,7 @@ async def main():
                 "moq-relay", "--listen", addr, "--web-http-listen", addr,
                 "--listen-tls-generate", "127.0.0.1", "--auth-public", "stage", "--auth-public", "viewer",
             ))
-            await wait_relay(url)
+            await wait_relay(url, relay)
         publisher = await start(child(
             target / "moq-stage-godot", "--connect", url, "--socket", "127.0.0.1:0",
             stdout=asyncio.subprocess.PIPE,
