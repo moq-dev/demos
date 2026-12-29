@@ -3,11 +3,19 @@
 Code shared across multiple demos in this repository.
 
 ```text
+├── gpu-bridge/  # Rust Vulkan image slots, hardware H.264 encoding and Unix socket for CARLA and Fleet
 ├── rs/      # moq-demos-common — viewer discovery, control leases, and demand parking
 ├── test/    # Chromium launch environment for Playwright smoke tests
 ├── ui/      # @moq-demos/ui — EmbedElement base, Midnight Tide theme, DOM/formatting/sparkline/Vite/test helpers
 └── python/  # Shared Python virtualenv, loader wrapper, and rootless systemd user-service installer
 ```
+
+## GPU bridge
+
+Run `just gpu-bridge-check` for offline checks and `just gpu-bridge-gpu` on
+Linux with NVIDIA NVENC or AMD RADV. See [Fleet](../fleet/README.md) for
+backend selection and worker startup, and [CARLA](../carla/README.md) for
+the v1 appliance build.
 
 ## Rust helpers (`moq-demos-common`)
 

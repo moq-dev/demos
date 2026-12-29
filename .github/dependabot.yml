@@ -9,11 +9,7 @@ updates:
     schedule:
       interval: "weekly"
   - package-ecosystem: "cargo"
-    directory: "/carla/bridge"
-    schedule:
-      interval: "weekly"
-  - package-ecosystem: "cargo"
-    directory: "/fleet/bridge"
+    directory: "/shared/gpu-bridge"
     schedule:
       interval: "weekly"
   - package-ecosystem: "bun"

@@ -23,7 +23,7 @@ from moq_carla_sim.bridge import (
     read_event,
 )
 
-# Shared with demo/carla/bridge/src/protocol.rs: both sides must produce and accept
+# Shared with shared/gpu-bridge/src/protocol.rs: both sides must produce and accept
 # exactly these bytes.
 HELLO_HEX = "03000000010100"
 OPEN_HEX = "2c00000002070000000c00747275636b312f66726f6e740102007364aa010000f000000000350c00000000001e000000"
