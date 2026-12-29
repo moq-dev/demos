@@ -1,6 +1,6 @@
 # Build artifacts
 /target
-carla/bridge/target
+shared/gpu-bridge/target
 dist
 .astro
 .wrangler

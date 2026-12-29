@@ -32,7 +32,7 @@ if (($# != 0)); then
 fi
 
 # carla/build/ holds the patches, plugin, and build scripts; carla/ also holds
-# include/carla_bridge.h (single source of truth) and bridge/ (Cargo workspace).
+# the frozen include/carla_bridge.h. Mount the standalone Rust workspace separately.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 carla_root="$(cd "$here/.." && pwd)"
 work="${CARLA_BUILD:-$HOME/.cache/moq-carla-build}"
@@ -93,9 +93,9 @@ podman run --rm --replace --name "$container-bridge" \
     --userns=keep-id --security-opt label=disable --memory="$memory" \
     -e CARGO_HOME=/work/bridge/cargo -e CARGO_TARGET_DIR=/work/bridge/target \
     -e RUSTUP_TOOLCHAIN=1.98.0 -e CARGO_BUILD_JOBS="$ninja_jobs" \
-    -v "$work:/work" -v "$carla_root:/carla:ro" -w /carla \
-    "$rust" nice -n 19 ionice -c3 cargo build --locked --release --manifest-path bridge/Cargo.toml 9>&- 2>&1 | tee "$log" >&2
-cp "$work/bridge/target/release/libcarla_bridge.so" "$work/out/"
+    -v "$work:/work" -v "$carla_root/../shared/gpu-bridge:/bridge:ro" -w /bridge \
+    "$rust" nice -n 19 ionice -c3 cargo build --locked --release --lib --no-default-features --features nvidia 9>&- 2>&1 | tee "$log" >&2
+cp "$work/bridge/target/release/libgpu_bridge.so" "$work/out/libcarla_bridge.so"
 
 if [[ -z "$compile_carla" ]]; then
     echo "build: CARLA is unchanged, reusing $work/out" >&2

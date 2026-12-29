@@ -6,7 +6,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 
 | Directory | Live / Local | Packages / Binaries | Description |
 | --- | --- | --- | --- |
-| [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-bridge`, `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
+| [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`shared/gpu-bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
 | [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
 | [`world/`](world/) | local (`just world-producer`, `just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
 | [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
@@ -19,7 +19,8 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 | Directory | Contents | Description |
 | --- | --- | --- |
 | [`shared/`](shared/) | `@moq-demos/ui`, `shared/python/` | Shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
-| [`fleet/`](fleet/) | `moq-fleet-bridge` | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
+| [`shared/gpu-bridge/`](shared/gpu-bridge/) | `gpu-bridge` | Hardware H.264 encoding of external Vulkan images for CARLA and Fleet. |
+| [`fleet/`](fleet/) | Godot 4 | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
 
 ## Development
 

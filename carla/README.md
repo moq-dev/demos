@@ -10,7 +10,6 @@ accepted on `status`, which every viewer reads.
 ```text
 ├── build/     # CARLA 0.9.16 source build, patches, and Unreal MoqBridge plugin
 ├── include/   # carla_bridge.h — single C ABI header shared by plugin and bridge
-├── bridge/    # Rust: the GPU video bridge the simulator loads (moq-carla-bridge)
 ├── sim/       # Python: one worker driving every truck in CARLA + systemd units
 └── web/       # Web: the <moq-carla> element (@moq/demo-carla)
 ```
@@ -173,8 +172,8 @@ Bake a town's roads for the player's map against a running simulator with
 
 ## The GPU video bridge
 
-Camera pixels never leave the GPU. `bridge/` is a library the simulator loads:
-the CARLA plugin ([`build/plugin/MoqBridge`](build/plugin/MoqBridge)) copies each camera's render target
+Camera pixels never leave the GPU. The simulator loads [the shared Rust bridge](../shared/gpu-bridge/) as `libcarla_bridge.so`.
+The CARLA plugin ([`build/plugin/MoqBridge`](build/plugin/MoqBridge)) copies each camera's render target
 into an exportable Vulkan image on Unreal's own queue, and the bridge hands it
 to the `moq-video` encoder on the same device, which converts, scales, and
 encodes it there. Compressed frames cross a Unix socket to the worker
@@ -189,12 +188,12 @@ worker exits for systemd to restart.
   encoder. `RUST_LOG` on `just carla server` or in the service's `carla.env`
   sets the filter (default `info`), such as `RUST_LOG=info,moq_video=debug`.
 - **Tested without CARLA.** A Vulkan stand-in for the plugin drives the
-  bridge: `just carla bridge-gpu` runs it on an NVIDIA host, and
-  `cargo run --manifest-path carla/bridge/Cargo.toml --example standin -- <socket> truck1/front`
+  bridge: `just gpu-bridge-gpu` runs it on an NVIDIA host, and
+  `cargo run --manifest-path shared/gpu-bridge/Cargo.toml --example standin -- <socket> truck1/front`
   feeds a worker by hand. The plugin itself compiles only in the CARLA build.
 
 The C ABI the plugin calls is `carla/include/carla_bridge.h`, shared directly
-by both `carla/bridge` and `carla/build/plugin/MoqBridge`.
+by both `shared/gpu-bridge` and `carla/build/plugin/MoqBridge`.
 
 ## Keeping it running
 
@@ -258,7 +257,7 @@ unfamiliar layout; the result is stored per device.
 
 ## Checks
 
-- `just check-carla` runs offline checks for both `build/` (`just carla build-check`: shellcheck, patch checks, and C++ plugin tests) and `sim/` (`just carla sim-check`: shellcheck, pytest, and launcher tests) without CARLA or a GPU.
-- `just carla bridge-check` checks formatting, clippy, and unit tests for `bridge/`.
-- `just carla bridge-gpu` runs the bridge's Vulkan hardware test on an NVIDIA host.
+- `just check-carla` runs offline checks for both `build/` (`just carla-build-check`: shellcheck, patch checks, and C++ plugin tests) and `sim/` (`just carla-sim-check`: shellcheck, pytest, and launcher tests) without CARLA or a GPU.
+- `just gpu-bridge-check` checks formatting, clippy, and unit tests for `shared/gpu-bridge/`.
+- `just gpu-bridge-gpu` runs the bridge's Vulkan hardware test on an NVIDIA host.
 - `just check-js` (or `bun run --cwd carla/web check && bun run --cwd carla/web test`) covers the web player.

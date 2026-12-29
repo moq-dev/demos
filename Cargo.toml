@@ -5,10 +5,10 @@ members = [
 	"pointcloud/rs",
 	"world/rs",
 ]
-# carla/bridge has its own workspace and Cargo.lock so carla/build/build.sh can
+# shared/gpu-bridge has its own workspace and Cargo.lock so carla/build/build.sh can
 # compile it standalone inside the Debian bullseye container for CARLA 0.9.16.
 exclude = [
-	"carla/bridge",
+	"shared/gpu-bridge",
 ]
 
 [workspace.package]

@@ -1,7 +1,7 @@
 """The CARLA side: one world, several trucks, demand-gated cameras.
 
 Cameras never hand pixels to this process. Each feeds the GPU video bridge
-inside the simulator (`demo/carla/bridge`), which renders them only while the
+inside the simulator (`shared/gpu-bridge`), which renders them only while the
 worker's stream wants video; see `bridge`.
 
 A single client process owns the world. CARLA advises one command-sending

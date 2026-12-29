@@ -21,7 +21,7 @@ ci: check build
 fix:
     bunx biome check --write .
     cargo fmt
-    cd carla/bridge && cargo fmt
+    cd shared/gpu-bridge && cargo fmt
 
 # Build all web apps and components.
 build:
@@ -33,13 +33,12 @@ build:
     bun run --cwd sites build
     bun run --cwd voice build
 
-# Rust workspace + CARLA bridge checks.
+# Rust workspace + shared GPU bridge checks.
 check-rs:
     cargo fmt --check
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
-    just carla-bridge-check
-    if [[ "$(uname -s)" == Linux ]]; then just fleet-bridge-check; fi
+    just gpu-bridge-check
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
@@ -82,14 +81,14 @@ carla-build-check:
     ./patches.test.sh
     ./plugin.test.sh
 
-[working-directory("carla/bridge")]
-carla-bridge-check:
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-check:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
 
-[working-directory("carla/bridge")]
-carla-bridge-gpu:
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-gpu:
     ./gpu.sh cargo test --locked --test gpu -- --ignored
 
 [working-directory("carla/sim")]
@@ -99,7 +98,7 @@ carla-sim-check:
     ./python.test.sh
     ./server.test.sh
     ./systemd/install-user-service.test.sh
-    ../bridge/gpu.test.sh
+    ../../shared/gpu-bridge/gpu.test.sh
 
 [working-directory("carla/sim")]
 carla-venv:
@@ -229,12 +228,7 @@ sites-deploy mode="staging":
     bun wrangler deploy --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
-# --- Fleet bridge gate ---
-
-[working-directory("fleet/bridge")]
-fleet-bridge-check:
-    if [[ "$(uname -s)" == Linux ]]; then cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test; else echo 'fleet bridge checks require Linux'; fi
-
-[working-directory("fleet/bridge")]
+# Godot Forward+ handle and synchronization probe.
+[working-directory("shared/gpu-bridge")]
 fleet-bridge-gpu:
-    if [[ "$(uname -s)" == Linux ]]; then cargo test -- --ignored; else echo 'fleet bridge GPU checks require Linux'; fi
+    cargo test --locked --test godot -- --ignored
