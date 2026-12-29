@@ -24,7 +24,23 @@ function source() {
 	const transcript = route.broadcast.createTrack("transcript.json.z", { ...info, compression: "deflate" as const });
 	const timeline = route.broadcast.createTrack("voice.json", info);
 	if (!catalog || !media || !transcript || !timeline) throw new Error("duplicate test track");
-	return { origin, path, catalog, media, transcript, timeline };
+	return { origin, path, route, catalog, media, transcript, timeline };
+}
+
+async function mirroredBroadcast(forwarder: ReplyForwarder, path: Net.Path.Valid) {
+	const request = forwarder.origin.request(path);
+	return request.broadcast();
+}
+
+async function waitForInfo(broadcast: Net.Broadcast.Consumer, name: string): Promise<Net.Track.Info> {
+	for (let i = 0; i < 80; i++) {
+		try {
+			return await broadcast.track(name).info();
+		} catch {
+			await tick();
+		}
+	}
+	throw new Error(`${name} mirror did not appear`);
 }
 
 test("the freeze gate requires speaking audio or a finished buffered reply", () => {
@@ -68,17 +84,8 @@ test("mirrors Info and pauses only media while controls keep flowing", async () 
 	})();
 	const effect = new Effect();
 	const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
-	const request = forwarder.origin.request(fixture.path);
-	const mirrored = await request.broadcast();
-	let info: Net.Track.Info | undefined;
-	for (let i = 0; i < 30 && !info; i++) {
-		try {
-			info = await mirrored.track("audio").info();
-		} catch {
-			await tick();
-		}
-	}
-	if (!info) throw new Error("audio mirror did not appear");
+	const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+	const info = await waitForInfo(mirrored, "audio");
 	expect(info.maxAge?.asMillis()).toBe(9000);
 	expect(info.timescale).toBe(Net.Time.Timescale.MILLI);
 	expect(info.priority).toBe(7);
@@ -96,11 +103,20 @@ test("mirrors Info and pauses only media while controls keep flowing", async () 
 		timestamp: Net.Time.Timestamp.fromMillis(0),
 	});
 	fixture.transcript.writeFrame({ payload: new Uint8Array([2]), timestamp: Net.Time.Timestamp.fromMillis(0) });
+	fixture.timeline.writeFrame({ payload: new Uint8Array([4]), timestamp: Net.Time.Timestamp.fromMillis(0) });
 	fixture.media.writeFrame({ payload: new Uint8Array([3]), timestamp: Net.Time.Timestamp.fromMillis(0) });
+	const catalogReader = mirrored.track("catalog.json").subscribe({ ranges: [{ order: "ascending" }] });
 	const controlReader = mirrored.track("transcript.json.z").subscribe({ ranges: [{ order: "ascending" }] });
+	const timelineReader = mirrored.track("voice.json").subscribe({ ranges: [{ order: "ascending" }] });
+	const catalogGroup = await catalogReader.recvGroup();
 	const controlGroup = await controlReader.recvGroup();
+	const timelineGroup = await timelineReader.recvGroup();
+	expect(catalogGroup).toBeDefined();
 	expect(controlGroup).toBeDefined();
+	expect(timelineGroup).toBeDefined();
+	catalogGroup?.close();
 	controlGroup?.close();
+	timelineGroup?.close();
 	await tick();
 	let mediaDelivered = false;
 	void mediaPending.then(() => {
@@ -113,7 +129,100 @@ test("mirrors Info and pauses only media while controls keep flowing", async () 
 	expect(mediaGroup).toBeDefined();
 	mediaGroup?.close();
 	mediaReader.close();
+	catalogReader.close();
 	controlReader.close();
+	timelineReader.close();
 	forwarder.close();
 	effect.close();
+});
+
+test("re-adds a finished track and recovers after a source close", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+	const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+	await waitForInfo(mirrored, "audio");
+
+	fixture.media.finish();
+	fixture.route.broadcast.removeTrack("audio");
+	for (let i = 0; i < 20; i++) await tick();
+	const replacement = fixture.route.broadcast.createTrack("audio", {
+		maxAge: Duration.millis(9000),
+		timescale: Net.Time.Timescale.MILLI,
+		priority: 7,
+	});
+	expect(replacement).toBeDefined();
+	const replacementMirror = await mirroredBroadcast(forwarder, fixture.path);
+	await waitForInfo(replacementMirror, "audio");
+	const reader = replacementMirror.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
+	replacement?.writeFrame({ payload: new Uint8Array([9]), timestamp: Net.Time.Timestamp.fromMillis(20) });
+	const group = await reader.recvGroup();
+	expect(group).toBeDefined();
+	group?.close();
+	reader.close();
+
+	// Closing an unfinished source must tear down its local producer, allowing the same name again.
+	replacement?.close();
+	fixture.route.broadcast.removeTrack("audio");
+	for (let i = 0; i < 20; i++) await tick();
+	const recovered = fixture.route.broadcast.createTrack("audio", {
+		maxAge: Duration.millis(9000),
+		timescale: Net.Time.Timescale.MILLI,
+		priority: 7,
+	});
+	expect(recovered).toBeDefined();
+	const recoveredMirror = await mirroredBroadcast(forwarder, fixture.path);
+	await waitForInfo(recoveredMirror, "audio");
+	recovered?.writeFrame({ payload: new Uint8Array([10]), timestamp: Net.Time.Timestamp.fromMillis(40) });
+	forwarder.close();
+	effect.close();
+	fixture.origin.close();
+});
+
+test("mirrors a catalog-named on-demand track when listing fails", async () => {
+	const fixture = source();
+	fixture.route.broadcast.removeTrack("audio");
+	const remote = fixture.origin.request(fixture.path);
+	const remoteBroadcast = await remote.broadcast();
+	const prototype = Object.getPrototypeOf(remoteBroadcast) as { tracks: () => Net.Broadcast.Tracks };
+	const originalTracks = prototype.tracks;
+	prototype.tracks = () => {
+		throw new Error("listing unavailable");
+	};
+	try {
+		const effect = new Effect();
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+		const onDemand = fixture.route.broadcast.createTrack("on-demand", {
+			maxAge: Duration.millis(9000),
+			timescale: Net.Time.Timescale.MILLI,
+			priority: 7,
+		});
+		expect(onDemand).toBeDefined();
+		fixture.catalog.writeFrame({
+			payload: new TextEncoder().encode(
+				JSON.stringify({
+					audio: {
+						renditions: {
+							voice: {
+								track: "on-demand",
+								codec: "opus",
+								container: { kind: "raw" },
+								sampleRate: 48000,
+								numberOfChannels: 1,
+							},
+						},
+					},
+				}),
+			),
+			timestamp: Net.Time.Timestamp.fromMillis(0),
+		});
+		const info = await waitForInfo(mirrored, "on-demand");
+		expect(info.maxAge?.asMillis()).toBe(9000);
+		forwarder.close();
+		effect.close();
+	} finally {
+		prototype.tracks = originalTracks;
+		fixture.origin.close();
+	}
 });

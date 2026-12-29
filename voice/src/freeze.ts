@@ -87,7 +87,6 @@ export class ReplyForwarder {
 		const pending = new Set<string>();
 		const fixed = new Set<string>();
 		let announced = false;
-		let catalogSeen = false;
 		scope.cleanup(() => {
 			route.close();
 			for (const producer of producers.values()) producer.close();
@@ -97,6 +96,7 @@ export class ReplyForwarder {
 		const cleanup = (name: string, producer?: Net.Track.Producer) => {
 			if (producers.get(name) !== producer) return;
 			producers.delete(name);
+			fixed.delete(name);
 			producer?.close();
 			route.broadcast.removeTrack(name);
 		};
@@ -106,13 +106,7 @@ export class ReplyForwarder {
 			);
 		};
 		const announceIfReady = () => {
-			if (
-				!announced &&
-				catalogSeen &&
-				fixed.has(CATALOG_TRACK) &&
-				fixed.has("transcript.json.z") &&
-				fixed.has("voice.json")
-			) {
+			if (!announced && fixed.has(CATALOG_TRACK) && fixed.has("transcript.json.z") && fixed.has("voice.json")) {
 				route.announce();
 				announced = true;
 			}
@@ -147,8 +141,6 @@ export class ReplyForwarder {
 						(section) => Object.entries(section ?? {}).map(([id, entry]) => entry.track ?? id),
 					);
 					await Promise.all(names.map((name) => ensure(name)));
-					catalogSeen = true;
-					announceIfReady();
 				}
 			} catch {
 				// The ordinary catalog forwarder remains authoritative if parsing is unavailable.
@@ -162,8 +154,10 @@ export class ReplyForwarder {
 					if (scope.abort.aborted || this.#closed) return;
 					if (event.kind === "added" && event.type === "track") await ensure(event.name, event.info);
 					if (event.kind === "removed" && event.type === "track") cleanup(event.name, producers.get(event.name));
-					if (event.kind === "finished" && event.type === "track" && !CONTROL_TRACKS.has(event.name))
-						this.#finished.set(true);
+					if (event.kind === "finished" && event.type === "track") {
+						if (!CONTROL_TRACKS.has(event.name)) this.#finished.set(true);
+						cleanup(event.name, producers.get(event.name));
+					}
 				}
 			} catch {
 				// moq-transport and older relays reject listings. Fixed/catalog discovery continues.
@@ -199,12 +193,17 @@ export class ReplyForwarder {
 					return;
 				}
 				if (!group) {
-					target.finish();
+					try {
+						target.finish();
+					} catch {
+						// A listing removal or finish may have already closed this target.
+					}
 					if (!CONTROL_TRACKS.has(name)) this.#finished.set(true);
 					onEnd();
 					return;
 				}
 				let output: Net.Group.Producer | undefined;
+				let outputClosed = false;
 				const generation = this.#generation;
 				try {
 					for (;;) {
@@ -215,6 +214,7 @@ export class ReplyForwarder {
 							if (generation !== this.#generation) {
 								try {
 									output?.abort();
+									outputClosed = true;
 								} catch {
 									/* already closed */
 								}
@@ -225,15 +225,26 @@ export class ReplyForwarder {
 						if (output) output.writeFrame(frame);
 						else output = target.appendGroup(frame);
 					}
-					if (output) group.end === undefined ? output.finish() : output.finishAt(group.end);
+					if (output) {
+						group.end === undefined ? output.finish() : output.finishAt(group.end);
+						outputClosed = true;
+					}
 				} catch {
 					try {
 						output?.abort();
+						outputClosed = true;
 					} catch {
 						// It may already be closed by the target lifecycle.
 					}
 					if (scope.abort.aborted || this.#closed) return;
 				} finally {
+					if (output && !outputClosed) {
+						try {
+							output.abort();
+						} catch {
+							/* already closed */
+						}
+					}
 					group.close();
 				}
 			}

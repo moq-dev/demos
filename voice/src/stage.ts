@@ -140,16 +140,10 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		updateFreeze();
 	};
 	controls();
-	for (const signal of [
-		session.state,
-		session.outcome,
-		session.agent,
-		session.configured,
-		session.connected,
-		session.freezeRemaining,
-	]) {
+	for (const signal of [session.state, session.outcome, session.agent, session.configured, session.connected]) {
 		effects.cleanup(signal.subscribe(controls));
 	}
+	effects.cleanup(session.freezeRemaining.subscribe(updateFreeze));
 	effects.event(button, "click", () => {
 		if (session.state.peek() === "idle") void session.start();
 		else session.stop();
