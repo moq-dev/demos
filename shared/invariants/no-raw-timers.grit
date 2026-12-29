@@ -1,0 +1,14 @@
+language js
+
+// noRestrictedGlobals sees only bare globals, so refuse the same clocks reached through the global object.
+or {
+	`$scope.$name`,
+	`$scope[$key]`
+} where {
+	$scope <: r"window|globalThis|self",
+	or {
+		$name <: r"Date|performance|setTimeout|setInterval|clearTimeout|clearInterval",
+		$key <: r"[\"'](?:Date|performance|setTimeout|setInterval|clearTimeout|clearInterval)[\"']"
+	},
+	register_diagnostic(span=$scope, message="Use @moq/clock so tests can drive this with Manual.")
+}

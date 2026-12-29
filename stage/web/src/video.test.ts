@@ -5,6 +5,7 @@ import * as THREE from "three";
 import base from "../../fixtures/manifest.json";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
+import { nowMs } from "./time.ts";
 import { type Feed, MAX_VIDEO_DECODERS, openFeed, project, VideoTextures } from "./video.ts";
 import { type Manifest, manifestSchema, type StateFrame } from "./wire.ts";
 
@@ -206,7 +207,7 @@ test("streams survive a geometry reload, but not a mesh that never returns", () 
 	const entry = { ...screens(1)[0], targetEntityId: 5 };
 	render(scene([entry]), videos).close();
 	const renderer = render(scene([entry], 2, true), videos);
-	const start = performance.now();
+	const start = nowMs();
 	expect(FakeFeed.open.length).toBe(1);
 	renderer.update(start + 60_000);
 	expect(FakeFeed.open).toEqual([]);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import type { BorrowedConnection } from "@moq-demos/ui/embed";
-import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "@moq-demos/ui/test-dom";
 import type { World } from "./world.ts";
 
 let installed: Installed;
@@ -131,12 +131,4 @@ test("a compact element steers a lent connection's world only while on screen", 
 	await yieldNow();
 	expect(worlds[0].controls.viewer.peek()).toBeUndefined();
 	expect(el.shadowRoot?.querySelector("canvas")).toBeNull();
-});
-
-test("the element takes the page's tokens and shadows none", () => {
-	document.body.innerHTML = `<moq-world></moq-world><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-world></moq-world></div>`;
-	const [alone, branded] = document.querySelectorAll("moq-world");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });

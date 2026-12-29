@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
 import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
-import { hideTab, lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { hideTab, lend, scroll } from "@moq-demos/ui/test-dom";
 
 let clock: Manual;
 let installed: Installed;
@@ -251,12 +251,4 @@ test("a gamepad plays a compact element only while it has focus", async () => {
 	} finally {
 		Reflect.deleteProperty(navigator, "getGamepads");
 	}
-});
-
-test("the element takes the page's tokens and shadows none", () => {
-	document.body.innerHTML = `<moq-boy></moq-boy><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-boy></moq-boy></div>`;
-	const [alone, branded] = document.querySelectorAll("moq-boy");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });

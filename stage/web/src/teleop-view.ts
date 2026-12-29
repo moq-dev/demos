@@ -1,3 +1,5 @@
+import { Duration } from "@moq/clock";
+import { Signals } from "@moq/net";
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type { Stage } from "./embed.ts";
@@ -224,10 +226,11 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 	};
 	frame();
 	refresh();
-	const timer = window.setInterval(refresh, 100);
+	const effects = new Signals.Effect();
+	effects.interval(refresh, Duration.millis(100));
 	return {
 		close() {
-			window.clearInterval(timer);
+			effects.close();
 			cancelAnimationFrame(raf);
 			events.abort();
 			dropGizmo();

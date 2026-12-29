@@ -1,3 +1,4 @@
+import { Duration } from "@moq/clock";
 import * as Moq from "@moq/net";
 import type { Stage as Embed } from "@moq-demos/ui/embed";
 import type { CameraController } from "./camera.ts";
@@ -58,14 +59,13 @@ export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter
 		refresh();
 	};
 	refresh();
-	const timer = window.setInterval(refresh, 250);
+	effects.interval(refresh, Duration.millis(250));
 	return {
 		stage,
 		close() {
-			window.clearInterval(timer);
+			effects.close();
 			teleop.close();
 			observer.disconnect();
-			effects.close();
 			stage.close();
 		},
 	};

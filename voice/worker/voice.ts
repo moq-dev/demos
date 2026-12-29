@@ -3,6 +3,7 @@
 // publishes only its caller broadcast and watches only that call's agent reply and the status.
 
 import * as Auth from "@moq/auth";
+import { wall } from "@moq/clock";
 import * as Voice from "../src/lib";
 
 export interface VoiceEnv {
@@ -96,7 +97,7 @@ export async function ticket(request: Request, env: VoiceEnv): Promise<Response>
 
 	const token = await Auth.Key.sign(key, {
 		...claims,
-		expires: Math.floor(Date.now() / 1000) + Voice.TOKEN_SECS,
+		expires: Math.floor(wall().asUnixMillis() / 1000) + Voice.TOKEN_SECS,
 	});
 	const ticket: Voice.Ticket = { project, id, token };
 	return Response.json(ticket, { headers: { "Cache-Control": "no-store" } });

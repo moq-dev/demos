@@ -10,6 +10,7 @@
 // The agent's clock is placed on ours NTP-style, from the fastest transit each way: request frames
 // bound the offset from one side and reply frames from the other, so it needs no clock agreement.
 
+import { origin } from "@moq/clock";
 import type { Audio } from "@moq/watch";
 
 // The agent's Opus frames, and the span each packet of a word covers.
@@ -352,7 +353,7 @@ export class CallLog {
 		if (!stats.arrival || frames <= 0) return;
 		// Only the newest arrival is sampled. We know it was late only if the entire batch was.
 		const { timestamp, wall } = stats.arrival;
-		this.received(timestamp.asMillis(), wall.asUnixMillis() - performance.timeOrigin, late === frames);
+		this.received(timestamp.asMillis(), wall.asUnixMillis() - origin().asUnixMillis(), late === frames);
 	}
 
 	/** The reply media the player holds, which runs ahead of the arrivals its decoder has reached. */

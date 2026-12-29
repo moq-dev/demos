@@ -16,6 +16,7 @@
 	},
 	"dependencies": {
 		"@moq-demos/ui": "workspace:*",
+		"@moq/clock": "^0.22.1",
 		"@moq/publish": "^0.22.1",
 		"@moq/watch": "^0.22.1",
 		"uqr": "0.1.3"

@@ -5,6 +5,7 @@ import { AssetLoader, cacheKey } from "./assets.ts";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
 import { Teleop } from "./teleop.ts";
+import { nowMs } from "./time.ts";
 import { openFeed, VideoTextures } from "./video.ts";
 import { decodeState, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
 
@@ -46,7 +47,7 @@ export class Stage {
 	#status?: Status;
 	#message = "Connecting…";
 	#assetWarning = "";
-	#since = performance.now();
+	#since = nowMs();
 	#lastBytes = 0;
 	#videos?: VideoTextures;
 	#lastMediaBytes = 0;
@@ -117,7 +118,7 @@ export class Stage {
 						this.#lastBytes =
 						this.#lastMediaBytes =
 							0;
-					this.#since = performance.now();
+					this.#since = nowMs();
 				});
 				session.spawn(async () => {
 					try {
@@ -369,7 +370,7 @@ export class Stage {
 	get message() {
 		return this.#renderer?.warning || this.#message || this.#assetWarning || this.#videos?.warning || "";
 	}
-	sample(now = performance.now()) {
+	sample(now = nowMs()) {
 		const elapsed = now - this.#since;
 		if (elapsed >= 1000) {
 			this.stats.stateKbps = (8 * (this.stats.stateBytes - this.#lastBytes)) / elapsed;

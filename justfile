@@ -21,6 +21,7 @@ check: _check-js-deps
     # slots the pool also serializes groups as needed.
     carla=$((JOBS >= 5 ? 2 : 1))
     js=$((JOBS - carla - 1))
+    run_job invariants just check-invariants
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
@@ -74,6 +75,12 @@ check-rs:
     cargo test --workspace --features openh264
     just gpu-bridge-check
     just fleet-bridge-check
+
+# Published-moq dependency guard, and proof that it and the clock lint refuse violations.
+check-invariants: _check-js-deps
+    bun shared/invariants/published.ts
+    bunx tsc -p shared/invariants/tsconfig.json
+    bun test --only-failures shared/invariants
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js: _check-js-deps

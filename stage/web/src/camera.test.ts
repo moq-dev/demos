@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { Duration } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import manifest from "../../fixtures/manifest.json" with { type: "json" };
 import { CameraController } from "./camera.ts";
 import { decodeState, manifestSchema } from "./wire.ts";
@@ -106,4 +108,23 @@ test("a new keyframe removes stale records and broken groups cannot contribute d
 	expect(() => c.apply(delta(), 30)).toThrow("camera");
 	expect(c.ready).toBe(false);
 	expect(c.apply({ ...delta(), cameras: [] }, 40)).toBe(false);
+});
+
+test("poses interpolate on the installed clock", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		const c = new CameraController(manifestSchema.parse(manifest));
+		c.apply(keyframe());
+		await clock.advance(Duration.secs(1));
+		c.apply(delta());
+		const from = c.worldTransform(4).pos;
+		c.update();
+		expect(c.worldTransform(4).pos).toEqual(from);
+		await clock.advance(Duration.secs(1));
+		c.update();
+		expect(c.worldTransform(4).pos).not.toEqual(from);
+	} finally {
+		installed.close();
+	}
 });
