@@ -174,6 +174,10 @@ function enabled(mesh: THREE.Object3D) {
 	return true;
 }
 
+function billboardDistance({ near, far }: { near: number; far: number }) {
+	return Math.min(far, Math.max(near, BILLBOARD_DISTANCE));
+}
+
 /** One manifest entry on one renderer. */
 class Binding {
 	readonly key: string;
@@ -196,8 +200,10 @@ class Binding {
 		const group = renderer.entityObject(targetEntityId);
 		if (!group?.visible) return undefined;
 		if (frustumCameraId !== undefined) {
-			// Looking through this camera, its own picture would cover the scene.
-			if (!controller.freeCam && controller.activeCamera === frustumCameraId) return undefined;
+			// Looking through this camera, or just leaving it in free view, its picture would cover the scene.
+			const camera = controller.cameraView(frustumCameraId);
+			const viewer = new THREE.Vector3(...controller.view.pos);
+			if (viewer.distanceTo(new THREE.Vector3(...camera.pos)) < billboardDistance(camera)) return undefined;
 			this.#billboard ??= new THREE.Mesh(project(new THREE.PlaneGeometry()), this.#material);
 			return this.#billboard;
 		}
@@ -229,7 +235,7 @@ class Binding {
 		}
 		if (mesh === this.#billboard) {
 			const view = renderer.controller.cameraView(this.entry.frustumCameraId ?? "");
-			const distance = Math.min(view.far, Math.max(view.near, BILLBOARD_DISTANCE));
+			const distance = billboardDistance(view);
 			const height = 2 * distance * Math.tan(THREE.MathUtils.degToRad(view.fovDeg / 2));
 			mesh.quaternion.set(...view.quat);
 			mesh.position

@@ -327,6 +327,13 @@ test("a frustum billboard fills its camera's view and hides when looking through
 	renderer.update();
 	expect(board.parent).toBeNull();
 	expect(FakeFeed.open).toEqual([]);
+	// Free view starts at the same pose, so the billboard waits until the visitor backs away.
+	renderer.controller.setFreeCam(true);
+	renderer.update();
+	expect(FakeFeed.open).toEqual([]);
+	renderer.controller.moveFreeCam([0, 0, 1]);
+	renderer.update();
+	expect(names()).toEqual(["cam/pov.hang"]);
 });
 
 test("a named mesh keeps its texture coordinates and a missing one is reported", async () => {
