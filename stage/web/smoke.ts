@@ -26,13 +26,16 @@ try {
 		assert(address && typeof address !== "string");
 		await page.goto(`http://127.0.0.1:${address.port}/?fixture`);
 		await page.waitForFunction(() => {
-			const stage = document.querySelector("moq-stage")?.stage;
+			const element = document.querySelector("moq-stage");
+			const stage = element?.stage;
+			const rate = element?.shadowRoot?.querySelector("#rate")?.textContent;
 			return (
 				stage?.ready &&
 				stage.renderer?.levels.get("panel") === "fine" &&
 				stage.renderer.levels.get("bay") === "fine" &&
 				stage.renderer.frames > 1 &&
-				stage.stats.stateKbps > 0
+				stage.stats.stateKbps > 0 &&
+				Number.parseFloat(rate ?? "") > 0
 			);
 		});
 		const viewer = page.locator("moq-stage");
