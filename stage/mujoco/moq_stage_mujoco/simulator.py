@@ -6,7 +6,7 @@ from math import acos, atan2, cos, dist, hypot, pi, sin
 from pathlib import Path
 
 from .control import Lease
-from .geometry import Transform, Vec3, clamp, quat_multiply, quat_zup_to_yup, zup_to_yup
+from .geometry import Transform, Vec3, clamp, quat_zup_to_yup, zup_to_yup
 
 HZ = 30
 HOME: Vec3 = (0, -0.265, 1.12)
@@ -130,6 +130,4 @@ class Simulation:
         camera = self.data.camera(name)
         q = np.empty(4)
         self.mujoco.mju_mat2Quat(q, camera.xmat)
-        # Camera axes are already local -Z forward, +Y up. Rotate the world axes only.
-        s = 0.5**0.5
-        return Transform(zup_to_yup(camera.xpos), quat_multiply((-s, 0, 0, s), (q[1], q[2], q[3], q[0])))
+        return Transform(zup_to_yup(camera.xpos), quat_zup_to_yup((q[1], q[2], q[3], q[0])))
