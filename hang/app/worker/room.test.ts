@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import * as MoqAuth from "@moq/auth";
 import {
 	type External,
@@ -209,6 +209,7 @@ test("both token routes append a nested prefix after the base URL and forbid cac
 
 test("invalid relay bindings leave both routes unavailable without returning key material", async () => {
 	const { key, env } = await relay();
+	using logged = spyOn(console, "error").mockImplementation(() => {});
 	for (const invalid of [
 		...["", "relative", "ftp://example.com"].map((RELAY_URL) => ({ RELAY_URL })),
 		...["", "/hang", "hang/", "x//y", ".", "x/../y", "%2E", "x?y", "x#y", "**"].map((RELAY_PREFIX) => ({
@@ -223,6 +224,9 @@ test("invalid relay bindings leave both routes unavailable without returning key
 			expect(response?.status).toBe(503);
 			expect(response?.headers.get("content-type")).toStartWith("text/plain");
 			expect(await response?.text()).toBe("Relay signing is unavailable");
+			const message = logged.mock.calls.at(-1)?.[0];
+			expect(message).toContain(Object.keys(invalid)[0]);
+			expect(message).not.toContain(env.RELAY_SECRET);
 		}
 	}
 });

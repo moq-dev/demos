@@ -47,7 +47,9 @@ const grant = z.object({ ...participant, token });
 export type Grant = z.infer<typeof grant>;
 
 export function parseGrant(raw: unknown): Grant {
-	return grant.parse(raw);
+	const result = grant.safeParse(raw);
+	if (!result.success) throw new Error("Invalid room response from the server", { cause: result.error });
+	return result.data;
 }
 
 /** Separate tokens for publishing and watching from a tool outside the browser, such as OBS. */
@@ -55,7 +57,9 @@ const external = z.object({ ...participant, publish: token, subscribe: token });
 export type External = z.infer<typeof external>;
 
 export function parseExternal(raw: unknown): External {
-	return external.parse(raw);
+	const result = external.safeParse(raw);
+	if (!result.success) throw new Error("Invalid streaming response from the server", { cause: result.error });
+	return result.data;
 }
 
 // Encodes bytes as base64url without padding.

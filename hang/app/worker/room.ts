@@ -40,8 +40,13 @@ export async function route(request: Request, env: Relay): Promise<Response | un
 	try {
 		const tokens = path === undefined ? await external(bindings, room) : await join(bindings, room, path);
 		return Response.json(tokens, { headers: { "Cache-Control": "no-store" } });
-	} catch {
-		// A malformed binding or a key that cannot sign this scope. Never return key diagnostics.
+	} catch (error) {
+		// Log only the binding name, never key material or raw signer errors.
+		console.error(
+			error instanceof InvalidBinding
+				? `Invalid ${error.message}`
+				: "Relay signing failed. Check RELAY_SECRET and its scope.",
+		);
 		return new Response("Relay signing is unavailable", {
 			status: 503,
 			headers: { "Content-Type": "text/plain; charset=utf-8" },
@@ -66,20 +71,29 @@ export async function guest(secret: string, room: string): Promise<string> {
 	return `guest/${Protocol.base64url(new Uint8Array(digest))}`;
 }
 
+class InvalidBinding extends Error {}
+
 // RELAY_URL may include a deployment base path. Only the prefix and room form the MoQ grant root.
 function parseRelayEnv(env: Relay, room: Protocol.RoomName) {
-	const url = new URL(Protocol.relayUrl.parse(env.RELAY_URL));
-	const prefix = Moq.Path.from(env.RELAY_PREFIX);
-	if (
-		!prefix ||
-		!Moq.Path.parts(prefix).every((part) => part !== "." && part !== ".." && /^[A-Za-z0-9._~-]+$/.test(part))
-	) {
-		throw new Error("Invalid relay prefix");
+	let binding: keyof Relay = "RELAY_URL";
+	try {
+		const url = new URL(Protocol.relayUrl.parse(env.RELAY_URL));
+		binding = "RELAY_PREFIX";
+		const prefix = Moq.Path.from(env.RELAY_PREFIX);
+		if (
+			!prefix ||
+			!Moq.Path.parts(prefix).every((part) => part !== "." && part !== ".." && /^[A-Za-z0-9._~-]+$/.test(part))
+		) {
+			throw new Error("Invalid relay prefix");
+		}
+		const root = Moq.Path.from(prefix, room);
+		url.pathname = `${url.pathname.replace(/\/+$/, "")}/${root}`;
+		binding = "RELAY_SECRET";
+		const key = MoqAuth.Key.parse(env.RELAY_SECRET);
+		return { relay: url.href, root, key };
+	} catch {
+		throw new InvalidBinding(binding);
 	}
-	const root = Moq.Path.from(prefix, room);
-	url.pathname = `${url.pathname.replace(/\/+$/, "")}/${root}`;
-	const key = MoqAuth.Key.parse(env.RELAY_SECRET);
-	return { relay: url.href, root, key };
 }
 
 // Grants watching the whole room and publishing only beneath `path`.

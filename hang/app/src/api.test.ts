@@ -63,16 +63,16 @@ test("both endpoints check their response and tolerate added fields", async () =
 		{ lifetime: undefined },
 	]) {
 		fetched.mockResolvedValueOnce(Response.json({ ...grant, ...invalid }));
-		await expect(Api.join("a", signal)).rejects.toThrow();
+		await expect(Api.join("a", signal)).rejects.toThrow("Invalid room response");
 		fetched.mockResolvedValueOnce(Response.json({ ...external, ...invalid }));
-		await expect(Api.external("a")).rejects.toThrow();
+		await expect(Api.external("a")).rejects.toThrow("Invalid streaming response");
 	}
 	for (const token of ["", " ", 42, undefined]) {
 		fetched.mockResolvedValueOnce(Response.json({ ...grant, token }));
-		await expect(Api.join("a", signal)).rejects.toThrow();
+		await expect(Api.join("a", signal)).rejects.toThrow("Invalid room response");
 		for (const field of ["publish", "subscribe"]) {
 			fetched.mockResolvedValueOnce(Response.json({ ...external, [field]: token }));
-			await expect(Api.external("a")).rejects.toThrow();
+			await expect(Api.external("a")).rejects.toThrow("Invalid streaming response");
 		}
 	}
 });
