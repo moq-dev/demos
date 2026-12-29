@@ -211,6 +211,22 @@ world-web url='http://localhost:4443':
 pointcloud-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
 
+# --- Stage Godot ---
+
+stage-godot url='http://localhost:4443' *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --release --bin moq-stage-godot
+    target/release/moq-stage-godot --connect "{{ url }}" --socket 127.0.0.1:4777 {{ args }} &
+    publisher=$!
+    trap 'kill "$publisher" 2>/dev/null || true' EXIT INT TERM
+    for _ in $(seq 1 60); do
+        if (exec 3<>/dev/tcp/127.0.0.1/4777) 2>/dev/null; then break; fi
+        sleep 0.5
+    done
+    godot --headless --path stage/godot/project --engine-socket=127.0.0.1:4777
+    wait "$publisher"
+
 [working-directory("pointcloud/web")]
 pointcloud-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
