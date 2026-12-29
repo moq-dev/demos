@@ -395,6 +395,9 @@ fn end(body: &Bytes) -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) mod fuzz;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 

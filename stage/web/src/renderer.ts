@@ -49,6 +49,7 @@ export class StageRenderer {
 	#spark?: SparkRenderer;
 	#splats?: SplatMesh;
 	#controls?: OrbitControls;
+	#orbitEnabled = true;
 	#last = performance.now();
 	#raf?: number;
 	/** Drawn onto this scene each frame. Its owner closes it. */
@@ -121,6 +122,12 @@ export class StageRenderer {
 		canvas.addEventListener("blur", () => this.#keys.clear(), { signal });
 		this.resize(canvas.clientWidth, canvas.clientHeight);
 		this.#render();
+	}
+
+	/** Turn off while a gizmo owns the pointer, even midway through an orbit. */
+	set orbitEnabled(enabled: boolean) {
+		this.#orbitEnabled = enabled;
+		if (this.#controls) this.#controls.enabled = enabled;
 	}
 
 	/** Stable world anchors for mesh binding, camera feeds and gizmos. */
@@ -237,6 +244,7 @@ export class StageRenderer {
 				const bounds = this.controller.manifest.bounds;
 				const center = new THREE.Vector3(...bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
 				const orbit = new OrbitControls(camera);
+				orbit.enabled = this.#orbitEnabled;
 				camera.position.set(...view.pos);
 				orbit.target
 					.copy(camera.position)

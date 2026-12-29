@@ -15,12 +15,33 @@ pub struct EncoderCapacity {
 	pub sd: usize,
 }
 
+/// How many encoders one bridge may run. A limited bridge is only for workers that
+/// understand Fleet's Status event. Its streams use track names "hd" and "sd" and demand
+/// before waiting for config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Capacity {
+	#[default]
+	Unlimited,
+	Limited(EncoderCapacity),
+	/// Open real sessions when the first source registers, up to this many, and allow what
+	/// the hardware sustained. A renderer sharing its GPU sets a low ceiling, because the
+	/// probe briefly holds every session at once.
+	Probe(EncoderCapacity),
+}
+
 /// A single mixed probe measures both pools while all sessions are alive.
 /// The pool starts empty, so a connection racing the probe can never bypass it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Admission {
 	pool: Option<Arc<Mutex<EncoderCapacity>>>,
-	probe_device: Option<Arc<Mutex<Option<Device>>>>,
+	probe: Option<Probe>,
+}
+
+#[derive(Clone, Debug)]
+struct Probe {
+	ceiling: EncoderCapacity,
+	/// The device measured, once one is.
+	device: Arc<Mutex<Option<Device>>>,
 }
 
 pub fn fleet_profiles() -> [Rendition; 2] {
@@ -42,19 +63,18 @@ pub fn fleet_profiles() -> [Rendition; 2] {
 	]
 }
 
-// The gate covers up to four simultaneous dual-rendition feeds. This is a
-// conservative lower bound, never an attempt to allocate until VRAM runs out.
-fn measure<E>(mut open: impl FnMut(&Rendition) -> Result<E>) -> EncoderCapacity {
+/// Alternate between the renditions, so running out leaves a usable mix of both.
+fn measure<E>(ceiling: EncoderCapacity, mut open: impl FnMut(&Rendition) -> Result<E>) -> EncoderCapacity {
 	let [sd, hd] = fleet_profiles();
 	let mut sessions = Vec::new();
 	let mut capacity = EncoderCapacity::default();
-	let (mut try_hd, mut try_sd) = (true, true);
-	for _ in 0..4 {
-		for (profile, count, available) in [
-			(&hd, &mut capacity.hd, &mut try_hd),
-			(&sd, &mut capacity.sd, &mut try_sd),
+	let mut limit = ceiling;
+	while capacity != limit {
+		for (profile, count, limit) in [
+			(&hd, &mut capacity.hd, &mut limit.hd),
+			(&sd, &mut capacity.sd, &mut limit.sd),
 		] {
-			if !*available {
+			if count == limit {
 				continue;
 			}
 			match open(profile) {
@@ -63,7 +83,7 @@ fn measure<E>(mut open: impl FnMut(&Rendition) -> Result<E>) -> EncoderCapacity 
 					*count += 1;
 				}
 				Err(err) => {
-					*available = false;
+					*limit = *count;
 					tracing::warn!(profile = %profile.name, %err, "encoder probe stopped");
 				}
 			}
@@ -98,17 +118,20 @@ pub(crate) struct Permits {
 }
 
 impl Admission {
-	pub fn new(capacity: Option<EncoderCapacity>) -> Self {
-		Self {
-			pool: capacity.map(|c| Arc::new(Mutex::new(c))),
-			probe_device: None,
-		}
-	}
-
-	pub fn measured() -> Self {
-		Self {
-			pool: Some(Arc::default()),
-			probe_device: Some(Arc::default()),
+	pub fn new(capacity: Capacity) -> Self {
+		match capacity {
+			Capacity::Unlimited => Self::default(),
+			Capacity::Limited(capacity) => Self {
+				pool: Some(Arc::new(Mutex::new(capacity))),
+				probe: None,
+			},
+			Capacity::Probe(ceiling) => Self {
+				pool: Some(Arc::default()),
+				probe: Some(Probe {
+					ceiling,
+					device: Arc::default(),
+				}),
+			},
 		}
 	}
 
@@ -117,7 +140,7 @@ impl Admission {
 	}
 
 	pub fn validate(&self, tracks: &[Rendition]) -> Result<()> {
-		if self.probe_device.is_some() {
+		if self.probe.is_some() {
 			let profiles = fleet_profiles();
 			ensure!(
 				tracks.iter().all(|r| profiles.contains(r)),
@@ -133,14 +156,14 @@ impl Admission {
 	}
 
 	pub fn probe(&self, hardware: Hardware, device: Device) -> Result<()> {
-		let Some(probe_device) = &self.probe_device else {
+		let Some(probe) = &self.probe else {
 			return Ok(());
 		};
-		let mut probed = probe_device.lock();
+		let mut probed = probe.device.lock();
 		if let Some(current) = *probed {
 			ensure!(current == device, "bridge capacity was measured on another device");
 		} else {
-			let capacity = measure(|profile| hardware.probe(profile, device));
+			let capacity = measure(probe.ceiling, |profile| hardware.probe(profile, device));
 			tracing::info!(hd = capacity.hd, sd = capacity.sd, "Fleet concurrent encoder probe");
 			*self.pool.as_ref().expect("measured pool").lock() = capacity;
 			*probed = Some(device);
@@ -196,16 +219,32 @@ impl Admission {
 mod tests {
 	use super::*;
 
+	const CEILING: EncoderCapacity = EncoderCapacity { hd: 4, sd: 4 };
+
+	#[test]
+	fn a_probe_never_opens_more_than_its_ceiling() {
+		for (hd, sd) in [(0, 0), (1, 0), (0, 3), (16, 16), (2, 5)] {
+			let ceiling = EncoderCapacity { hd, sd };
+			let mut opened = 0;
+			let measured = measure(ceiling, |_| {
+				opened += 1;
+				Ok(())
+			});
+			assert_eq!(measured, ceiling);
+			assert_eq!(opened, hd + sd);
+		}
+	}
+
 	#[test]
 	fn mixed_probe_cannot_double_count_device_slots() {
 		let live = Arc::new(());
-		let measured = measure(|_| {
+		let measured = measure(CEILING, |_| {
 			ensure!(Arc::strong_count(&live) <= 3, "saturated");
 			Ok(live.clone())
 		});
 		assert_eq!(measured, EncoderCapacity { hd: 2, sd: 1 });
 		assert_eq!(Arc::strong_count(&live), 1);
-		let admission = Admission::new(Some(measured));
+		let admission = Admission::new(Capacity::Limited(measured));
 		let mut first = Permits::default();
 		let mut second = Permits::default();
 		let tracks = fleet_profiles();
@@ -217,11 +256,11 @@ mod tests {
 
 	#[test]
 	fn probe_fails_closed_and_only_accepts_measured_profiles() {
-		let admission = Admission::measured();
+		let admission = Admission::new(Capacity::Probe(CEILING));
 		let mut tracks = fleet_profiles();
 		assert_eq!(admission.update(1, &tracks, &mut Permits::default(), 3).0, 0);
 		assert_eq!(
-			measure::<()>(|_| anyhow::bail!("unavailable")),
+			measure::<()>(CEILING, |_| anyhow::bail!("unavailable")),
 			EncoderCapacity::default()
 		);
 		admission.validate(&tracks).unwrap();
@@ -231,12 +270,12 @@ mod tests {
 
 	#[test]
 	fn unsupported_hd_cannot_steal_sd_or_reserve_an_absent_track() {
-		let capacity = measure(|profile| {
+		let capacity = measure(CEILING, |profile| {
 			ensure!(profile.name == "sd", "no HD");
 			Ok(())
 		});
 		assert_eq!(capacity, EncoderCapacity { hd: 0, sd: 4 });
-		let admission = Admission::new(Some(capacity));
+		let admission = Admission::new(Capacity::Limited(capacity));
 		let [sd, hd] = fleet_profiles();
 		let mut grants = Permits::default();
 		assert_eq!(admission.update(1, std::slice::from_ref(&hd), &mut grants, 1).0, 0);

@@ -97,6 +97,7 @@ bool export_slots(Camera &camera, GpuBridgeSlotImport *entries) {
 } // namespace
 
 bool Camera::open(GpuBridge *bridge, const String &stream, RID texture) {
+    this->stream = stream;
     RD *rd = RD::get_singleton();
     ERR_FAIL_COND_V(!rd->texture_is_valid(texture), false);
     const auto desc = rd->texture_get_format(texture);

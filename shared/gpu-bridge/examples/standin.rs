@@ -40,8 +40,7 @@ fn main() -> anyhow::Result<()> {
 		&socket,
 		gpu_bridge::Options {
 			hardware: standin::hardware(),
-			capacity: None,
-			probe_capacity: false,
+			capacity: gpu_bridge::Capacity::Unlimited,
 		},
 	)?;
 	let mut cameras = [

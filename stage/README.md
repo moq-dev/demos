@@ -64,7 +64,9 @@ AssetRef = { track: string, sha256: string, bytes: number }
 - Allow up to 256 assets, 4096 entities and 1–64 cameras. Entities reference GLB
   meshes. Their optional local `proxyBox` can stand in while geometry loads.
   Parents form an acyclic hierarchy. Parts sharing an agent ID share one robot,
-  command kind, workspace and lease. IK bounds are in stage space.
+  command kind, workspace and lease. IK bounds are in stage space. List an
+  `ik_target` agent's tool centre as its last part, with or without geometry.
+  Viewers start their target there, so claiming does not move the robot.
 - The environment references an SPZ asset with an optional world transform
   (default identity). Colors are linear RGB triples in [0,1]. Light direction
   points along the rays and intensities are nonnegative.
@@ -233,13 +235,63 @@ and Bob's drive and stop, before his reset and respawn.
   a triangle and a quad. Padded JSON places the fine GLB's vertex bytes in the
   second frame. The SPZs contain one and two synthetic splats.
 
+`just stage-differential`, also part of `just ci`, generates valid and hostile
+frames and requires the Rust, Python and TypeScript codecs to write the same bytes,
+read the same poses and reject the same messages. It also requires both producers
+to send the same deltas. Search further with `just fuzz-wire 20000 7`, giving the
+cases per property and the seed.
+
+To match to the last bit, normalize once in float64 as `q / sqrt(x*x + y*y + z*z + w*w)`,
+adding left to right. Library helpers such as `Math.hypot` round differently.
+
+## Run it
+
+Each producer runs on a CPU, without a GPU or display. Run every command from
+the repository root, one terminal each, starting with a relay and the viewer.
+
+```sh
+moq-relay --listen 127.0.0.1:4443 --web-http-listen 127.0.0.1:4443 --listen-tls-generate localhost --auth-public ''
+just stage-web
+```
+
+The viewer opens `stage/bay`. Add `?broadcast=stage/{name}` for another stage.
+
+**MuJoCo** ([assets](mujoco/ASSETS.md)) publishes an arm and a rover in a splat
+bay. `--camera-video` shows the wrist camera on the monitor.
+
+```sh
+just stage-mujoco-venv --extra video
+just stage-mujoco --connect http://localhost:4443 --camera-video
+```
+
+**Godot 4** ([details](godot/README.md)) exports a yard with two delivery bots
+and a rover from an unmodified headless engine. It also publishes `stage/bay`,
+so rename the MuJoCo stage to run both. Here Godot's screen shows MuJoCo's
+wrist camera, stretched from 4:3 to 16:9. Without `--serve`, the recipe runs a
+smoke test and exits.
+
+```sh
+just stage-mujoco --connect http://localhost:4443 --name robots --camera-video
+just stage-godot http://localhost:4443 --serve --video-broadcast stage/robots/cam/wrist.hang
+```
+
+Either producer binds any live `.hang` broadcast with `--video-broadcast`.
+
 ## Live results
 
-Measured bitrate savings (pending live acceptance, excluding one-time assets)
+Measured in headless Chromium over a local relay on 2026-12-29, following the
+director with every robot autonomous. Rates count MoQ payload bytes over 15 s
+and exclude transport overhead.
 
-| Scene | Steady state kbps | Active video kbps | Coarse / fine MB | Equivalent 1080p30 H.264 kbps | Savings |
-| --- | --- | --- | --- | --- | --- |
-| MuJoCo | — | — | — | — | — |
-| Godot 4 | — | — | — | — | — |
+| Scene | State kbps | Video texture kbps | Coarse / fine MB | 1080p30 H.264 kbps | Savings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MuJoCo | 130 | 330 | 0.11 / 0.35 | 6000 | 92% |
+| Godot 4 | 36 | 330 | none / 0.06 | 6000 | 94% |
 
-Demo screenshots of both scenes are pending live acceptance.
+- The H.264 rate is the nominal estimate both producers report in `status`, not
+  a measured encode. Savings compare it with state and video together. Without
+  the video texture, savings are 98% and 99%.
+- The video is MuJoCo's 320×240 wrist camera on both stages. It varies with
+  motion, averaging 290 to 350 kbps across runs.
+- Assets download once. A MuJoCo viewer fetches 0.45 MB in total, as simple
+  parts share one file between levels. Godot exports only fine meshes.

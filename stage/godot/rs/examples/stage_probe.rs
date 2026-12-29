@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use moq_json::snapshot;
 use moq_net::{Timescale, Timestamp, broadcast, track};
-use moq_stage_godot::wire::{HEADER_BYTES, validate_state};
+use moq_stage_godot::wire::decode_state;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -38,19 +38,25 @@ async fn assets(scene: &broadcast::Consumer, manifest: &Value) -> Result<()> {
 	Ok(())
 }
 
-async fn states(scene: &broadcast::Consumer) -> Result<()> {
+async fn states(scene: &broadcast::Consumer, manifest: &Value) -> Result<()> {
+	let entities = manifest["entities"].as_array().context("missing entities")?;
+	let ids = entities
+		.iter()
+		.filter_map(|e| e["id"].as_u64()?.try_into().ok())
+		.collect();
+	let camera_count = manifest["cameras"].as_array().context("missing cameras")?.len();
 	let mut sub = scene.track("state")?.subscribe(None).await?;
 	let mut group = sub.newest_group().await?.context("missing state")?;
 	let mut times = Vec::new();
 	while let Some(frame) = group.read_frame().await? {
 		let bytes = frame.payload;
-		validate_state(&bytes)?;
-		ensure!(bytes[1] == u8::from(times.is_empty()) && bytes[4..8] == 1u32.to_le_bytes());
-		let ts = u64::from_le_bytes(bytes[8..16].try_into()?);
+		let state = decode_state(&bytes, &ids, camera_count)?;
+		ensure!(state.keyframe == times.is_empty() && state.revision == 1);
+		let ts = state.timestamp_us;
 		ensure!(frame.timestamp.as_micros()? == u128::from(ts));
 		if times.is_empty() {
 			ensure!(
-				bytes[16..HEADER_BYTES] == [3, 0, 2, 0],
+				state.entities.len() == 3 && state.cameras.len() == 2,
 				"expected three actors and two cameras"
 			);
 		}
@@ -97,7 +103,7 @@ async fn probe() -> Result<()> {
 	ensure!(manifest["entities"].as_array().is_some_and(|v| v.len() == 5));
 	assets(&scene, &manifest).await?;
 	let mut status = snapshot::Consumer::<Value>::new(scene.track("status")?, Default::default());
-	states(&scene).await?;
+	states(&scene, &manifest).await?;
 	status_until(&mut status, |s| {
 		s["demand"] == true && s["parked"] == false && s["tickHz"].as_f64().is_some_and(|hz| hz > 0.)
 	})

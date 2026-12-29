@@ -263,8 +263,12 @@ impl Teleop {
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
+	use proptest::prelude::*;
 	use serde_json::{Value, json};
 
 	fn at(ms: u64) -> Instant {
@@ -472,5 +476,139 @@ mod tests {
 		assert_eq!(teleop.status().cmd_seq, None);
 		teleop.applied(Some(3));
 		assert_eq!(teleop.status().cmd_seq, Some(2));
+	}
+
+	/// `fleet/fixtures/control.json`, whose inputs the viewer encodes.
+	fn fixtures() -> Value {
+		serde_json::from_str(include_str!("../../fixtures/control.json")).unwrap()
+	}
+
+	fn driver(kind: &Value) -> (AgentKind, Teleop, Viewer) {
+		let id = format!("{}-1", kind.as_str().unwrap());
+		let viewer = Viewer {
+			id: format!("{id}/ann"),
+			identity: "one".parse().unwrap(),
+		};
+		let teleop = Teleop::new(id, Duration::from_secs(1), Duration::from_secs(30));
+		(serde_json::from_value(kind.clone()).unwrap(), teleop, viewer)
+	}
+
+	fn lines(commands: Vec<Command>) -> Value {
+		commands
+			.iter()
+			.map(|command| serde_json::to_string(command).unwrap())
+			.collect()
+	}
+
+	#[test]
+	fn golden_viewer_input_becomes_golden_simulator_commands() {
+		let fixtures = fixtures();
+		for session in fixtures["sessions"].as_array().unwrap() {
+			let (kind, mut teleop, viewer) = driver(&session["kind"]);
+			let mut previous = None;
+			for step in session["steps"].as_array().unwrap() {
+				let input = Input::parse(step["input"].clone(), kind, &mut previous).expect("a valid input");
+				let now = at(input.sent_ms);
+				let commands = teleop.apply(Event::Command(viewer.clone(), input), now);
+				assert_eq!(lines(commands), step["commands"], "{}", step["input"]);
+			}
+		}
+		for row in fixtures["clamped"].as_array().unwrap() {
+			let (kind, mut teleop, viewer) = driver(&row["kind"]);
+			let value = serde_json::from_str(row["input"].as_str().unwrap()).unwrap();
+			let input = Input::parse(value, kind, &mut None).expect("a valid input");
+			let commands = teleop.apply(Event::Command(viewer, input), at(0));
+			assert_eq!(lines(commands), json!([row["command"]]));
+		}
+	}
+
+	#[test]
+	fn golden_hostile_input_is_ignored() {
+		for row in fixtures()["hostile"].as_array().unwrap() {
+			let kind = serde_json::from_value(row["kind"].clone()).unwrap();
+			// The JSON reader or the schema may be what refuses it.
+			let input = serde_json::from_str(row["input"].as_str().unwrap()).ok();
+			let input = input.and_then(|value| Input::parse(value, kind, &mut None));
+			assert_eq!(input, None, "accepted {}", row["reason"]);
+		}
+	}
+
+	fn scalar() -> impl Strategy<Value = Value> {
+		prop_oneof![
+			Just(Value::Null),
+			any::<bool>().prop_map(Value::from),
+			any::<i64>().prop_map(Value::from),
+			any::<u64>().prop_map(Value::from),
+			any::<f64>().prop_map(Value::from),
+			"[a-z_]{0,8}".prop_map(Value::from),
+			Just(json!([])),
+			Just(json!({})),
+		]
+	}
+
+	proptest! {
+		#![proptest_config(crate::proptest_config())]
+
+		#[test]
+		fn hostile_input_never_panics_and_accepted_input_is_safe(
+			row in any::<prop::sample::Index>(),
+			edits in prop::collection::vec((any::<prop::sample::Index>(), prop::option::of(scalar())), 1..3),
+			last in prop::option::of(0..20u64),
+		) {
+			let fixtures = fixtures();
+			let steps: Vec<_> = fixtures["sessions"].as_array().unwrap().iter()
+				.flat_map(|session| session["steps"].as_array().unwrap().iter().map(|step| (&session["kind"], &step["input"])))
+				.collect();
+			let (kind, input) = steps[row.index(steps.len())];
+			let kind = serde_json::from_value(kind.clone()).unwrap();
+			let mut input = input.clone();
+			let fields = input.as_object_mut().unwrap();
+			for (at, value) in edits {
+				let key = fields.keys().nth(at.index(fields.len())).unwrap().clone();
+				match value {
+					Some(value) => fields.insert(key, value),
+					None => fields.remove(&key),
+				};
+			}
+			let mut previous = last;
+			let parsed = Input::parse(input, kind, &mut previous);
+			let Some(Input { seq, sent_ms, action }) = parsed else {
+				prop_assert_eq!(previous, last, "a refused input must not advance the sequence");
+				return Ok(());
+			};
+			prop_assert!(seq <= MAX_SAFE && sent_ms <= MAX_SAFE && last.is_none_or(|last| seq > last));
+			prop_assert_eq!(previous, Some(seq));
+			if let Action::Control(motion) = action {
+				prop_assert_eq!(motion.kind(), kind);
+				prop_assert_eq!(motion, motion.clamped());
+			}
+		}
+
+		/// Whatever the simulator claims to have applied, status only echoes stamps this pilot sent, in order.
+		#[test]
+		fn the_echo_is_always_a_stamp_the_pilot_sent(
+			steps in prop::collection::vec((1..5u64, any::<u32>(), prop::option::of(0..60u64)), 1..50)
+		) {
+			let mut teleop = teleop();
+			let owner = viewer("ann", "one");
+			// The stamp behind each cmd_seq, which counts from one.
+			let mut sent = vec![];
+			let (mut seq, mut newest) = (0, 0);
+			for (tick, (gap, sent_ms, applied)) in steps.into_iter().enumerate() {
+				seq += gap;
+				// Alternate, so the idle timeout never ends the lease.
+				let mut value = throttle(seq, (tick % 2) as f32);
+				value["sent_ms"] = sent_ms.into();
+				prop_assert_eq!(send(&mut teleop, &owner, value, at(tick as u64 * 100)), ["control"]);
+				sent.push((seq, u64::from(sent_ms)));
+				teleop.applied(applied);
+				if let Some(applied) = applied && applied > newest && applied as usize <= sent.len() {
+					newest = applied;
+				}
+				let expected = newest.checked_sub(1).map(|index| sent[index as usize]);
+				let status = teleop.status();
+				prop_assert_eq!(status.cmd_seq.zip(status.cmd_sent_ms), expected);
+			}
+		}
 	}
 }

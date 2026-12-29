@@ -72,6 +72,8 @@
                   <joint name="right" type="slide" axis="0 1 0"/>
                   <geom class="contact" size=".029 .01 .044" rgba=".81 .87 .93 1"/>
                 </body>
+                <!-- The IK tool centre, last so viewers start their target here. -->
+                <body name="grip" pos="0 0 -.16"/>
               </body>
             </body>
           </body>

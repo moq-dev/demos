@@ -7,7 +7,7 @@
 	"main": "worker/index.ts",
 	"compatibility_date": "2025-07-09",
 	"workers_dev": false,
-	// `just ship` joins a room through each version's own URL before any visitor gets it.
+	// The Deploy Hang workflow joins a room through each version's own URL before any visitor gets it.
 	"preview_urls": true,
 
 	"observability": {
@@ -36,8 +36,9 @@
 	},
 
 	"env": {
-		// Production, deployed from every merge to main. `just ship` uploads only versions, so apply a change to the route
-		// or `preview_urls` with `nix develop .#web --command wrangler triggers deploy --cwd hang/app --env live`.
+		// Production, deployed from every merge to main. The Deploy Hang workflow promotes only versions that passed the
+		// smoke. Uploading one leaves the route and `preview_urls` alone, so the workflow first applies them with
+		// `nix develop .#web --command wrangler triggers deploy --cwd hang/app --env live`.
 		"live": {
 			"name": "hang-live",
 			"account_id": "dd618f5dbd5da77b8296f1613c301f5c",

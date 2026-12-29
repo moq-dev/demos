@@ -7,21 +7,21 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 | Directory | Live / Local | Packages / Binaries | Description |
 | --- | --- | --- | --- |
 | [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`shared/gpu-bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
+| [`fleet/`](fleet/) | local (`just fleet dev`, `just fleet web`) | `moq-fleet-worker`, `@moq/demo-fleet` | Godot 4 yard of 16 cars, robots and drones to watch and pilot, with hardware-encoded cameras that run only on demand. It will replace CARLA. See the [AMD and NVIDIA benchmarks](fleet/README.md#acceptance). |
 | [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
 | [`world/`](world/) | local (`just world-producer`, `just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
 | [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
-| [`stage/`](stage/) | local (`just stage-web`, `just stage-smoke`) | `@moq/demo-stage` | Embeddable Stage v1 WebGL2 viewer for glTF and Gaussian-splat scenes with progressive assets and camera policy controls. |
+| [`stage/`](stage/) | local ([setup](stage/README.md#run-it)) | `@moq/demo-stage`, `moq-stage-mujoco`, `moq-stage-godot` | Live 3D scenes rendered on the viewer's GPU from glTF, Gaussian splats and 30 Hz poses, with live video textures and robot teleop. MuJoCo and stock headless Godot 4 producers share one [wire contract](stage/README.md). |
 | [`hang/`](hang/) | [hang.live](https://hang.live) | `@hang/live` | Real-time WebGL2 spatial conferencing app built on MoQ with zero WebRTC. |
 | [`sites/`](sites/) | [moq.pub](https://moq.pub), [moq.watch](https://moq.watch) | `@moq-demos/sites` | Bare-bones MoQ publisher (`moq.pub`) and player (`moq.watch`) sites. |
 | [`voice/`](voice/) | [moq.dev/voice](https://moq.dev/voice) | `@moq/demo-voice` | Voice AI demo frontend and `/voice/token` Cloudflare Worker for the Pipecat MoQ voice agent. |
 
-## Shared & In Progress
+## Shared
 
 | Directory | Contents | Description |
 | --- | --- | --- |
 | [`shared/`](shared/) | `moq-demos-common`, `@moq-demos/ui`, `shared/python/` | Viewer following, demand parking, teleop leases and `@moq-demos/ui/control`, shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
 | [`shared/gpu-bridge/`](shared/gpu-bridge/) | `gpu-bridge` | Hardware H.264 encoding of external Vulkan images for CARLA and Fleet. |
-| [`fleet/`](fleet/) | Godot 4 | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
 
 ## Development
 
@@ -37,6 +37,7 @@ just ci
 - `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
 - Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
 - The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available.
+- Property tests run a fixed seed. Widen them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python). `just fuzz-wire` does so for the wire formats.
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
 - Deploy recipes use `nix develop .#web --command wrangler …` so the CLI comes from the pinned Nix packages.

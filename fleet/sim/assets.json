@@ -1,0 +1,14 @@
+{
+	"vehicle_cesium_milk_truck.glb": {
+		"url": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/CesiumMilkTruck/glTF-Binary/CesiumMilkTruck.glb",
+		"sha256": "2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a"
+	},
+	"robot_amr.glb": {
+		"url": "https://raw.githubusercontent.com/MetaSonGi/automotive-factory-twin-world/7377c6ddd11e7ea4c2f4b143d813111f03ff7b4f/amr.glb",
+		"sha256": "0bf5c1698aca2321afa800e0d071eb7a14b616f8a2ed8c8229a43e96396ecf4a"
+	},
+	"quadcopter_aerometric.glb": {
+		"url": "https://raw.githubusercontent.com/JianghuiHu/aerometric/2dcdd89f62521bdd333bba900a4428842e56aab0/public/models/quadrotor-v3/model.glb",
+		"sha256": "7f26120ec5294602da4669595434a9d933eb2426e023de01d1b65da02a7ae422"
+	}
+}
