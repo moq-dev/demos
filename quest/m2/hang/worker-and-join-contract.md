@@ -36,5 +36,4 @@ Implementation guidance:
 
 ## Related
 
-- [Bound untrusted Hang peer metadata and prevent Space.add leak on duplicate id](/quest/m2/hang/peer-metadata-bounds.md) - parallel companion quest hardening Hang's peer-to-peer metadata and spatial canvas boundary
 - [Cap external publishers' bitrate in hang.live](/quest/m2/hang/external-rate-cap.md) - touches `hang/app/worker/room.ts` `external()` independently

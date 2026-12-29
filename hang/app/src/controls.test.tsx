@@ -87,14 +87,14 @@ function show(control: (props: { local: Local }) => JSX.Element, local: ReturnTy
 const text = () => document.body.textContent ?? "";
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-test("settings keep keys out of chat and Escape returns focus to the trigger", async () => {
+async function showControls() {
 	const devices = fake();
 	devices.webcam.device.out.available.set([{ deviceId: "one" }, { deviceId: "two" }] as MediaDeviceInfo[]);
 	const local = {
 		...devices,
 		screen: capture(),
 		camera: { ...devices.camera, chat: chatFields() },
-		core: { ...devices.core, typing: new Signal(false) },
+		core: { ...devices.core, typing: new Signal(false), chatting: new Signal(false) },
 	} as unknown as Local;
 	const room = { local } as Room;
 	const canvas = new Canvas(document.createElement("canvas"));
@@ -104,6 +104,24 @@ test("settings keep keys out of chat and Escape returns focus to the trigger", a
 		canvas.close();
 	};
 	await settle();
+	return local;
+}
+
+test("chat limits both typed and programmatically submitted text", async () => {
+	const local = await showControls();
+	const input = document.querySelector<HTMLInputElement>('input[aria-label="Chat message"]');
+	if (!input?.form) throw new Error("Missing chat form");
+	expect(input.maxLength).toBe(2000);
+	const prefix = "x".repeat(input.maxLength - 1);
+	input.value = `${prefix}🌍extra`;
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	await settle();
+	input.form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+	expect(local.camera.chat.message.latest.peek()).toBe(`${prefix}\uFFFD`);
+});
+
+test("settings keep keys out of chat and Escape returns focus to the trigger", async () => {
+	await showControls();
 	const press = (key: string) =>
 		document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
 	for (const label of ["Microphone settings", "Camera settings", "Settings"]) {
