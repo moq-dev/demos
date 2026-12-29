@@ -30,4 +30,3 @@ Implementation guidance:
 ## Related
 
 - [Make @moq-demos/ui EmbedElement fail-closed on lent connections, theme tokens, and attributes](/quest/m2/embed-fail-closed-contract.md) - parallel companion quest hardening `EmbedElement`'s runtime/type contract without file overlap
-- [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - removes the remaining Solid JSX host-build caveat from `shared/ui/EMBED.md`
