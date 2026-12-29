@@ -1,0 +1,271 @@
+import * as Watch from "@moq/watch";
+import { assets } from "@moq/watch";
+import type * as Broadcast from "../../lib/broadcast";
+import * as Try from "../../lib/try";
+import { isRetryable } from "../../lib/try";
+import { ObsConfigError, parse, relay, sanitize } from "./obs-config";
+
+assets("/assets/");
+const canvasNode = document.querySelector("canvas");
+const messageNode = document.querySelector<HTMLElement>("#message");
+if (!canvasNode || !messageNode) throw new Error("OBS page is missing its media surface.");
+const message = messageNode;
+const canvas = new Watch.Signals.Signal<HTMLCanvasElement | undefined>(canvasNode);
+const enabled = new Watch.Signals.Signal(true);
+const tokens = new Watch.Signals.Signal<readonly string[]>([]);
+const expiry = new Watch.Signals.Signal<number | undefined>(undefined);
+const playerSignal = new Watch.Signals.Signal<Watch.Player | undefined>(undefined);
+const operatorError = new Watch.Signals.Signal<string | undefined>(undefined);
+function show(text: string | undefined): void {
+	message.textContent = text ?? "";
+	message.dataset.visible = String(text !== undefined);
+}
+function log(error: unknown): void {
+	console.error(sanitize(error));
+}
+function isSession(error: unknown): error is Watch.Net.Errors.Session {
+	return error instanceof Watch.Net.Errors.Session;
+}
+function code(error: unknown, wanted: readonly Watch.Net.SessionCode[]): boolean {
+	return isSession(error) && wanted.includes(error.code);
+}
+function auth(error: unknown): boolean {
+	return code(error, [
+		Watch.Net.SessionCode.Unauthorized,
+		Watch.Net.SessionCode.MalformedAuthToken,
+		Watch.Net.SessionCode.Expired,
+	]);
+}
+function terminal(error: unknown): boolean {
+	return (
+		auth(error) ||
+		code(error, [Watch.Net.SessionCode.Version, Watch.Net.SessionCode.Unsupported]) ||
+		error instanceof Watch.Net.Errors.RefusedRedirect
+	);
+}
+function waitOnline(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		const timer = new AbortController();
+		const finish = (error?: unknown) => {
+			if (settled) return;
+			settled = true;
+			window.removeEventListener("online", online);
+			signal?.removeEventListener("abort", abort);
+			timer.abort();
+			if (error === undefined) resolve();
+			else reject(error);
+		};
+		const online = () => finish();
+		const abort = () => finish(signal?.reason ?? new DOMException("timer closed", "AbortError"));
+		if (signal?.aborted) return abort();
+		signal?.addEventListener("abort", abort, { once: true });
+		window.addEventListener("online", online, { once: true });
+		void Watch.Clock.sleep(Watch.Clock.Duration.millis(ms), { signal: timer.signal }).then(
+			() => finish(),
+			(error) => finish(error),
+		);
+	});
+}
+async function mint(api: Try.Api, broadcast: Broadcast.Broadcast, signal?: AbortSignal): Promise<Try.TryWatch> {
+	let delay = 200;
+	for (;;) {
+		try {
+			return await Try.watchToken(api, broadcast, signal);
+		} catch (error) {
+			if (!isRetryable(error)) throw error;
+			log(error);
+			await waitOnline(delay, signal);
+			delay = Math.min(delay * 2, 5000);
+		}
+	}
+}
+function makePlayer(connection: Watch.Net.Connection, broadcast: Broadcast.Broadcast): Watch.Player {
+	return new Watch.Player({
+		origin: connection.origin,
+		name: Watch.Net.Path.from(broadcast.name),
+		enabled,
+		follow: true,
+		video: { canvas, visible: "always" },
+		audio: { muted: false, volume: 1 },
+		viewer: { viewers: connection.viewers },
+	});
+}
+async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
+	const api: Try.Api = { url: import.meta.env.PUBLIC_API_URL, shape: import.meta.env.PUBLIC_TRY_API };
+	let relayUrl = relay(config, import.meta.env.PUBLIC_RELAY_URL, Boolean(config.jwt || config.needsTryToken));
+	if (config.needsTryToken) {
+		const minted = await mint(api, config.broadcast);
+		relayUrl = relay(config, import.meta.env.PUBLIC_RELAY_URL, true);
+		tokens.set([minted.watchToken]);
+		expiry.set(minted.expiresAt.getTime());
+	} else if (config.jwt) tokens.set([config.jwt]);
+	const connection = new Watch.Net.Connection({
+		url: relayUrl,
+		enabled,
+		tokens,
+		backoff: { max: Watch.Clock.Duration.secs(5) },
+	});
+	let player = makePlayer(connection, config.broadcast);
+	playerSignal.set(player);
+	let closed = false;
+	let retryCancel: (() => void) | undefined;
+	let startupRetries = 0;
+	let gpuRetries = 0;
+	let decoderRetries = 0;
+	let lastError: unknown;
+	let lastFailure: unknown;
+	let renewing = false;
+	let renewAbort: AbortController | undefined;
+	const renew = async () => {
+		if (closed || renewing || !config.needsTryToken) return;
+		renewing = true;
+		const controller = new AbortController();
+		renewAbort = controller;
+		try {
+			const minted = await mint(api, config.broadcast, controller.signal);
+			if (closed) return;
+			enabled.set(false);
+			tokens.set([minted.watchToken]);
+			expiry.set(minted.expiresAt.getTime());
+			enabled.set(true);
+			operatorError.set(undefined);
+		} catch (error) {
+			if (closed) return;
+			if (!isRetryable(error)) {
+				operatorError.set("The try relay refused its watch credentials.");
+				enabled.set(false);
+			} else log(error);
+		} finally {
+			if (renewAbort === controller) renewAbort = undefined;
+			renewing = false;
+		}
+	};
+	const retry = (error: unknown) => {
+		if (closed || retryCancel !== undefined) return;
+		operatorError.set(`Connection unavailable. Retrying soon. (${sanitize(error)})`);
+		enabled.set(false);
+		const delay = Math.min(200 * 2 ** startupRetries++, 5000);
+		const controller = new AbortController();
+		const online = () => {
+			controller.abort();
+			if (retryCancel === cancel) retryCancel = undefined;
+			window.removeEventListener("online", online);
+			if (!closed) enabled.set(true);
+		};
+		const cancel = () => {
+			controller.abort();
+			window.removeEventListener("online", online);
+			if (retryCancel === cancel) retryCancel = undefined;
+		};
+		retryCancel = cancel;
+		window.addEventListener("online", online, { once: true });
+		void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay), { signal: controller.signal }).then(
+			() => {
+				if (retryCancel !== cancel) return;
+				retryCancel = undefined;
+				window.removeEventListener("online", online);
+				if (!closed) enabled.set(true);
+			},
+			() => {},
+		);
+	};
+	const rebuild = (kind: "renderer" | "decoder") => {
+		const count = kind === "renderer" ? ++gpuRetries : ++decoderRetries;
+		if (count > 3) {
+			operatorError.set(
+				kind === "renderer" ? "The graphics renderer could not recover." : "The video decoder could not recover.",
+			);
+			return;
+		}
+		const next = document.createElement("canvas");
+		next.setAttribute("aria-hidden", "true");
+		canvas.peek()?.replaceWith(next);
+		canvas.set(next);
+		player.close();
+		player = makePlayer(connection, config.broadcast);
+		playerSignal.set(player);
+	};
+	const mediaEffect = new Watch.Signals.Effect((effect) => {
+		const current = effect.get(playerSignal);
+		const operator = effect.get(operatorError);
+		if (operator) show(operator);
+		if (!current) return;
+		const timestamp = effect.get(current.renderer.out.timestamp);
+		const currentCanvas = canvas.peek();
+		if (currentCanvas) currentCanvas.style.visibility = timestamp === undefined ? "hidden" : "visible";
+		if (timestamp !== undefined) {
+			gpuRetries = 0;
+			decoderRetries = 0;
+			startupRetries = 0;
+			operatorError.set(undefined);
+			show(undefined);
+		}
+		const rendererError = effect.get(current.renderer.out.error);
+		if (rendererError?.name === "InvalidStateError") rebuild("renderer");
+		const videoError = effect.get(current.video.out.error);
+		if (videoError && effect.get(current.video.source.out.error)?.name !== "NotSupportedError") rebuild("decoder");
+		const sourceError = effect.get(current.video.source.out.error);
+		if (sourceError?.name === "NotSupportedError") show("This OBS browser cannot decode the broadcast video.");
+		const status = effect.get(current.broadcast.out.status);
+		if (status === "error" || status === "unsupported") show(sanitize(current.broadcast.out.error.peek()));
+		const audioError = effect.get(current.audio.out.error);
+		if (audioError && timestamp === undefined) log(audioError);
+	});
+	const connectionEffect = new Watch.Signals.Effect((effect) => {
+		const error = effect.get(connection.error);
+		const failure = effect.get(connection.failure);
+		if (effect.get(connection.transport)) {
+			operatorError.set(undefined);
+			show(undefined);
+		}
+		if (error && error !== lastError) {
+			lastError = error;
+			if (config.needsTryToken && auth(error)) void renew();
+			else if (terminal(error)) {
+				operatorError.set(
+					config.jwt ? "The OBS token was refused or expired." : "The relay refused this OBS connection.",
+				);
+				enabled.set(false);
+			} else retry(error);
+		}
+		if (failure && failure !== lastFailure) {
+			lastFailure = failure;
+			if (config.needsTryToken && auth(failure)) void renew();
+			else if (config.jwt && auth(failure)) {
+				operatorError.set("The OBS token expired or was revoked.");
+				enabled.set(false);
+			} else log(failure);
+		}
+	});
+	const teardown = () => {
+		if (closed) return;
+		closed = true;
+		renewAbort?.abort();
+		retryCancel?.();
+		mediaEffect.close();
+		connectionEffect.close();
+		player.close();
+		connection.close();
+	};
+	const expiryEffect = new Watch.Signals.Effect((effect) => {
+		const at = effect.get(expiry);
+		if (!config.needsTryToken || at === undefined) return;
+		effect.timer(() => void renew(), Watch.Clock.Duration.millis(Math.max(100, Math.floor((at - Date.now()) / 2))));
+	});
+	const pagehide = () => {
+		expiryEffect.close();
+		teardown();
+	};
+	window.addEventListener("pagehide", pagehide, { once: true });
+	return pagehide;
+}
+let teardown: (() => void) | undefined;
+try {
+	teardown = await mount(parse(location));
+} catch (error) {
+	const text = error instanceof ObsConfigError ? error.message : "OBS playback could not be configured.";
+	show(text);
+	log(error);
+}
+void teardown;

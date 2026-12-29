@@ -50,3 +50,15 @@ Per-mode relay and API endpoints live in `.env.development`, `.env.staging`, and
 
 - **Staging** (`new.moq.pub`, `new.moq.watch`, `NOINDEX=true`): [Deploy Sites](../.github/workflows/deploy-sites.yml) publishes both sites on pushes to `main` that change the sites, shared UI, root package files, or the workflow itself.
 - **Live** (`moq.pub`, `moq.watch`): run **Deploy Sites** with `sites_env=live` or run `just sites-deploy live` locally.
+
+## OBS Browser Source
+
+Use `moq.watch/<project>/<broadcast>?obs=1` for a dedicated, control-free stock OBS Studio 32+ Browser Source. OBS mode is enabled when `obs` is present except for `?obs=0` and `?obs=false`. The public watch page, publisher, and `moq.pub` Worker remain unchanged.
+
+OBS authentication is fragment-only. Use `#jwt=<token>` for a credential. A `?jwt=` query is rejected so credentials do not enter server logs or referrers. Token-bearing relays use HTTPS, with HTTP allowed for `localhost`, `127.0.0.1`, and `[::1]` during local relay development. Try broadcasts mint and renew watch credentials without putting the token in the URL. Invalid or conflicting relay overrides fail closed.
+
+OBS drag-and-drop hints `layer-name`, `layer-width`, and `layer-height` are accepted and do not affect broadcast selection, relay selection, or token minting. The Windows smoke check records whether OBS applies the hints when creating a Browser Source and preserves the fragment. The source keeps `Control audio via OBS` available, fills its viewport, and stays transparent until a decoded frame exists and whenever the broadcast is offline.
+
+The OBS page has no loading chrome. It hides its canvas until `renderer.out.timestamp` contains a painted frame, retries transient connection, GPU, and decoder failures within bounded budgets, and shows only fixed operator errors. URL, query, fragment, and token-shaped values are removed from diagnostics.
+
+The Windows smoke procedure uses an unlocked OBS Studio 32+ desktop and drops a URL containing the `layer-*` hints onto the preview canvas. The branch-local smoke attempt opened the Browser Source properties in portable OBS Studio 32.2.2 at `C:\bench\obs\bin\64bit\obs64.exe`, but that desktop could not reach the Azure Vite server, so live playback and the final drag-and-drop hint behavior remain an explicit environment check rather than a claim of success.

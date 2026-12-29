@@ -29,15 +29,29 @@ export interface Api {
 
 const BROADCAST = /^[0123456789abcdefghjkmnpqrstvwxyz]{10}\.hang$/;
 
-async function request(api: Api, route: string, broadcast?: string): Promise<TryToken | TryWatch> {
+/** Only temporary failures can be retried without changing the source URL. */
+export class Unavailable extends Error {}
+
+async function request(
+	api: Api,
+	route: string,
+	broadcast?: string,
+	signal?: AbortSignal,
+): Promise<TryToken | TryWatch> {
 	if (!Object.hasOwn(SHAPES, api.shape)) throw new Error(`Unknown try API ${api.shape}: expected v1 or legacy.`);
 	const { routes, expires } = SHAPES[api.shape];
-	const response = await fetch(new URL(`${routes}/${route}`, api.url), {
+	const url = new URL(`${routes}/${route}`, api.url);
+	const response = await fetch(url, {
+		signal,
 		method: "POST",
 		credentials: "omit",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify(broadcast === undefined ? {} : { broadcast }),
+	}).catch(() => {
+		throw new Unavailable("Try service unreachable.");
 	});
+	if (response.status === 429 || response.status >= 500)
+		throw new Unavailable(`Try credentials refused (${response.status}).`);
 	if (!response.ok) throw new Error(`Try credentials refused (${response.status}).`);
 	const token = await response.json();
 	const expiresAt = expires(token?.expiresAt);
@@ -47,8 +61,8 @@ async function request(api: Api, route: string, broadcast?: string): Promise<Try
 		!BROADCAST.test(token.broadcast) ||
 		(broadcast !== undefined && token.broadcast !== broadcast) ||
 		typeof token.watchToken !== "string" ||
-		!token.watchToken ||
-		!Number.isFinite(expiresAt) ||
+		!token.watchToken.trim() ||
+		!Number.isFinite(new Date(expiresAt).getTime()) ||
 		expiresAt <= Date.now() ||
 		(route === "token" && (typeof token.publishToken !== "string" || !token.publishToken))
 	)
@@ -60,13 +74,22 @@ export async function publish(api: Api): Promise<TryToken> {
 	return (await request(api, "token")) as TryToken;
 }
 
+/** Return the expiry as well as the credential for long-lived players. */
+export async function watchToken(api: Api, broadcast: Broadcast, signal?: AbortSignal): Promise<TryWatch> {
+	if (broadcast.project !== "try" || !BROADCAST.test(broadcast.name)) throw new Error("Invalid try broadcast.");
+	return request(api, "watch", broadcast.name, signal);
+}
+
 /** Mint only for our configured relay; never send a platform credential to an override. */
 export async function watch(api: Api, broadcast: Broadcast, params: URLSearchParams): Promise<URLSearchParams> {
 	const result = new URLSearchParams(params);
 	if (broadcast.project !== "try" || params.has("jwt") || params.has("relay") || params.has("cloudflare"))
 		return result;
-	if (!BROADCAST.test(broadcast.name)) throw new Error("Invalid try broadcast.");
-	const token = await request(api, "watch", broadcast.name);
+	const token = await watchToken(api, broadcast);
 	result.set("jwt", token.watchToken);
 	return result;
+}
+
+export function isRetryable(error: unknown): boolean {
+	return error instanceof Unavailable;
 }
