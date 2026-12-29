@@ -34,8 +34,8 @@ export function prebuilt(root: string, packages: string[]): Map<string, Buffer> 
 }
 
 /**
- * Host the worklets, workers, and libav fallback that `packages` ship prebuilt at `/assets/`, where the
- * sites point their players.
+ * Serve the packages' prebuilt worklets, workers, and libav fallback at `/assets/` in dev and build.
+ * Call each package's `assets("/assets/")` before starting media in the browser.
  */
 export function media(...packages: string[]): Plugin {
 	let root = "";
