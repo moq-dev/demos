@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import os
+import urllib.error
+import urllib.request
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
@@ -25,6 +27,17 @@ async def expect(stream, prefix):
         if text.startswith(prefix):
             return text.removeprefix(prefix)
     raise RuntimeError(f"process exited before {prefix!r}")
+
+
+async def wait_relay(url):
+    endpoint = f"{url.rstrip('/')}/certificate.sha256"
+    for _ in range(100):
+        try:
+            await asyncio.to_thread(urllib.request.urlopen, endpoint, timeout=1)
+            return
+        except (OSError, urllib.error.URLError):
+            await asyncio.sleep(0.05)
+    raise RuntimeError(f"local relay did not become ready at {endpoint}")
 
 
 async def main():
@@ -51,14 +64,13 @@ async def main():
                 "moq-relay", "--listen", addr, "--web-http-listen", addr,
                 "--listen-tls-generate", "127.0.0.1", "--auth-public", "stage", "--auth-public", "viewer",
             ))
+            await wait_relay(url)
         publisher = await start(child(
             target / "moq-stage-godot", "--connect", url, "--socket", "127.0.0.1:0",
             stdout=asyncio.subprocess.PIPE,
         ))
         # The one engine connection must be Godot's. Read the bound port without probing it.
         port = await expect(publisher.stdout, "Engine socket 127.0.0.1:")
-        if not args.url and relay.returncode is not None:
-            raise RuntimeError("local relay failed to start")
         engine = await start(child(
             os.environ.get("GODOT_BIN", "godot"), "--headless", "--path", "stage/godot/project",
             "--", "--engine-port", port, *options, stdout=asyncio.subprocess.PIPE,
