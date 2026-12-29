@@ -2,7 +2,7 @@
 
 ## Goal
 
-Let streamers paste or drag a `moq.watch` broadcast URL with `?obs` into a stock OBS Studio Browser Source (zero plugin install) so a guest's MoQ broadcast (such as a phone streaming via `moq.pub`) renders transparently at native size with unmuted audio, `visible="always"`, fragment-based `#jwt=` authentication, and operator-only error messages—verified by offline unit and DOM tests in `just ci`.
+Let streamers paste or drag a `moq.watch` broadcast URL with `?obs` into a stock OBS Studio Browser Source (zero plugin install) so a guest's MoQ broadcast (such as a phone streaming via `moq.pub`) renders transparently at native size with full-gain unmuted audio, `visible="always"`, fragment-based `#jwt=` authentication, and setup-only error messages—verified by offline unit and DOM tests in `just ci`.
 
 ## Plan
 
@@ -19,12 +19,12 @@ Implementation guidance:
   - Allow OBS drag-and-drop query parameters (`layer-name`, `layer-width`, `layer-height`) alongside `?obs`, `?relay=`, and `?cloudflare=` without interfering with broadcast resolution or `Try.watch`.
 - **Zero-flash transparent OBS surface (`sites/watch/index.html`, `sites/watch/src/main.ts`):**
   - Run a tiny inline pre-paint script in `sites/watch/index.html` `<head>` that adds an `obs` class on `document.documentElement` whenever `?obs` is active so `html.obs, html.obs body` uses `background: transparent` from frame 0 (never flashing `#0f172a` inside an OBS scene).
-  - In `?obs` mode, skip `Message.loading(...)` and omit `<moq-watch-ui>` completely: mount a bare `<moq-watch visible="always">` filling `100% × 100%` of the viewport (no `max-width: 1280px`, no `aspect-ratio` cap, `canvas { width: 100%; height: 100%; object-fit: contain; background: transparent }`), with `muted` unset so OBS's "Control audio via OBS" receives the audio track.
-  - Keep the canvas transparent (hidden/cleared) until video is active and transparent again whenever the broadcast goes offline or stops delivering frames.
-  - Render compact, legible text on screen **only** for fatal operator-actionable errors (missing/invalid broadcast path, invalid/conflicting `?relay`/`?cloudflare`, refused token / `Try.watch` failure, or relay connection error)—never loading indicators, brand logos, or buttons.
+  - In `?obs` mode, skip `Message.loading(...)` and omit `<moq-watch-ui>` completely: mount a bare `<moq-watch visible="always" volume="1">` filling `100% × 100%` of the viewport (no `max-width: 1280px`, no `aspect-ratio` cap, `canvas { width: 100%; height: 100%; object-fit: contain }`), with `muted` unset and explicit `volume="1"` (since `@moq/watch@0.22.1` defaults `volume` to `0.5` / -6 dB and `?obs` omits `<moq-watch-ui>`'s volume slider) so OBS's "Control audio via OBS" receives full-gain audio.
+  - Hide the `<canvas>` element with CSS (`display: none` or `visibility: hidden`) until video is active and hide it again whenever the broadcast goes offline—do **not** rely on clearing the canvas, because `@moq/watch@0.22.1`'s Canvas2D renderer paints opaque `#000` on every draw even with no frame.
+  - Show compact, legible on-page error text **only** for setup/configuration errors before the first frame (missing/invalid broadcast path, invalid/conflicting `?relay`/`?cloudflare`, refused token / `Try.watch` failure)—never loading indicators, brand logos, or buttons. Once playback has started (or on mid-stream relay/connection drops), stay transparent and log runtime errors to `console.error` so transient drops are never composited over the streamer's live program output.
 - **Documentation & tests:**
   - Document `?obs`, `#jwt=<token>`, and OBS drag-and-drop hints (`layer-name`, `layer-width`, `layer-height`) briefly in `sites/README.md` (and note the manual OBS preview drag-and-drop check in PR validation when testing on a desktop with OBS).
-  - Add offline unit/DOM tests in `sites/` covering `?obs` parsing (`?obs`, `?obs=1`, `?obs=0`, `?obs=false`), `#jwt=` fragment extraction and precedence over `?jwt=` (ensuring `Try.watch` respects a fragment token), OBS `layer-*` query tolerance, bare `<moq-watch visible="always">` mounting without `<moq-watch-ui>` or loading chrome, offline transparency, and operator-only error display. Run `just ci`.
+  - Add offline unit/DOM tests in `sites/` covering `?obs` parsing (`?obs`, `?obs=1`, `?obs=0`, `?obs=false`), `#jwt=` fragment extraction and precedence over `?jwt=` (ensuring `Try.watch` respects a fragment token), OBS `layer-*` query tolerance, bare `<moq-watch visible="always" volume="1">` mounting without `<moq-watch-ui>` or loading chrome (asserting `volume === 1` and `muted === false`), CSS canvas hiding when offline, pre-first-frame setup error display, and post-first-frame runtime disconnect staying transparent (no error overlay). Run `just ci`.
 
 ## Closes
 

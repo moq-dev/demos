@@ -16,7 +16,7 @@ Implementation guidance:
 - **Benchmarks, review screenshots, and documentation:**
   - Capture review screenshots across both producers (MuJoCo bay overview, close-up arm IK teleop + live monitor video texture, Godot 4 yard overview + rover POV) and fix any cross-component integration paper cuts surfaced during testing.
   - Populate `stage/README.md` with setup instructions for both producers and measured steady-state `state` kbps + one-time coarse/fine asset MB compared against equivalent 1080p30 H.264 video bitrate.
-  - Audit `stage/mujoco/ASSETS.md` and `stage/godot/ASSETS.md` license manifests, verify the TypeScript (`stage/web`), Python (`stage/mujoco`), and Rust (`stage/godot/rs`) decoders all pass every record-level hostile vector added in [`contract-hardening.md`](/quest/m3/stage/contract-hardening.md), add `stage/` to the root `README.md` demos table, and verify `just ci` passes cleanly.
+  - Audit `stage/mujoco/ASSETS.md` and `stage/godot/ASSETS.md` license manifests, add a test in each Stage decoder (`stage/web` TypeScript, `stage/mujoco` Python, and `stage/godot/rs` Rust) that loads `stage/fixtures/state-vectors.json` and iterates every row in `invalid`—implementing or fixing any missing record-level validation in each decoder (including full Rust entity/camera record validation in `stage/godot/rs/src/wire.rs` and non-finite/`far = Inf` rejection in `stage/mujoco`) so every decoder passes 100% of the positive and hostile fixtures in `just ci`—add `stage/` to the root `README.md` demos table, and verify `just ci` passes cleanly.
 
 ## Required
 
