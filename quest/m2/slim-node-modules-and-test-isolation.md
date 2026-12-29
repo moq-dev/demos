@@ -21,7 +21,3 @@ Implementation guidance:
   - Prove zero cross-test state leakage by running the non-isolated suites repeatedly and in randomized order (`bun test --randomize` or multiple back-to-back runs), keeping `--isolate` on any file that mutates globals or module mocks.
 - **Validation:**
   - Record before/after `node_modules` size, `bun.lock` package count, and `just check-js` wall-clock time in PR `## Validation`, and verify `just ci` and deploy command resolution (`wrangler --version` via the pinned deploy path) succeed.
-
-## Related
-
-- [Parallelize just ci checks and builds and avoid redundant pre-push reruns](/quest/m2/parallel-ci-and-smart-pre-push.md) - compounds with faster per-package test execution
