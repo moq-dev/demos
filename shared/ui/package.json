@@ -18,7 +18,7 @@
 	},
 	"scripts": {
 		"check": "tsc --noEmit",
-		"test": "bun test --isolate --only-failures"
+		"test": "bun test --only-failures --pass-with-no-tests --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},
 	"dependencies": {
 		"@moq/net": "^0.22.3",

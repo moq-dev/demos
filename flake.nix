@@ -52,6 +52,8 @@
           }}";
         in
         {
+          # Deploy with the locked CLI without installing it in every worktree.
+          packages.wrangler = pkgs.wrangler;
           shell = {
             inherit PLAYWRIGHT_BROWSERS_PATH;
             packages = with pkgs; [

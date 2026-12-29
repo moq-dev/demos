@@ -35,6 +35,11 @@ just ci
 - `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
+- Deploy recipes use `nix run .#wrangler -- …` so the CLI comes from the pinned Nix packages.
+
+Run a package's tests with `bun run --cwd <package> test`. Plain `*.test.ts` files share a Bun runtime.
+Name tests that change globals, register DOM elements, or mock modules `*.isolated.test.ts`.
+In Hang, use `*.dom.test.ts` or `*.dom.test.tsx` for isolated tests that also need Happy DOM or the Solid JSX transform.
 
 All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, `@moq/demo-world`, and `@moq/demo-voice` from this repository as a git submodule.
 

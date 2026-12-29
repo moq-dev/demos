@@ -12,7 +12,7 @@
 		"build:staging": "vite build pub --mode staging && vite build watch --mode staging && bun lib/headers.ts staging pub/dist watch/dist",
 		"build:live": "vite build pub --mode live && vite build watch --mode live && bun lib/headers.ts live pub/dist watch/dist",
 		"check": "tsc --noEmit",
-		"test": "bun test --only-failures"
+		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},
 	"dependencies": {
 		"@moq-demos/ui": "workspace:*",
@@ -24,7 +24,6 @@
 		"@types/bun": "^1.5.0",
 		"jsqr": "1.4.0",
 		"typescript": "7.1.2",
-		"vite": "^8.4.6",
-		"wrangler": "^4.176.0"
+		"vite": "^8.4.6"
 	}
 }

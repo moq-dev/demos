@@ -42,9 +42,9 @@ just -f hang/dev/justfile auth       # moq auth verifier on 127.0.0.1:4440
 | --- | --- |
 | `just hang-dev` | Run the Vite dev server on port 1420 (with `/room/*` token routes) |
 | `just hang-build` | Build the app (`bun run --cwd hang/app build`) |
-| `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` (`wrangler deploy --env live`) |
+| `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` with the Nix-pinned Wrangler |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
-| `bun run --cwd hang/app test` | Worker, dev middleware, and happy-dom app unit tests |
+| `bun run --cwd hang/app test` | Worker, dev middleware, and app tests, including Happy DOM component tests |
 | `bun run --cwd hang/app test:media` | Playwright Chromium end-to-end media tests (requires `moq-relay` on `PATH`) |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |
 
