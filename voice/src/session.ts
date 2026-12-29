@@ -5,7 +5,6 @@ import { Clock, MediaClock, Net } from "@moq/publish";
 import { Derived, Effect, type Getter, type GetterInit, getter, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
 import { type AgentRecord, CallLog, Timeline } from "./call";
-import { ReplyForwarder } from "./freeze";
 import * as Voice from "./lib";
 
 // An RTVI message as it travels on a transcript track. A reconnect on either side replays the
@@ -132,8 +131,6 @@ export class VoiceSession {
 	readonly #voice = new Signal<AudioNode | undefined>(undefined);
 	readonly #log = new Signal<CallLog | undefined>(undefined);
 	readonly #remaining = new Signal<number | undefined>(undefined);
-	readonly #freezeRemaining = new Signal<number | undefined>(undefined);
-	#forwarder?: ReplyForwarder;
 
 	readonly agent: Getter<AgentStatus | undefined> = this.#agent;
 	readonly state: Getter<VoiceState> = this.#state;
@@ -145,7 +142,6 @@ export class VoiceSession {
 	readonly log: Getter<CallLog | undefined> = this.#log;
 	/** Seconds left while live. */
 	readonly remaining: Getter<number | undefined> = this.#remaining;
-	readonly freezeRemaining: Getter<number | undefined> = this.#freezeRemaining;
 	readonly configured: Getter<boolean>;
 	readonly connected: Getter<boolean>;
 	readonly #challenge: Getter<((signal: AbortSignal) => Promise<string>) | undefined>;
@@ -268,13 +264,7 @@ export class VoiceSession {
 
 	/** Hang up or cancel an in-progress attempt. The session may be started again. */
 	stop(): void {
-		this.#forwarder?.resume();
 		if (this.#call) this.#finish();
-	}
-
-	/** Pause network forwarding while already-buffered audio continues playing. */
-	freeze(durationMs = 3000): boolean {
-		return this.#forwarder?.freeze(durationMs) ?? false;
 	}
 
 	/** Hang up and stop following capacity. Never closes the borrowed connection. */
@@ -284,7 +274,6 @@ export class VoiceSession {
 	}
 
 	#finish(outcome?: Outcome) {
-		this.#forwarder?.resume();
 		this.#call?.close();
 		this.#call = undefined;
 		this.#remaining.set(undefined);
@@ -307,24 +296,8 @@ export class VoiceSession {
 		});
 
 		const name = Net.Path.from(Voice.agent(id));
-		const forwarder = this.#props.replyOrigin ? undefined : new ReplyForwarder(call, connection, name);
-		this.#forwarder = forwarder;
-		if (forwarder) {
-			call.watch(forwarder.remaining, (remaining) => this.#freezeRemaining.set(remaining));
-			call.watch(forwarder.finished, (finished) => (log.replyFinished = finished));
-			call.cleanup(() => {
-				this.#forwarder = undefined;
-				this.#freezeRemaining.set(undefined);
-			});
-		}
-		const playbackOrigin = this.#props.replyOrigin
-			? this.#props.replyOrigin(call, connection, name)
-			: (() => {
-					if (!forwarder) throw new Error("reply forwarding is unavailable");
-					return forwarder.origin;
-				})();
 		const player = new Watch.Player({
-			origin: playbackOrigin,
+			origin: this.#props.replyOrigin ? this.#props.replyOrigin(call, connection, name) : connection.origin,
 			name,
 			audio: { volume: 1 },
 			delay: Clock.Duration.millis(100),
@@ -424,7 +397,6 @@ export class VoiceSession {
 			}
 			if (liveAt === undefined) {
 				cancelPickup();
-				log.replyFinished = false;
 				const start = performance.now();
 				liveAt = start;
 				this.#state.set("live");
@@ -463,7 +435,6 @@ export class VoiceSession {
 					const text = data?.text;
 					switch (type) {
 						case "user-started-speaking":
-							this.#forwarder?.resume();
 							player.reset();
 							log.reset();
 							break;
