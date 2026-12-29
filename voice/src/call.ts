@@ -176,8 +176,6 @@ export class CallLog {
 	reply: ReplyFrame[] = [];
 	// Reply media the player holds but has not played: received, decoded or not.
 	buffered: BufferedRange[] = [];
-	// The current reply track has ended, although its decoded tail may still be buffered.
-	replyFinished = false;
 	// Cumulative decoder counters, used to explain skipped or late reply audio.
 	audio: AudioStats = { frames: 0, skips: 0, underruns: 0, stalls: 0, late: 0 };
 	// In the order the agent settled on them, which is the order they were said.
@@ -398,11 +396,6 @@ export class CallLog {
 			if (!frame || frame.capture > t) return "flight";
 			return frame.reordered ? "reordered" : "delivered";
 		});
-	}
-
-	/** Whether reply audio is currently playing. */
-	get isReplying(): boolean {
-		return this.#replying;
 	}
 
 	/** The reply started or stopped playing at local time `at`. */
