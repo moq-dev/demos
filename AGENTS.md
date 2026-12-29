@@ -1,7 +1,8 @@
 # Agent Guidelines
 
-- Run `just ci` before pushing; pull requests run no CI.
-- All demos depend on published `moq-dev/moq` packages (crates.io, npm, PyPI). Do not add a `moq` git submodule or copy internal `@moq/*` implementations here—upstream missing public APIs to `moq-dev/moq`.
-- `carla/include/carla_bridge.h` remains the frozen v1 compatibility header for CARLA. Fleet uses `shared/gpu-bridge/include/gpu_bridge.h` as its v2 C ABI.
-- `shared/gpu-bridge` is intentionally a standalone Cargo workspace (`Cargo.lock`) excluded from the root `Cargo.toml` so `carla/build/build.sh` can build it inside a Debian bullseye container.
-- Keep `hang/app/worker` free of browser/SolidJS imports and `hang/app/src/room/` on `@moq/clock` rather than wall-clock globals.
+- **Verification gates:** Pull requests run no CI. Always run `just ci` before pushing. When touching browser playback, WebGL/3D, Worker routes, or relay/wire protocols, also run the affected live-relay / Chromium smoke (`just world-smoke`, `just stage-smoke`, `just hang-smoke`, `just hang-test-media`, `just stage-godot`) or Linux GPU gate (`just gpu-bridge-gpu`, `just fleet-bridge-gpu`).
+- **Published `moq-dev/moq` only:** All demos consume published crates.io, npm, and PyPI releases. Never add a `moq` git submodule, local path override, or private `@moq/*` copy—fix missing public APIs upstream in `moq-dev/moq` and delete local shims.
+- **Prove boundaries mechanically:** Put cross-language wire contracts (`stage/`, `pointcloud/`, `fleet/`), lease/demand state machines (`shared/rs`, `fleet/worker`, `stage/`), unsafe FFI (`shared/gpu-bridge`), and Worker token boundaries under shared golden vectors, property tests, or fuzz targets—not mock-only unit tests. Use `@moq/clock` (with `Manual` in tests) over raw wall-clock timers in timed logic.
+- **Embed contract:** Interactive web demos extend `EmbedElement` (`shared/ui/EMBED.md`), export `./element` and `./embed`, stay idle until active, never mutate a borrowed `Moq.Connection`, and style via `--_*` theme aliases (never redeclare `--color-*`/`--font-*`).
+- **Prune & rewrite boldly:** Prefer deleting dead layers and clean rewrites over compatibility shims or bolting onto fragile foundations.
+- **Temporary CARLA freeze (delete once `fleet/` cuts over):** Keep `carla/include/carla_bridge.h` frozen (v1 compat shim in `shared/gpu-bridge/src/ffi/carla.rs`) and `shared/gpu-bridge` excluded from root `Cargo.toml` so CARLA's Debian bullseye container still builds without rebuilding UE4.26; Fleet uses `shared/gpu-bridge/include/gpu_bridge.h` (v2). Retire all three together once `fleet/` replaces CARLA.
