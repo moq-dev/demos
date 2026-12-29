@@ -26,6 +26,7 @@ openh264 = ["moq-video/openh264"]
 [dependencies]
 anyhow = { version = "1", features = ["backtrace"] }
 kio = { version = "0.7.4", features = ["runtime"] }
+moq-demos-common = { path = "../../shared/rs" }
 moq-json = { version = "0.22.6", features = ["async"] }
 moq-mux = "0.22.11"
 moq-net = "0.22.6"
