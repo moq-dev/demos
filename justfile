@@ -24,7 +24,21 @@ check: _check-js-deps
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
+    run_job stage just check-stage
     finish_jobs
+
+# Offline MuJoCo stage protocol, geometry, lease, and demand checks.
+check-stage:
+    PYTHONPATH=stage/mujoco ruff check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
+    PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+
+stage-mujoco-venv *args:
+    shared/python/venv.sh stage/mujoco {{ args }}
+
+stage-mujoco *args:
+    shared/python/python.sh stage/mujoco stage-mujoco -m moq_stage_mujoco {{ args }}
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci:
@@ -69,7 +83,7 @@ check-js: _check-js-deps
     run_job biome bunx biome check .
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
-    for pkg in shared/ui boy/web carla/web world/web pointcloud/web fleet/web hang/app sites voice; do
+    for pkg in shared/ui boy/web carla/web world/web pointcloud/web stage/web hang/app sites voice; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test
     done
@@ -232,6 +246,14 @@ stage-godot *args:
 
 [working-directory("pointcloud/web")]
 pointcloud-web url='http://localhost:4443':
+    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
+
+# Headless Chromium smoke against the local Stage fixture shell.
+stage-smoke:
+    just _smoke stage/web smoke
+
+[working-directory("stage/web")]
+stage-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- hang.live ---
