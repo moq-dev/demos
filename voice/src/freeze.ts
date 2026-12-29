@@ -20,6 +20,7 @@ export class ReplyForwarder {
 	readonly #finished = new Signal(false);
 	readonly #waiters = new Set<() => void>();
 	#paused = false;
+	#generation = 0;
 	#freezeDispose?: () => void;
 	#closed = false;
 
@@ -62,9 +63,10 @@ export class ReplyForwarder {
 		return true;
 	}
 
-	resume(): void {
+	resume(dropMedia = false): void {
 		if (!this.#paused) return;
 		this.#paused = false;
+		if (dropMedia) this.#generation++;
 		this.#remaining.set(undefined);
 		this.#freezeDispose?.();
 		this.#freezeDispose = undefined;
@@ -125,10 +127,6 @@ export class ReplyForwarder {
 				if (!producer) return;
 				producers.set(name, producer);
 				if (CONTROL_TRACKS.has(name)) fixed.add(name);
-				if (!CONTROL_TRACKS.has(name)) this.#finished.set(false);
-				forward(name, producer);
-				if (!announced && fixed.has(CATALOG_TRACK) && fixed.has("transcript.json.z") && fixed.has("voice.json")) {
-					route.announce();
 					announced = true;
 				}
 			} catch {
@@ -206,12 +204,17 @@ export class ReplyForwarder {
 					return;
 				}
 				let output: Net.Group.Producer | undefined;
+				const generation = this.#generation;
 				try {
 					for (;;) {
 						const frame = await group.readFrame();
 						if (!frame) break;
 						if (!CONTROL_TRACKS.has(name)) {
 							await this.#waitIfPaused(scope);
+							if (generation !== this.#generation) {
+								try { output?.abort(); } catch { /* already closed */ }
+								break;
+							}
 							if (scope.abort.aborted || this.#closed) return;
 						}
 						if (output) output.writeFrame(frame);

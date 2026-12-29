@@ -270,7 +270,7 @@ export class VoiceSession {
 
 	/** Hang up or cancel an in-progress attempt. The session may be started again. */
 	stop(): void {
-		this.#forwarder?.resume();
+		this.#forwarder?.resume(true);
 		if (this.#call) this.#finish();
 	}
 
@@ -286,7 +286,7 @@ export class VoiceSession {
 	}
 
 	#finish(outcome?: Outcome) {
-		this.#forwarder?.resume();
+		this.#forwarder?.resume(true);
 		this.#call?.close();
 		this.#call = undefined;
 		this.#remaining.set(undefined);
@@ -473,7 +473,7 @@ export class VoiceSession {
 					const text = data?.text;
 					switch (type) {
 						case "user-started-speaking":
-							this.#forwarder?.resume();
+							this.#forwarder?.resume(true);
 							player.reset();
 							log.reset();
 							break;
