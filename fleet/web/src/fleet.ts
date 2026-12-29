@@ -113,7 +113,10 @@ export class FleetController {
 		effect.cleanup(() => following.close());
 		effect.run((session) => {
 			const active = session.get(following.active);
-			if (!active) return;
+			if (!active) {
+				this.message.set("Fleet offline");
+				return;
+			}
 			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: FleetStatusSchema });
 			session.cleanup(() => snapshots.close());
 			session.spawn(async () => {
@@ -122,6 +125,13 @@ export class FleetController {
 						const next = await snapshots.next();
 						if (!next) break;
 						this.status.set(next.value);
+						this.control
+							.peek()
+							?.setSpectator(
+								next.value.agents.find((a) => a.id === this.focused.peek())?.lease.driver_id !== undefined &&
+									next.value.agents.find((a) => a.id === this.focused.peek())?.lease.driver_id !==
+										this.control.peek()?.viewer.peek(),
+							);
 						this.message.set(next.value.parked ? "Fleet paused" : `${next.value.agents.length} agents online`);
 						const target =
 							next.value.agents.find((a) => a.id === this.focused.peek()) ??
@@ -159,7 +169,7 @@ export class FleetController {
 		const origin = effect.get(this.#connection.origin);
 		if (!origin) return;
 		const control = new FleetControl({
-			origin: new Moq.Signals.Signal(origin),
+			origin: this.#connection.origin,
 			viewerPrefix: new Moq.Signals.Derived([this.#viewerPrefix], (prefix) => Moq.Path.from(prefix, agent.id)),
 			kind: new Moq.Signals.Signal(agent.kind),
 		});

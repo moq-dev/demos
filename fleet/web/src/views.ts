@@ -76,7 +76,7 @@ export class PovView {
 			const viewer = controller.control.peek()?.viewer.peek();
 			const rtt =
 				agent !== undefined && agent.lease.driver_id === viewer && agent.lease.cmd_sent_ms != null
-					? `${Math.max(0, performance.now() - agent.lease.cmd_sent_ms).toFixed(0)} ms`
+					? `${(controller.control.peek()?.rtt(agent.lease.cmd_seq ?? 0, agent.lease.cmd_sent_ms) ?? 0).toFixed(0)} ms`
 					: "—";
 			hud.textContent = `${inner.get(controller.message)} · ${inner.get(controller.rendition).toUpperCase()} · control RTT ${rtt}`;
 		});
@@ -93,7 +93,7 @@ export class PovView {
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
 		const poll = window.setInterval(() => {
-			if (document.activeElement === canvas) {
+			if ((canvas.getRootNode() as ShadowRoot).activeElement === canvas) {
 				const pad = navigator.getGamepads?.()[0];
 				if (pad) controller.control.peek()?.setGamepad(pad);
 			}

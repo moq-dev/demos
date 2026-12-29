@@ -107,6 +107,7 @@ export class FleetControl {
 	readonly #props: FleetControlProps;
 	#pad?: Gamepad;
 	#estop?: boolean;
+	#spectator = false;
 	constructor(props: FleetControlProps) {
 		this.#props = props;
 		this.publisher = new LeaseClient({
@@ -162,6 +163,10 @@ export class FleetControl {
 	release(): void {
 		this.publisher.send({ once: (stamp) => ({ type: "release", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 		this.publisher.stop();
+	}
+	setSpectator(value: boolean): void {
+		this.#spectator = value;
+		if (value) this.publisher.stop();
 	}
 	rtt(sequence: number, sentMs?: number): number | undefined {
 		const viewer = this.viewer.peek();
