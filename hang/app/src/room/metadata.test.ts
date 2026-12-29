@@ -149,27 +149,75 @@ test("windowed chat delivers a repeated message twice", async () => {
 	}
 });
 
-test("a malformed location never reaches the UI", async () => {
+test("an oversized chat message is truncated without losing later messages on the track", async () => {
 	const net = new Net.Broadcast.Producer();
-	const catalog = new Signal<ExtendedCatalog | undefined>({ hang: { location: { track: "hang/location.json" } } });
-	const track = net.createTrack("hang/location.json", { timescale: Net.Time.Timescale.MILLI });
-	if (!track) throw new Error("hang/location.json already exists");
-	const publisher = new Json.Snapshot.Producer({ track });
-	publisher.update({ window: { position: { x: "left" } } }, Net.Time.Timestamp.now());
+	const catalog = new Signal<ExtendedCatalog>({ hang: { messages: { track: Chat.TRACK } } });
+	const publisher = Chat.Producer.create(net);
 	const extras = consumeExtras({
 		out: { catalog, active: new Signal<Net.Broadcast.Consumer | undefined>(net.consume()) },
 	});
 	try {
+		const prefix = "🌍".repeat(1000);
+		publisher.send(`${prefix}extra`);
 		await flush();
-		expect(extras.location.window.position.peek()).toBeUndefined();
+		expect(extras.chat.message.latest.peek()).toBe(prefix);
+		publisher.send("still here");
+		await flush();
+		expect(extras.chat.message.latest.peek()).toBe("still here");
 	} finally {
 		extras.close();
-		publisher.finish();
+		publisher.close();
 		net.close();
 	}
 });
 
-test("a peer's stacking order and out-of-range scale never reach the UI", async () => {
+const longId = "a".repeat(65);
+const positions = (count: number) =>
+	Object.fromEntries(Array.from({ length: count }, (_, i) => [`peer${i}`, { x: 1 }]));
+
+for (const [name, invalid] of [
+	["coordinate", { window: { position: { x: "left" } } }],
+	["window handle", { window: { handle: longId } }],
+	["applied ID", { window: { applied: [longId] } }],
+	["applied count", { window: { applied: Array(129).fill("id") } }],
+	["peer handle", { peers: { positions: { [longId]: {} } } }],
+	["request ID", { peers: { positions: { a: { id: longId } } } }],
+	["position count", { peers: { positions: positions(129) } }],
+] as const) {
+	test(`an invalid ${name} ends location updates and keeps the last valid snapshot`, async () => {
+		using errors = spyOn(console, "error").mockImplementation(() => {});
+		const net = new Net.Broadcast.Producer();
+		const catalog = new Signal<ExtendedCatalog | undefined>({ hang: { location: { track: "hang/location.json" } } });
+		const track = net.createTrack("hang/location.json", { timescale: Net.Time.Timescale.MILLI });
+		if (!track) throw new Error("hang/location.json already exists");
+		const publisher = new Json.Snapshot.Producer({ track, deltas: false });
+		const handle = "a".repeat(64);
+		publisher.update(
+			{ window: { handle, applied: Array(128).fill(handle) }, peers: { positions: positions(128) } },
+			Net.Time.Timestamp.fromMillis(1),
+		);
+		const extras = consumeExtras({
+			out: { catalog, active: new Signal<Net.Broadcast.Consumer | undefined>(net.consume()) },
+		});
+		try {
+			await flush();
+			expect(extras.location.window.handle.peek()).toBe(handle);
+			publisher.update(invalid, Net.Time.Timestamp.fromMillis(2));
+			await flush();
+			expect(errors).toHaveBeenCalledTimes(1);
+			expect(extras.location.window.handle.peek()).toBe(handle);
+			publisher.update({ window: { handle: "later" } }, Net.Time.Timestamp.fromMillis(3));
+			await flush();
+			expect(extras.location.window.handle.peek()).toBe(handle);
+		} finally {
+			extras.close();
+			publisher.finish();
+			net.close();
+		}
+	});
+}
+
+test("peer positions and cursors are clamped and stacking order stays local", async () => {
 	const net = new Net.Broadcast.Producer();
 	const catalog = new Signal<ExtendedCatalog>({
 		hang: { location: { track: "hang/location.json" }, live: { track: "hang/live.json" } },
@@ -180,8 +228,8 @@ test("a peer's stacking order and out-of-range scale never reach the UI", async 
 	const publisher = new Json.Snapshot.Producer({ track: snapshot });
 	publisher.update(
 		{
-			window: { position: { x: 0.1, y: 0.2, z: 1e9, s: 1e9 } },
-			peers: { positions: { a: { x: 0, y: 0, z: 1e9, s: 0, id: "m1" } } },
+			window: { position: { x: 1e308, y: -1e308, z: 1e9, s: 1e9 } },
+			peers: { positions: { a: { x: -1e308, y: 1, z: 1e9, s: 0, id: "m1" } } },
 		},
 		Net.Time.Timestamp.now(),
 	);
@@ -190,17 +238,22 @@ test("a peer's stacking order and out-of-range scale never reach the UI", async 
 	});
 	try {
 		await flush();
-		expect(extras.location.window.position.peek()).toEqual({ x: 0.1, y: 0.2, s: 4 });
-		expect(extras.location.peers.positions.peek()).toEqual({ a: { x: 0, y: 0, s: 0.25, id: "m1" } });
+		expect(extras.location.window.position.peek()).toEqual({ x: 2, y: -2, s: 4 });
+		expect(extras.location.peers.positions.peek()).toEqual({ a: { x: -2, y: 1, s: 0.25, id: "m1" } });
 
-		const live = { window: { x: 0, y: 0, z: 1e9, s: -3 }, peer: { handle: "a", position: { z: 1e9, s: 2 } } };
+		const live = {
+			cursor: { x: 1e308, y: -1e308 },
+			window: { x: 0, y: 1e308, z: 1e9, s: -3 },
+			peer: { handle: "a", position: { x: -1e308, z: 1e9, s: 2 } },
+		};
 		datagrams.write({
 			timestamp: Net.Time.Timestamp.now(),
 			payload: new TextEncoder().encode(JSON.stringify(live)),
 		});
 		await flush();
-		expect(extras.location.live.window.peek()).toEqual({ x: 0, y: 0, s: 0.25 });
-		expect(extras.location.live.peer.peek()).toEqual({ handle: "a", position: { s: 2 } });
+		expect(extras.location.live.cursor.peek()).toEqual({ x: 2, y: -2 });
+		expect(extras.location.live.window.peek()).toEqual({ x: 0, y: 2, s: 0.25 });
+		expect(extras.location.live.peer.peek()).toEqual({ handle: "a", position: { x: -2, s: 2 } });
 	} finally {
 		extras.close();
 		publisher.finish();
@@ -530,6 +583,7 @@ test("live datagrams follow a new route while the watched broadcast stays active
 });
 
 test("a malformed live datagram is dropped and later ones still arrive", async () => {
+	using warnings = spyOn(console, "warn").mockImplementation(() => {});
 	const net = new Net.Broadcast.Producer();
 	const catalog = new Signal<ExtendedCatalog>({ hang: { live: { track: "hang/live.json" } } });
 	const track = net.createDatagrams("hang/live.json", { timescale: Net.Time.Timescale.MILLI });
@@ -547,8 +601,11 @@ test("a malformed live datagram is dropped and later ones still arrive", async (
 		await flush();
 		// A non-finite coordinate serializes as null.
 		send({ cursor: { x: Number.NaN, y: 0 } });
+		write(new TextEncoder().encode('{"cursor":{"x":1e400,"y":0}}'));
+		send({ peer: { handle: longId, position: {} } });
 		write(new TextEncoder().encode("{not json"));
 		await flush();
+		expect(warnings).toHaveBeenCalledTimes(1);
 		expect(extras.location.live.cursor.peek()).toEqual({ x: 0.1, y: 0.1 });
 
 		send({ cursor: { x: 0.2, y: -0.2 } });

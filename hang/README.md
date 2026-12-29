@@ -48,7 +48,9 @@ just -f hang/dev/justfile auth       # moq auth verifier on 127.0.0.1:4440
 | `bun run --cwd hang/app test:media` | Playwright Chromium end-to-end media tests (requires `moq-relay` on `PATH`) |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |
 
-Any push to `main` matching the paths in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys `hang.live` (live) and `moq.pub` / `moq.watch` (staging).
+Run the Playwright commands in `nix develop .#smoke` for Chromium.
+
+[Deploy Hang](../.github/workflows/deploy-hang.yml) publishes `hang.live` on pushes to `main` that change Hang, shared UI, root package files, or the workflow itself.
 
 ## License
 

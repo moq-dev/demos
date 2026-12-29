@@ -2,12 +2,20 @@
 # Run a demo worker with the loader environment its wheels need.
 set -euo pipefail
 
+if [[ $# -lt 2 || -z "$1" || -z "$2" ]]; then
+    echo "Usage: python.sh <demo-dir> <name> [python-args...]" >&2
+    exit 2
+fi
+
+project="$1/pyproject.toml"
 venv="$1/.venv"
+stamp="$venv/.moq-venv.stamp"
 name="$2"
 shift 2
 
-if [[ ! -x "$venv/bin/python" ]]; then
-    echo "python.sh: no venv; run 'just $name venv' first." >&2
+if [[ ! -x "$venv/bin/python" || ! -f "$stamp" || ! -f "$project" ]] ||
+    ! sha256sum <"$project" | cmp -s - "$stamp"; then
+    echo "python.sh: venv is missing, incomplete, or out of date with pyproject.toml; run 'just $name venv'." >&2
     exit 1
 fi
 
@@ -44,7 +52,7 @@ fi
 #    do not inherit SSL_CERT_FILE. Point OpenSSL at the system CA bundle when
 #    unset so aiohttp/httpx/websockets verify TLS cleanly everywhere.
 if [[ -z "${SSL_CERT_FILE:-}" ]]; then
-    for bundle in /etc/ssl/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt; do
+    for bundle in "${NIX_SSL_CERT_FILE:-}" /etc/ssl/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt; do
         if [[ -r "$bundle" ]]; then
             export SSL_CERT_FILE="$bundle"
             break
