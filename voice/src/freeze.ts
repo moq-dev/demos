@@ -5,15 +5,39 @@ import * as Watch from "@moq/watch";
 const CATALOG_TRACK = "catalog.json";
 const CONTROL_TRACKS = new Set([CATALOG_TRACK, "transcript.json.z", "voice.json"]);
 
-function catalogTrackNames(payload: Uint8Array): string[] {
+function catalogPatch(payload: Uint8Array): Record<string, unknown> | undefined {
 	try {
-		const catalog = JSON.parse(new TextDecoder().decode(payload)) as {
+		const catalog = JSON.parse(new TextDecoder().decode(payload));
+		return catalog && typeof catalog === "object" && !Array.isArray(catalog) ? catalog : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function mergeCatalog(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+	const result = { ...base };
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === null) delete result[key];
+		else if (typeof value === "object" && !Array.isArray(value)) {
+			const prior = result[key];
+			result[key] = mergeCatalog(
+				prior && typeof prior === "object" && !Array.isArray(prior) ? (prior as Record<string, unknown>) : {},
+				value as Record<string, unknown>,
+			);
+		} else result[key] = value;
+	}
+	return result;
+}
+
+function catalogTrackNames(catalog: Record<string, unknown>): string[] {
+	try {
+		const root = catalog as {
 			video?: { renditions?: Record<string, { track?: string }> };
 			audio?: { renditions?: Record<string, { track?: string }> };
 			text?: { renditions?: Record<string, { track?: string }> };
 		};
-		return [catalog.video?.renditions, catalog.audio?.renditions, catalog.text?.renditions].flatMap((section) =>
-			Object.entries(section ?? {}).map(([id, entry]) => entry.track ?? id),
+		return [root.video?.renditions, root.audio?.renditions, root.text?.renditions].flatMap((section) =>
+			Object.entries(section ?? {}).flatMap(([id, entry]) => (entry ? [entry.track ?? id] : [])),
 		);
 	} catch {
 		return [];
@@ -34,6 +58,7 @@ export class ReplyForwarder {
 	readonly #remaining = new Signal<number | undefined>(undefined);
 	readonly #finished = new Signal(false);
 	readonly #waiters = new Set<() => void>();
+	readonly #mediaSubscribers = new Set<() => void>();
 	#paused = false;
 	#generation = 0;
 	#freezeDispose?: () => void;
@@ -82,6 +107,7 @@ export class ReplyForwarder {
 		if (!this.#paused) return;
 		this.#paused = false;
 		if (dropMedia) this.#generation++;
+		if (dropMedia) for (const drop of this.#mediaSubscribers) drop();
 		this.#remaining.set(undefined);
 		this.#freezeDispose?.();
 		this.#freezeDispose = undefined;
@@ -100,8 +126,11 @@ export class ReplyForwarder {
 		const route = this.#origin.route(this.#name, { hidden: true });
 		const producers = new Map<string, Net.Track.Producer>();
 		const pending = new Set<string>();
+		const pendingEnsures = new Map<string, Promise<void>>();
+		const readded = new Set<string>();
 		const fixed = new Set<string>();
 		let announced = false;
+		let catalog: Record<string, unknown> = {};
 		scope.cleanup(() => {
 			route.close();
 			for (const producer of producers.values()) producer.close();
@@ -114,6 +143,7 @@ export class ReplyForwarder {
 			fixed.delete(name);
 			producer?.close();
 			route.broadcast.removeTrack(name);
+			if (readded.delete(name)) void ensure(name);
 		};
 		const forward = (name: string, producer: Net.Track.Producer) => {
 			scope.run((child) =>
@@ -126,7 +156,10 @@ export class ReplyForwarder {
 						() => cleanup(name, producer),
 						name === CATALOG_TRACK
 							? async (frame) => {
-									const names = catalogTrackNames(frame.payload);
+									const patch = catalogPatch(frame.payload);
+									if (!patch) return;
+									catalog = mergeCatalog(catalog, patch);
+									const names = catalogTrackNames(catalog);
 									await Promise.all(names.map((track) => ensure(track)));
 								}
 							: undefined,
@@ -140,24 +173,31 @@ export class ReplyForwarder {
 				announced = true;
 			}
 		};
-		const ensure = async (name: string, info?: Net.Track.Info) => {
-			if (this.#closed || scope.abort.aborted || producers.has(name) || pending.has(name)) return;
+		const ensure = (name: string, info?: Net.Track.Info): Promise<void> => {
+			if (this.#closed || scope.abort.aborted || producers.has(name)) return Promise.resolve();
+			const existing = pendingEnsures.get(name);
+			if (existing) return existing;
+			const task = Promise.resolve().then(async () => {
+				try {
+					const resolved = info ?? (await remote.track(name).info({ signal: scope.abort }));
+					if (this.#closed || scope.abort.aborted || producers.has(name)) return;
+					const producer = route.broadcast.createTrack(name, resolved);
+					if (!producer) return;
+					producers.set(name, producer);
+					if (CONTROL_TRACKS.has(name)) fixed.add(name);
+					if (!CONTROL_TRACKS.has(name)) this.#finished.set(false);
+					forward(name, producer);
+					announceIfReady();
+				} catch {
+					// A missing fixed/on-demand track is retried by the listing or catalog watcher.
+				} finally {
+					pending.delete(name);
+					pendingEnsures.delete(name);
+				}
+			});
 			pending.add(name);
-			try {
-				const resolved = info ?? (await remote.track(name).info({ signal: scope.abort }));
-				if (this.#closed || scope.abort.aborted || producers.has(name)) return;
-				const producer = route.broadcast.createTrack(name, resolved);
-				if (!producer) return;
-				producers.set(name, producer);
-				if (CONTROL_TRACKS.has(name)) fixed.add(name);
-				if (!CONTROL_TRACKS.has(name)) this.#finished.set(false);
-				forward(name, producer);
-				announceIfReady();
-			} catch {
-				// A missing fixed/on-demand track is retried by the listing or catalog watcher.
-			} finally {
-				pending.delete(name);
-			}
+			pendingEnsures.set(name, task);
+			return task;
 		};
 
 		// These protocol tracks do not depend on a moq-lite-07 listing.
@@ -181,7 +221,10 @@ export class ReplyForwarder {
 			try {
 				for await (const event of tracks) {
 					if (scope.abort.aborted || this.#closed) return;
-					if (event.kind === "added" && event.type === "track") await ensure(event.name, event.info);
+					if (event.kind === "added" && event.type === "track") {
+						if (producers.has(event.name)) readded.add(event.name);
+						else await ensure(event.name, event.info);
+					}
 					if (event.kind === "removed" && event.type === "track") cleanup(event.name, producers.get(event.name));
 					if (event.kind === "finished" && event.type === "track" && !CONTROL_TRACKS.has(event.name))
 						this.#finished.set(true);
@@ -206,16 +249,19 @@ export class ReplyForwarder {
 	): Promise<void> {
 		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
 		let generation = this.#generation;
+		const dropQueued = () => {
+			for (;;) {
+				const queued = subscriber.tryNextGroup();
+				if (!queued) return;
+				queued.close();
+			}
+		};
+		this.#mediaSubscribers.add(dropQueued);
+		scope.cleanup(() => this.#mediaSubscribers.delete(dropQueued));
 		try {
 			for (;;) {
 				if (scope.abort.aborted || this.#closed) return;
 				if (generation !== this.#generation) {
-					subscriber.update({ ranges: [] });
-					subscriber.update({
-						ranges: [
-							{ start: { live: { min: Clock.Duration.millis(0), max: Clock.Duration.millis(0) } }, order: "ascending" },
-						],
-					});
 					generation = this.#generation;
 				}
 				let group: Net.Group.Consumer | undefined;

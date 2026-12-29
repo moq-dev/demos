@@ -251,12 +251,21 @@ test("drops media queued during a freeze when resumed for barge-in", async () =>
 	fixture.media.writeFrame({ payload: new Uint8Array([21]), timestamp: Net.Time.Timestamp.fromMillis(0) });
 	await tick();
 	forwarder.resume(true);
-	fixture.media.writeFrame({ payload: new Uint8Array([22]), timestamp: Net.Time.Timestamp.fromMillis(20) });
+	for (let i = 0; i < 4; i++)
+		fixture.media.writeFrame({
+			payload: new Uint8Array([22 + i]),
+			timestamp: Net.Time.Timestamp.fromMillis(20 + i * 20),
+		});
 	const group = await pending;
 	expect(group).toBeDefined();
-	const frame = await group?.readFrame();
-	expect(frame?.payload[0]).toBe(22);
+	expect((await group?.readFrame())?.payload[0]).toBe(22);
 	group?.close();
+	for (let expected = 23; expected < 26; expected++) {
+		const next = await reader.recvGroup();
+		expect(next).toBeDefined();
+		expect((await next?.readFrame())?.payload[0]).toBe(expected);
+		next?.close();
+	}
 	reader.close();
 	forwarder.close();
 	effect.close();
