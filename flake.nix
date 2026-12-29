@@ -97,6 +97,7 @@
           devShells.web = pkgs.mkShellNoCC {
             packages = with pkgs; [
               bun
+              jq
               just
               # Keep the wrangler.jsonc schema URLs in sync when this version changes.
               wrangler
