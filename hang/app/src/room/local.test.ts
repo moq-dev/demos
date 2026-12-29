@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as Clock from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
+import { Signal } from "@moq/signals";
 import Settings from "../settings";
 import { Canvas } from "./canvas";
 import { Room } from "./index";
@@ -209,4 +210,39 @@ test("joining uses both live preview tracks and the chosen devices without anoth
 		canvas.close();
 	}
 	expect(local.core.enabled.peek()).toBe(false);
+});
+
+test("a joined room only publishes while it holds an identity", async () => {
+	local.close();
+	const origin = new Moq.Origin.Producer();
+	local = new Local({ connection: Object.assign(connection, { origin: new Signal(origin) }) });
+	const canvas = new Canvas(document.createElement("canvas"));
+	const room = new Room({ connection, local, canvas });
+	const active = local.core.camera.broadcast.out.active;
+	const published = spyOn(origin, "route");
+	const peers: string[] = [];
+	const unsubscribe = room.names.subscribe((names) => peers.push(...names.keys()));
+	try {
+		await settle();
+		expect(local.core.enabled.peek()).toBe(false);
+		expect(active.peek()).toBeUndefined();
+		for (const id of ["guest/a", "guest/b"]) {
+			local.identity.set(Moq.Path.from(id));
+			await settle();
+			expect(active.peek()).toBeDefined();
+			expect(published.mock.calls.at(-1)?.[0]).toBe(Moq.Path.from(id, "camera.hang"));
+			local.identity.set(undefined);
+			await settle();
+			expect(local.core.enabled.peek()).toBe(false);
+			expect(active.peek()).toBeUndefined();
+		}
+		expect(peers).toEqual([]);
+		expect(published.mock.calls.map(([path]) => String(path))).toEqual(["guest/a/camera.hang", "guest/b/camera.hang"]);
+	} finally {
+		unsubscribe();
+		published.mockRestore();
+		room.close();
+		canvas.close();
+		origin.close();
+	}
 });

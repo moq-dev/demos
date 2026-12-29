@@ -29,6 +29,8 @@ function quote(text: string): string {
 }
 
 function moq(relay: string, token: string, broadcast: string): string {
+	if (![relay, token, broadcast].every(pasteable))
+		throw new Error("Cannot paste a command containing control characters");
 	return `moq --connect ${quote(url(relay, token))} --broadcast ${quote(broadcast)}`;
 }
 
