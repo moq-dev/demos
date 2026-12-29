@@ -140,7 +140,7 @@ impl Harness {
 }
 
 proptest! {
-	#![proptest_config(crate::wire::tests::config())]
+	#![proptest_config(crate::wire::test::config())]
 
 	#[test]
 	fn the_scene_never_outlives_its_pilot(ops in prop::collection::vec(op(), 1..60)) {

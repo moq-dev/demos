@@ -37,7 +37,7 @@ just ci
 - `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
 - Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
 - The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available.
-- Property tests run a fixed seed. Stress them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python).
+- Property tests run a fixed seed. Widen them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python). `just fuzz-wire` does so for the wire formats.
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
 - Deploy recipes use `nix develop .#web --command wrangler …` so the CLI comes from the pinned Nix packages.
