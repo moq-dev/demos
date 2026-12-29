@@ -6,10 +6,10 @@ members = [
 	"shared/rs",
 	"world/rs",
 ]
-# The GPU bridges build independently, including CARLA's Debian bullseye build.
+# shared/gpu-bridge has its own workspace and Cargo.lock so carla/build/build.sh can
+# compile it standalone inside the Debian bullseye container for CARLA 0.9.16.
 exclude = [
-	"carla/bridge",
-	"fleet/bridge",
+	"shared/gpu-bridge",
 ]
 
 [workspace.package]

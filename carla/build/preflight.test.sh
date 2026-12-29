@@ -160,7 +160,7 @@ case "$1" in
         done
         if [[ -n "${target:-}" ]]; then
             mkdir -p "$target/release"
-            echo "$BUILD" >"$target/release/libcarla_bridge.so"
+            echo "$BUILD" >"$target/release/libgpu_bridge.so"
             echo "$5" >"$work/$BUILD.container"
             echo "$target" >"$work/$BUILD.target"
         else
