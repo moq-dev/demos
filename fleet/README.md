@@ -39,7 +39,7 @@ pretends that Godot's public main `RenderingDevice` is a local device.
 Godot is pinned to the `4.7.2-stable` tag at commit
 `ed1daf0bf001b61586d9930840f2f1394092c079` and the source archive SHA-256 is
 `a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481`.
-Mesa 26.3.2 and Vulkan 1.4.363 are the AMD RADV reference environment. The
+Mesa 26.3.2 and Vulkan 1.4.363 are the AMD RADV reference environment. The root `.#fleet` shell supplies the matching Mesa ICD and published MoQ tools. The
 published bridge dependencies remain pinned to `moq-video` 0.22.11 and
 `moq-net` 0.22.6.
 
@@ -54,17 +54,17 @@ The script installs the module and the shared ABI header under
 `modules/fleet_bridge/`:
 
 ```text
-GODOT_SOURCE=/path/to/godot-4.7.2 \
-./fleet/build/build.sh --source /path/to/godot-4.7.2 \
+nix develop .#fleet --command ./fleet/build/build.sh \
+  --source /path/to/godot-4.7.2 \
   --bridge-library /path/to/shared/gpu-bridge/target/release/libgpu_bridge.a \
   --build
 ```
 
-Build the bridge archive first with `cargo build --release --manifest-path
-shared/gpu-bridge/Cargo.toml`. The script rejects any source commit or archive
-hash other than the pinned Godot 4.7.2 values above.
+Build the bridge archive first with `nix develop .#fleet --command cargo build
+--release --manifest-path shared/gpu-bridge/Cargo.toml`. The script rejects any
+source commit or archive hash other than the pinned Godot 4.7.2 values above.
 
-`fleet/build/Containerfile` and `fleet/build/flake.nix` provide the pinned
+`fleet/build/Containerfile` and the root `.#fleet` shell provide the pinned
 compiler, Vulkan headers, and source-hash contract. The live engine build and
 relay test require Linux with Weston and an AMD RADV or NVIDIA Vulkan encoder.
 
@@ -80,8 +80,9 @@ crash. CARLA's frozen v1 adapter keeps its unlimited behavior.
 The GPU gate is intentionally separate from `just ci`:
 
 ```text
-GODOT_BIN=/path/to/godot.linuxbsd.template_release.x86_64.llvm \
-just fleet-bridge-gpu
+nix develop .#fleet --command env \
+  GODOT_BIN=/path/to/godot.linuxbsd.template_release.x86_64.llvm \
+  just fleet-bridge-gpu
 ```
 
 On an AMD RADV host this runs the Forward+ probe and the native module smoke
