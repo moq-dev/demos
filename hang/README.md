@@ -50,9 +50,9 @@ export RELAY_SECRET
 | --- | --- |
 | `just hang-dev` | Run the Vite dev server (default port 1420) (with `/room/*` token routes) |
 | `just hang-build` | Build the app (`bun run --cwd hang/app build`) |
-| `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` (`wrangler deploy --env live`) |
+| `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` with the Nix-pinned Wrangler |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
-| `bun run --cwd hang/app test` | Worker, dev middleware, and happy-dom app unit tests |
+| `bun run --cwd hang/app test` | Worker, dev middleware, and app tests, including Happy DOM component tests |
 | `just hang-test-media` | Playwright Chromium end-to-end media tests |
 | `just hang-smoke` | Two guests join a local room using a temporary signing key and private services |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |

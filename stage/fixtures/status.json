@@ -1,0 +1,35 @@
+{
+	"tickHz": 30,
+	"demand": true,
+	"parked": false,
+	"equivalentVideoKbps": 6000,
+	"agents": {
+		"arm": {
+			"mode": "piloted",
+			"pilotId": "alice",
+			"sequence": 1,
+			"timestamps": [
+				{
+					"label": "sent",
+					"ts": 1250000
+				}
+			],
+			"workspaceClamped": true
+		},
+		"rover": {
+			"mode": "piloted",
+			"pilotId": "bob",
+			"sequence": 3,
+			"timestamps": [
+				{
+					"label": "sent",
+					"ts": 1750000
+				}
+			],
+			"estopped": true
+		},
+		"spare": {
+			"mode": "autonomous"
+		}
+	}
+}

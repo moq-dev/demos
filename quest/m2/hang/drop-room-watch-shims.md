@@ -26,5 +26,4 @@ Implementation guidance:
 
 ## Related
 
-- [Clean up dead Hang scripts, legacy peer compat, and split controls.tsx](/quest/m2/hang/cleanup-and-controls-split.md) - immediately runnable Hang cleanup
 - [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - companion upstream-gated cleanup for `room/debug.ts` and `room/health.ts`

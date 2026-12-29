@@ -1,0 +1,56 @@
+# Standalone for the CARLA bullseye build.
+[workspace]
+
+[profile.dev.package."*"]
+debug = false
+
+[package]
+name = "gpu-bridge"
+description = "Encode external Vulkan images and serve compressed H.264 over a Unix socket."
+authors = ["Luke Curley <kixelated@gmail.com>"]
+repository = "https://github.com/moq-dev/demos"
+license = "MIT OR Apache-2.0"
+publish = false
+
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[features]
+default = ["nvidia", "vulkan-video"]
+nvidia = ["moq-video/nvidia"]
+vulkan-video = ["moq-video/vulkan-video"]
+
+[lib]
+# cdylib: what the CARLA plugin loads through carla/include/carla_bridge.h.
+# rlib: what the tests link.
+crate-type = ["cdylib", "rlib"]
+
+# Linux only: elsewhere the crate is empty, so it still builds on a Mac.
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1"
+bytes = "1"
+libc = "0.2"
+moq-mux = "0.22.11"
+moq-net = "0.22.6"
+moq-video = { version = "0.22.11", default-features = false }
+parking_lot = "0.13"
+# Blocking on a slot's GPU completion when a source closes, which is the one
+# place the bridge waits on the GPU.
+pollster = "1.0"
+tracing = "0.1"
+# The C ABI's stderr log: the simulator loading this library has no subscriber.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The stand-in producer: a native Vulkan renderer that hands the bridge
+# exportable slots exactly the way the CARLA plugin does.
+ash = "0.38"
+# Decode RADV test packets on hosts without NVDEC. Never linked by the appliance.
+moq-video = { version = "0.22.11", default-features = false, features = ["openh264"] }
+# Each test owns the directory its socket and lock file live in.
+tempfile = "3"
+
+[lints.clippy]
+# Every suppression says why, so the next lint audit can judge it.
+allow_attributes_without_reason = "warn"

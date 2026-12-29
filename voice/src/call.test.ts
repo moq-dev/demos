@@ -120,6 +120,18 @@ describe("clock", () => {
 		expect(log.offset).toBe(1000);
 	});
 
+	test("a delayed publish seeds the clock in media order before claiming overlapping audio", () => {
+		const log = new CallLog();
+		log.agent(arrival(0, 1010));
+		// An old reply's tail arrived before the new track was sent. Its publish
+		// record is missing. Only the replacement's first frame can place the clock.
+		log.received(20, 10, false);
+		log.received(0, 110, false);
+		log.agent(publish("replacement", 0, 40, 1100));
+		expect(log.offset).toBe(1000);
+		expect(log.reply.map((frame) => frame.track)).toEqual(["replacement", undefined]);
+	});
+
 	test("a replayed publish is not a second, overlapping one", () => {
 		const log = slow();
 		log.agent(publish("bot-audio", 1000, 2000, 1200));
@@ -518,5 +530,48 @@ describe("timeline", () => {
 				[2, arrival(100, 110)],
 			]),
 		).toEqual([2]);
+	});
+});
+
+describe("reply playback", () => {
+	test("out-of-order stats behind the playhead catch up even when it has not moved", () => {
+		const log = new CallLog();
+		for (const media of [0, 40, 80]) log.received(media, 100, false);
+		log.playhead(80);
+		log.received(60, 120, false); // At the cursor.
+		log.received(20, 130, false); // Before the cursor.
+		log.playhead(80);
+		expect(log.heard({ text: "test", start: 0, end: 100 })).toEqual([
+			"delivered",
+			"delivered",
+			"delivered",
+			"delivered",
+			"buffered",
+		]);
+	});
+
+	test("a full five-minute call advances without rereading played frames or scanning every publish", () => {
+		const log = new CallLog();
+		const duration = 300_000;
+		for (let media = 0; media < duration; media += 1000) {
+			log.agent(publish("voice", media, media + 1000, media));
+		}
+		let reads = 0;
+		const count = {
+			get(target: object, key: string | symbol) {
+				if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+				return Reflect.get(target, key);
+			},
+		};
+		log.reply = new Proxy<typeof log.reply>(log.reply, count);
+		log.publishes = new Proxy<typeof log.publishes>(log.publishes, count);
+		for (let media = 0; media < duration; media += 20) {
+			log.received(media, media + 10, false);
+			log.playhead(media + 20);
+		}
+		// Each frame touches the last frame, a binary search of the publishes, the holder
+		// and its predecessor, and the newly played frame.
+		expect(reads).toBeLessThanOrEqual(log.reply.length * (Math.ceil(Math.log2(log.publishes.length + 1)) + 4));
+		expect(log.reply.every((frame) => frame.played && frame.track === "voice")).toBe(true);
 	});
 });

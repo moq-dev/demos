@@ -33,12 +33,11 @@ function tile<S extends Tile["source"]>(source: S, x: number, y: number, positio
 
 const place = (x: number, y: number, s = 1): Required<Position> => ({ x, y, s });
 
-// A peer's tile at `x, y` that accepts moves at `handle` and echoes their IDs.
+// A peer's tile at `x, y` that accepts moves at `handle`.
 function remote(handle: string, x: number, y: number, position?: Required<Position>): Tile & { source: Remote } {
 	const window = {
 		position: new Signal<Position | undefined>(undefined),
 		handle: new Signal<string | undefined>(handle),
-		applied: new Signal<string[] | undefined>([]),
 	};
 	return tile({ role: "watch", location: { window }, located: new Signal(true) }, x, y, position);
 }
@@ -168,7 +167,7 @@ test("a lock with no move pending leaves the tile alone", () => {
 	r.gesture.down(at(100, 100));
 	r.gesture.move(at(600, 600));
 	r.gesture.up();
-	r.gesture.settle({ handle: "a", position: undefined, applied: [r.moves.peek()?.a?.id ?? ""] });
+	r.gesture.settle("a", [r.moves.peek()?.a?.id ?? ""]);
 	expect(r.moves.peek()).toBeUndefined();
 
 	const moved = peer.position.peek();
@@ -348,7 +347,7 @@ test("a lock mid-pinch leaves the tile in place instead of restoring an older dr
 	r.gesture.down(at(100, 100));
 	r.gesture.move(at(750, 750));
 	r.gesture.up();
-	r.gesture.settle({ handle: "a", position: undefined, applied: [r.moves.peek()?.a?.id ?? ""] });
+	r.gesture.settle("a", [r.moves.peek()?.a?.id ?? ""]);
 
 	r.gesture.touchStart([finger(1, 50, 100), finger(2, 150, 100)]);
 	r.gesture.touchMove([finger(1, 0, 100), finger(2, 200, 100)]);

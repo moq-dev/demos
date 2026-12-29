@@ -7,4 +7,12 @@
  */
 
 export { type AgentRecord, align, CallLog, type Packet, Timeline, type Word } from "./call";
-export { agent, caller, SESSION_ID, STATUS, type Ticket } from "./lib";
+export * from "./lib";
+export {
+	type AgentStatus,
+	type Outcome,
+	type Turn,
+	VoiceSession,
+	type VoiceSessionProps,
+	type VoiceState,
+} from "./session";

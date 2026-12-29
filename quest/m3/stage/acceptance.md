@@ -28,5 +28,4 @@ Implementation guidance:
 
 ## Related
 
-- [Define Stage v1 wire specification and golden binary/JSON test vectors](/quest/m3/stage/contract.md) - owns `stage/README.md` where final benchmarks and setup docs are published
 - [Pin fleet Nix/container packaging and run dual-GPU 16-agent acceptance](/quest/m2/fleet/packaging-and-acceptance.md) - companion acceptance gate for the server-rendered H.264 fleet simulator

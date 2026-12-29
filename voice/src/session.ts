@@ -1,0 +1,500 @@
+/** One voice agent and its calls. The host owns the status connection and the bot-check UI. */
+import * as Json from "@moq/json";
+import * as Publish from "@moq/publish";
+import { Clock, MediaClock, Net } from "@moq/publish";
+import { Derived, Effect, type Getter, type GetterInit, getter, Signal } from "@moq/signals";
+import * as Watch from "@moq/watch";
+import { type AgentRecord, CallLog, Timeline } from "./call";
+import { ReplyForwarder } from "./freeze";
+import * as Voice from "./lib";
+
+// An RTVI message as it travels on a transcript track. A reconnect on either side replays the
+// whole log, so each side numbers its records (`seq`, per publisher `epoch`) and the reader drops
+// what it has already seen.
+type Message = {
+	label: string;
+	type: string;
+	id?: string;
+	data?: Record<string, unknown>;
+	seq?: number;
+	epoch?: string;
+};
+
+// Snapshot published on the status broadcast.
+export type AgentStatus = Voice.AgentStatus;
+
+// The agent subscribes to this fixed-name track on our broadcast and publishes its own beside
+// its audio. Neither is in the catalog.
+const RTVI_TRACK = Voice.RTVI_TRACK;
+// The agent's own measurements of the call, a window of records.
+const TIMELINE_TRACK = Voice.TIMELINE_TRACK;
+const RTVI_VERSION = Voice.RTVI_VERSION;
+
+const DEFAULT_MAX_DURATION_SECS = 300;
+// How long to wait for the worker to announce our reply broadcast after we start publishing.
+const PICKUP_TIMEOUT_MS = 20_000;
+// A hangup this close to the limit is the limit: the agent stops at its own start time, which
+// lands slightly before our pickup.
+const LIMIT_SLACK_SECS = 15;
+// How long a live call waits for the agent's broadcast to come back before calling it dropped:
+// long enough to ride out a relay reconnect, short of leaving a dead call looking live.
+const RECONNECT_GRACE_MS = 5_000;
+// How soon to read the status again after a read fails, doubling up to the max.
+const STATUS_RETRY_MS = 1_000;
+const STATUS_RETRY_MAX_MS = 30_000;
+// Keep the visual scale in line with the watcher's maximum lookahead.
+export const BUFFER_LEAD_WINDOW_SECS = 30;
+
+export type Outcome =
+	| "unavailable"
+	| "challenge"
+	| "rate_limited"
+	| "offline"
+	| "busy"
+	| "daily_budget"
+	| "unsupported"
+	| "microphone"
+	| "no_microphone"
+	| "no_pickup"
+	| "dropped"
+	| "time_up";
+
+// Opus falls back to a WASM polyfill and the relay to WebSocket, so the hard requirements are a
+// secure context, capture, and an audio worklet.
+function supported(): boolean {
+	return (
+		globalThis.isSecureContext &&
+		typeof navigator.mediaDevices?.getUserMedia === "function" &&
+		typeof AudioWorkletNode !== "undefined" &&
+		typeof WebAssembly !== "undefined"
+	);
+}
+
+function microphoneError(error?: unknown): Outcome {
+	const name = error instanceof Error || error instanceof DOMException ? error.name : "";
+	return name === "NotFoundError" || name === "OverconstrainedError" ? "no_microphone" : "microphone";
+}
+
+// Ask before the bot check, so a refused prompt costs no token from the caller's rate limit.
+async function probeMicrophone(): Promise<Outcome | undefined> {
+	try {
+		const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+		for (const track of stream.getTracks()) track.stop();
+		return undefined;
+	} catch (err) {
+		return microphoneError(err);
+	}
+}
+
+function refusal(body: unknown): Outcome {
+	const error = Voice.parseRefusal(body);
+	return error === "challenge" || error === "rate_limited" ? error : "unavailable";
+}
+
+// Why the agent can't take a call right now, if it can't.
+function unavailable(state: AgentStatus | undefined): Outcome | undefined {
+	if (!state) return "offline";
+	if (state.budget_exhausted) return "daily_budget";
+	if (state.busy) return "busy";
+	return undefined;
+}
+
+/** A run of speech. The recognizer can still revise the interim suffix. */
+export type Turn = { who: "you" | "ai"; text: string; interim: string };
+
+export type VoiceState = "idle" | "checking" | "challenge" | "minting" | "dialing" | "live";
+
+export interface VoiceSessionProps {
+	/** Borrowed for capacity and the relay project. Calls dial their own connection. */
+	connection: Pick<Net.Connection, "origin" | "status"> & { readonly url: Getter<URL | undefined> };
+	/** Resolve with a Turnstile token. Remove the widget on abort, including after success. */
+	challenge: GetterInit<((signal: AbortSignal) => Promise<string>) | undefined>;
+	/** Defaults to /voice/token. */
+	tokenUrl?: GetterInit<string | undefined>;
+	/** Optionally route playback through a local origin. Its lifetime is the call's. */
+	replyOrigin?: (
+		effect: Effect,
+		connection: Net.Connection,
+		name: Net.Path.Valid,
+	) => NonNullable<Watch.PlayerProps["origin"]>;
+}
+
+/** Follow the agent's capacity immediately. Only start() requests microphone access. */
+export class VoiceSession {
+	readonly #props: VoiceSessionProps;
+	readonly #effects = new Effect();
+	#call?: Effect;
+
+	readonly #agent = new Signal<AgentStatus | undefined>(undefined);
+	readonly #state = new Signal<VoiceState>("idle");
+	readonly #outcome = new Signal<Outcome | undefined>(undefined);
+	readonly #transcript = new Signal<Turn[]>([]);
+	readonly #voice = new Signal<AudioNode | undefined>(undefined);
+	readonly #log = new Signal<CallLog | undefined>(undefined);
+	readonly #remaining = new Signal<number | undefined>(undefined);
+	readonly #freezeRemaining = new Signal<number | undefined>(undefined);
+	#forwarder?: ReplyForwarder;
+
+	readonly agent: Getter<AgentStatus | undefined> = this.#agent;
+	readonly state: Getter<VoiceState> = this.#state;
+	readonly outcome: Getter<Outcome | undefined> = this.#outcome;
+	readonly transcript: Getter<readonly Turn[]> = this.#transcript;
+	/** Decoded agent audio before volume, for lip sync. */
+	readonly voice: Getter<AudioNode | undefined> = this.#voice;
+	/** The current call's measurements, retained after hangup. */
+	readonly log: Getter<CallLog | undefined> = this.#log;
+	/** Seconds left while live. */
+	readonly remaining: Getter<number | undefined> = this.#remaining;
+	readonly freezeRemaining: Getter<number | undefined> = this.#freezeRemaining;
+	readonly configured: Getter<boolean>;
+	readonly connected: Getter<boolean>;
+	readonly #challenge: Getter<((signal: AbortSignal) => Promise<string>) | undefined>;
+
+	constructor(props: VoiceSessionProps) {
+		this.#props = props;
+		this.#challenge = getter(props.challenge);
+		this.configured = new Derived([props.connection.url, this.#challenge], (url, challenge) => {
+			if (!url || !challenge) return false;
+			try {
+				Voice.parseRelayProject(url);
+				return true;
+			} catch {
+				return false;
+			}
+		});
+		this.connected = new Derived([props.connection.status], (status) => status === "connected");
+		const status = new Watch.Broadcast({
+			origin: props.connection.origin,
+			name: Net.Path.from(Voice.STATUS),
+			catalogFormat: "manual",
+		});
+		this.#effects.cleanup(() => status.close());
+		this.#effects.run((effect) => {
+			const active = effect.get(status.out.active);
+			if (!active) return;
+			effect.cleanup(() => this.#agent.set(undefined));
+			// A read can fail while the broadcast is still up. Retry until it goes away.
+			let consumer: Json.Snapshot.Consumer<unknown> | undefined;
+			effect.cleanup(() => consumer?.close());
+			effect.spawn(async () => {
+				for (let backoff = STATUS_RETRY_MS; ; backoff = Math.min(backoff * 2, STATUS_RETRY_MAX_MS)) {
+					consumer = new Json.Snapshot.Consumer({ track: active.track("status") });
+					try {
+						for (;;) {
+							const next = await consumer.latest();
+							if (effect.abort.aborted) return;
+							if (!next) return this.#agent.set(undefined);
+							this.#agent.set(Voice.parseAgentStatus(next.value));
+							backoff = STATUS_RETRY_MS;
+						}
+					} catch {
+						if (effect.abort.aborted) return;
+						this.#agent.set(undefined);
+					} finally {
+						consumer.close();
+					}
+					try {
+						await Clock.sleep(Clock.Duration.millis(backoff), { signal: effect.abort });
+					} catch {
+						return;
+					}
+				}
+			});
+		});
+	}
+
+	/** Request the microphone, solve the challenge, then mint and dial a one-call ticket. */
+	async start(): Promise<void> {
+		if (this.#call || this.#effects.abort.aborted) return;
+		const relay = this.#props.connection.url.peek();
+		const challenge = this.#challenge.peek();
+		this.#transcript.set([]);
+		this.#log.set(undefined);
+		this.#outcome.set(undefined);
+		const busy = unavailable(this.agent.peek());
+		if (busy) return this.#finish(busy);
+		if (!relay || !challenge) return this.#finish("unavailable");
+		let project: string;
+		try {
+			project = Voice.parseRelayProject(relay);
+		} catch {
+			return this.#finish("unavailable");
+		}
+		if (!supported()) return this.#finish("unsupported");
+
+		const call = new Effect();
+		this.#call = call;
+		this.#state.set("checking");
+		const mic = await probeMicrophone();
+		if (call.abort.aborted) return;
+		if (mic) return this.#finish(mic);
+
+		this.#state.set("challenge");
+		const widget = new AbortController();
+		call.cleanup(() => widget.abort());
+		let token: string;
+		try {
+			token = await challenge(widget.signal);
+		} catch {
+			if (!call.abort.aborted) this.#finish("challenge");
+			return;
+		} finally {
+			widget.abort();
+		}
+		if (call.abort.aborted) return;
+		this.#state.set("minting");
+		try {
+			const res = await fetch(getter(this.#props.tokenUrl).peek() ?? "/voice/token", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ challenge: token }),
+				signal: call.abort,
+			});
+			const body: unknown = await res.json().catch(() => undefined);
+			if (call.abort.aborted) return;
+			if (!res.ok) return this.#finish(refusal(body));
+			const ticket = Voice.parseTicket(body, project);
+			const latest = this.agent.peek();
+			const reason = unavailable(latest);
+			if (reason) return this.#finish(reason);
+			const url = Voice.callRelayUrl(relay, ticket);
+			this.#dial(call, url, ticket.id, latest?.max_duration_secs || DEFAULT_MAX_DURATION_SECS);
+		} catch (error) {
+			if (call.abort.aborted) return;
+			console.error("voice: could not start call", error);
+			this.#finish("unavailable");
+		}
+	}
+
+	/** Hang up or cancel an in-progress attempt. The session may be started again. */
+	stop(): void {
+		this.#forwarder?.resume();
+		if (this.#call) this.#finish();
+	}
+
+	/** Pause network forwarding while already-buffered audio continues playing. */
+	freeze(durationMs = 3000): boolean {
+		return this.#forwarder?.freeze(durationMs) ?? false;
+	}
+
+	/** Hang up and stop following capacity. Never closes the borrowed connection. */
+	close(): void {
+		this.stop();
+		this.#effects.close();
+	}
+
+	#finish(outcome?: Outcome) {
+		this.#forwarder?.resume();
+		this.#call?.close();
+		this.#call = undefined;
+		this.#remaining.set(undefined);
+		this.#outcome.set(outcome);
+		this.#state.set("idle");
+	}
+
+	#dial(call: Effect, url: URL, id: Voice.SessionId, limit: number) {
+		this.#state.set("dialing");
+		const log = new CallLog();
+		this.#log.set(log);
+		const connection = new Net.Connection({ url });
+		call.cleanup(() => connection.close());
+		const announced = this.#publish(call, connection, id);
+		const cancelPickup = call.run((effect) => {
+			effect.timer(() => {
+				// Without a catalog (e.g. a failed capture worklet), the agent never saw the call.
+				this.#finish(announced.peek() ? (unavailable(this.agent.peek()) ?? "no_pickup") : "unavailable");
+			}, Clock.Duration.millis(PICKUP_TIMEOUT_MS));
+		});
+
+		const name = Net.Path.from(Voice.agent(id));
+		const forwarder = this.#props.replyOrigin ? undefined : new ReplyForwarder(call, connection, name);
+		this.#forwarder = forwarder;
+		if (forwarder) {
+			call.watch(forwarder.remaining, (remaining) => this.#freezeRemaining.set(remaining));
+			call.watch(forwarder.finished, (finished) => (log.replyFinished = finished));
+			call.cleanup(() => {
+				this.#forwarder = undefined;
+				this.#freezeRemaining.set(undefined);
+			});
+		}
+		const playbackOrigin = this.#props.replyOrigin
+			? this.#props.replyOrigin(call, connection, name)
+			: (() => {
+					if (!forwarder) throw new Error("reply forwarding is unavailable");
+					return forwarder.origin;
+				})();
+		const player = new Watch.Player({
+			origin: playbackOrigin,
+			name,
+			audio: { volume: 1 },
+			delay: Clock.Duration.millis(100),
+			// The agent sends its reply up to ~25s ahead of real time.
+			lookahead: Clock.Duration.secs(BUFFER_LEAD_WINDOW_SECS),
+		});
+		call.cleanup(() => player.close());
+		const audio = player.audio.out;
+		call.run((effect) => effect.set(this.#voice, effect.get(audio.root)));
+		call.watch(audio.timestamp, (time) => log.playhead(time?.asMillis()));
+		call.watch(audio.buffered, (ranges) =>
+			log.buffer(ranges.map(({ start, end }) => ({ start: start.asMillis(), end: end.asMillis() }))),
+		);
+		call.watch(audio.stalled, (stalled) => log.replying(!stalled, MediaClock.now().asMillis()));
+		call.watch(audio.stats, (stats) => {
+			if (stats) log.audioStats(stats);
+		});
+		this.#listen(call, player, log, limit, cancelPickup);
+	}
+
+	#publish(call: Effect, connection: Net.Connection, id: Voice.SessionId) {
+		const microphone = new Publish.Source.Microphone();
+		call.cleanup(() => microphone.close());
+		const source = call.computed((effect) => effect.get(microphone.out.source)?.audio);
+		const capture = new Publish.Audio.Capture({ source });
+		call.cleanup(() => capture.close());
+		// As with the publisher element, the first announcement should already list audio.
+		const announce = new Signal(false);
+		const broadcast = new Publish.Broadcast({
+			origin: connection.origin,
+			name: Net.Path.from(Voice.caller(id)),
+			announce,
+		});
+		call.cleanup(() => broadcast.close());
+		const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, bandwidth: connection.allocator });
+		call.cleanup(() => encoder.close());
+		call.run((effect) => {
+			const state = effect.get(microphone.out.state);
+			if (state.kind === "ended")
+				return this.#finish(microphoneError(state.reason === "error" ? state.error : undefined));
+			if (effect.get(encoder.out.error)) return this.#finish("unavailable");
+			if (effect.get(encoder.out.catalog)) announce.set(true);
+		});
+
+		// There are only two outgoing messages. Replay the same first record on reconnect.
+		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(
+			"",
+		);
+		const ready: Message = {
+			epoch,
+			seq: 0,
+			label: "rtvi-ai",
+			type: "client-ready",
+			id: crypto.randomUUID(),
+			data: { version: RTVI_VERSION, about: { library: "moq.dev" } },
+		};
+		call.run((effect) => {
+			const active = effect.get(broadcast.out.active);
+			if (!active) return;
+			const track = active.createTrack(RTVI_TRACK, { compression: "deflate" });
+			if (!track) throw new Error(`the track ${RTVI_TRACK} already exists`);
+			const producer = new Json.Stream.Producer<Message>({ track });
+			const at = Net.Time.Timestamp.unscaled(0n);
+			// Effects unwind in reverse registration order. Finish the log synchronously
+			// before releasing its broadcast and finally the call's connection.
+			effect.cleanup(() => {
+				try {
+					if (call.abort.aborted)
+						producer.append({ epoch, seq: 1, label: "moq-transport", type: "session-ending" }, at);
+					producer.finish();
+				} finally {
+					producer.close();
+				}
+			});
+			producer.append(ready, at);
+		});
+		return announce;
+	}
+
+	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number, cancelPickup: () => void) {
+		let liveAt: number | undefined;
+		const hangup = () => {
+			const elapsed = liveAt === undefined ? 0 : (performance.now() - liveAt) / 1000;
+			this.#finish(liveAt !== undefined && elapsed >= limit - LIMIT_SLACK_SECS ? "time_up" : "dropped");
+		};
+
+		// Keep both tracks' replay cursors across reconnections.
+		let epoch: string | undefined;
+		let seq = -1;
+		const segments = new Set<unknown>();
+		const timeline = new Timeline();
+		call.run((effect) => {
+			const active = effect.get(player.broadcast.out.active);
+			if (!active) {
+				if (liveAt !== undefined) effect.timer(hangup, Clock.Duration.millis(RECONNECT_GRACE_MS));
+				return;
+			}
+			if (liveAt === undefined) {
+				cancelPickup();
+				log.replyFinished = false;
+				const start = performance.now();
+				liveAt = start;
+				this.#state.set("live");
+				this.#remaining.set(limit);
+				call.timer(() => this.#finish("time_up"), Clock.Duration.secs(limit));
+				call.interval(() => {
+					this.#remaining.set(Math.max(0, Math.ceil(limit - (performance.now() - start) / 1000)));
+				}, Clock.Duration.secs(1));
+			}
+			const records = new Json.Window.Consumer<AgentRecord>({ track: active.track(TIMELINE_TRACK).subscribe() });
+			effect.cleanup(() => records.close());
+			effect.spawn(async () => {
+				for await (const { value } of records) {
+					if (effect.abort.aborted) return;
+					if ("push" in value && timeline.accept(value.push.index, value.push.value)) log.agent(value.push.value);
+				}
+			});
+			const messages = new Json.Stream.Consumer<Message>({ track: active.track(RTVI_TRACK).subscribe() });
+			effect.cleanup(() => messages.close());
+			effect.spawn(async () => {
+				for await (const { value } of messages) {
+					if (effect.abort.aborted) return;
+					if (typeof value.seq === "number") {
+						if (value.epoch !== epoch) {
+							epoch = value.epoch;
+							seq = -1;
+						}
+						if (value.seq <= seq) continue;
+						seq = value.seq;
+					}
+					const { label, type, data } = value;
+					if (label === "moq-transport") {
+						if (type === "session-ending") return hangup();
+						continue;
+					}
+					const text = data?.text;
+					switch (type) {
+						case "user-started-speaking":
+							this.#forwarder?.resume();
+							player.reset();
+							log.reset();
+							break;
+						case "user-transcription":
+							if (typeof text === "string") this.#say("you", text, data?.final === true);
+							break;
+						case "bot-output":
+							if (typeof text === "string" && !segments.has(data?.segment_id)) {
+								segments.add(data?.segment_id);
+								this.#say("ai", text, true);
+							}
+							break;
+						case "error":
+							if (data?.fatal === true) return this.#finish("dropped");
+							break;
+					}
+				}
+			});
+		});
+	}
+
+	#say(who: Turn["who"], text: string, final: boolean) {
+		const turns = this.#transcript.peek().slice();
+		const last = turns.at(-1);
+		// Only the last turn can still have an interim when the other side cuts in.
+		if (last?.interim && last.who !== who) {
+			turns.pop();
+			if (last.text) turns.push({ ...last, interim: "" });
+		}
+		const previous = turns.at(-1)?.who === who ? (turns.pop()?.text ?? "") : "";
+		turns.push({ who, text: final ? `${previous} ${text}`.trim() : previous, interim: final ? "" : text });
+		this.#transcript.set(turns);
+	}
+}
