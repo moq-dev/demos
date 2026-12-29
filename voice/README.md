@@ -12,7 +12,7 @@ Browser frontend (`<moq-voice>`, `@moq/demo-voice`) and `/voice/token` Cloudflar
 
 1. The component follows the public `voice/status` broadcast on the voice relay project to check agent capacity (`active`, `max`, `busy`, `budget_exhausted`).
 2. When a visitor starts a call, the page sends a Cloudflare Turnstile challenge as `application/json` to `POST /voice/token` on the page's origin (`@moq/demo-voice/worker`).
-3. The Worker limits calls per IPv4 address or IPv6 `/64` and checks that Turnstile passed on the request hostname. It returns a 16-character session ID and a 360-second JWT with these grants.
+3. The Worker limits calls per IPv4 address or IPv6 `/64` and checks that Turnstile passed on an allowed hostname (by default, the request hostname). It returns a 16-character session ID and a 360-second JWT with these grants.
    - **publish:** `viewer/voice/{id}.hang` (caller microphone + RTVI `transcript.json.z`, capped together at 256,000 bits/s)
    - **subscribe:** `voice/{id}.hang` (agent audio + RTVI `transcript.json.z`) and `voice/status`
 
@@ -38,6 +38,7 @@ See [`../shared/ui/EMBED.md#voice`](../shared/ui/EMBED.md#voice) for embedding `
 | `VOICE_PROJECT` | Relay project root for minted tokens |
 | `VOICE_KEY` | Signing JWK secret on `VOICE_PROJECT` |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret key |
+| `VOICE_TURNSTILE_HOSTNAMES` | Optional comma-separated list of exact widget hostnames for proxies or test keys. Replaces the request hostname check. Keep test hostnames out of production. |
 | `VOICE_RATE_LIMIT` | Cloudflare rate-limiting binding (`limit({ key })`) |
 
 ## Development

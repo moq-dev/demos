@@ -175,6 +175,18 @@ describe("POST /voice/token", () => {
 		}
 	});
 
+	test("configured Turnstile hostnames replace the request hostname and match exactly", async () => {
+		const allowed = { VOICE_TURNSTILE_HOSTNAMES: "proxy.example, Test.Example" };
+		for (const hostname of ["proxy.example", "test.example"]) {
+			using _ = siteverify(hostname);
+			expect((await mint(env(allowed))).status).toBe(200);
+		}
+		for (const hostname of ["moq.dev", "sub.test.example", null]) {
+			using _ = siteverify(hostname);
+			expect((await mint(env(allowed))).status).toBe(403);
+		}
+	});
+
 	test("invalid bindings fail before reading the IP, rate limiting or verifying a challenge", async () => {
 		using _ = siteverify();
 		using log = spyOn(console, "error").mockImplementation(() => {});
@@ -188,6 +200,9 @@ describe("POST /voice/token", () => {
 			{ VOICE_KEY: JSON.stringify({ ...key, scope: { root: "other" } }) },
 			{ TURNSTILE_SECRET_KEY: undefined },
 			{ TURNSTILE_SECRET_KEY: " " },
+			{ VOICE_TURNSTILE_HOSTNAMES: "" },
+			{ VOICE_TURNSTILE_HOSTNAMES: "moq.dev, *.example" },
+			{ VOICE_TURNSTILE_HOSTNAMES: "https://moq.dev" },
 			{ VOICE_RATE_LIMIT: undefined },
 			{ VOICE_RATE_LIMIT: {} as Env["VOICE_RATE_LIMIT"] },
 		];

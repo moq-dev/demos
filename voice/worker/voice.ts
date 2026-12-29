@@ -12,6 +12,8 @@ export interface VoiceEnv {
 	VOICE_KEY?: string;
 	/** The moq.dev Turnstile widget's secret key. A secret. */
 	TURNSTILE_SECRET_KEY?: string;
+	/** Comma-separated exact widget hostnames for proxies or test keys. Defaults to the request hostname. */
+	VOICE_TURNSTILE_HOSTNAMES?: string;
 	/** Cloudflare's rate limiting binding, keyed per address. */
 	VOICE_RATE_LIMIT: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
@@ -49,6 +51,16 @@ export async function ticket(request: Request, env: VoiceEnv): Promise<Response>
 	if (typeof secret !== "string" || !secret.trim()) return unconfigured("TURNSTILE_SECRET_KEY");
 	if (typeof limiter?.limit !== "function") return unconfigured("VOICE_RATE_LIMIT");
 
+	const allowed = env.VOICE_TURNSTILE_HOSTNAMES;
+	let hostnames = [new URL(request.url).hostname];
+	if (allowed !== undefined) {
+		if (typeof allowed !== "string") return unconfigured("VOICE_TURNSTILE_HOSTNAMES");
+		hostnames = allowed.split(",").map((host) => host.trim().toLowerCase());
+		if (hostnames.some((host) => !host || host.includes("*") || URL.parse(`https://${host}`)?.hostname !== host)) {
+			return unconfigured("VOICE_TURNSTILE_HOSTNAMES");
+		}
+	}
+
 	const id = Voice.sessionId();
 	const claims = {
 		root: project,
@@ -73,7 +85,12 @@ export async function ticket(request: Request, env: VoiceEnv): Promise<Response>
 	const verified = await fetch(SITEVERIFY, { method: "POST", body: form });
 	if (!verified.ok) throw new Error(`Turnstile siteverify answered ${verified.status}`);
 	const result = (await verified.json()) as { success?: unknown; hostname?: unknown } | null;
-	if (result?.success !== true || !result.hostname || result.hostname !== new URL(request.url).hostname) {
+	if (
+		result?.success !== true ||
+		typeof result.hostname !== "string" ||
+		!result.hostname ||
+		!hostnames.includes(result.hostname.toLowerCase())
+	) {
 		return refuse("challenge", 403);
 	}
 
