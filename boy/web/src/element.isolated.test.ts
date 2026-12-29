@@ -50,6 +50,26 @@ for (const attribute of ["prefix", "prefix-game"] as const) {
 	});
 }
 
+test("every JS prefix setter refuses a bad path and restores its own default", () => {
+	const el = new MoqBoy();
+	document.body.append(el);
+	for (const [property, attribute, fallback] of [
+		["prefixPath", "prefix", "boy"],
+		["prefixGame", "prefix-game", "boy/game"],
+		["prefixViewer", "prefix-viewer", "boy/viewer"],
+	] as const) {
+		expect(() => {
+			el[property] = "/bad";
+		}).toThrow();
+		expect(el.connection.enabled.peek()).toBe(false);
+		el[property] = "custom";
+		expect(el.getAttribute(attribute)).toBe("custom");
+		expect(el.connection.enabled.peek()).toBe(true);
+		el.removeAttribute(attribute);
+		expect(el[property]).toBe(fallback);
+	}
+});
+
 // A page's explicit disable wins: correcting a refused path must not turn the element back on.
 test("an explicit disable survives an invalid path being corrected", async () => {
 	const el = new MoqBoy();

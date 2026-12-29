@@ -1,8 +1,8 @@
 /** Browser entry. Turnstile locates widgets in the document, outside the shadow root. */
 import { Net } from "@moq/publish";
-import { Derived, Signal } from "@moq/signals";
+import { Derived } from "@moq/signals";
 import { create } from "@moq-demos/ui/dom";
-import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { parseSameOriginUrl } from "./lib";
 import { VoiceSession } from "./session";
 import { mountStage } from "./stage";
@@ -79,24 +79,32 @@ async function verify(container: HTMLElement, sitekey: string, signal: AbortSign
 	});
 }
 
+const attributes = {
+	"site-key": Attr.string(),
+	"token-url": Attr.string((value) => {
+		if (window.location.origin === "null" && value.startsWith("/") && value[1] !== "/" && value[1] !== "\\") return;
+		parseSameOriginUrl(value, window.location.origin);
+	}),
+};
+
 /** A compact voice stage by default. Set full to add the packet transcript and legend. */
-export default class MoqVoice extends EmbedElement {
-	static observedAttributes = [...EMBED_ATTRIBUTES, "site-key", "token-url", "full"];
-	readonly #siteKey = new Signal<string | undefined>(undefined);
-	readonly #tokenUrl = new Signal<string | undefined>(undefined);
+export default class MoqVoice extends EmbedElement<typeof attributes> {
+	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
 
 	constructor() {
 		super({
 			name: "Voice AI",
 			css,
+			attributes,
+			layout: "compact-default",
 			connect: (enabled) => new Net.Connection({ enabled }),
 			play: (stage) => {
 				const container = create("div", { slot: "challenge" });
 				this.append(container);
 				const session = new VoiceSession({
 					connection: stage.connection,
-					tokenUrl: this.#tokenUrl,
-					challenge: new Derived([this.#siteKey], (key) =>
+					tokenUrl: this.values["token-url"],
+					challenge: new Derived([this.values["site-key"]], (key) =>
 						key ? (signal: AbortSignal) => verify(container, key, signal) : undefined,
 					),
 				});
@@ -110,32 +118,20 @@ export default class MoqVoice extends EmbedElement {
 		});
 	}
 
-	override connectedCallback(): void {
-		this.compact = !this.hasAttribute("full");
-		super.connectedCallback();
+	get siteKey(): string | undefined {
+		return this.values["site-key"].peek();
 	}
 
-	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
-		super.attributeChangedCallback(name, oldValue, newValue);
-		if (name === "site-key") this.#siteKey.set(newValue ?? undefined);
-		else if (name === "token-url") {
-			try {
-				this.#tokenUrl.set(
-					newValue === null
-						? undefined
-						: window.location.origin === "null" &&
-								newValue.startsWith("/") &&
-								newValue[1] !== "/" &&
-								newValue[1] !== "\\"
-							? newValue
-							: parseSameOriginUrl(newValue, window.location.origin).href,
-				);
-			} catch (error) {
-				this.refuse(name, true);
-				throw error;
-			}
-			this.refuse(name, false);
-		} else if (name === "full") this.compact = newValue === null;
+	set siteKey(value: string | undefined) {
+		this.setValue("site-key", value);
+	}
+
+	get tokenUrl(): string | undefined {
+		return this.values["token-url"].peek();
+	}
+
+	set tokenUrl(value: string | undefined) {
+		this.setValue("token-url", value);
 	}
 }
 

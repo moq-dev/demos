@@ -73,8 +73,10 @@ test("a window peers may not move hides its handle and echoes from them", async 
 		local.peers.positions.set({ peer: { x: 0.5, id: "m1" } });
 		await flush();
 		expect(extras.location.window.handle.peek()).toBe(local.window.handle.peek());
-		// An empty list still tells peers to wait for the echo.
 		expect(extras.location.window.applied.peek()).toEqual([]);
+		local.window.applied.set(["m2"]);
+		await flush();
+		expect(extras.location.window.applied.peek()).toEqual(["m2"]);
 		expect(extras.location.peers.positions.peek()).toEqual({ peer: { x: 0.5, id: "m1" } });
 
 		local.window.movable.set(false);
@@ -173,14 +175,15 @@ test("an oversized chat message is truncated without losing later messages on th
 
 const longId = "a".repeat(65);
 const positions = (count: number) =>
-	Object.fromEntries(Array.from({ length: count }, (_, i) => [`peer${i}`, { x: 1 }]));
+	Object.fromEntries(Array.from({ length: count }, (_, i) => [`peer${i}`, { x: 1, id: `id${i}` }]));
 
 for (const [name, invalid] of [
 	["coordinate", { window: { position: { x: "left" } } }],
 	["window handle", { window: { handle: longId } }],
 	["applied ID", { window: { applied: [longId] } }],
 	["applied count", { window: { applied: Array(129).fill("id") } }],
-	["peer handle", { peers: { positions: { [longId]: {} } } }],
+	["peer handle", { peers: { positions: { [longId]: { id: "m1" } } } }],
+	["missing request ID", { peers: { positions: { a: { x: 0.5 } } } }],
 	["request ID", { peers: { positions: { a: { id: longId } } } }],
 	["position count", { peers: { positions: positions(129) } }],
 ] as const) {

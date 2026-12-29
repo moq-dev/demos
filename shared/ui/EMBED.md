@@ -33,7 +33,9 @@ Each element adds its own attributes, listed on its class. All of them share thr
 | `compact` | Fill a 16:9 stage instead of laying out a page section. |
 | `paused` | Stay idle and show a play button, which removes the attribute. |
 
-Each is also a property (`el.url`, `el.compact`, `el.paused`).
+Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud and World, `viewerPrefix` and `singleViewer` on World, and `siteKey` and `tokenUrl` on Voice.
+
+An invalid URL or path immediately stops playback, even on a lent connection. JavaScript setters throw synchronously. The browser reports exceptions from HTML attribute changes to the page's error handler. Correct or clear each invalid input to resume. Assign `undefined` to reset a path or URL. Setting `el.url` only updates the element's own relay and does not copy the URL into the markup.
 
 ## When it plays
 
@@ -65,6 +67,8 @@ stage.connection = connection; // assign undefined to take it back
 
 The element never dials, configures, or closes a lent connection, and its own stays idle meanwhile. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
 
+The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `viewers`, and `allocator`, and call `announced()`. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
+
 ## Size
 
 A compact element fills its container's width at 16:9 and is laid out for 400px and up. Size it like any element; the page's rules win over the element's own:
@@ -93,12 +97,62 @@ Set these on any ancestor, usually `:root`, and the demo takes them on. Each fal
 
 Tailwind drops theme variables that no class uses, and a demo's shadow root is not scanned. Declare them with `@theme static`.
 
-**Never declare `--color-*` or `--font-*` inside a demo.** Custom properties inherit through a shadow root, but a declaration on `:host` replaces the inherited value, and the page's branding with it. [`theme.css`](src/theme.css) reads each token once into a private alias (`--_bg: var(--color-bg, #06121f)`). Style with the aliases.
+`EmbedElement` prepends [`embed.css`](src/embed.css) to every demo stylesheet. Its [`theme.css`](src/theme.css) reads each token once into a private alias (`--_bg: var(--color-bg, #06121f)`). Style with the aliases. The constructor rejects demo stylesheets that declare `--color-*` or `--font-*`, since a declaration on `:host` overrides the page's branding. References and comments are fine.
 
 ## Host build
 
-- The packages ship TypeScript source and use Vite's `?inline`, `?raw`, and `?no-inline` imports, so bundle them with Vite.
-- `@moq/watch` and `@moq/publish` load their worklets from `blob:` URLs. Under a CSP that forbids those, host the files and call each package's `assets("/assets/")` once.
+### Use a git submodule
+
+Hosts such as moq.dev, moq.pro, and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
+
+```sh
+git submodule add https://github.com/moq-dev/demos.git demos
+# On a fresh checkout, including CI
+git submodule update --init demos
+```
+
+Add `shared/ui` and the demos you use to the host's workspace. For example, merge these fields into the host's `package.json` for MoQ Boy with Bun.
+
+```json
+{
+  "workspaces": ["demos/shared/ui", "demos/boy/web"],
+  "dependencies": {
+    "@moq-demos/ui": "workspace:*",
+    "@moq/demo-boy": "workspace:*"
+  }
+}
+```
+
+Run `bun install` once at the host root and commit the host lockfile with the submodule pin. A separate install inside `demos/` can give the elements a second copy of `@moq/net`. A lent `Moq.Connection` must come from the same module instance the element uses.
+
+If the host also pins `moq/` as a submodule, include its JS packages in that same workspace (for example, `moq/js/net` and `moq/js/signals`). Use `workspace:*` for the host's direct dependencies and align the submodule revisions so the local versions satisfy the demos' `@moq/*` ranges. Check the lockfile for duplicate resolutions after each update. In particular, `@moq/net` must resolve to the same file from the host, `demos/shared/ui`, and the demo.
+
+### Host media under a strict CSP
+
+For a page that disallows `blob:` worklets, add the media packages the page uses as direct dependencies of the Vite app. Use their published packages or, for a local `moq/` checkout, register their built `moq/js/watch/dist` and `moq/js/publish/dist` packages as workspaces in place of the source packages. The plugin resolves each package from Vite's `root` and needs an `assets/` directory beside its entry point.
+
+```ts
+// vite.config.ts
+import { media } from "@moq-demos/ui/vite-plugin-moq-assets";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [media("@moq/watch", "@moq/publish")],
+});
+```
+
+In the browser, configure each package once before registering elements that might start media. Omit unused packages from both snippets.
+
+```ts
+import { assets as publishAssets } from "@moq/publish";
+import { assets as watchAssets } from "@moq/watch";
+
+watchAssets("/assets/");
+publishAssets("/assets/");
+await import("@moq/demo-boy/element");
+```
+
+The plugin serves `/assets/` in development and emits the same files under `dist/assets/` on build. Identical files are shared. Conflicting filenames or missing assets stop startup or build. Deploy that directory at the origin's `/assets/` on every upgrade. Allow same-origin scripts, workers, and fetches in the CSP and serve `.js` and `.mjs` as JavaScript and `.wasm` as `application/wasm`. The libav fallback also needs permission to compile WebAssembly (`'wasm-unsafe-eval'` in `script-src`).
 
 ### Voice
 
@@ -123,8 +177,34 @@ session.close();
 
 ## Adding a demo
 
-1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. The base handles every rule under "When it plays" about being idle.
-2. Never set the connection's `url` or `enabled`, or close it, in the player. It may be the page's.
-3. Import `@moq-demos/ui/embed.css` from the stylesheet and use its `--_*` aliases. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
-4. Export `./element` and `./embed`.
-5. Test with `@moq-demos/ui/test-dom`: the exports, that page tokens win inside the shadow root, and that a lent connection is neither dialed nor closed.
+1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. Use the stage's borrowed connection. If mounting throws, the base disables its own connection before rethrowing.
+2. Declare demo attributes with `Attr.path(defaultPath?)`, `Attr.flag()`, or `Attr.string(validate?)`. A validator throws to refuse a value. Pass the descriptor map as `attributes` and include every key alongside `EMBED_ATTRIBUTES` in `static observedAttributes`. Construction fails if any are missing. Read the parsed signals from `this.values` and route property setters through `this.setValue`. The base owns `attributeChangedCallback` and handles refusal and recovery.
+3. Choose a `layout`. The default, `full-default`, fills a page unless `compact` is set. Use `compact-only` for a stage with no full layout. Use `compact-default` to start compact and let hosts select the full layout with `full` or `el.compact = false`.
+4. Pass only the demo's CSS. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
+5. Export `./element` and `./embed`. Test with `@moq-demos/ui/test-dom` that the exports work, page tokens win inside the shadow root, and a lent connection stays under host control.
+
+For example, a player can subscribe to `this.values.broadcast` for the lifetime of a stage.
+
+```ts
+const attributes = { broadcast: Attr.path("demo/live") };
+
+class Demo extends EmbedElement<typeof attributes> {
+	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
+
+	constructor() {
+		super({
+			name: "Demo", css, attributes,
+			connect: (enabled) => new Moq.Connection({ enabled }),
+			play: (stage) => mount(stage, this.values.broadcast),
+		});
+	}
+
+	get broadcast() {
+		return this.values.broadcast.peek();
+	}
+
+	set broadcast(value: string | undefined) {
+		this.setValue("broadcast", value);
+	}
+}
+```
