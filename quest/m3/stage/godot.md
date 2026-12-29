@@ -6,7 +6,7 @@ Prove the Stage v1 wire contract is genuinely engine-agnostic by shipping a stoc
 
 ## Plan
 
-Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`mujoco.md`](/quest/m3/stage/mujoco.md) once [`contract.md`](/quest/m3/stage/contract.md) locks the Stage v1 contract and golden vectors (live browser integration against `<moq-stage>` and `stage/README.md` bitrate tables run in [`acceptance.md`](/quest/m3/stage/acceptance.md)). Deliberately contrasts with [`quest/m2/fleet/bridge-gate.md`](/quest/m2/fleet/bridge-gate.md): because the viewer renders the scene client-side, stock `godot --headless` runs on CPU with zero GPU, zero Weston compositor, zero custom engine build, and zero server-side H.264 encoding.
+Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`mujoco.md`](/quest/m3/stage/mujoco.md) (live browser integration against `<moq-stage>` and `stage/README.md` bitrate tables run in [`acceptance.md`](/quest/m3/stage/acceptance.md)). Deliberately contrasts with [`quest/m2/fleet/bridge-gate.md`](/quest/m2/fleet/bridge-gate.md): because the viewer renders the scene client-side, stock `godot --headless` runs on CPU with zero GPU, zero Weston compositor, zero custom engine build, and zero server-side H.264 encoding.
 
 Implementation guidance:
 - **Thin Rust MoQ publisher (`stage/godot/rs/`, added to root `Cargo.toml` as `moq-stage-godot`):**
@@ -14,7 +14,7 @@ Implementation guidance:
   - Listens on a local framed loopback TCP or Unix socket speaking a small, documented engine-ingest protocol:
     - Engine sends: `RegisterAsset { asset_id, kind, lod, bytes }` (hashed with SHA-256 and published on `assets/{sha256}`), `SetManifest { ... }`, `PoseFrame { timestamp_us, keyframe, entities, cameras }`, and `Telemetry { ... }`.
     - Publisher sends back: `Demand { active: bool }` (so Godot parks physics when zero viewers watch) and sanitized `TeleopCommand { agent_id, kind, values }` after enforcing **exclusive per-agent leases keyed by `(pilotId, publisher identity)`** with 250 ms heartbeats, 1 s missing-heartbeat watchdog, 30 s unchanged-command idle timeout, and lease-scoped `estop`/`reset_estop` in Rust.
-  - Encodes Stage v1 world-space binary `state` frames (verified byte-for-byte against the golden test vectors in `stage/fixtures/` from [`contract.md`](/quest/m3/stage/contract.md), emitting deltas only when an entity/camera moved >0.5 mm or >0.05° since the last value sent) and enforces bounded frame/asset sizes (≤ 4 MiB coarse / ≤ 24 MiB fine) on the ingest socket.
+  - Encodes Stage v1 world-space binary `state` frames (verified byte-for-byte against the golden test vectors in `stage/fixtures/` from [the Stage v1 contract](/stage/README.md), emitting deltas only when an entity/camera moved >0.5 mm or >0.05° since the last value sent) and enforces bounded frame/asset sizes (≤ 4 MiB coarse / ≤ 24 MiB fine) on the ingest socket.
 - **Stock Godot 4 scene & GDScript exporter (`stage/godot/project/`):**
   - Runs on unmodified stock Godot 4.7+ (`godot --headless --path stage/godot/project`).
   - Uses Godot's native `GLTFDocument` + `GLTFState` in GDScript to export actor subtrees (`StaticBody3D` / `RigidBody3D` / `CharacterBody3D` meshes, already Y-up right-handed!) to binary `.glb` at startup and register them (plus explicit `controllable.agentId` declarations, an optional pre-baked `.spz` environment file, and `--video-broadcast <path>` surface binding) with `moq-stage-godot`.
@@ -26,7 +26,7 @@ Implementation guidance:
 
 ## Required
 
-- [Define Stage v1 wire specification and golden binary/JSON test vectors](/quest/m3/stage/contract.md) - defines the Stage v1 wire contract and `stage/fixtures/` golden vectors targeted by this exporter
+- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - provides the complete record-level hostile vectors and compact overflow fixture format before Godot's Rust publisher codec is written
 
 ## Related
 

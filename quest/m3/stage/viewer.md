@@ -6,7 +6,7 @@ Ship the core embeddable browser package `@moq/demo-stage` (`stage/web`, exporti
 
 ## Plan
 
-Runs in parallel with [`mujoco.md`](/quest/m3/stage/mujoco.md) and [`godot.md`](/quest/m3/stage/godot.md) once [`contract.md`](/quest/m3/stage/contract.md) lands; live MoQ video textures and interactive robot teleop layer cleanly on top in parallel via [`video-textures.md`](/quest/m3/stage/video-textures.md) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md).
+Runs in parallel with [`mujoco.md`](/quest/m3/stage/mujoco.md) and [`godot.md`](/quest/m3/stage/godot.md). Live MoQ video textures and interactive robot teleop layer cleanly on top in parallel via [`video-textures.md`](/quest/m3/stage/video-textures.md) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md).
 
 Implementation guidance:
 - **Wire codec (`stage/web/src/wire.ts`):**
@@ -33,7 +33,7 @@ Implementation guidance:
 
 ## Required
 
-- [Define Stage v1 wire specification and golden binary/JSON test vectors](/quest/m3/stage/contract.md) - provides the canonical `stage/README.md` wire contract and `stage/fixtures/` golden vectors
+- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - completes the record-level hostile conformance vectors and removes binary overflow bloat before viewer decoding is written
 
 ## Related
 

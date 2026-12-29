@@ -64,6 +64,7 @@ check-js:
     set -euo pipefail
     source shared/jobs.sh
     run_job biome bunx biome check .
+    run_job stage bun test stage/fixtures/verify.test.ts
     for pkg in shared/ui boy/web carla/web world/web pointcloud/web hang/app sites voice; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test

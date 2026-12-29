@@ -1,0 +1,58 @@
+[
+	{
+		"type": "ik_target",
+		"sequence": 1,
+		"timestamps": [
+			{
+				"label": "sent",
+				"ts": 1250000
+			}
+		],
+		"x": 2.25,
+		"y": 1,
+		"z": -0.5,
+		"gripper": 0.75
+	},
+	{
+		"type": "drive",
+		"sequence": 2,
+		"timestamps": [
+			{
+				"label": "sent",
+				"ts": 1500000
+			}
+		],
+		"linear": 0.5,
+		"angular": -0.25
+	},
+	{
+		"type": "estop",
+		"sequence": 3,
+		"timestamps": [
+			{
+				"label": "sent",
+				"ts": 1750000
+			}
+		]
+	},
+	{
+		"type": "reset_estop",
+		"sequence": 4,
+		"timestamps": [
+			{
+				"label": "sent",
+				"ts": 2000000
+			}
+		]
+	},
+	{
+		"type": "respawn",
+		"sequence": 5,
+		"timestamps": [
+			{
+				"label": "sent",
+				"ts": 2250000
+			}
+		]
+	}
+]

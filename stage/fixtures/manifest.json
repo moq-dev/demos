@@ -1,0 +1,217 @@
+{
+	"version": 1,
+	"revision": 1,
+	"bounds": {
+		"min": [-5, 0, -5],
+		"max": [5, 5, 5]
+	},
+	"targetHz": 30,
+	"cameraPolicy": {
+		"defaultCamera": "director",
+		"allowFreeCam": true,
+		"freeCamBounds": {
+			"min": [-5, 0, -5],
+			"max": [5, 5, 5]
+		}
+	},
+	"assets": {
+		"panel": {
+			"kind": "glb",
+			"lods": {
+				"coarse": {
+					"track": "assets/38fdbc8cea476b931882f41212d1a78b9c30ee8a776af1f3e206440207028e61",
+					"sha256": "38fdbc8cea476b931882f41212d1a78b9c30ee8a776af1f3e206440207028e61",
+					"bytes": 416
+				},
+				"fine": {
+					"track": "assets/9352a3fc6659bc96efeb0b5e38b1fb7f8a344711a6dfc9e330e19fe4afe0d518",
+					"sha256": "9352a3fc6659bc96efeb0b5e38b1fb7f8a344711a6dfc9e330e19fe4afe0d518",
+					"bytes": 65608
+				}
+			}
+		},
+		"bay": {
+			"kind": "spz",
+			"lods": {
+				"coarse": {
+					"track": "assets/d5e0d4a6e5d4eea1b79ce779ea8286860350bf555abad2ccc10adc09777a82f6",
+					"sha256": "d5e0d4a6e5d4eea1b79ce779ea8286860350bf555abad2ccc10adc09777a82f6",
+					"bytes": 43
+				},
+				"fine": {
+					"track": "assets/5a7760904f69b4dabb63e99978e2c053039722e17019af36cb0cd3f5d04c94ee",
+					"sha256": "5a7760904f69b4dabb63e99978e2c053039722e17019af36cb0cd3f5d04c94ee",
+					"bytes": 45
+				}
+			}
+		}
+	},
+	"environment": {
+		"splatAssetId": "bay",
+		"transform": {
+			"pos": [0, 0, 0],
+			"quat": [0, 0, 0, 1],
+			"uniformScale": 1
+		},
+		"skyColor": [0.1, 0.2, 0.3],
+		"ambientIntensity": 0.5,
+		"directionalLight": {
+			"direction": [0, -1, 0],
+			"color": [1, 1, 1],
+			"intensity": 1
+		}
+	},
+	"entities": [
+		{
+			"id": 1,
+			"name": "Bench",
+			"kind": "static",
+			"initialTransform": {
+				"pos": [1, 0, 0],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			},
+			"proxyBox": {
+				"min": [-0.25, 0, -0.25],
+				"max": [0.25, 0.5, 0.25]
+			}
+		},
+		{
+			"id": 2,
+			"name": "Block",
+			"kind": "dynamic",
+			"initialTransform": {
+				"pos": [0, 0.5, 0],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			},
+			"proxyBox": {
+				"min": [-0.25, 0, -0.25],
+				"max": [0.25, 0.5, 0.25]
+			},
+			"parentId": 1
+		},
+		{
+			"id": 3,
+			"name": "Arm",
+			"kind": "robot",
+			"initialTransform": {
+				"pos": [0.25, 0.5, 0],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			},
+			"parentId": 1,
+			"proxyBox": {
+				"min": [-0.25, 0, -0.25],
+				"max": [0.25, 0.5, 0.25]
+			},
+			"controllable": {
+				"agentId": "arm",
+				"kind": "ik_target",
+				"bounds": {
+					"min": [0, 0.5, -1],
+					"max": [2, 2, 1]
+				}
+			}
+		},
+		{
+			"id": 4,
+			"name": "Rover",
+			"kind": "robot",
+			"initialTransform": {
+				"pos": [-2, 0, 1],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			},
+			"proxyBox": {
+				"min": [-0.25, 0, -0.25],
+				"max": [0.25, 0.5, 0.25]
+			},
+			"controllable": {
+				"agentId": "rover",
+				"kind": "drive"
+			}
+		},
+		{
+			"id": 5,
+			"name": "Monitor",
+			"kind": "screen",
+			"initialTransform": {
+				"pos": [0, 2, -3],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			},
+			"assetId": "panel"
+		},
+		{
+			"id": 65537,
+			"name": "Spare",
+			"kind": "robot",
+			"initialTransform": {
+				"pos": [3, 0, -1],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			},
+			"proxyBox": {
+				"min": [-0.25, 0, -0.25],
+				"max": [0.25, 0.5, 0.25]
+			},
+			"controllable": {
+				"agentId": "spare",
+				"kind": "drive"
+			}
+		}
+	],
+	"cameras": [
+		{
+			"id": "director",
+			"label": "Director",
+			"fovDeg": 60,
+			"near": 0.125,
+			"far": 100
+		},
+		{
+			"id": "arm/wrist",
+			"label": "Wrist",
+			"fovDeg": 60,
+			"near": 0.125,
+			"far": 100,
+			"entityId": 3,
+			"localOffset": {
+				"pos": [0, 0.25, 0],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			}
+		},
+		{
+			"id": "rover/front",
+			"label": "Front",
+			"fovDeg": 60,
+			"near": 0.125,
+			"far": 100,
+			"entityId": 4,
+			"localOffset": {
+				"pos": [0, 0.5, -0.25],
+				"quat": [0, 0, 0, 1],
+				"uniformScale": 1
+			}
+		}
+	],
+	"videoTextures": [
+		{
+			"id": "monitor",
+			"targetEntityId": 5,
+			"meshName": "panel",
+			"broadcast": "stage/bay/cam/wrist.hang",
+			"rendition": "main",
+			"aspect": 1.3333333333333333
+		},
+		{
+			"id": "pov",
+			"targetEntityId": 3,
+			"broadcast": "stage/bay/cam/wrist.hang",
+			"frustumCameraId": "arm/wrist",
+			"aspect": 1.3333333333333333
+		}
+	]
+}
