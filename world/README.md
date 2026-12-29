@@ -1,6 +1,6 @@
 # World model demo
 
-Steer an interactive world model from a browser over MoQ. One producer renders
+Steer an interactive world model from a browser over [Media over QUIC](https://moq.dev). One producer renders
 a shared world and publishes it to a relay. Viewers watch it through the relay,
 and any of them can move the camera by publishing a **control** track back.
 
@@ -9,25 +9,34 @@ world model ──world.hang──▶ relay ──world.hang──▶ viewers
             ◀──viewer/world/{viewerId}── relay ◀── the viewers that steer
 ```
 
-The reference producer, [`rs/moq-world`](../../rs/moq-world), raycasts a small
-scene on the CPU. Any other world model works the same way by publishing the
+```text
+├── rs/    # Rust: moq-world CPU reference producer
+└── web/   # Web: <moq-world> element (@moq/demo-world)
+```
+
+The reference producer, [`rs/`](rs/) (`moq-world`), raycasts a small scene on
+the CPU. Any other world model works the same way by publishing the
 [tracks below](#tracks), with no plugin or side channel; see
 [Bring your own model](#bring-your-own-model).
 
 ## Running locally
 
+With a MoQ relay listening on `http://localhost:4443`:
+
 ```bash
-just world                                  # relay + reference world + web player
-just world producer https://cdn.moq.dev/demo  # only the world, against another relay
-just world web https://cdn.moq.dev/demo       # only the player
-just world smoke                            # steer a real world from headless Chromium
+just install
+just world-producer                             # reference world against http://localhost:4443
+just world-web                                  # web player against http://localhost:4443
+just world-producer https://cdn.moq.dev/demo    # producer against another relay
+just world-web https://cdn.moq.dev/demo         # player against another relay
 ```
 
 Click the picture, then move with WASD and look with the arrow keys or by
 dragging. The panel beneath splits the time from your input to the canvas.
 
-The page takes its settings from the URL, and the `<moq-world>` element
-(`@moq/demo-world/element`) from attributes:
+The standalone dev page takes settings from the URL, and the `<moq-world>`
+element (`@moq/demo-world/element`) from attributes (beside `compact` and
+`paused` from [`../shared/ui/EMBED.md`](../shared/ui/EMBED.md)):
 
 | Query | Attribute | Default | |
 | --- | --- | --- | --- |
@@ -35,6 +44,7 @@ The page takes its settings from the URL, and the `<moq-world>` element
 | `broadcast` | `broadcast` | `world.hang` | path of the world |
 | `viewerPrefix` | `viewer-prefix` | `viewer/world` | prefix to publish controls beneath |
 | `singleViewer` | `single-viewer` | off | trust the [marker in the picture](#marker-in-the-picture) |
+| `compact` | `compact` | off | fill a 16:9 stage |
 
 To host several worlds on one relay, give each producer and its players their
 own pair, such as `world/gpu1.hang` with `viewer/world/gpu1`.
@@ -50,8 +60,8 @@ viewer/world/{viewerId}      <- one per viewer that steers
   control                       JSON Snapshot
 ```
 
-Both JSON tracks are [`moq-json`](../../rs/moq-json) snapshots without deltas,
-timestamped in microseconds.
+Both JSON tracks are `moq-json` snapshots without deltas, timestamped in
+microseconds.
 
 ### Video
 
@@ -125,13 +135,8 @@ A player ignores it unless you set `single-viewer` and the world has no
 
 ## Bring your own model
 
-[`world_model.py`](../../py/moq-rs/examples/world_model.py) connects a Python
-model straight to the relay with the [`moq`](../../py/moq-rs) package, which
-encodes on the GPU where it can. Its `step` function takes the controls and
-the time since the last frame, and returns RGBA pixels: call your model there.
-
-```bash
-python py/moq-rs/examples/world_model.py --url http://localhost:4443
-```
-
-Run `just relay` and `just world web` beside it to steer it.
+Any producer that speaks the [tracks above](#tracks) works with `<moq-world>`.
+In Python, [`moq-rs`](https://pypi.org/project/moq-rs/) (see
+[`world_model.py`](https://github.com/moq-dev/moq/blob/main/py/moq-rs/examples/world_model.py)
+in `moq-dev/moq`) connects a model directly to a relay and encodes on the GPU
+where available. Run a relay and `just world-web` beside your producer to steer it.
