@@ -4,6 +4,7 @@ import type * as Broadcast from "../../lib/broadcast";
 import * as Try from "../../lib/try";
 import { isRetryable } from "../../lib/try";
 import { ObsConfigError, parse, relay, sanitize } from "./obs-config";
+import { canvasVisibility, mediaMessage, recoveryDelay } from "./obs-runtime";
 
 assets("/assets/");
 const canvasNode = document.querySelector("canvas");
@@ -12,9 +13,11 @@ if (!canvasNode || !messageNode) throw new Error("OBS page is missing its media 
 const message = messageNode;
 const canvas = new Watch.Signals.Signal<HTMLCanvasElement | undefined>(canvasNode);
 const enabled = new Watch.Signals.Signal(true);
+const playerEnabled = new Watch.Signals.Signal(true);
 const tokens = new Watch.Signals.Signal<readonly string[]>([]);
 const expiry = new Watch.Signals.Signal<number | undefined>(undefined);
 const playerSignal = new Watch.Signals.Signal<Watch.Player | undefined>(undefined);
+const terminalError = new Watch.Signals.Signal<string | undefined>(undefined);
 const operatorError = new Watch.Signals.Signal<string | undefined>(undefined);
 function show(text: string | undefined): void {
 	message.textContent = text ?? "";
@@ -67,7 +70,7 @@ function waitOnline(ms: number, signal?: AbortSignal): Promise<void> {
 		);
 	});
 }
-async function mint(api: Try.Api, broadcast: Broadcast.Broadcast, signal?: AbortSignal): Promise<Try.TryWatch> {
+async function mint(api: string, broadcast: Broadcast.Broadcast, signal?: AbortSignal): Promise<Try.TryWatch> {
 	let delay = 200;
 	for (;;) {
 		try {
@@ -84,7 +87,7 @@ function makePlayer(connection: Watch.Net.Connection, broadcast: Broadcast.Broad
 	return new Watch.Player({
 		origin: connection.origin,
 		name: Watch.Net.Path.from(broadcast.name),
-		enabled,
+		enabled: playerEnabled,
 		follow: true,
 		video: { canvas, visible: "always" },
 		audio: { muted: false, volume: 1 },
@@ -92,7 +95,7 @@ function makePlayer(connection: Watch.Net.Connection, broadcast: Broadcast.Broad
 	});
 }
 async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
-	const api: Try.Api = import.meta.env.PUBLIC_API_URL;
+	const api = import.meta.env.PUBLIC_API_URL;
 	let relayUrl = relay(config, import.meta.env.PUBLIC_RELAY_URL, Boolean(config.jwt || config.needsTryToken));
 	if (config.needsTryToken) {
 		const minted = await mint(api, config.broadcast);
@@ -113,22 +116,23 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 	let startupRetries = 0;
 	let gpuRetries = 0;
 	let decoderRetries = 0;
+	let recoveryCancel: (() => void) | undefined;
 	let lastError: unknown;
 	let lastFailure: unknown;
 	let renewing = false;
 	let renewAbort: AbortController | undefined;
-	const renew = async () => {
+	const renew = async (restart = false) => {
 		if (closed || renewing || !config.needsTryToken) return;
 		renewing = true;
 		const controller = new AbortController();
 		renewAbort = controller;
+		if (restart) enabled.set(false);
 		try {
 			const minted = await mint(api, config.broadcast, controller.signal);
 			if (closed) return;
-			enabled.set(false);
 			tokens.set([minted.watchToken]);
 			expiry.set(minted.expiresAt.getTime());
-			enabled.set(true);
+			if (restart) enabled.set(true);
 			operatorError.set(undefined);
 		} catch (error) {
 			if (closed) return;
@@ -171,6 +175,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		);
 	};
 	const rebuild = (kind: "renderer" | "decoder") => {
+		if (kind === "decoder" && recoveryCancel !== undefined) return;
 		const count = kind === "renderer" ? ++gpuRetries : ++decoderRetries;
 		if (count > 3) {
 			operatorError.set(
@@ -178,52 +183,78 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 			);
 			return;
 		}
-		const next = document.createElement("canvas");
-		next.setAttribute("aria-hidden", "true");
-		canvas.peek()?.replaceWith(next);
-		canvas.set(next);
-		player.close();
-		player = makePlayer(connection, config.broadcast);
-		playerSignal.set(player);
+		const delay = recoveryDelay(kind, count);
+		const controller = new AbortController();
+		const cancel = () => controller.abort();
+		recoveryCancel = cancel;
+		void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay), { signal: controller.signal }).then(
+			() => {
+				if (recoveryCancel !== cancel) return;
+				recoveryCancel = undefined;
+				if (closed) return;
+				const next = document.createElement("canvas");
+				next.setAttribute("aria-hidden", "true");
+				canvas.peek()?.replaceWith(next);
+				canvas.set(next);
+				if (kind === "renderer") return;
+				player.close();
+				player = makePlayer(connection, config.broadcast);
+				playerSignal.set(player);
+			},
+			() => {
+				if (recoveryCancel === cancel) recoveryCancel = undefined;
+			},
+		);
 	};
 	const mediaEffect = new Watch.Signals.Effect((effect) => {
 		const current = effect.get(playerSignal);
+		const fatal = effect.get(terminalError);
 		const operator = effect.get(operatorError);
-		if (operator) show(operator);
-		if (!current) return;
+		if (!current) {
+			show(fatal ?? operator);
+			return;
+		}
 		const timestamp = effect.get(current.renderer.out.timestamp);
 		const currentCanvas = canvas.peek();
-		if (currentCanvas) currentCanvas.style.visibility = timestamp === undefined ? "hidden" : "visible";
+		if (currentCanvas) currentCanvas.style.visibility = canvasVisibility(timestamp);
 		if (timestamp !== undefined) {
 			gpuRetries = 0;
 			decoderRetries = 0;
 			startupRetries = 0;
-			operatorError.set(undefined);
-			show(undefined);
+			recoveryCancel?.();
+			recoveryCancel = undefined;
+			if (!fatal) operatorError.set(undefined);
 		}
 		const rendererError = effect.get(current.renderer.out.error);
 		if (rendererError?.name === "InvalidStateError") rebuild("renderer");
+		else if (rendererError) operatorError.set("The graphics renderer failed.");
 		const videoError = effect.get(current.video.out.error);
 		if (videoError && effect.get(current.video.source.out.error)?.name !== "NotSupportedError") rebuild("decoder");
 		const sourceError = effect.get(current.video.source.out.error);
-		if (sourceError?.name === "NotSupportedError") show("This OBS browser cannot decode the broadcast video.");
 		const status = effect.get(current.broadcast.out.status);
-		if (status === "error" || status === "unsupported") show(sanitize(current.broadcast.out.error.peek()));
 		const audioError = effect.get(current.audio.out.error);
-		if (audioError && timestamp === undefined) log(audioError);
+		const visible = mediaMessage({
+			fatal,
+			operator,
+			timestamp,
+			sourceError: sourceError?.name,
+			status,
+			audioError: audioError !== undefined,
+		});
+		if (audioError && timestamp !== undefined) log(audioError);
+		show(visible);
 	});
 	const connectionEffect = new Watch.Signals.Effect((effect) => {
 		const error = effect.get(connection.error);
 		const failure = effect.get(connection.failure);
-		if (effect.get(connection.transport)) {
+		if (effect.get(connection.transport) && terminalError.peek() === undefined) {
 			operatorError.set(undefined);
-			show(undefined);
 		}
 		if (error && error !== lastError) {
 			lastError = error;
-			if (config.needsTryToken && auth(error)) void renew();
+			if (config.needsTryToken && auth(error)) void renew(true);
 			else if (terminal(error)) {
-				operatorError.set(
+				terminalError.set(
 					config.jwt ? "The OBS token was refused or expired." : "The relay refused this OBS connection.",
 				);
 				enabled.set(false);
@@ -233,7 +264,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 			lastFailure = failure;
 			if (config.needsTryToken && auth(failure)) void renew();
 			else if (config.jwt && auth(failure)) {
-				operatorError.set("The OBS token expired or was revoked.");
+				terminalError.set("The OBS token expired or was revoked.");
 				enabled.set(false);
 			} else log(failure);
 		}
@@ -243,6 +274,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		closed = true;
 		renewAbort?.abort();
 		retryCancel?.();
+		recoveryCancel?.();
 		mediaEffect.close();
 		connectionEffect.close();
 		player.close();

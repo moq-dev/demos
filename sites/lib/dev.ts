@@ -3,7 +3,6 @@
  * `/anon/foo.hang` loads the page locally instead of 404ing.
  */
 import type { Plugin } from "vite";
-import * as Broadcast from "./broadcast";
 import { isObs } from "./obs";
 import { redirect } from "./route";
 
@@ -30,7 +29,7 @@ export function routing({ obs = false }: { obs?: boolean } = {}): Plugin {
 
 				// Serve the page for whatever path this is. The browser keeps the real
 				// URL, which is what the page reads.
-				if (obs && isObs(url) && (url.pathname === "/" || Broadcast.parse(url.pathname) !== undefined)) {
+				if (obs && isObs(url)) {
 					res.setHeader("Referrer-Policy", "no-referrer");
 					req.url = "/obs.html";
 				} else {

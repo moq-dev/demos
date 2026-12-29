@@ -26,7 +26,7 @@ test("marks every response noindex on staging only", async () => {
 
 test("watch OBS routes root and broadcasts to obs without redirecting canonical HTML", async () => {
 	const obs = createWorker({ obs: true });
-	for (const path of ["/?obs=1", "/demo/bbb.hang?obs=1", "/?project=demo&name=bbb.hang&obs=1"]) {
+	for (const path of ["/?obs=1", "/demo/bbb.hang?obs=1", "/demo?obs=1", "/?project=demo&name=bbb.hang&obs=1"]) {
 		const response = await obs.fetch(new Request(`https://moq.watch${path}`), env());
 		expect(response.status).toBe(path.startsWith("/?project") ? 302 : 200);
 		expect(response.headers.get("referrer-policy")).toBe("no-referrer");

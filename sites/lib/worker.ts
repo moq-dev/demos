@@ -4,7 +4,6 @@
  * legacy links to their path; the browser mints moq.pub's private broadcasts.
  */
 
-import * as Broadcast from "./broadcast";
 import { isObs } from "./obs";
 import { noindex } from "./robots";
 import { redirect } from "./route";
@@ -40,7 +39,7 @@ async function serve(request: Request, env: Env, obs: boolean): Promise<Response
 		});
 	}
 
-	const source = obs && isObs(url) && (url.pathname === "/" || Broadcast.parse(url.pathname) !== undefined);
+	const source = obs && isObs(url);
 	// "/" would hit index.html first. Elsewhere let real assets win, including
 	// paths that look like broadcasts. A .hang suffix isn't enough to tell.
 	if (!source || url.pathname !== "/") {
