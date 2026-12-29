@@ -175,8 +175,8 @@ export class LeaseClient<T> extends ControlPublisher<T> {
 
 	status(pilot: string | undefined): "autonomous" | "piloted" | "spectator" {
 		// A status still in flight when we restarted can name the route we just closed.
-		if (pilot !== undefined && pilot === this.#previous && this.viewer.peek() !== undefined) {
-			return "autonomous";
+		if (pilot !== undefined && pilot === this.#previous) {
+			return this.viewer.peek() === undefined ? "spectator" : "autonomous";
 		}
 		this.#previous = undefined;
 		if (pilot === undefined) {

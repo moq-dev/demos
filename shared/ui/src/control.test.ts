@@ -130,6 +130,7 @@ test("a late status for the previous route cannot cancel a fresh claim", () => {
 	const previous = required(client.viewer.peek());
 	expect(client.status(previous)).toBe("piloted");
 	client.stop();
+	expect(client.status(previous)).toBe("spectator");
 	client.start();
 	const current = required(client.viewer.peek());
 	expect(client.status(previous)).toBe("autonomous");
