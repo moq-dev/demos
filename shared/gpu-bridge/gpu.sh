@@ -36,6 +36,8 @@ export GPU_BRIDGE_BACKEND
 driver=
 if [[ "$GPU_BRIDGE_BACKEND" == vulkan ]]; then
     [[ -n "$amd" ]] || { echo "bridge-gpu: no AMD GPU" >&2; exit 1; }
+    # The packaged driver, since a packaged loader does not search the host's.
+    if [[ -n "${FLEET_RADV:-}" ]]; then export VK_DRIVER_FILES="$FLEET_RADV"; fi
 else
     [[ -n "$gpu" ]] || { echo "bridge-gpu: no NVIDIA GPU" >&2; exit 1; }
     if [[ ! -d "$root/proc/driver/nvidia" ]]; then

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline regression for gpu.sh's GPU detection against a fake host root.
 set -euo pipefail
-unset GPU_BRIDGE_BACKEND GPU_BRIDGE_REQUIRED GPU_BRIDGE_LOADER
+unset GPU_BRIDGE_BACKEND GPU_BRIDGE_REQUIRED GPU_BRIDGE_LOADER FLEET_RADV
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"

@@ -101,8 +101,6 @@ async def simulator(relay=False):
             "XDG_RUNTIME_DIR": str(runtime),
             "WAYLAND_DISPLAY": "wayland-fleet",
         }
-        if backend == "vulkan":
-            env["VK_DRIVER_FILES"] = os.environ["FLEET_RADV"]
         fleet = Stack(runtime, backend, gpu(backend, env), env)
         log(f"{backend} on {fleet.device['deviceName']}")
 
