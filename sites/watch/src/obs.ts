@@ -123,9 +123,11 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 	let startupRetries = 0;
 	let gpuRetries = 0;
 	let decoderRetries = 0;
-	let recoveryCancel: (() => void) | undefined;
+	let rendererRecoveryCancel: (() => void) | undefined;
+	let decoderRecoveryCancel: (() => void) | undefined;
 	let lastError: unknown;
 	let lastFailure: unknown;
+	let lastAudioError: unknown;
 	let renewing = false;
 	let renewAbort: AbortController | undefined;
 	const renew = async (restart = false) => {
@@ -135,6 +137,10 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		renewAbort = controller;
 		if (restart) enabled.set(false);
 		try {
+			if (restart) {
+				operatorError.set("Connection unavailable. Retrying soon.");
+				await waitOnline(connectionRetryDelay(startupRetries++), controller.signal);
+			}
 			const minted = await mint(api, config.broadcast, controller.signal);
 			if (closed) return;
 			tokens.set([minted.watchToken]);
@@ -144,7 +150,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		} catch (error) {
 			if (closed) return;
 			if (!isRetryable(error)) {
-				operatorError.set("The try relay refused its watch credentials.");
+				terminalError.set("The try relay refused its watch credentials.");
 				enabled.set(false);
 			} else log(error);
 		} finally {
@@ -182,7 +188,13 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		);
 	};
 	const rebuild = (kind: "renderer" | "decoder") => {
-		if (kind === "decoder" && recoveryCancel !== undefined) return;
+		if (kind === "renderer" && decoderRecoveryCancel !== undefined) return;
+		if (kind === "renderer" && rendererRecoveryCancel !== undefined) return;
+		if (kind === "decoder" && decoderRecoveryCancel !== undefined) return;
+		if (kind === "decoder" && rendererRecoveryCancel !== undefined) {
+			rendererRecoveryCancel();
+			rendererRecoveryCancel = undefined;
+		}
 		const count = kind === "renderer" ? ++gpuRetries : ++decoderRetries;
 		if (!recoveryAllowed(count)) {
 			operatorError.set(
@@ -193,11 +205,17 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		const delay = recoveryDelay(kind, count);
 		const controller = new AbortController();
 		const cancel = () => controller.abort();
-		recoveryCancel = cancel;
+		if (kind === "renderer") rendererRecoveryCancel = cancel;
+		else decoderRecoveryCancel = cancel;
 		void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay), { signal: controller.signal }).then(
 			() => {
-				if (recoveryCancel !== cancel) return;
-				recoveryCancel = undefined;
+				if (kind === "renderer") {
+					if (rendererRecoveryCancel !== cancel) return;
+					rendererRecoveryCancel = undefined;
+				} else {
+					if (decoderRecoveryCancel !== cancel) return;
+					decoderRecoveryCancel = undefined;
+				}
 				if (closed) return;
 				const next = document.createElement("canvas");
 				next.setAttribute("aria-hidden", "true");
@@ -209,7 +227,8 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 				playerSignal.set(player);
 			},
 			() => {
-				if (recoveryCancel === cancel) recoveryCancel = undefined;
+				if (kind === "renderer" && rendererRecoveryCancel === cancel) rendererRecoveryCancel = undefined;
+				if (kind === "decoder" && decoderRecoveryCancel === cancel) decoderRecoveryCancel = undefined;
 			},
 		);
 	};
@@ -228,8 +247,10 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 			gpuRetries = 0;
 			decoderRetries = 0;
 			startupRetries = 0;
-			recoveryCancel?.();
-			recoveryCancel = undefined;
+			rendererRecoveryCancel?.();
+			rendererRecoveryCancel = undefined;
+			decoderRecoveryCancel?.();
+			decoderRecoveryCancel = undefined;
 			if (!fatal) operatorError.set(undefined);
 		}
 		const rendererError = effect.get(current.renderer.out.error);
@@ -248,7 +269,12 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 			status,
 			audioError: audioError !== undefined,
 		});
-		if (audioError && timestamp !== undefined) log(audioError);
+		if (audioError && timestamp !== undefined && audioError !== lastAudioError) {
+			lastAudioError = audioError;
+			log(audioError);
+		} else if (audioError === undefined) {
+			lastAudioError = undefined;
+		}
 		show(visible);
 	});
 	const connectionEffect = new Watch.Signals.Effect((effect) => {
@@ -281,7 +307,8 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		closed = true;
 		renewAbort?.abort();
 		retryCancel?.();
-		recoveryCancel?.();
+		rendererRecoveryCancel?.();
+		decoderRecoveryCancel?.();
 		mediaEffect.close();
 		connectionEffect.close();
 		player.close();
