@@ -1,240 +1,292 @@
 extends Node3D
 
-## A stock Godot 4 headless Stage v1 exporter.
-##
-## The exporter deliberately uses only scene-tree and GLTFDocument APIs. It can run with
-## `--headless` on a CPU and emits world-space poses over the documented newline JSON socket.
-
-const TARGET_HZ := 30.0
-const SOCKET_HOST := "127.0.0.1"
-const SOCKET_PORT := 4777
-const MAX_ASSET_BYTES := 24 * 1024 * 1024
+## Stock, headless Stage exporter. Only socket processing runs while parked.
+const HZ := 30
+const MAX_ASSET := 24 * 1024 * 1024
+const START := Vector3(-2, 0.25, 1.7)
+const STEEL := Color("283649")
+const AMBER := Color("ffb135")
+const TEAL := Color("1ad2bd")
 
 var socket := StreamPeerTCP.new()
 var connected := false
-var demanded := false
-var receive_buffer := ""
-var accumulator := 0.0
-var timestamp_us := 0
-var robots: Array[Node3D] = []
+var pending := PackedByteArray()
+var actors: Array[Node3D] = []
+var entities: Array[Dictionary] = []
 var cameras: Array[Camera3D] = []
-var assets: Dictionary = {}
-var rover_estopped := false
-var teleop: Dictionary = {}
-var arm_estopped := false
-var pilot_drive := Vector2.ZERO
+var rover: CharacterBody3D
+var pilot := false
+var drive := Vector2.ZERO
+var simulation_time := 0.0
+var wake := false
+var sample_start := 0
+var samples := 0
 var video_broadcast := ""
 var environment_spz := ""
 
 func _ready() -> void:
+	Engine.physics_ticks_per_second = HZ
+	set_physics_process(false)
+	var port := 4777
+	var args := OS.get_cmdline_user_args()
+	while not args.is_empty():
+		var option := args[0].split("=", true, 1)
+		args = args.slice(1)
+		if option.size() == 1:
+			if args.is_empty():
+				_fail("Missing value for " + option[0])
+				return
+			option.append(args[0])
+			args = args.slice(1)
+		match option[0]:
+			"--engine-port": port = int(option[1])
+			"--video-broadcast": video_broadcast = option[1]
+			"--environment-spz": environment_spz = option[1]
+			_:
+				_fail("Unknown argument " + option[0])
+				return
+	if not video_broadcast.is_empty() and not video_broadcast.ends_with(".hang"):
+		_fail("Expected a .hang broadcast path")
+		return
 	_build_yard()
-	_connect_engine()
+	if socket.connect_to_host("127.0.0.1", port) != OK:
+		_fail("Cannot connect to the Stage publisher")
 
-func _process(delta: float) -> void:
-	_read_engine()
-	if not connected or not demanded:
-		return
-	accumulator += delta
-	while accumulator >= 1.0 / TARGET_HZ:
-		accumulator -= 1.0 / TARGET_HZ
-		_simulate(1.0 / TARGET_HZ)
-		_publish_pose(false)
+func _fail(message: String) -> void:
+	push_error(message)
+	set_physics_process(false)
+	set_process(false)
+	get_tree().quit(1)
 
-func _connect_engine() -> void:
-	var host := SOCKET_HOST
-	var port := SOCKET_PORT
-	for arg in OS.get_cmdline_args():
-		if arg.begins_with("--video-broadcast="):
-			video_broadcast = arg.trim_prefix("--video-broadcast=")
-		elif arg.begins_with("--environment-spz="):
-			environment_spz = arg.trim_prefix("--environment-spz=")
-		if arg.begins_with("--engine-socket="):
-			var address := arg.trim_prefix("--engine-socket=").split(":")
-			if address.size() == 2:
-				host = address[0]
-				port = int(address[1])
-	var result := socket.connect_to_host(host, port)
-	if result != OK:
-		push_error("unable to connect to moq-stage-godot: %s:%s" % [host, port])
-		return
-	# `connect_to_host` is asynchronous. Assets and the manifest are sent only after polling
-	# reaches STATUS_CONNECTED, so startup cannot race the Rust listener.
-	connected = false
+func _send(message: Dictionary) -> bool:
+	if socket.put_data((JSON.stringify(message, "", false, true) + "\n").to_utf8_buffer()) != OK:
+		_fail("Stage socket write failed")
+		return false
+	return true
 
-func _send(message: Dictionary) -> void:
-	if not connected:
-		return
-	var line := JSON.stringify(message) + "\n"
-	socket.put_data(line.to_utf8_buffer())
-
-func _read_engine() -> void:
+func _process(_delta: float) -> void:
 	socket.poll()
-	var status := socket.get_status()
-	if status == StreamPeerTCP.STATUS_CONNECTED and not connected:
-		connected = true
-		_publish_assets()
-		_send_manifest()
-	elif status == StreamPeerTCP.STATUS_ERROR or status == StreamPeerTCP.STATUS_NONE:
-		if connected:
-			push_error("moq-stage-godot disconnected")
-			get_tree().quit(1)
-		return
-	if not connected:
-		return
+	match socket.get_status():
+		StreamPeerTCP.STATUS_CONNECTING: return
+		StreamPeerTCP.STATUS_CONNECTED:
+			if not connected:
+				connected = true
+				socket.set_no_delay(true)
+				if not _export_scene():
+					_fail("Could not register the complete stage")
+					return
+		_:
+			_fail("Stage publisher unavailable or disconnected")
+			return
 	while socket.get_available_bytes() > 0:
-		receive_buffer += socket.get_utf8_string(socket.get_available_bytes())
-		while receive_buffer.contains("\n"):
-			var split := receive_buffer.find("\n")
-			var encoded := receive_buffer.left(split).strip_edges()
-			receive_buffer = receive_buffer.substr(split + 1)
-			if encoded.is_empty():
-				continue
-			var parsed = JSON.parse_string(encoded)
-			if parsed is Dictionary and parsed.get("type", "") == "Demand":
-				demanded = bool(parsed.get("active", false))
-			elif parsed is Dictionary and parsed.get("type", "") == "teleopCommand":
-				_apply_teleop(parsed)
+		var part := socket.get_partial_data(socket.get_available_bytes())
+		if part[0] != OK:
+			_fail("Stage socket read failed")
+			return
+		pending.append_array(part[1])
+		var end := pending.find(10)
+		while end >= 0:
+			var message = JSON.parse_string(pending.slice(0, end).get_string_from_utf8())
+			pending = pending.slice(end + 1)
+			if not message is Dictionary:
+				_fail("Invalid publisher message")
+				return
+			_handle(message)
+			end = pending.find(10)
+		if pending.size() > 4096:
+			_fail("Oversized publisher message")
+			return
 
-func _build_yard() -> void:
-	var ground := _box("Ground", Vector3(10, 0.1, 10), Vector3(0, -0.1, 0), Color(0.14, 0.18, 0.2))
-	var bench := _box("Bench", Vector3(1.5, 0.5, 0.7), Vector3(1, 0.25, 0), Color(0.45, 0.3, 0.15))
-	var rover := _box("Rover", Vector3(0.8, 0.35, 0.6), Vector3(-2, 0.35, 1), Color(0.1, 0.55, 0.8))
-	var arm := _box("Arm", Vector3(0.35, 1.2, 0.35), Vector3(0.25, 0.6, 0), Color(0.85, 0.65, 0.1))
-	robots = [arm, rover]
-	_box("BotA", Vector3(0.45, 0.4, 0.45), Vector3(-1, 0.4, -1), Color(0.2, 0.75, 0.35))
-	_box("BotB", Vector3(0.45, 0.4, 0.45), Vector3(1.5, 0.4, -1.5), Color(0.75, 0.25, 0.3))
-	var director := Camera3D.new()
-	director.name = "Director"
-	director.position = Vector3(0, 4, 6)
-	director.rotation_degrees = Vector3(-25, 0, 0)
-	director.fov = 60
-	director.near = 0.125
-	director.far = 100
-	add_child(director)
-	director.current = true
-	cameras.append(director)
-	var follow := Camera3D.new()
-	follow.name = "Follow"
-	follow.position = Vector3(-2, 2, 3)
-	follow.rotation_degrees = Vector3(-15, -30, 0)
-	follow.fov = 60
-	follow.near = 0.125
-	follow.far = 100
-	add_child(follow)
-	cameras.append(follow)
+func _handle(message: Dictionary) -> void:
+	match message.type:
+		"Demand":
+			wake = message.active
+			samples = 0
+			sample_start = Time.get_ticks_usec()
+			set_physics_process(message.active)
+			print("Stage active" if message.active else "Stage parked")
+		"release":
+			pilot = false
+			drive = Vector2.ZERO
+		"teleopCommand":
+			if message.agentId != "rover":
+				_fail("Unexpected control target")
+				return
+			# Rust owns the stop latch. Hold still until a fresh, accepted drive.
+			pilot = true
+			drive = Vector2.ZERO
+			match message.kind:
+				"drive": drive = Vector2(message.values.linear, message.values.angular)
+				"respawn": rover.transform = Transform3D(Basis.IDENTITY, START)
+				"estop", "reset_estop": pass
+				_: _fail("Unexpected rover command")
+		_: _fail("Unknown publisher message")
 
-func _box(name: String, size: Vector3, at: Vector3, color: Color) -> Node3D:
-	var body := Node3D.new()
-	body.name = name
+func _actor(label: String, kind: String, at: Vector3) -> PhysicsBody3D:
+	var body: PhysicsBody3D = StaticBody3D.new() if kind in ["static", "screen"] else CharacterBody3D.new()
+	body.name = label
+	add_child(body)
 	body.position = at
+	actors.append(body)
+	entities.append({"id": actors.size(), "name": label, "kind": kind,
+		"assetId": label.to_lower(), "initialTransform": _pose(body)})
+	return body
+
+func _box(body: Node3D, size: Vector3, at: Vector3, color: Color) -> void:
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = size
-	mesh.mesh = box
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
-	mesh.material_override = material
-	body.add_child(mesh)
-	add_child(body)
+	box.material = material
+	mesh.mesh = box
+	mesh.position = at
+	body.add_child(mesh, true)
+
+func _vehicle(label: String, at: Vector3, color: Color, kind := "dynamic") -> CharacterBody3D:
+	var body := _actor(label, kind, at) as CharacterBody3D
+	_box(body, Vector3(0.74, 0.31, 0.92), Vector3.ZERO, color)
+	_box(body, Vector3(0.65, 0.09, 0.79), Vector3(0, 0.18, 0), STEEL)
+	_box(body, Vector3(0.48, 0.06, 0.04), Vector3(0, 0.05, -0.46), Color.WHITE)
+	for x in [-0.37, 0.37]:
+		for z in [-0.28, 0.28]:
+			_box(body, Vector3(0.12, 0.25, 0.26), Vector3(x, -0.125, z), STEEL)
+	if kind == "dynamic":
+		_box(body, Vector3(0.46, 0.38, 0.52), Vector3(0, 0.41, 0), Color("cb9354"))
+		_box(body, Vector3(0.08, 0.39, 0.53), Vector3(0, 0.41, 0), Color("ffe3ae"))
+	else:
+		_box(body, Vector3(0.11, 0.25, 0.11), Vector3(0, 0.32, 0), STEEL)
+		_box(body, Vector3(0.35, 0.14, 0.18), Vector3(0, 0.49, 0), color)
+		_box(body, Vector3(0.26, 0.08, 0.04), Vector3(0, 0.49, -0.09), STEEL)
 	return body
 
-func _publish_assets() -> void:
-	# GLTFDocument is Godot's built-in exporter. Each actor is self-contained and gets a digest
-	# track. The procedural scene has no third-party binary assets to attribute.
-	for node in [get_node("Ground"), get_node("Bench"), get_node("BotA"), get_node("BotB"), robots[0], robots[1]]:
-		var path := "user://%s.glb" % node.name.to_lower()
+func _build_yard() -> void:
+	var yard := _actor("Depot", "static", Vector3.ZERO)
+	_box(yard, Vector3(12, 0.1, 10), Vector3(0, -0.05, 0), Color("506076"))
+	for x in [-5.0, 5.0]:
+		for z in [-3.8, -2.1, -0.4, 1.3]:
+			for side in [-0.65, 0.65]:
+				_box(yard, Vector3(0.1, 2.3, 0.1), Vector3(x, 1.15, z + side), STEEL)
+			for y in [0.12, 1.11, 2.1]:
+				_box(yard, Vector3(1.35, 0.08, 1.5), Vector3(x, y, z), AMBER)
+				if y < 2:
+					_box(yard, Vector3(0.96, 0.71, 1.04), Vector3(x, y + 0.4, z), Color("bd8758"))
+		for z in range(-4, 5):
+			_box(yard, Vector3(0.06, 0.01, 0.64), Vector3(x * 0.8, 0, z), AMBER)
+	for z in [-2.85, -1.15]:
+		_box(yard, Vector3(7.9, 0.01, 0.05), Vector3(0, 0, z), Color.WHITE)
+	_box(yard, Vector3(4, 2.4, 0.2), Vector3(0, 1.7, -4.6), STEEL)
+	var screen := _actor("Screen", "screen", Vector3(0, 1.7, -4.46))
+	_box(screen, Vector3(3.84, 2.16, 0.04), Vector3.ZERO, Color("126172"))
+	_vehicle("Courier", Vector3(-1, 0.25, -2), AMBER)
+	_vehicle("Carrier", Vector3(3, 0.25, 1.5), Color("f16c63"))
+	rover = _vehicle("Rover", START, TEAL, "robot")
+	entities.back()["controllable"] = {"agentId": "rover", "kind": "drive"}
+	for label in ["Director", "Follow"]:
+		var camera := Camera3D.new()
+		camera.name = label
+		camera.fov = 60
+		camera.near = 0.125
+		camera.far = 100
+		add_child(camera)
+		cameras.append(camera)
+	cameras[0].position = Vector3(0, 8, 8.5)
+	cameras[0].look_at(Vector3(0, 0, -0.4))
+	_follow()
+
+func _register(id: String, kind: String, bytes: PackedByteArray) -> bool:
+	if bytes.is_empty() or bytes.size() > MAX_ASSET:
+		push_error("Invalid size for " + id)
+		return false
+	return _send({"type": "registerAsset", "assetId": id, "kind": kind,
+		"lod": "fine", "bytes": Marshalls.raw_to_base64(bytes)})
+
+func _export_scene() -> bool:
+	for i in actors.size():
+		var actor := actors[i]
 		var document := GLTFDocument.new()
 		var state := GLTFState.new()
-		var error := document.append_from_scene(node, state)
-		if error != OK:
-			push_error("GLTFDocument export failed for %s: %s" % [node.name, error])
-			get_tree().quit(1)
-			return
-		error = document.write_to_filesystem(state, path)
-		if error != OK:
-			push_error("GLB write failed for %s: %s" % [node.name, error])
-			get_tree().quit(1)
-			return
-		var file := FileAccess.open(path, FileAccess.READ)
-		if file == null:
-			push_error("unable to read GLB for %s" % node.name)
-			get_tree().quit(1)
-			return
-		var bytes := file.get_buffer(file.get_length())
-		if bytes.size() <= 0 or bytes.size() > MAX_ASSET_BYTES:
-			push_error("GLB has an invalid size for %s" % node.name)
-			get_tree().quit(1)
-			return
-		assets[node.name.to_lower()] = {"kind": "glb", "lod": "fine", "bytes": bytes}
-		_send({"type":"registerAsset", "assetId":node.name.to_lower(), "kind":"glb", "lod":"fine", "bytes":Marshalls.raw_to_base64(bytes)})
+		# Keep the GLB in local space. The manifest and state own placement.
+		var placement := actor.transform
+		actor.transform = Transform3D.IDENTITY
+		var result := document.append_from_scene(actor, state)
+		actor.transform = placement
+		if result != OK:
+			push_error("GLTFDocument failed for %s: %s" % [actor.name, result])
+			return false
+		if not _register(entities[i].assetId, "glb", document.generate_buffer(state)):
+			return false
+	var environment := {"skyColor": [0.04, 0.07, 0.11], "ambientIntensity": 1.2,
+		"directionalLight": {"direction": [-0.4, -1, -0.3], "color": [1, 0.96, 0.9], "intensity": 2.0}}
 	if not environment_spz.is_empty():
 		var file := FileAccess.open(environment_spz, FileAccess.READ)
-		if file == null or file.get_length() > MAX_ASSET_BYTES:
-			push_error("invalid SPZ environment: %s" % environment_spz)
-			get_tree().quit(1)
-			return
+		if file == null or file.get_length() > MAX_ASSET:
+			push_error("Invalid SPZ file " + environment_spz)
+			return false
 		var bytes := file.get_buffer(file.get_length())
-		_send({"type":"registerAsset", "assetId":"environment", "kind":"spz", "lod":"fine", "bytes":Marshalls.raw_to_base64(bytes)})
-
-func _send_manifest() -> void:
-	var environment := {"skyColor":[0.04,0.07,0.11],"ambientIntensity":0.5}
-	if not environment_spz.is_empty(): environment["splatAssetId"] = "environment"
+		if bytes.size() != file.get_length() or not _register("environment", "spz", bytes):
+			return false
+		environment["splatAssetId"] = "environment"
 	var videos := []
-	if not video_broadcast.is_empty(): videos.append({"id":"screen","targetEntityId":1,"broadcast":video_broadcast,"aspect":1.7777778})
-	var entity_list := [
-		{"id":1,"name":"Bench","kind":"static","assetId":"bench","initialTransform":_transform(Vector3(1,0.25,0))},
-		{"id":2,"name":"BotA","kind":"dynamic","assetId":"bota","initialTransform":_transform(Vector3(-1,0.4,-1))},
-		{"id":3,"name":"Arm","kind":"robot","assetId":"arm","initialTransform":_transform(Vector3(0.25,0.6,0)),"controllable":{"agentId":"arm","kind":"ik_target","bounds":{"min":[0,0.5,-1],"max":[2,2,1]}}},
-		{"id":4,"name":"Rover","kind":"robot","assetId":"rover","initialTransform":_transform(Vector3(-2,0.35,1)),"controllable":{"agentId":"rover","kind":"drive"}},
-	]
-	_send({"type":"setManifest","manifest":{"version":1,"revision":1,"bounds":{"min":[-5,0,-5],"max":[5,5,5]},"targetHz":TARGET_HZ,"cameraPolicy":{"defaultCamera":"director","allowFreeCam":true},"assets":{},"environment":environment,"entities":entity_list,"cameras":[{"id":"director","label":"Director","fovDeg":60,"near":0.125,"far":100},{"id":"follow","label":"Follow","fovDeg":60,"near":0.125,"far":100}],"videoTextures":videos}})
+	if not video_broadcast.is_empty():
+		videos.append({"id": "screen", "targetEntityId": entities[1].id,
+			"broadcast": video_broadcast, "aspect": 16.0 / 9.0})
+	var views := []
+	for camera in cameras:
+		var view := _projection(camera)
+		view.merge({"label": camera.name, "id": camera.name.to_lower()})
+		views.append(view)
+	return _send({"type": "setManifest", "manifest": {
+		"version": 1, "targetHz": HZ, "bounds": {"min": [-6, -0.1, -5], "max": [6, 9, 9]},
+		"cameraPolicy": {"defaultCamera": "director", "allowFreeCam": true},
+		"environment": environment, "entities": entities, "cameras": views, "videoTextures": videos}})
 
-func _transform(at: Vector3) -> Dictionary:
-	return {"pos":[at.x,at.y,at.z],"quat":[0,0,0,1],"uniformScale":1}
-
-func _simulate(delta: float) -> void:
-	var t := float(Time.get_ticks_msec()) / 1000.0
-	if not rover_estopped:
-		if pilot_drive != Vector2.ZERO:
-			robots[1].rotate_y(pilot_drive.y * delta)
-			robots[1].translate(Vector3(0, 0, -pilot_drive.x * delta))
-		else:
-			robots[1].position.x = -2.0 + sin(t * 0.7) * 0.5
-	if not arm_estopped:
-		robots[0].rotation.y = sin(t * 0.5) * 0.4
-	get_node("BotA").position.x = -1.0 + sin(t * 0.6)
-	get_node("BotB").position.z = -1.5 + cos(t * 0.6)
-	cameras[1].global_position = robots[1].global_position + Vector3(0, 1.5, 2.5)
-	cameras[1].look_at(robots[1].global_position, Vector3.UP)
+func _projection(camera: Camera3D) -> Dictionary:
+	return {"fovDeg": camera.fov, "near": camera.near, "far": camera.far}
 
 func _pose(node: Node3D) -> Dictionary:
+	var p := node.global_position
 	var q := node.global_transform.basis.get_rotation_quaternion()
-	return {"pos":[node.global_position.x,node.global_position.y,node.global_position.z],"quat":[q.x,q.y,q.z,q.w],"uniformScale":node.scale.x,"flags":1}
+	return {"pos": [p.x, p.y, p.z], "quat": [q.x, q.y, q.z, q.w], "uniformScale": 1}
 
-func _publish_pose(keyframe: bool) -> void:
-	timestamp_us = Time.get_ticks_usec()
-	_send({"type":"poseFrame","timestampUs":timestamp_us,"keyframe":keyframe,"entities":[{"entityId":2,"pos":_pose(get_node("BotA")).pos,"quat":_pose(get_node("BotA")).quat,"uniformScale":1,"flags":1},{"entityId":3,"pos":_pose(robots[0]).pos,"quat":_pose(robots[0]).quat,"uniformScale":1,"flags":1},{"entityId":4,"pos":_pose(robots[1]).pos,"quat":_pose(robots[1]).quat,"uniformScale":1,"flags":1}],"cameras":[{"cameraIndex":0,"flags":1,"pos":_pose(cameras[0]).pos,"quat":_pose(cameras[0]).quat,"fovDeg":cameras[0].fov,"near":cameras[0].near,"far":cameras[0].far},{"cameraIndex":1,"flags":0,"pos":_pose(cameras[1]).pos,"quat":_pose(cameras[1]).quat,"fovDeg":cameras[1].fov,"near":cameras[1].near,"far":cameras[1].far}]})
+func _follow() -> void:
+	cameras[1].position = rover.to_global(Vector3(0, 1.65, 2.6))
+	cameras[1].look_at(rover.global_position)
 
-func _apply_teleop(command: Dictionary) -> void:
-	var kind := String(command.get("kind", ""))
-	var agent := String(command.get("agentId", ""))
-	if agent == "arm":
-		if kind == "estop": arm_estopped = true
-		elif kind == "reset_estop" or kind == "respawn": arm_estopped = false
-		elif kind == "ik_target" and not arm_estopped:
-			var values: Dictionary = command.get("values", {})
-			robots[0].position = Vector3(clamp(float(values.get("x", 0)), 0, 2), clamp(float(values.get("y", 0.5)), 0.5, 2), clamp(float(values.get("z", 0)), -1, 1))
-		return
-	if agent != "rover": return
-	if kind == "estop":
-		rover_estopped = true
-		pilot_drive = Vector2.ZERO
-	elif kind == "reset_estop" or kind == "respawn":
-		rover_estopped = false
-		pilot_drive = Vector2.ZERO
-		if kind == "respawn":
-			robots[1].position = Vector3(-2, 0.35, 1)
-			robots[1].rotation = Vector3.ZERO
-	elif kind == "drive" and not rover_estopped:
-		teleop = command.get("values", {})
-		pilot_drive = Vector2(float(teleop.get("linear", 0)), float(teleop.get("angular", 0)))
+func _physics_process(delta: float) -> void:
+	simulation_time += delta
+	$Courier.position.x = 2.9 * sin(simulation_time * 0.6)
+	$Carrier.position.z = 1.25 + 1.35 * cos(simulation_time * 0.8)
+	if pilot:
+		rover.rotate_y(drive.y * delta)
+		rover.translate(Vector3(0, 0, -drive.x * delta))
+		rover.position = rover.position.clamp(Vector3(-3.5, 0.25, -3.7), Vector3(3.5, 0.25, 4.2))
+	else:
+		var target := START + Vector3(sin(simulation_time * 0.7), 0, 0)
+		rover.position = rover.position.move_toward(target, delta)
+		rover.rotation.y = rotate_toward(rover.rotation.y, 0, delta)
+	_follow()
+	var poses := []
+	for i in actors.size():
+		if actors[i] is CharacterBody3D:
+			var pose := _pose(actors[i])
+			pose.merge({"entityId": entities[i].id, "flags": 1})
+			poses.append(pose)
+	var views := []
+	for i in cameras.size():
+		var view := _pose(cameras[i])
+		view.erase("uniformScale")
+		view.merge(_projection(cameras[i]))
+		view.merge({"cameraIndex": i, "flags": int(i == 0)})
+		views.append(view)
+	var now := Time.get_ticks_usec()
+	_send({"type": "poseFrame", "timestampUs": now, "keyframe": wake,
+		"entities": poses, "cameras": views})
+	wake = false
+	samples += 1
+	if samples >= HZ:
+		# Match the contract fixture's 1080p30 video estimate. Only tickHz is measured.
+		_send({"type": "telemetry", "tickHz": samples * 1e6 / (now - sample_start),
+			"equivalentVideoKbps": 6000})
+		samples = 0
+		sample_start = now
