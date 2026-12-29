@@ -11,9 +11,7 @@ export default function Web(props: { children: JSX.Element }) {
 
 			<div class="w-full h-1 rounded-full my-2 bg-link-hue" />
 
-			<main class="flex flex-col relative p-4 sm:p-8 w-full bg-black text-white rounded-lg">
-				{props.children}
-			</main>
+			<main class="flex flex-col relative p-4 sm:p-8 w-full bg-black text-white rounded-lg">{props.children}</main>
 
 			<footer class="flex justify-center items-center gap-4 mt-4 sm:mt-8 leading-none text-xl text-center text-gray-400">
 				<a
