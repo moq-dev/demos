@@ -118,7 +118,7 @@ test("a player that disconnected its audio graph first leaves the cat at rest", 
 			throw new DOMException("already detached", "InvalidAccessError");
 		},
 	} as unknown as AudioNode);
-	using globals = stubGlobals({
+	using _globals = stubGlobals({
 		requestAnimationFrame(next: FrameRequestCallback) {
 			frame = next;
 			return 1;
