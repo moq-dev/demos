@@ -19,9 +19,6 @@ Implementation guidance:
 
 - linux - requires Linux Vulkan GPU hosts (AMD RADV and NVIDIA NVENC) for dual-GPU acceptance measurements
 
-## Required
-
-- [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - provides the realistic 16-agent PBR scene and asset manifest
 
 ## Closes
 
