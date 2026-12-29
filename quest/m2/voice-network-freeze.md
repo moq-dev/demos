@@ -13,7 +13,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview, after upstream closed [
 - ✅ Use a demo-local `Moq.Broadcast.Consumer` → `Moq.Broadcast.Producer` forwarding pump with published `@moq/net` and `@moq/watch`. Pass it to `VoiceSession` through `replyOrigin` to pause incoming media while the real player drains its buffer.
 
 Decided 2026-12-29 (maintainer, `/quest-plan` audit after reverting [PR #64](https://github.com/moq-dev/demos/pull/64)):
-- ✅ Re-open this quest behind [`revert-voice-network-freeze.md`](/quest/m2/revert-voice-network-freeze.md) with explicit resilience, cleanup, clock, and real-relay verification requirements so the live playback path is never degraded (rejected: patching PR #64 in place while `main` stays broken; dropping the freeze control).
+- ✅ Re-open this quest behind `revert-voice-network-freeze.md` with explicit resilience, cleanup, clock, and real-relay verification requirements so the live playback path is never degraded (rejected: patching PR #64 in place while `main` stays broken; dropping the freeze control).
 
 Implementation guidance:
 - **Resilient forwarding pump (`voice/src/freeze.ts`), wired via `replyOrigin`:**
@@ -33,7 +33,3 @@ Implementation guidance:
   - Keep imports at top of file and use `@moq/clock/test` `Manual` (zero `setTimeout` timing races).
   - Cover: `freezeEnabled` gate; `Info` retention (`maxAge`/`timescale`/`priority`); media tracks pausing while `catalog.json`, `transcript.json.z`, and `voice.json` keep flowing; `VoiceSession.freeze()` countdown + automatic resume at 0 s; immediate resume on barge-in (`user-started-speaking`) and `stop()`/`close()`; track re-add and group read-error recovery without stalling subsequent groups; non-`lite-07` / failed `tracks()` fallback; and `<moq-voice>` button visibility/enablement/countdown.
   - Exercise the forwarder against a real local `moq-relay` (available in `nix develop`) in addition to offline unit tests, and run `just ci`.
-
-## Required
-
-- [Revert PR #64 simulated network freeze from Voice AI](/quest/m2/revert-voice-network-freeze.md) - restores a clean `voice/` baseline before re-implementing the forwarder
