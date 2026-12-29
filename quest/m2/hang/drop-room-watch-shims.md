@@ -1,0 +1,30 @@
+# [S] Drop Hang @moq/room, @moq/watch, and @moq/net workaround shims
+
+## Goal
+
+Once published `@moq/room`, `@moq/watch`, and `@moq/net` packages ship the upstream APIs tracked in `moq-dev/moq#14880` and `moq-dev/moq#14881`, bump those dependencies in `hang/app/package.json` and delete Hang's double-instantiated `Watch.Player` wrapper (`member.player.close()` + `#follow(...)` signal proxies in `hang/app/src/room/watch.ts`), duplicate screen `Metadata.serve` (`hang/app/src/room/local.ts`), datagram route-upgrade `origin.request` workaround, and manual `Json.Window.Decoder` loop (`hang/app/src/room/metadata.ts`).
+
+## Plan
+
+Decided 2026-12-28 (maintainer, `/quest-plan` interview):
+- ✅ Follow `hang/VISION.md` ("fix ugly glue upstream in `@moq/*` and delete Hang's copy"): file the missing `@moq/room`/`@moq/watch` (`moq-dev/moq#14880`) and `@moq/net` (`moq-dev/moq#14881`) capabilities upstream and delete Hang's ~300+ LoC of workaround glue once published.
+
+Implementation guidance:
+- **`hang/app/src/room/watch.ts` (195 LoC):**
+  - Remove `member.player.close()` (`watch.ts:51`), the second headless `Watch.Player`, the duplicate `Metadata.consume` (`watch.ts:78`), and the `#follow(...)` computed-signal proxy matrix by driving `member.player` directly with upstream headless `visible`/`target` signals and `retry()`.
+- **`hang/app/src/room/local.ts`:**
+  - Remove the manual `Metadata.serve(this.core.screen.broadcast, ...)` (`local.ts:98`) once `@moq/room` `Local` serves screen-share user metadata directly.
+- **`hang/app/src/room/metadata.ts` (646 LoC):**
+  - Remove the `origin.request(active.path, { identity: active.identity })` datagram resubscribe workaround (`metadata.ts:426`) once `@moq/net` datagram consumers follow WebSocket→WebTransport route upgrades automatically.
+  - Replace the 65-line manual `Json.Window.Decoder` loop (`metadata.ts:594-646`) with `@moq/room` `Chat.Consumer`'s latest-only reader.
+- Keep `hang/app/src/room/` on `@moq/clock` rather than wall-clock globals (`AGENTS.md`), update unit tests (`watch.test.ts`, `local.test.ts`, `metadata.test.ts`), and verify `just ci`.
+
+## Waiting
+
+- moq-dev/moq: [moq-dev/moq#14880](https://github.com/moq-dev/moq/issues/14880) lands and is published in `@moq/room` and `@moq/watch` on npm (headless `Member` `visible`/`target`, `retry()`, screen `user` metadata, latest-only `Chat.Consumer`). Check: `gh issue view 14880 --repo moq-dev/moq` is closed and published npm declarations expose those APIs.
+- moq-dev/moq: [moq-dev/moq#14881](https://github.com/moq-dev/moq/issues/14881) lands and is published in `@moq/net` on npm (datagram consumers follow broadcast route upgrades). Check: `gh issue view 14881 --repo moq-dev/moq` is closed and published `@moq/net` includes the fix.
+
+## Related
+
+- [Clean up dead Hang scripts, legacy peer compat, and split controls.tsx](/quest/m2/hang/cleanup-and-controls-split.md) - immediately runnable Hang cleanup
+- [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - companion upstream-gated cleanup for `room/debug.ts` and `room/health.ts`

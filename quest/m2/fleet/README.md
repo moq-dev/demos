@@ -12,12 +12,15 @@ Decided 2026-12-28 (orchestrator, delegated AFK authority, from `docs/fleet-engi
 - ✅ Use **exclusive control leases per agent with automatic watchdog handback + spectator mode** (rather than CARLA's shared input averaging), because averaged 3D drone thrust/pitch/yaw inputs make multi-robot/drone control unflyable, and with 16+ agents visitors can pick a free vehicle or spectate an active pilot cleanly (MoQ Boy keeps anarchy for crowd-control demos).
 
 Decided 2026-12-28 (maintainer, `/quest-back`):
-- ✅ Build a thin Godot 4 C++ engine module + minimal patch (mirroring `carla/build/plugin/MoqBridge`) to expose the `SubViewport` Vulkan image copy, barrier, and timeline-semaphore handoff into `fleet/bridge` and published `moq-video`, built reproducibly via Nix/container (rejected: waiting indefinitely on Godot upstream GDExtension Vulkan sync APIs; pivoting to custom Rust Vulkan/wgpu or Bevy).
+- ✅ Build a thin Godot 4 C++ engine module + minimal patch (mirroring `carla/build/plugin/MoqBridge`) to expose the `SubViewport` Vulkan image copy, barrier, and timeline-semaphore handoff into the shared GPU bridge and published `moq-video`, built reproducibly via Nix/container (rejected: waiting indefinitely on Godot upstream GDExtension Vulkan sync APIs; pivoting to custom Rust Vulkan/wgpu or Bevy).
+
+Decided 2026-12-28 (maintainer, `/quest-plan`):
+- ✅ Unify `carla/bridge` and `fleet/bridge` into one shared Vulkan GPU bridge crate (`shared/gpu-bridge/`, [`shared-gpu-bridge.md`](/quest/m2/fleet/shared-gpu-bridge.md)) + single C ABI header with selectable `nvenc`/`vulkan` backend and encoder-capacity `Admission`, retiring `fleet/bridge`'s forked protocol/socket/slot modules before the Godot C++ module lands (rejected: dropping the Rust↔Rust Unix video socket to publish MoQ in-process inside Godot; keeping `fleet/bridge` as a duplicate standalone workspace).
 
 ### Shared Fleet Architecture & Wire Contract
 
-- **Process boundary (mirroring `carla/bridge` + `carla/sim`):**
-  - `fleet/bridge` (loaded inside our patched Godot 4 build via a thin C++ engine module sharing `fleet/bridge/include/fleet_bridge.h`) owns GPU render-target copy, hardware H.264 encode via published `moq-video`, encoder session-budget gating, and a local Unix-socket server carrying camera demand toggles and compressed H.264 packets (`bridge-gate.md` proves this end-to-end with a standalone MoQ test publisher).
+- **Process boundary (sharing one GPU bridge crate with `carla/`):**
+  - `shared/gpu-bridge` (loaded inside our patched Godot 4 build via a thin C++ engine module sharing its C ABI header) owns GPU render-target copy, hardware H.264 encode via published `moq-video` (`vulkan` / `nvenc`), encoder session-budget gating, and a local Unix-socket server carrying camera demand toggles and compressed H.264 packets (`bridge-gate.md` proves this end-to-end with a standalone MoQ test publisher).
   - `fleet/sim` (Godot 4 scene, `scene.md`) owns the 30 Hz physics/autonomy world and exposes a local Unix-socket JSON control/pose channel (pose snapshots out, per-agent drive/twist/drone/estop/respawn commands and world park/wake in).
   - `fleet/worker` (Rust, `teleop.md`) owns the MoQ relay connection: it consumes compressed video packets from `fleet/bridge`, exchanges poses/commands with `fleet/sim`, publishes all MoQ broadcasts, and enforces exclusive control leases.
 - **MoQ Broadcasts:**

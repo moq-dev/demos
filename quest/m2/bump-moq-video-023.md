@@ -18,6 +18,7 @@ Implementation guidance:
   - Bump `moq-video` to `0.23` in `fleet/bridge/Cargo.toml:21` and refresh `fleet/bridge/Cargo.lock`.
   - Audit `fleet/bridge/src/vulkan.rs:17-37` plus any `Slot::publish` call added by [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md): make `import_export` `unsafe fn` with `# Safety` docs or uphold the Vulkan slot contract at the C++ module boundary, wrap `Slot::new` / `Slot::publish` in `unsafe {}` with `// SAFETY:` comments, and run `just fleet-bridge-check` and `just fleet-bridge-gpu` on a Linux Vulkan GPU host.
 - Run `just ci` and confirm all offline workspace checks and builds pass cleanly.
+- If [`shared-gpu-bridge.md`](/quest/m2/fleet/shared-gpu-bridge.md) lands before `moq-video` 0.23 publishes, apply the bump and `unsafe` Vulkan `Slot` audit once in `shared/gpu-bridge/` instead of across two separate workspaces.
 
 ## Hosts
 
@@ -30,3 +31,7 @@ Implementation guidance:
 ## Closes
 
 - [#24](https://github.com/moq-dev/demos/issues/24)
+
+## Related
+
+- [Unify CARLA and Fleet Vulkan bridges into one shared GPU bridge crate](/quest/m2/fleet/shared-gpu-bridge.md) - collapses both bridges into one workspace before or alongside this bump
