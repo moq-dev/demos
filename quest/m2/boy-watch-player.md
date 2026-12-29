@@ -16,7 +16,3 @@ Implementation guidance:
   - Verify whether `Watch.Player`'s `emitter` / `video.visible` handles grid-vs-expanded download gating (`(exp === undefined || exp === sessionId) && visible`) and browser autoplay resume cleanly; if any genuine `Watch.Player` gap remains (such as explicit `enabled` alongside visibility or autoplay-resume), keep the minimal hook and file a focused upstream issue on `moq-dev/moq`.
   - Keep `#timestamps()` reading `player.sync.out.timestamp`, `player.video.out.timestamp`, and `player.renderer.out.timestamp`.
 - Verify `bun run --cwd boy/web check`, `bun run --cwd boy/web test`, and `just ci`.
-
-## Related
-
-- [Extract shared demo teleop lease, viewer-follower, and demand primitives](/quest/m2/shared-teleop-primitives.md) - companion cleanup across `boy`, `world`, and `pointcloud`
