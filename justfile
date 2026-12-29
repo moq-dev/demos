@@ -185,7 +185,20 @@ boy-start rom url='http://localhost:4443' *args:
 boy-deploy:
     bun wrangler deploy
 
+# Run browser tests in the Chromium shell when the build shell omits it.
+_smoke directory script:
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
+        bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
+    else \
+        nix develop .#smoke --command bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
+    fi
+
 # --- MoQ World ---
+
+# Build the producer with the default Rust toolchain before entering the Chromium shell.
+world-smoke:
+    cargo build --bin moq-world --features openh264
+    just _smoke world/web smoke
 
 world-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-world --features openh264 -- --connect "{{ url }}" {{ args }}
@@ -204,6 +217,12 @@ pointcloud-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- hang.live ---
+
+hang-test-media:
+    just _smoke hang/app test:media
+
+hang-smoke:
+    just _smoke hang/app test/local.ts
 
 [working-directory("hang/app")]
 hang-dev:

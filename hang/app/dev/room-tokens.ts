@@ -25,7 +25,7 @@ export function roomTokens(env: Record<string, string | undefined> = process.env
 			const relay: Room.Relay = {
 				RELAY_URL: relayUrl,
 				RELAY_PREFIX: relayPrefix,
-				// Only a valid token request needs a key. Pick up `just dev auth-key` without restarting Vite.
+				// Only a valid token request needs a key. Pick up `just -f hang/dev/justfile auth-key` without restarting Vite.
 				get RELAY_SECRET() {
 					return env.RELAY_SECRET ?? readFileSync(key, "utf8");
 				},
@@ -59,7 +59,7 @@ export function roomTokens(env: Record<string, string | undefined> = process.env
 					.catch((error) => {
 						if (error.code !== "ENOENT" || error.path !== key) return next(error);
 						res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
-						res.end("Missing relay signing key. Run `just dev auth-key`.\n");
+						res.end("Missing relay signing key. Run `just -f hang/dev/justfile auth-key`.\n");
 					});
 			});
 		},

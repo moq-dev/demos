@@ -4,6 +4,7 @@ Code shared across multiple demos in this repository.
 
 ```text
 ├── rs/      # moq-demos-common — viewer discovery, control leases, and demand parking
+├── test/    # Chromium launch environment for Playwright smoke tests
 ├── ui/      # @moq-demos/ui — EmbedElement base, Midnight Tide theme, DOM/formatting/sparkline/Vite/test helpers
 └── python/  # Shared Python virtualenv, loader wrapper, and rootless systemd user-service installer
 ```
