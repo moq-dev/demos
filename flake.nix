@@ -52,15 +52,20 @@
           }}";
         in
         {
-          # Deploy with the locked CLI without installing it in every worktree.
-          packages.wrangler = pkgs.wrangler;
           shell = {
-            inherit PLAYWRIGHT_BROWSERS_PATH;
             packages = with pkgs; [
               nodejs_24
               pkg-config
               cmake
               clang
+            ];
+          };
+          devShells.web = pkgs.mkShellNoCC {
+            packages = with pkgs; [
+              bun
+              just
+              # Keep the wrangler.jsonc schema URLs in sync when this version changes.
+              wrangler
             ];
           };
           devShells.smoke = pkgs.mkShell {

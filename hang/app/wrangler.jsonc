@@ -26,7 +26,7 @@
 
 	// Vars and secrets do not inherit, so each environment repeats them. A new version takes its secrets from the last
 	// one uploaded, and without a required one the upload fails. From the repo root run
-	// nix run .#wrangler -- versions secret put RELAY_SECRET --cwd hang/app --env live
+	// nix develop .#web --command wrangler versions secret put RELAY_SECRET --cwd hang/app --env live
 	"vars": {
 		"RELAY_URL": "http://localhost:4443",
 		"RELAY_PREFIX": "demo"
@@ -37,7 +37,7 @@
 
 	"env": {
 		// Production, deployed from every merge to main. `just ship` uploads only versions, so apply a change to the route
-		// or `preview_urls` with `nix run .#wrangler -- triggers deploy --cwd hang/app --env live`.
+		// or `preview_urls` with `nix develop .#web --command wrangler triggers deploy --cwd hang/app --env live`.
 		"live": {
 			"name": "hang-live",
 			"account_id": "dd618f5dbd5da77b8296f1613c301f5c",

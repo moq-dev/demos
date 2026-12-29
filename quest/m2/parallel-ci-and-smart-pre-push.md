@@ -23,7 +23,3 @@ Implementation guidance:
   - Write a clean-tree HEAD-SHA stamp safely: **before** starting the first check in `just ci`, record `start_head=$(git rev-parse HEAD)` and verify `git status --porcelain` is empty; **after** every check passes, verify `git rev-parse HEAD == "$start_head"` and `git status --porcelain` is still empty before writing `start_head` to `$(git rev-parse --git-dir)/ci-passed-head` (if the tree was dirty or `HEAD` moved mid-run, do not write the stamp). Have `.githooks/pre-push` skip re-running `just ci` only when the working tree and index are clean and every pushed commit tip equals the stamped SHA (automatically invalidated by any edit, amend, or rebase).
 - **Validation:**
   - Verify `just ci` passes cleanly with parallel jobs and `biome check`, confirm `boy/web/dist` (not `boy/web/src/dist`) is emitted, and test `.githooks/pre-push` behavior across code-change, clean-stamped-HEAD, and docs-only pushes.
-
-## Related
-
-- [Remove Playwright Chromium from default nix develop and slim and cache GitHub Actions](/quest/m2/slim-nix-shell-and-ci-workflows.md) - pairs with faster local `just ci` to speed up post-merge CI

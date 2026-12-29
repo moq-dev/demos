@@ -172,7 +172,7 @@ boy-start rom url='http://localhost:4443' *args:
     cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost {{ args }}
 
 boy-deploy:
-    nix run .#wrangler -- deploy --cwd boy/web
+    nix develop .#web --command wrangler deploy --cwd boy/web
 
 # --- MoQ World ---
 
@@ -203,7 +203,7 @@ hang-build:
     bun run build
 
 hang-deploy: hang-build
-    nix run .#wrangler -- deploy --cwd hang/app --env live
+    nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
 # --- moq.pub & moq.watch ---
 
@@ -220,8 +220,8 @@ sites-build mode="staging":
     bun run "build:{{ mode }}"
 
 sites-deploy mode="staging": (sites-build mode)
-    nix run .#wrangler -- deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
-    nix run .#wrangler -- deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
+    nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
+    nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
 # --- Fleet bridge gate ---

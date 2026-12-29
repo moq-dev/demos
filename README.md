@@ -35,7 +35,7 @@ just ci
 - `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
-- Deploy recipes use `nix run .#wrangler -- …` so the CLI comes from the pinned Nix packages.
+- Deploy recipes use `nix develop .#web --command wrangler …` so the CLI comes from the pinned Nix packages.
 
 Run a package's tests with `bun run --cwd <package> test`. Plain `*.test.ts` files share a Bun runtime.
 Name tests that change globals, register DOM elements, or mock modules `*.isolated.test.ts`.
