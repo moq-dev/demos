@@ -369,7 +369,7 @@ fn rotation_degrees(first: [f32; 4], second: [f32; 4]) -> f64 {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
 	use super::*;
 
 	fn fixture(file: &str) -> Vec<u8> {
@@ -577,7 +577,7 @@ mod test {
 	use proptest::test_runner::RngSeed;
 
 	/// A fixed seed keeps `just ci` repeatable. PROPTEST_CASES and PROPTEST_RNG_SEED widen it.
-	fn config() -> ProptestConfig {
+	pub(crate) fn config() -> ProptestConfig {
 		ProptestConfig {
 			failure_persistence: None,
 			rng_seed: match ProptestConfig::default().rng_seed {
