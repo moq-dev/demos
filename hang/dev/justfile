@@ -22,16 +22,25 @@ default: auth-key
 	wait -n
 
 # Run a localhost root relay server with authentication.
-root: auth-key
-	moq-relay root.toml
+root:
+	moq-relay --listen "[::]:${RELAY_PORT:-4443}" --web-http-listen "[::]:${RELAY_PORT:-4443}" \
+		--auth-url "http://127.0.0.1:${AUTH_PORT:-4440}/" root.toml
 
 # Verify local room tokens and allow anonymous development rooms under anon/.
 auth: auth-key
-	moq auth serve --listen 127.0.0.1:4440 --key root.jwk --public-publish anon --public-subscribe anon
+	#!/usr/bin/env bash
+	set -eu
+	key=root.jwk
+	if [[ -n "${RELAY_SECRET:-}" ]]; then
+		# The verifier can reopen the key for concurrent requests.
+		key="$(mktemp)"
+		trap 'rm -f "$key"' EXIT
+		printf '%s' "$RELAY_SECRET" >"$key"
+	fi
+	moq auth serve --listen "127.0.0.1:${AUTH_PORT:-4440}" --key "$key" --public-publish anon --public-subscribe anon
 
-# Generate a random secret key for authentication.
+# A caller can supply an ephemeral key to both auth and Vite instead.
 auth-key:
-	@if [ ! -f "root.jwk" ]; then \
-		rm -f *.jwt; \
-		moq auth generate --out "root.jwk"; \
+	@if [ -z "${RELAY_SECRET:-}" ] && [ ! -f root.jwk ]; then \
+		moq auth generate --out root.jwk; \
 	fi

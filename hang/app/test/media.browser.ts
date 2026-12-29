@@ -70,7 +70,7 @@ Test.beforeAll(async () => {
 });
 
 Test.afterAll(async () => {
-	const cleanup = await Promise.allSettled([server?.close(), relay?.close()]);
+	const cleanup = await Promise.allSettled([active?.browser.close(), server?.close(), relay?.close()]);
 	const failures = cleanup.filter((result) => result.status === "rejected").map((result) => result.reason);
 	if (failures.length) throw new AggregateError(failures, "Browser test cleanup failed");
 });
@@ -83,17 +83,46 @@ const FAKE_MEDIA = [
 	"--autoplay-policy=no-user-gesture-required",
 ];
 
-function launch(args: string[]): Promise<Playwright.Browser> {
-	return Playwright.chromium.launch({ channel: "chromium", headless: true, args, env: chromiumEnvironment() });
+const SWIFTSHADER = [...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const DEFAULT: string[] = [];
+
+// These tests run serially, grouped by launch flags. Keep only one GPU process alive.
+let active: { args: string[]; browser: Playwright.Browser } | undefined;
+async function launch(args: string[]): Promise<Playwright.Browser> {
+	if (active?.args === args && active.browser.isConnected()) return active.browser;
+	await active?.browser.close();
+	const browser = await Playwright.chromium.launch({
+		channel: "chromium",
+		headless: true,
+		args,
+		env: chromiumEnvironment(),
+	});
+	active = { args, browser };
+	return browser;
+}
+
+// Track only this test's peers. A timed-out test can still be unwinding when the next one starts.
+async function session(args: string[]) {
+	const browser = await launch(args);
+	const contexts: Playwright.BrowserContext[] = [];
+	return {
+		async newPage(options?: Playwright.BrowserContextOptions) {
+			const context = await browser.newContext(options);
+			contexts.push(context);
+			return context.newPage();
+		},
+		pages: () => contexts.flatMap((context) => context.pages()),
+		close: () => Promise.all(contexts.map((context) => context.close())),
+	};
 }
 
 Test.test(
 	"input controls recover capture and remote decoded media",
 	async () => {
-		const browser = await launch(FAKE_MEDIA);
+		const peers = await session(FAKE_MEDIA);
 		try {
-			const publisher = await browser.newPage();
-			const viewer = await browser.newPage();
+			const publisher = await peers.newPage();
+			const viewer = await peers.newPage();
 			const errors: string[] = [];
 			for (const page of [publisher, viewer]) page.on("pageerror", (error) => errors.push(error.message));
 			// Both pages capture or play through this browser and the host's default audio output. Where its clock stands
@@ -118,7 +147,7 @@ Test.test(
 			const url = new URL("test/media.html", base);
 			url.searchParams.set("relay", relayUrl);
 			for (const kind of ["camera", "microphone"] as const) {
-				const missing = await browser.newPage();
+				const missing = await peers.newPage();
 				url.searchParams.set("missing", kind);
 				await missing.goto(url.href);
 				await missing.waitForFunction(() => window.mediaTest);
@@ -133,7 +162,7 @@ Test.test(
 				Test.expect(await input.getAttribute("aria-busy")).toBe("false");
 				Test.expect(await missing.getByRole("button", { name: `Retry ${kind}` }).count()).toBe(0);
 				await missing.evaluate(() => window.mediaTest.close());
-				await missing.close();
+				await missing.context().close();
 			}
 			url.searchParams.delete("missing");
 			await publisher.goto(url.href);
@@ -330,14 +359,14 @@ Test.test(
 			console.error(relay.log);
 			throw error;
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	90_000,
 );
 
 // What a room page last saw, and what its camera delivers now. A page whose main thread is stuck never answers, so
-// give up after 3 s; the unanswered evaluate settles once its browser closes.
+// give up after 3 s; the unanswered evaluate settles once its context closes.
 async function report(page: Playwright.Page): Promise<unknown> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const silent = new Promise<string>((resolve) => {
@@ -357,15 +386,15 @@ async function report(page: Playwright.Page): Promise<unknown> {
 Test.test(
 	"room tiles draw each peer through WebGL and again after a lost context",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		const errors: string[] = [];
 		const pages: Playwright.Page[] = [];
 		try {
 			// SwiftShader fills the full-page canvas on the CPU every frame, which at the default
 			// 1280x720 starves both pages' encoders and decoders on a small CI runner.
 			const viewport = { width: 320, height: 240 };
-			const alice = await browser.newPage({ viewport });
-			const bob = await browser.newPage({ viewport });
+			const alice = await peers.newPage({ viewport });
+			const bob = await peers.newPage({ viewport });
 			pages.push(alice, bob);
 			for (const page of pages) {
 				page.on("pageerror", (error) => errors.push(error.message));
@@ -425,7 +454,7 @@ Test.test(
 			}
 			throw error;
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	// Above the waitForFunction timeouts (10 + 5 + 5 + 10 s) plus launch, page loads, and the 3 s
@@ -436,12 +465,12 @@ Test.test(
 Test.test(
 	"room closes every video frame as cameras, peers, and the GL context come and go",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		try {
 			const viewport = { width: 320, height: 240 };
 			const errors: string[] = [];
 			const join = async (name: string) => {
-				const page = await browser.newPage({ viewport });
+				const page = await peers.newPage({ viewport });
 				page.on("pageerror", (error) => errors.push(error.message));
 				page.on("console", (message) => {
 					if (isRenderError(message.text())) errors.push(message.text());
@@ -475,7 +504,7 @@ Test.test(
 					.catch(async (error) => {
 						// A tile stuck on its last picture times out here, so name what holds each frame. A peer's
 						// missing picture can be its own camera's fault, so report every page.
-						const pages = browser.contexts().flatMap((context) => context.pages());
+						const pages = peers.pages();
 						const states = await Promise.all(
 							pages.map(async (page) => [new URL(page.url()).searchParams.get("name"), await report(page)]),
 						);
@@ -532,7 +561,7 @@ Test.test(
 			for (let cycle = 0; cycle < 2; cycle++) {
 				await bob.evaluate(() => window.roomTest.close());
 				await drained(bob, `left ${cycle}`);
-				await bob.close();
+				await bob.context().close();
 				await shows(alice, true, []);
 				bob = await join("bob");
 				await cameras(both(), true);
@@ -549,7 +578,7 @@ Test.test(
 			console.error(relay.log);
 			throw error;
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	90_000,
@@ -558,10 +587,10 @@ Test.test(
 Test.test(
 	"a tile says when its video froze or failed, and a retry plays it again",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		try {
 			const join = async (name: string, params: Record<string, string> = {}) => {
-				const page = await browser.newPage({ viewport: { width: 320, height: 240 } });
+				const page = await peers.newPage({ viewport: { width: 320, height: 240 } });
 				page.setDefaultTimeout(15_000);
 				const url = new URL("test/room.html", base);
 				url.search = new URLSearchParams({ relay: relayUrl, name: `trouble-${name}`, ...params }).toString();
@@ -609,7 +638,7 @@ Test.test(
 			console.error(relay.log);
 			throw error;
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	60_000,
@@ -618,11 +647,11 @@ Test.test(
 Test.test(
 	"WebSocket peers see the cursor and dragged tile before release",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		try {
 			const viewport = { width: 320, height: 240 };
-			const alice = await browser.newPage({ viewport });
-			const bob = await browser.newPage({ viewport, hasTouch: true });
+			const alice = await peers.newPage({ viewport });
+			const bob = await peers.newPage({ viewport, hasTouch: true });
 			const errors: string[] = [];
 			for (const page of [alice, bob]) page.on("pageerror", (error) => errors.push(error.message));
 			const url = new URL("test/room.html", base);
@@ -656,7 +685,7 @@ Test.test(
 			for (const page of [alice, bob]) await page.evaluate(() => window.roomTest.close());
 			Test.expect(errors).toEqual([]);
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	// Allow for Chromium startup and both room pages, as in the other two-peer tests.
@@ -667,10 +696,10 @@ Test.test(
 	"viewers label a screen share with its owner's name",
 	async () => {
 		// Fake UI also accepts the screen picker.
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		try {
 			const join = async (name: string) => {
-				const page = await browser.newPage({ viewport: { width: 320, height: 240 } });
+				const page = await peers.newPage({ viewport: { width: 320, height: 240 } });
 				await page.addInitScript((name) => localStorage.setItem("settings.account.name", name), name);
 				const url = new URL("test/room.html", base);
 				url.searchParams.set("relay", relayUrl);
@@ -691,7 +720,7 @@ Test.test(
 			console.error(relay.log);
 			throw error;
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	60_000,
@@ -717,9 +746,9 @@ function refusingRelay(onDial: () => void) {
 Test.test(
 	"the private preview hands live devices to the room without opening them again",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		try {
-			const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+			const page = await peers.newPage({ viewport: { width: 390, height: 844 } });
 			let joins = 0;
 			await page.route("**/room/preview/join", (route) => {
 				joins++;
@@ -758,7 +787,7 @@ Test.test(
 			await page.getByRole("textbox", { name: "Room name" }).waitFor();
 			await page.waitForFunction((tracks) => tracks.every((track) => track.readyState === "ended"), tracks);
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	30_000,
@@ -767,11 +796,11 @@ Test.test(
 Test.test(
 	"Inspect MoQ stays below a wrapped room header and Retry redials with the same grant",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const peers = await session(SWIFTSHADER);
 		try {
 			let refused = Promise.withResolvers<void>();
 			await using refusing = refusingRelay(() => refused.resolve());
-			const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+			const page = await peers.newPage({ viewport: { width: 390, height: 844 } });
 			let joins = 0;
 			await page.route("**/room/offline/join", (route) => {
 				joins++;
@@ -794,7 +823,7 @@ Test.test(
 			await banner.waitFor();
 			Test.expect(joins).toBe(1);
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	30_000,
@@ -803,9 +832,9 @@ Test.test(
 Test.test(
 	"a browser without WebGL2 gets the room page's fallback",
 	async () => {
-		const browser = await launch(["--disable-webgl"]);
+		const peers = await session(["--disable-webgl"]);
 		try {
-			const page = await browser.newPage();
+			const page = await peers.newPage();
 			const errors: string[] = [];
 			page.on("pageerror", (error) => errors.push(error.message));
 			await page.goto(new URL("@smoke", base).href);
@@ -813,7 +842,7 @@ Test.test(
 			await page.getByRole("heading", { name: "WebGL2 is required" }).waitFor();
 			Test.expect(errors).toEqual([]);
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	30_000,
@@ -829,9 +858,9 @@ const reloaded = () =>
 Test.test(
 	"a page whose entry bundle fails to load reloads once",
 	async () => {
-		const browser = await launch([]);
+		const peers = await session(DEFAULT);
 		try {
-			const page = await browser.newPage();
+			const page = await peers.newPage();
 			const documents: string[] = [];
 			page.on("request", (request) => {
 				if (request.isNavigationRequest()) documents.push(request.url());
@@ -847,7 +876,7 @@ Test.test(
 				new URL("src/index.tsx", base).href,
 			);
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	30_000,
@@ -856,9 +885,9 @@ Test.test(
 Test.test(
 	"a lazy chunk failing to load reloads once per entry bundle",
 	async () => {
-		const browser = await launch([]);
+		const peers = await session(DEFAULT);
 		try {
-			const page = await browser.newPage();
+			const page = await peers.newPage();
 			// A guard left by another entry bundle, as from the deploy before, must not block this page's reload.
 			await page.addInitScript(() => {
 				if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type !== "reload") {
@@ -877,7 +906,7 @@ Test.test(
 			await page.waitForFunction(reloaded);
 			Test.expect(await fail()).toBe(false);
 		} finally {
-			await browser.close();
+			await peers.close();
 		}
 	},
 	30_000,

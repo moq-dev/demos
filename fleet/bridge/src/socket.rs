@@ -8,12 +8,11 @@ use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::net::Shutdown;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread::{self, JoinHandle};
 
@@ -126,7 +125,7 @@ pub struct BridgeServer {
 	listener: Option<JoinHandle<()>>,
 	output: Arc<Output>,
 	state: Arc<Mutex<State>>,
-	closing: Arc<AtomicBool>,
+	socket: UnixListener,
 	_lock: File,
 }
 impl BridgeServer {
@@ -147,7 +146,6 @@ impl BridgeServer {
 			.truncate(false)
 			.open(&lock_path)
 			.with_context(|| format!("open {}", lock_path.display()))?;
-		use std::os::unix::io::AsRawFd;
 		if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
 			bail!("another fleet bridge owns {}", path.display());
 		}
@@ -157,8 +155,8 @@ impl BridgeServer {
 			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
 			Err(e) => return Err(e.into()),
 		}
-		let listener = UnixListener::bind(&path)?;
-		listener.set_nonblocking(true)?;
+		let socket = UnixListener::bind(&path)?;
+		let listener = socket.try_clone()?;
 		let output = Arc::new(Output::default());
 		let state = Arc::new(Mutex::new(State {
 			admission: Admission::new(capacity),
@@ -166,36 +164,22 @@ impl BridgeServer {
 		}));
 		let thread_output = output.clone();
 		let thread_state = state.clone();
-		let next_owner = Arc::new(AtomicU64::new(1));
-		let thread_next_owner = next_owner.clone();
-		let thread_path = path.clone();
-		let closing = Arc::new(AtomicBool::new(false));
-		let thread_closing = closing.clone();
 		let listener = thread::Builder::new()
 			.name("fleet-bridge:listen".into())
 			.spawn(move || {
-				while !thread_closing.load(Ordering::Acquire) {
-					match listener.accept() {
-						Ok((stream, _)) => {
-							let output = thread_output.clone();
-							let state = thread_state.clone();
-							let owner = thread_next_owner.fetch_add(1, Ordering::Relaxed);
-							thread::spawn(move || handle(stream, output, state, owner));
-						}
-						Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-							thread::sleep(std::time::Duration::from_millis(2))
-						}
-						Err(_) => break,
-					}
+				for owner in 1.. {
+					let Ok((stream, _)) = listener.accept() else { break };
+					let output = thread_output.clone();
+					let state = thread_state.clone();
+					thread::spawn(move || handle(stream, output, state, owner));
 				}
-				let _ = std::fs::remove_file(thread_path);
 			})?;
 		Ok(Self {
 			path,
 			listener: Some(listener),
 			output,
 			state,
-			closing,
+			socket,
 			_lock: lock,
 		})
 	}
@@ -242,8 +226,9 @@ impl BridgeServer {
 }
 impl Drop for BridgeServer {
 	fn drop(&mut self) {
-		self.closing.store(true, Ordering::Release);
-		let _ = UnixStream::connect(&self.path);
+		// On Linux, shutdown wakes a blocking accept even if the socket path was unlinked.
+		// SAFETY: self.socket keeps the listening descriptor alive through this call.
+		unsafe { libc::shutdown(self.socket.as_raw_fd(), libc::SHUT_RDWR) };
 		if let Some(thread) = self.listener.take() {
 			let _ = thread.join();
 		}
@@ -468,20 +453,36 @@ mod tests {
 	use super::*;
 	use crate::protocol::{self, Request};
 	use std::io::Write;
+
+	fn event(client: &mut UnixStream) -> Event {
+		let (kind, body) = protocol::read(client).unwrap().expect("bridge disconnected");
+		Event::decode(kind, body).unwrap()
+	}
+
+	// Open and Keyframe have no reply. A Hello on the same stream is handled after them.
+	fn sync(client: &mut UnixStream) {
+		let version = protocol::VERSION;
+		client.write_all(&Request::Hello { version }.encode()).unwrap();
+		assert_eq!(event(client), Event::Hello { version });
+	}
+
+	#[test]
+	fn shutdown_after_unlink() {
+		let dir = tempfile::tempdir().unwrap();
+		let server = BridgeServer::listen(dir.path().join("bridge.sock")).unwrap();
+		let mut client = UnixStream::connect(server.path()).unwrap();
+		sync(&mut client);
+		std::fs::remove_file(server.path()).unwrap();
+		drop(server);
+	}
+
 	#[test]
 	fn demand_updates_and_parks() {
 		let dir = tempfile::tempdir().unwrap();
 		let server =
 			BridgeServer::listen_with_capacity(dir.path().join("bridge.sock"), EncoderCapacity::new(1, 1)).unwrap();
 		let mut client = UnixStream::connect(server.path()).unwrap();
-		client
-			.write_all(
-				&Request::Hello {
-					version: protocol::VERSION,
-				}
-				.encode(),
-			)
-			.unwrap();
+		sync(&mut client);
 		client
 			.write_all(
 				&Request::Open {
@@ -495,10 +496,26 @@ mod tests {
 		client
 			.write_all(&Request::Demand { id: 4, renditions: 3 }.encode())
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(matches!(
+			event(&mut client),
+			Event::Status {
+				id: 4,
+				sd: true,
+				hd: true,
+				..
+			}
+		));
 		assert_eq!(server.demand(4).mask(), 3);
 		client.write_all(&Request::Close { id: 4 }.encode()).unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(matches!(
+			event(&mut client),
+			Event::Status {
+				id: 4,
+				sd: false,
+				hd: false,
+				..
+			}
+		));
 		assert_eq!(server.demand(4).mask(), 0);
 	}
 	#[test]
@@ -520,7 +537,15 @@ mod tests {
 		client
 			.write_all(&Request::Demand { id: 1, renditions: 1 }.encode())
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(matches!(
+			event(&mut client),
+			Event::Status {
+				id: 1,
+				sd: false,
+				hd: false,
+				..
+			}
+		));
 		assert_eq!(server.demand(1).mask(), 0);
 	}
 	#[test]
@@ -542,7 +567,15 @@ mod tests {
 		client
 			.write_all(&Request::Demand { id: 5, renditions: 1 }.encode())
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(matches!(
+			event(&mut client),
+			Event::Status {
+				id: 5,
+				sd: false,
+				hd: false,
+				..
+			}
+		));
 		assert_eq!(server.demand(5).mask(), 0);
 	}
 	#[test]
@@ -564,7 +597,7 @@ mod tests {
 		client
 			.write_all(&Request::Demand { id: 2, renditions: 2 }.encode())
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(matches!(event(&mut client), Event::Error { id: 2, .. }));
 		assert_eq!(server.demand(2).mask(), 0);
 	}
 	#[test]
@@ -583,7 +616,7 @@ mod tests {
 				.encode(),
 			)
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		sync(&mut first);
 		let mut second = UnixStream::connect(server.path()).unwrap();
 		second
 			.write_all(
@@ -595,7 +628,7 @@ mod tests {
 				.encode(),
 			)
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		assert!(matches!(event(&mut second), Event::Error { id: 3, .. }));
 		assert_eq!(server.config(3).unwrap().name, "first");
 	}
 	#[test]
@@ -614,11 +647,10 @@ mod tests {
 				.encode(),
 			)
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
 		client
 			.write_all(&Request::Keyframe { id: 4, rendition: 0 }.encode())
 			.unwrap();
-		std::thread::sleep(std::time::Duration::from_millis(20));
+		sync(&mut client);
 		assert!(server.take_keyframe(4, 0));
 		assert!(!server.take_keyframe(4, 0));
 	}
