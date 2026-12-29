@@ -169,7 +169,9 @@ export class AssetLoader {
 			if (this.#closed) return;
 			try {
 				const loaded = await this.load(id, level);
-				if (!this.#closed) await show(id, loaded);
+				// Simple parts use one file for both levels, so its coarse request is already final.
+				const final = loaded.ref.sha256 === this.manifest.assets[id].lods.fine.sha256;
+				if (!this.#closed) await show(id, final ? { ...loaded, level: "fine" } : loaded);
 			} catch (error) {
 				if (!this.#closed) failed(id, error);
 			}

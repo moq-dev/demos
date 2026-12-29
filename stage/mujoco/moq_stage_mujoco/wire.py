@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import struct
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Any, Iterable, Mapping
 
 from .geometry import Quat, Transform, normalize_quat
 
@@ -82,7 +82,7 @@ def encode_state(frame: StateFrame) -> bytes:
         if record.entity_id in entity_ids or record.entity_id < 0 or record.entity_id > 0xFFFFFFFF:
             raise ValueError("duplicate or invalid entity id")
         entity_ids.add(record.entity_id)
-        if not _finite((*record.transform.pos, record.transform.uniform_scale)):
+        if not _finite((*record.transform.pos, record.transform.uniform_scale)) or record.transform.uniform_scale <= 0:
             raise ValueError("invalid entity transform")
         out.extend(
             ENTITY.pack(
@@ -118,7 +118,8 @@ def encode_state(frame: StateFrame) -> bytes:
     return bytes(out)
 
 
-def decode_state(data: bytes, *, expected_revision: int | None = None) -> StateFrame:
+def decode_state(data: bytes, manifest: Mapping[str, Any] | None = None) -> StateFrame:
+    """Decode one complete frame. A manifest also bounds its entity IDs and camera indices."""
     if len(data) < HEADER.size:
         raise ValueError("truncated")
     version, frame_flags, reserved, revision, timestamp, entity_count, camera_count = HEADER.unpack_from(data)
@@ -126,6 +127,8 @@ def decode_state(data: bytes, *, expected_revision: int | None = None) -> StateF
         raise ValueError("bad version")
     if frame_flags & ~1 or reserved:
         raise ValueError("invalid flags or reserved bits")
+    if revision == 0:
+        raise ValueError("invalid revision")
     if entity_count > MAX_ENTITIES:
         raise ValueError("entity count overflow")
     if camera_count > MAX_CAMERAS:
@@ -135,8 +138,8 @@ def decode_state(data: bytes, *, expected_revision: int | None = None) -> StateF
         raise ValueError("truncated record")
     if len(data) > expected_length:
         raise ValueError("trailing bytes")
-    if expected_revision is not None and revision != expected_revision:
-        raise ValueError("manifest revision mismatch")
+    known = None if manifest is None else {entity["id"] for entity in manifest["entities"]}
+    camera_limit = MAX_CAMERAS if manifest is None else len(manifest["cameras"])
     entities: list[EntityPose] = []
     offset = HEADER.size
     ids: set[int] = set()
@@ -144,7 +147,9 @@ def decode_state(data: bytes, *, expected_revision: int | None = None) -> StateF
         values = ENTITY.unpack_from(data, offset)
         offset += ENTITY.size
         entity_id, x, y, z, qx, qy, qz, qw, scale, visible = values
-        if entity_id in ids or visible & ~1 or not math.isfinite(scale) or scale <= 0:
+        if known is not None and entity_id not in known:
+            raise ValueError("unknown entity")
+        if entity_id in ids or visible & ~1 or not _finite((x, y, z, scale)) or scale <= 0:
             raise ValueError("invalid entity record")
         ids.add(entity_id)
         entities.append(
@@ -156,10 +161,14 @@ def decode_state(data: bytes, *, expected_revision: int | None = None) -> StateF
         values = CAMERA.unpack_from(data, offset)
         offset += CAMERA.size
         index, flags, x, y, z, qx, qy, qz, qw, fov, near, far = values
-        if index in indices or flags & ~1 or not 0 < fov < 180 or not 0 < near < far:
+        if index >= camera_limit or index in indices or flags & ~1:
             raise ValueError("invalid camera record")
+        if not _finite((x, y, z, fov, near, far)) or not 0 < fov < 180 or not 0 < near < far:
+            raise ValueError("invalid camera values")
         indices.add(index)
         cameras.append(
             CameraPose(index, Transform((x, y, z), decode_quat((qx, qy, qz, qw))), fov, near, far, bool(flags))
         )
+    if sum(camera.director_active for camera in cameras) > 1:
+        raise ValueError("multiple directors")
     return StateFrame(revision, timestamp, tuple(entities), tuple(cameras), bool(frame_flags & 1))

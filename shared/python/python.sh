@@ -15,7 +15,7 @@ shift 2
 
 if [[ ! -x "$venv/bin/python" || ! -f "$stamp" || ! -f "$project" ]] ||
     ! sha256sum <"$project" | cmp -s - "$stamp"; then
-    echo "python.sh: venv is missing, incomplete, or out of date with pyproject.toml; run 'just $name venv'." >&2
+    echo "python.sh: venv is missing, incomplete, or out of date with pyproject.toml; run 'just $name-venv'." >&2
     exit 1
 fi
 

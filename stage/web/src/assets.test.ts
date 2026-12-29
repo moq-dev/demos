@@ -103,6 +103,33 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 	}
 });
 
+test("a file shared by both levels is final on its first load", async () => {
+	const scene = manifestSchema.parse(manifest);
+	delete scene.environment.splatAssetId;
+	delete scene.assets.bay;
+	const { lods } = scene.assets.panel;
+	lods.fine = lods.coarse ?? lods.fine;
+	const broadcast = new Moq.Broadcast.Producer();
+	const bytes = readFileSync(new URL("../../fixtures/coarse.glb", import.meta.url));
+	publish(broadcast, lods.fine.track, [bytes]);
+	const loader = new AssetLoader(broadcast, scene);
+	const levels: string[] = [];
+	try {
+		await loader.stream(
+			async (_, { level }) => {
+				levels.push(level);
+			},
+			(_, error) => {
+				throw error;
+			},
+		);
+		expect(levels).toEqual(["fine"]);
+	} finally {
+		loader.close();
+		broadcast.close();
+	}
+});
+
 for (const length of [0, 42, 44, 65537]) {
 	test(`reject invalid immutable group of ${length} bytes`, async () => {
 		const broadcast = new Moq.Broadcast.Producer();
