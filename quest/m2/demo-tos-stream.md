@@ -1,0 +1,35 @@
+# [XS] Switch moq.watch and hang.live default demo stream to demo/tos.hang
+
+## Goal
+
+Switch the live public demo stream references in `moq.watch` (`sites/watch/src/main.ts`) and `hang.live` (`hang/app/src/room/demo.ts`) from `demo/bbb.hang` (Big Buck Bunny) to `demo/tos.hang` (Tears of Steel) once `demo/tos.hang` is live on `cdn.moq.dev`, leaving synthetic unit-test fixtures untouched.
+
+## Plan
+
+Settled triage decisions (2026-12-28):
+- Include both `moq.watch` (`sites/watch/src/main.ts`) and `hang.live` (`hang/app/src/room/demo.ts`), since both hardcode `bbb.hang` against `cdn.moq.dev/demo`.
+- Wait for the `moq-dev/moq.pro` cutover rather than switching early while `https://cdn.moq.dev/fetch/demo/tos.hang/catalog.json` returns HTTP 404.
+- Leave synthetic unit-test fixtures untouched (`sites/lib/{route,try,share,worker}.test.ts`, `hang/app/src/components/stream.test.ts`); `hang/app/src/room/demo.test.ts` already imports `Demo.NAME` and `Demo.PATH` dynamically.
+
+Files to update once unblocked:
+- `sites/watch/src/main.ts:1` — update header comment `/demo/bbb.hang` → `/demo/tos.hang`
+- `sites/watch/src/main.ts:25` — update fallback button `["Watch Big Buck Bunny", "/demo/bbb.hang"]` → `["Watch Tears of Steel", "/demo/tos.hang"]`
+- `sites/watch/src/main.ts:61` — update usage link `<a href="/demo/bbb.hang"><code>/demo/bbb.hang</code></a>` → `<a href="/demo/tos.hang"><code>/demo/tos.hang</code></a>`
+- `hang/app/src/room/demo.ts:7` — `export const NAME = "Tears of Steel (demo)";`
+- `hang/app/src/room/demo.ts:13` — `export const PATH = Moq.Path.from("tos.hang");` (dials `https://cdn.moq.dev/demo` at line 21)
+
+Non-goals:
+- Do not churn synthetic unit-test fixtures (`sites/lib/{route,try,share,worker}.test.ts`, `hang/app/src/components/stream.test.ts`).
+
+Verification when executing:
+- Confirm `curl -fsS https://cdn.moq.dev/fetch/demo/tos.hang/catalog.json` returns HTTP 200 with both video and audio tracks.
+- Exercise live playback on `moq.watch` (`/demo/tos.hang`) and `hang.live` ("Add demo stream" solo tile) before retiring `bbb.hang`.
+- Run `just ci`.
+
+## Waiting
+
+- moq-dev/moq.pro: `demo/tos.hang` must be live on `cdn.moq.dev` (from `moq-dev/moq.pro`'s `quest/m2/yc-launch-wedges/demo-tos-stream.md`) before cutting over `moq.watch` and `hang.live`; verify with `curl -fsS https://cdn.moq.dev/fetch/demo/tos.hang/catalog.json` returning HTTP 200 with video and audio tracks and confirm live browser playback.
+
+## Closes
+
+- [moq-dev/demos#34](https://github.com/moq-dev/demos/issues/34)
