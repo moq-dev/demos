@@ -4,11 +4,13 @@ import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { AssetLoader, cacheKey } from "./assets.ts";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
+import { Teleop } from "./teleop.ts";
 import { decodeState, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
 
 export { AssetLoader, sha256, validateAsset } from "./assets.ts";
 export { CameraController, compose, slerp } from "./camera.ts";
 export { StageRenderer } from "./renderer.ts";
+export { type Phase, type Robot, Teleop } from "./teleop.ts";
 export type {
 	AssetRef,
 	Box,
@@ -35,6 +37,8 @@ export interface StageOptions {
 export class Stage {
 	readonly broadcast: Moq.Signals.Signal<Moq.Path.Valid>;
 	readonly stats = { stateBytes: 0, stateKbps: 0, mediaKbps: 0, assetBytes: 0 };
+	/** Robot selection and its lease. Commands nothing until claimed. */
+	readonly teleop: Teleop;
 	readonly #effects = new Moq.Signals.Effect();
 	#camera?: CameraController;
 	#renderer?: StageRenderer;
@@ -46,6 +50,7 @@ export class Stage {
 
 	constructor(connection: BorrowedConnection, options: StageOptions = {}) {
 		this.broadcast = new Moq.Signals.Signal(Moq.Path.from(options.broadcast ?? DEFAULT_BROADCAST));
+		this.teleop = new Teleop({ origin: connection.origin, broadcast: this.broadcast });
 		this.#effects.run((effect) => {
 			const origin = effect.get(connection.origin);
 			const status = effect.get(connection.status);
@@ -94,6 +99,7 @@ export class Stage {
 					this.#renderer?.close(false);
 					this.#renderer = undefined;
 					this.#camera = undefined;
+					this.teleop.scene(undefined);
 					this.#assetWarning = "";
 					this.#status = undefined;
 					this.stats.stateBytes =
@@ -109,9 +115,13 @@ export class Stage {
 						for await (const snapshot of statuses) {
 							if (session.abort.aborted) return;
 							this.#status = snapshot.value;
+							this.teleop.status(snapshot.value);
 						}
 					} catch {
-						if (!session.abort.aborted) this.#status = undefined;
+						if (!session.abort.aborted) {
+							this.#status = undefined;
+							this.teleop.status(undefined);
+						}
 					} finally {
 						statuses.close();
 					}
@@ -129,6 +139,7 @@ export class Stage {
 							const camera = new CameraController(manifest);
 							if (previous) camera.adoptInteraction(previous);
 							this.#camera = camera;
+							this.teleop.scene(camera);
 							currentGroup = undefined;
 							const wanted = new Set<string>();
 							for (const asset of Object.values(manifest.assets)) {
@@ -358,6 +369,7 @@ export class Stage {
 		return this.stats;
 	}
 	close() {
+		this.teleop.close();
 		this.#renderer?.close();
 		this.#effects.close();
 	}

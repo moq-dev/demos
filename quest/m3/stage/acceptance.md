@@ -6,7 +6,7 @@ Exercise both the MuJoCo robotics producer (`stage/mujoco`) and stock headless G
 
 ## Plan
 
-Final convergence quest for [`quest/m3/stage/`](/quest/m3/stage/README.md) so `viewer.md`, [`video-textures.md`](/quest/m3/stage/video-textures.md), and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) can build and land independently in parallel first.
+Final convergence quest for [`quest/m3/stage/`](/quest/m3/stage/README.md) so `viewer.md`, [`video-textures.md`](/quest/m3/stage/video-textures.md), and `teleop-ui.md` can build and land independently in parallel first.
 
 Implementation guidance:
 - **Live MuJoCo + `<moq-stage>` acceptance (`just stage-mujoco` + local `moq-relay` + browser):**
@@ -21,7 +21,6 @@ Implementation guidance:
 ## Required
 
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - provides live `.hang` video texture rendering in `<moq-stage>`
-- [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - provides interactive IK/drive teleop controls in `<moq-stage>`
 
 ## Related
 

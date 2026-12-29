@@ -1,9 +1,10 @@
+import { Duration } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import chunks from "../../fixtures/chunks.json";
 import manifest from "../../fixtures/manifest.json";
 import status from "../../fixtures/status.json";
-import { decodeState, encodeState } from "./wire.ts";
+import { type Control, controlSchema, decodeState, encodeState, type Status } from "./wire.ts";
 
 const time = Moq.Time.Timestamp.fromMicros;
 const files = import.meta.glob<string>("../../fixtures/{state-keyframe.bin,state-delta.bin,*.glb,*.spz}", {
@@ -32,7 +33,43 @@ export async function fixture() {
 	const manifests = new Json.Snapshot.Producer({ track: track("manifest", true), deltas: false });
 	const statuses = new Json.Snapshot.Producer({ track: track("status", true), deltas: false });
 	manifests.update(manifest, time(1));
-	statuses.update(status, time(1));
+	// Bob keeps the rover. The arm and the spare are free, and answer any visitor.
+	const agents: Status["agents"] = { ...(status as Status).agents, arm: { mode: "autonomous" } };
+	const publish = () =>
+		statuses.update({ ...status, agents } as Status, time(1 + Math.round(performance.now() * 1000)));
+	publish();
+	const commands: Control[] = [];
+	const pilots = origin.announced(Moq.Path.from("viewer/stage/bay"));
+	async function follow(path: Moq.Path.Valid) {
+		const [agentId, pilotId] = path.split("/").slice(-2);
+		if (agents[agentId]?.mode !== "autonomous") return;
+		const request = origin.request(path);
+		let stopped = false;
+		try {
+			const control = new Json.Snapshot.Consumer({
+				track: (await request.broadcast()).track("control"),
+				schema: controlSchema,
+				delay: Duration.millis(250),
+			});
+			for await (const { value } of control) {
+				commands.push(value);
+				if (value.type === "estop") stopped = true;
+				else if (value.type === "reset_estop" || value.type === "respawn") stopped = false;
+				const { sequence, timestamps } = value;
+				agents[agentId] = { mode: "piloted", pilotId, sequence, timestamps, estopped: stopped };
+				publish();
+			}
+		} finally {
+			request.close();
+			agents[agentId] = { mode: "autonomous" };
+			publish();
+		}
+	}
+	void (async () => {
+		for await (const event of pilots) {
+			if (event.kind === "present") follow(event.prefix).catch((error) => console.warn("Fixture pilot failed", error));
+		}
+	})();
 	for (const { kind, lods } of Object.values(manifest.assets)) {
 		for (const [level, ref] of Object.entries(lods)) {
 			const name = `${level}.${kind}` as keyof typeof chunks;
@@ -75,9 +112,12 @@ export async function fixture() {
 	});
 	return {
 		connection,
+		/** Every command accepted from a visitor. */
+		commands,
 		close() {
 			window.clearInterval(timer);
 			group?.finish();
+			pilots.close();
 			state.close();
 			manifests.close();
 			statuses.close();
