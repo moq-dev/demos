@@ -31,6 +31,8 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::stream::{Stream, Work};
 
+// Unique even across sources, so passing a lease to a different camera fails.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// One camera feeding a stream.
@@ -102,7 +104,7 @@ struct Slots {
 	/// The last timeline value handed out per slot. Values only grow: a
 	/// cancelled or unpublished use just skips ahead.
 	values: Vec<u64>,
-	closed: bool,
+	failed: bool,
 }
 
 enum State {
@@ -113,6 +115,7 @@ enum State {
 		previous: Previous,
 	},
 	Acquired {
+		token: u64,
 		slot: Slot<()>,
 		/// Restored if the producer cancels, since it touched nothing.
 		previous: Previous,
@@ -131,14 +134,51 @@ enum State {
 	Failed,
 }
 
-impl Source {
-	pub(crate) fn new(stream: Arc<Stream>, device: Device, size: Size, format: Format, slots: usize) -> Result<Self> {
-		if slots == 0 {
-			bail!("a source needs at least one slot");
+impl Slots {
+	fn check(&self) -> Result<()> {
+		if self.failed {
+			bail!("source has failed");
 		}
+		Ok(())
+	}
+
+	fn check_lease(&self, index: usize, expected: Option<u64>) -> Result<()> {
+		self.check()?;
+		let Some(State::Acquired { token, .. }) = self.states.get(index) else {
+			bail!("slot {index} was not acquired");
+		};
+		if expected.is_some_and(|value| value != *token) {
+			bail!("invalid lease for slot {index}");
+		}
+		Ok(())
+	}
+}
+
+impl Source {
+	pub(crate) fn validate_size(size: Size) -> Result<()> {
 		if size.width == 0 || size.height == 0 || !size.width.is_multiple_of(2) || !size.height.is_multiple_of(2) {
 			bail!("capture size {size} must be non-zero and even");
 		}
+		Ok(())
+	}
+
+	pub(crate) fn new(stream: Arc<Stream>, device: Device, size: Size, format: Format, slots: usize) -> Result<Self> {
+		Self::register(stream, device, size, format, (0..slots).map(|_| None))
+	}
+
+	// v2 hands over a complete batch. Only legacy two-phase producers start empty.
+	pub(crate) fn register(
+		stream: Arc<Stream>,
+		device: Device,
+		size: Size,
+		format: Format,
+		imports: impl ExactSizeIterator<Item = Option<Slot<()>>>,
+	) -> Result<Self> {
+		let slots = imports.len();
+		if slots == 0 {
+			bail!("a source needs at least one slot");
+		}
+		Self::validate_size(size)?;
 		let inner = Arc::new(Inner {
 			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			size,
@@ -147,9 +187,17 @@ impl Source {
 			stream,
 			wanted: Arc::new(AtomicBool::new(false)),
 			slots: Mutex::new(Slots {
-				states: (0..slots).map(|_| State::Empty).collect(),
+				states: imports
+					.map(|slot| match slot {
+						Some(slot) => State::Idle {
+							slot,
+							previous: Previous::Fresh,
+						},
+						None => State::Empty,
+					})
+					.collect(),
 				values: vec![0; slots],
-				closed: false,
+				failed: false,
 			}),
 			settled: Condvar::new(),
 			dropped: AtomicU64::new(0),
@@ -181,30 +229,49 @@ impl Source {
 		memory_type: u32,
 	) -> Result<()> {
 		let mut slots = self.inner.slots.lock();
-		if slots.closed {
-			bail!("source is closed");
-		}
+		slots.check()?;
 		match slots.states.get(index) {
 			Some(State::Empty) => {}
 			Some(_) => bail!("slot {index} is already imported"),
 			None => bail!("slot {index} is out of range for {} slots", slots.states.len()),
 		}
-		let image = Image {
-			device: self.inner.device,
-			memory: Memory::OpaqueFd { memory_type },
-			size: self.inner.size,
+		let slot = Self::slot(
+			self.inner.device,
+			self.inner.size,
+			self.inner.format,
+			Handles { memory, timeline },
 			allocation_size,
-			format: self.inner.format,
-		};
-		// Slot contract: the caller upholds `Slot::new`'s contract, as this function's
-		// requires, and its teardown order stands in for the owner guard.
-		let slot =
-			Slot::new(Handles { memory, timeline }, image, ()).with_context(|| format!("import slot {index}"))?;
+			memory_type,
+		)
+		.with_context(|| format!("import slot {index}"))?;
 		slots.states[index] = State::Idle {
 			slot,
 			previous: Previous::Fresh,
 		};
 		Ok(())
+	}
+
+	// Both import paths keep the producer's objects alive through source close.
+	pub(crate) fn slot(
+		device: Device,
+		size: Size,
+		format: Format,
+		handles: Handles,
+		allocation_size: u64,
+		memory_type: u32,
+	) -> Result<Slot<()>> {
+		let image = Image {
+			device,
+			memory: Memory::OpaqueFd { memory_type },
+			size,
+			allocation_size,
+			format,
+		};
+		Ok(Slot::new(handles, image, ())?)
+	}
+
+	pub(crate) fn check(&self) -> Result<()> {
+		self.inner.slots.lock().check()
 	}
 
 	/// Whether the stream wants this camera's pictures now. Render and submit
@@ -221,11 +288,13 @@ impl Source {
 	/// [`Previous::wait`] on the slot's timeline and reacquires the image from
 	/// `VK_QUEUE_FAMILY_EXTERNAL` before writing it; see [`Source::submit`].
 	pub fn acquire(&self) -> Result<Option<Acquired>> {
+		Ok(self.acquire_lease()?.map(|(slot, _)| slot))
+	}
+
+	pub(crate) fn acquire_lease(&self) -> Result<Option<(Acquired, u64)>> {
 		let mut guard = self.inner.slots.lock();
 		let slots = &mut *guard;
-		if slots.closed {
-			bail!("source is closed");
-		}
+		slots.check()?;
 		reap(&mut slots.states);
 		if slots.states.iter().all(|state| matches!(state, State::Failed)) {
 			bail!("every slot failed on the GPU");
@@ -238,20 +307,25 @@ impl Source {
 			self.inner.dropped.fetch_add(1, Ordering::Relaxed);
 			return Ok(None);
 		};
+		let token = NEXT_TOKEN
+			.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+			.map_err(|_| anyhow::anyhow!("lease tokens exhausted"))?;
+		let complete = slots.values[index].checked_add(2).context("slot timeline exhausted")?;
+		let ready = complete - 1;
+		let timeline = Timeline::new(ready, complete)?;
 		let State::Idle { slot, previous } = std::mem::replace(&mut slots.states[index], State::Empty) else {
 			unreachable!()
 		};
-		let ready = slots.values[index] + 1;
-		let timeline = Timeline::new(ready, ready + 1).expect("complete follows ready");
-		slots.values[index] = ready + 1;
+		slots.values[index] = complete;
 		let generation = self.inner.stream.generation();
 		slots.states[index] = State::Acquired {
+			token,
 			slot,
 			previous,
 			timeline,
 			generation,
 		};
-		Ok(Some(Acquired { index, previous, ready }))
+		Ok(Some((Acquired { index, previous, ready }, token)))
 	}
 
 	/// Hand an acquired slot to the encoder once the producer's queue
@@ -271,11 +345,22 @@ impl Source {
 	/// signal. It neither touches the image nor signals the timeline again
 	/// until `acquire` returns the slot.
 	pub unsafe fn submit(&self, index: usize, frame: u64, timestamp_us: u64) -> Result<()> {
+		// SAFETY: same handoff contract, without a C lease.
+		unsafe { self.submit_lease(index, None, frame, timestamp_us) }
+	}
+
+	/// # Safety
+	/// Same GPU handoff as [`Source::submit`].
+	pub(crate) unsafe fn submit_lease(
+		&self,
+		index: usize,
+		token: Option<u64>,
+		frame: u64,
+		timestamp_us: u64,
+	) -> Result<()> {
 		let job = {
 			let mut slots = self.inner.slots.lock();
-			let Some(State::Acquired { .. }) = slots.states.get(index) else {
-				bail!("slot {index} was not acquired");
-			};
+			slots.check_lease(index, token)?;
 			let State::Acquired {
 				slot,
 				timeline,
@@ -304,10 +389,12 @@ impl Source {
 	/// Return an acquired slot the producer queued no work for, so its
 	/// previous use still says what the next acquire waits for.
 	pub fn cancel(&self, index: usize) -> Result<()> {
+		self.cancel_lease(index, None)
+	}
+
+	pub(crate) fn cancel_lease(&self, index: usize, token: Option<u64>) -> Result<()> {
 		let mut slots = self.inner.slots.lock();
-		let Some(State::Acquired { .. }) = slots.states.get(index) else {
-			bail!("slot {index} was not acquired");
-		};
+		slots.check_lease(index, token)?;
 		let State::Acquired { slot, previous, .. } = std::mem::replace(&mut slots.states[index], State::Empty) else {
 			unreachable!()
 		};
@@ -318,6 +405,12 @@ impl Source {
 	/// The producer can no longer feed this camera, for `message`. The stream
 	/// stops wanting it and fails the worker's session; close it next.
 	pub fn fail(&self, message: &str) {
+		let mut slots = self.inner.slots.lock();
+		if slots.failed {
+			return;
+		}
+		slots.failed = true;
+		drop(slots);
 		self.inner.stream.fail_producer(self.inner.id, message);
 	}
 
@@ -340,7 +433,9 @@ impl Drop for Source {
 	fn drop(&mut self) {
 		self.inner.stream.detach(self.inner.id);
 		let mut slots = self.inner.slots.lock();
-		slots.closed = true;
+		if slots.states.iter().any(|state| matches!(state, State::Acquired { .. })) {
+			tracing::error!(source = self.inner.id, "closing source with outstanding acquisition");
+		}
 		// A queued slot is about to be published or handed back; wait for it
 		// rather than guess, since publishing starts GPU work on the image.
 		while slots.states.iter().any(|state| matches!(state, State::Queued)) {

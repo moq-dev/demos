@@ -106,7 +106,8 @@ pub struct Frame {
 }
 
 impl Request {
-	pub fn encode(&self) -> Bytes {
+	/// Reject names that cannot be represented without changing identity.
+	pub fn encode(&self) -> io::Result<Bytes> {
 		let mut out = Message::new();
 		match self {
 			Self::Hello { version } => {
@@ -116,10 +117,10 @@ impl Request {
 			Self::Open { id, name, renditions } => {
 				out.kind(OPEN);
 				out.buf.put_u32_le(*id);
-				out.string(name);
+				out.string(name)?;
 				out.buf.put_u8(renditions.len() as u8);
 				for rendition in renditions {
-					out.string(&rendition.name);
+					out.string(&rendition.name)?;
 					out.buf.put_u32_le(rendition.width);
 					out.buf.put_u32_le(rendition.height);
 					out.buf.put_u64_le(rendition.bitrate);
@@ -141,7 +142,7 @@ impl Request {
 				out.buf.put_u32_le(*id);
 			}
 		}
-		out.finish()
+		Ok(out.finish())
 	}
 
 	pub fn decode(kind: u8, mut body: Bytes) -> io::Result<Self> {
@@ -211,12 +212,12 @@ impl Event {
 				out.buf.put_u32_le(*id);
 				out.buf.put_u8(u8::from(*sd));
 				out.buf.put_u8(u8::from(*hd));
-				out.string(message);
+				out.diagnostic(message);
 			}
 			Self::Error { id, message } => {
 				out.kind(EVENT_ERROR);
 				out.buf.put_u32_le(*id);
-				out.string(message);
+				out.diagnostic(message);
 			}
 		}
 		out.finish()
@@ -306,10 +307,17 @@ impl Message {
 		self.buf.put_u8(kind);
 	}
 
-	fn string(&mut self, value: &str) {
-		let len = u16::try_from(value.len()).expect("protocol string longer than 64 KiB");
+	fn string(&mut self, value: &str) -> io::Result<()> {
+		let len = u16::try_from(value.len()).map_err(|_| invalid("protocol name exceeds u16 length".into()))?;
 		self.buf.put_u16_le(len);
 		self.buf.put_slice(value.as_bytes());
+		Ok(())
+	}
+
+	fn diagnostic(&mut self, value: &str) {
+		let len = value.floor_char_boundary(u16::MAX as usize);
+		self.buf.put_u16_le(len as u16);
+		self.buf.put_slice(&value.as_bytes()[..len]);
 	}
 
 	fn blob(&mut self, value: &[u8]) {
@@ -487,7 +495,7 @@ mod tests {
 	#[test]
 	fn requests_match_the_shared_vectors() {
 		for (request, expected) in requests() {
-			assert_eq!(hex(&request.encode()), expected, "{request:?}");
+			assert_eq!(hex(&request.encode().unwrap()), expected, "{request:?}");
 			let wire = unhex(expected);
 			let (kind, body) = read(&mut &wire[..]).unwrap().unwrap();
 			assert_eq!(Request::decode(kind, body).unwrap(), request);
@@ -502,6 +510,30 @@ mod tests {
 			let (kind, body) = read(&mut &wire[..]).unwrap().unwrap();
 			assert_eq!(Event::decode(kind, body).unwrap(), event);
 		}
+	}
+
+	#[test]
+	fn long_diagnostics_preserve_utf8_but_names_must_fit() {
+		let long = "é".repeat(40_000);
+		let wire = Event::Error {
+			id: 1,
+			message: long.clone(),
+		}
+		.encode();
+		let (kind, body) = read(&mut &wire[..]).unwrap().unwrap();
+		assert_eq!(
+			Event::decode(kind, body).unwrap(),
+			Event::Error {
+				id: 1,
+				message: "é".repeat(u16::MAX as usize / 2),
+			}
+		);
+		let open = Request::Open {
+			id: 1,
+			name: long,
+			renditions: vec![],
+		};
+		assert_eq!(open.encode().unwrap_err().kind(), io::ErrorKind::InvalidData);
 	}
 
 	#[test]
@@ -525,6 +557,7 @@ mod tests {
 			renditions: Vec::new(),
 		}
 		.encode()
+		.unwrap()
 		.to_vec();
 		assert!(Request::decode(open[4], Bytes::copy_from_slice(&open[5..])).is_err());
 		open[4 + 1 + 4 + 3] = 9;

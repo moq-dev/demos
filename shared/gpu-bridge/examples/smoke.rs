@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
 		keyframe: true,
 		payload: Bytes::from_static(b"annex-b"),
 	});
-	let (kind, body) = protocol::read(&mut &open.encode()[..])?.unwrap();
+	let (kind, body) = protocol::read(&mut &open.encode()?[..])?.unwrap();
 	assert_eq!(Request::decode(kind, body)?, open);
 	let (kind, body) = protocol::read(&mut &frame.encode()[..])?.unwrap();
 	assert_eq!(Event::decode(kind, body)?, frame);
