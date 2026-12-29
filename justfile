@@ -211,6 +211,18 @@ world-web url='http://localhost:4443':
 pointcloud-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
 
+# --- Stage Godot ---
+
+stage-godot url='http://localhost:4443' *args:
+    # The stock Godot executable is intentionally supplied by PATH or the nix shell.
+    # No engine patch, Vulkan bridge, compositor, or server-side video encoder is needed.
+    set -euo pipefail; \
+    socket=$$(mktemp -u); \
+    cargo run --release --bin moq-stage-godot -- --connect "{{ url }}" --socket 127.0.0.1:4777 {{ args }} & publisher=$$!; \
+    trap 'kill $$publisher 2>/dev/null || true' EXIT INT TERM; \
+    godot --headless --path stage/godot/project --engine-socket=127.0.0.1:4777; \
+    wait $$publisher
+
 [working-directory("pointcloud/web")]
 pointcloud-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
