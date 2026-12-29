@@ -36,14 +36,14 @@ fn published(tracks: &[track::Producer]) -> Vec<(String, u64)> {
 
 #[tokio::test(start_paused = true)]
 async fn sleeps_until_any_tile_is_watched() {
-	let (broadcast, stream) = stream();
+	let (broadcast, mut stream) = stream();
 	for name in ["tile/0/0/coarse", "tile/3/3/fine", "tile/0/0/coarse"] {
-		let mut wanted = pin!(stream.wanted());
+		let mut wanted = Box::pin(stream.demand.wait());
 		assert!(parked(wanted.as_mut()), "awake for nobody");
 		assert!(parked(wanted.as_mut()), "a second poll woke it");
 		let viewer = subscribe(&broadcast, name).await;
 		wanted.await.unwrap();
-		assert!(!parked(pin!(stream.wanted())), "asleep while {name} is watched");
+		assert!(!parked(pin!(stream.demand.wait())), "asleep while {name} is watched");
 		drop(viewer);
 	}
 }
@@ -51,13 +51,13 @@ async fn sleeps_until_any_tile_is_watched() {
 /// The manifest alone is no reason to compute points.
 #[tokio::test(start_paused = true)]
 async fn reading_the_manifest_does_not_wake_it() {
-	let (broadcast, stream) = stream();
+	let (broadcast, mut stream) = stream();
 	let track = broadcast.consume().track("manifest").unwrap();
 	let mut manifest = moq_json::snapshot::Consumer::<serde_json::Value>::new(track, Default::default());
 	let value = manifest.next().await.unwrap().expect("published up front").value;
 	assert_eq!(value["targetHz"], 10);
 	assert_eq!(value["tiles"][0]["lods"]["fine"]["maxPoints"], FINE);
-	assert!(parked(pin!(stream.wanted())));
+	assert!(parked(pin!(stream.demand.wait())));
 }
 
 /// The whole loop: only the watched track gets frames, each a group of its own, and everything

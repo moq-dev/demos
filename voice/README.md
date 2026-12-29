@@ -3,7 +3,7 @@
 Browser frontend (`<moq-voice>`, `@moq/demo-voice`) and `/voice/token` Cloudflare Worker for the Pipecat [Media over QUIC](https://moq.dev) voice agent. Live at [moq.dev/voice](https://moq.dev/voice).
 
 ```text
-├── src/      # SolidJS <moq-voice> element, call/timeline logic, cat stage, and transcript UI
+├── src/      # Headless VoiceSession, <moq-voice> element, call/timeline logic, cat stage, and transcript UI
 ├── worker/   # Cloudflare Worker minting Turnstile-gated, rate-limited per-call JWTs
 └── public/   # Cat mouth SVG assets
 ```
@@ -20,14 +20,14 @@ Browser frontend (`<moq-voice>`, `@moq/demo-voice`) and `/voice/token` Cloudflar
 
 | Subpath | Purpose |
 | --- | --- |
-| `@moq/demo-voice/element` | Registers `<moq-voice>` (Solid 1 JSX; always compact) |
-| `@moq/demo-voice/embed` | Headless `CallLog`, `Timeline`, `align`, `STATUS`, `SESSION_ID`, `caller`, `agent` |
-| `@moq/demo-voice/cat` | Animated cat Solid component used on `moq.dev` |
+| `@moq/demo-voice/element` | Registers `<moq-voice>` (compact by default, `full` for the transcript) |
+| `@moq/demo-voice/embed` | Headless `VoiceSession`, `CallLog`, `Timeline`, `align`, `STATUS`, `SESSION_ID`, `caller`, `agent` |
+| `@moq/demo-voice/cat` | `mountCat` and the animated `<moq-cat>` used on `moq.dev` |
 | `@moq/demo-voice/lib` | Shared broadcast path helpers (`STATUS`, `SESSION_ID`, `caller`, `agent`, `sessionId`, `TOKEN_SECS`, `Ticket`, `Refusal`) |
 | `@moq/demo-voice/worker` | `ticket(request, env)` Cloudflare Worker handler for `POST /voice/token` |
-| `@moq/demo-voice` | Full-page Solid component (`moq.dev/voice`), expecting worklets at `/assets/` |
+| `@moq/demo-voice` | Full-page element factory (`moq.dev/voice`), expecting worklets at `/assets/` |
 
-See [`../shared/ui/EMBED.md#voice`](../shared/ui/EMBED.md#voice) for embedding `<moq-voice>`, Solid Vite setup, and Turnstile/CSP notes.
+See [`../shared/ui/EMBED.md#voice`](../shared/ui/EMBED.md#voice) for embedding `<moq-voice>`, using the controller, and Turnstile/CSP notes.
 
 ## Worker bindings (`VoiceEnv`)
 
@@ -42,7 +42,7 @@ See [`../shared/ui/EMBED.md#voice`](../shared/ui/EMBED.md#voice) for embedding `
 
 ```bash
 just install
-bun run --cwd voice dev      # local dev page; accepts ?url=&site-key=&token-url=
+bun run --cwd voice dev      # local dev page; accepts ?full&url=&site-key=&token-url=
 bun run --cwd voice check
 bun run --cwd voice test
 bun run --cwd voice build

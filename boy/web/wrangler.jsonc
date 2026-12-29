@@ -1,6 +1,6 @@
 {
 	// Cloudflare Wrangler configuration for ROM hosting (rom.moq.dev)
-	"$schema": "node_modules/wrangler/config-schema.json",
+	"$schema": "https://unpkg.com/wrangler@4.173.1/config-schema.json",
 	"name": "rom-moq-dev",
 	"main": "src/worker.ts",
 	"compatibility_date": "2025-07-09",

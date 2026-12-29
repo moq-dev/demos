@@ -17,6 +17,10 @@ mkdir -p "$tmp/bin" "$tmp/config/cdi" "$CARLA_CONFIG_DIR"
 cat >"$tmp/bin/podman" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1 $2" == "container exists" ]]; then
+    [[ "$4" == "${CARLA_TEST_EXISTING:-}" ]] || exit 1
+    exit 0
+fi
 printf '%s\n' "$@" >"${CARLA_TEST_PODMAN_ARGS:?}"
 env >"$CARLA_TEST_PODMAN_ARGS.env"
 EOF
@@ -73,7 +77,10 @@ PATH="$tmp/bin:$PATH" \
     bash "$here/server.sh"
 
 grep -Fxq -- '--rm' "$tmp/podman.args"
-grep -Fxq -- '--replace' "$tmp/podman.args"
+if grep -Fxq -- '--replace' "$tmp/podman.args"; then
+    echo "manual start would replace another session" >&2
+    exit 1
+fi
 grep -Fxq -- '--device' "$tmp/podman.args"
 grep -Fxq -- 'nvidia.com/gpu=all' "$tmp/podman.args"
 grep -Fxq -- 'docker.io/carlasim/carla:0.9.16' "$tmp/podman.args"
@@ -114,6 +121,14 @@ refused() {
 has() {
     grep -Fxq -- "$1" "$tmp/podman.args"
 }
+
+refused CARLA_NAME=other CARLA_TEST_EXISTING=other
+grep -Fq "container 'other' already exists" "$tmp/server.err"
+grep -Fq 'CARLA_REPLACE=1' "$tmp/server.err"
+server CARLA_NAME=other CARLA_TEST_EXISTING=other CARLA_REPLACE=1
+has --replace
+has other
+grep -Fxq 'Environment=CARLA_REPLACE=1' "$here/systemd/carla-sim.service"
 
 # The old driver is still installed. EGL libraries have unrelated versions.
 touch "$tmp"/{libcuda.so.570.124.06,libnvidia-ml.so.570.124.06,libnvidia-egl-gbm.so.1.1.4,libcuda.so.1}

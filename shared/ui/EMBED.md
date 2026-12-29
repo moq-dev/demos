@@ -15,7 +15,7 @@ Every interactive demo is a custom element another page can mount on a small sta
 | `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP`, `Gamepads` |
 | `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
 | `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
-| `@moq/demo-voice` | `<moq-voice>` | `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
+| `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
 
 - `./element` registers the element and default-exports its class. Import it in the browser only: it needs `HTMLElement`.
@@ -152,12 +152,24 @@ The plugin serves `/assets/` in development and emits the same files under `dist
 
 ### Voice
 
-- `<moq-voice>` is Solid 1 JSX. Add `vite-plugin-solid`, scoped to this package if the page uses another JSX runtime.
-- It has only a compact layout, so it sets `compact` itself.
+- `<moq-voice>` defaults to a compact 16:9 stage with the cat, reply buffer, and latest caption. Set `full` for a page section with the complete transcript, packet underlines, and legend. The full layout stays active off screen. Both layouts use plain DOM and the shared theme.
 - `url`, or the lent connection, is the voice relay project, read only for whether the agent is free. Each call dials its own connection with a one-call token.
 - Tokens come from `@moq/demo-voice/worker`, served by the page's own origin at `token-url` (default `/voice/token`). The Worker sends no CORS headers.
 - `site-key` is the page's Turnstile site key. The widget renders in the element's light DOM, where Turnstile can find it.
-- The package's `.` entry is `moq.dev`'s full page, and expects worklets at `/assets/`. Embed `./element` instead.
+- The package's default export creates the full element for `moq.dev/voice` and expects worklets at `/assets/`. Import `./element` to choose the layout and worklet location yourself.
+
+For custom controls, import `VoiceSession` from `@moq/demo-voice/embed`. It starts following capacity immediately. Pass the host's connection and an async `challenge(signal)` function that renders Turnstile, resolves with its token, and removes the widget when the signal aborts. The controller posts the token to `tokenUrl` and handles the call. No element registration is needed.
+
+```ts
+const session = new VoiceSession({ connection, challenge });
+const unsubscribe = session.state.watch(showCallState);
+// Invoke session.start() on a user gesture. session.stop() allows another call.
+// When the host unmounts, release the status subscription too.
+unsubscribe();
+session.close();
+```
+
+`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
 
 ## Adding a demo
 

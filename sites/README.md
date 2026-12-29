@@ -28,6 +28,15 @@ just sites-build staging     # build staging (or `live`) + write _headers (stagi
 just sites-deploy staging    # build and deploy both Workers to staging (or `live`)
 ```
 
+Vite tries the next free port when the default is busy. Set `PORT` to require a
+specific port. Point the publisher's share links at your own watch server by
+setting `PUBLIC_WATCH_URL` to its origin. For example, run these in two terminals.
+
+```bash
+PORT=5273 just watch-dev
+PORT=5274 PUBLIC_WATCH_URL=http://localhost:5273 just pub-dev
+```
+
 Checks:
 
 ```bash
@@ -39,5 +48,5 @@ bun run --cwd sites test
 
 Per-mode relay and API endpoints live in `.env.development`, `.env.staging`, and `.env.live`.
 
-- **Staging** (`new.moq.pub`, `new.moq.watch`, `NOINDEX=true`): any push to `main` matching the paths in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys `hang.live` (live) and both sites (staging).
-- **Live** (`moq.pub`, `moq.watch`): deployed via `workflow_dispatch` with `sites_env=live` (which also redeploys `hang.live`) or locally with `just sites-deploy live`.
+- **Staging** (`new.moq.pub`, `new.moq.watch`, `NOINDEX=true`): [Deploy Sites](../.github/workflows/deploy-sites.yml) publishes both sites on pushes to `main` that change the sites, shared UI, root package files, or the workflow itself.
+- **Live** (`moq.pub`, `moq.watch`): run **Deploy Sites** with `sites_env=live` or run `just sites-deploy live` locally.

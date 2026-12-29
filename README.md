@@ -6,7 +6,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 
 | Directory | Live / Local | Packages / Binaries | Description |
 | --- | --- | --- | --- |
-| [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-bridge`, `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
+| [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`shared/gpu-bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
 | [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
 | [`world/`](world/) | local (`just world-producer`, `just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
 | [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
@@ -18,8 +18,9 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 
 | Directory | Contents | Description |
 | --- | --- | --- |
-| [`shared/`](shared/) | `@moq-demos/ui`, `shared/python/` | Shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
-| [`fleet/`](fleet/) | `moq-fleet-bridge` | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
+| [`shared/`](shared/) | `moq-demos-common`, `@moq-demos/ui`, `shared/python/` | Viewer following, demand parking, teleop leases and `@moq-demos/ui/control`, shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
+| [`shared/gpu-bridge/`](shared/gpu-bridge/) | `gpu-bridge` | Hardware H.264 encoding of external Vulkan images for CARLA and Fleet. |
+| [`fleet/`](fleet/) | Godot 4 | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
 
 ## Development
 
@@ -33,8 +34,15 @@ just ci
 
 - `just check` runs all offline Rust, JS/TS, Python, shell, and CARLA plugin checks.
 - `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
+- Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
+- The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available.
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
+- Deploy recipes use `nix develop .#web --command wrangler …` so the CLI comes from the pinned Nix packages.
+
+Run a package's tests with `bun run --cwd <package> test`. Plain `*.test.ts` files share a Bun runtime.
+Name tests that change globals, register DOM elements, or mock modules `*.isolated.test.ts`.
+In Hang, use `*.dom.test.ts` or `*.dom.test.tsx` for isolated tests that also need Happy DOM or the Solid JSX transform.
 
 All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, `@moq/demo-world`, and `@moq/demo-voice` from this repository as a git submodule.
 

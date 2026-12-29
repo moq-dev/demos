@@ -7,9 +7,11 @@
 	"scripts": {
 		"build": "bunx --bun vite build",
 		"check": "tsc --noEmit",
-		"test": "bun run test:worker && bun run test:dev && bun run test:app src",
-		"test:worker": "bun test worker",
+		"test": "bun run test:worker && bun run test:dev && bun run test:unit && bun run test:isolated && bun run test:app .dom.test.",
+		"test:worker": "bun test --isolate worker",
 		"test:dev": "bun test dev",
+		"test:unit": "bun test --conditions=browser --path-ignore-patterns='**/*.{dom,isolated}.test.*' src",
+		"test:isolated": "bun test --isolate --conditions=browser .isolated.test.",
 		"test:app": "bun test --isolate --conditions=browser --preload ./test/setup.ts",
 		"smoke": "bun test/smoke.ts",
 		"test:media": "tsc --project test/tsconfig.json && bun test ./test/media.browser.ts"
@@ -44,7 +46,6 @@
 		"tailwindcss": "^4.3.5",
 		"typescript": "7.1.2",
 		"vite": "^8.4.6",
-		"vite-plugin-glsl": "^1.6.4",
-		"wrangler": "^4.176.0"
+		"vite-plugin-glsl": "^1.6.4"
 	}
 }
