@@ -22,7 +22,6 @@ Implementation guidance:
 ## Required
 
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - provides the `@moq/demo-stage` package, Three.js scene picking hooks, and camera WASD-arbitration seam
-- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - adds microsecond `sentUs` timestamps and RTT echo support to `@moq-demos/ui/control`'s `ControlPublisher`
 
 ## Related
 

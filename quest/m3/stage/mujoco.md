@@ -36,8 +36,6 @@ Implementation guidance:
 
 ## Related
 
-- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - additive parallel fixture/control hardening; all decoders converge on its record-level hostile vectors in `acceptance.md`
-
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer implementing the same Stage v1 contract
 - [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel second engine adapter proving the same wire contract
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - integrates and benchmarks MuJoCo + `<moq-stage>` in a real browser
