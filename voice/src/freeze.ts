@@ -60,7 +60,6 @@ export class ReplyForwarder {
 	readonly #waiters = new Set<(drop: boolean) => void>();
 	readonly #mediaSubscribers = new Set<() => void>();
 	#paused = false;
-	#generation = 0;
 	#freezeDispose?: () => void;
 	#closed = false;
 
@@ -106,7 +105,6 @@ export class ReplyForwarder {
 	resume(dropMedia = false): void {
 		if (!this.#paused) return;
 		this.#paused = false;
-		if (dropMedia) this.#generation++;
 		if (dropMedia) {
 			for (const drop of this.#mediaSubscribers) {
 				try {
