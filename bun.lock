@@ -109,7 +109,6 @@
         "@happy-dom/global-registrator": "21.0.4",
         "@moq/clock": "^0.22.1",
         "@types/bun": "^1.5.0",
-        "rolldown": "^1.6.0",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
       },

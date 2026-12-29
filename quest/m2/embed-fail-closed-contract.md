@@ -36,5 +36,4 @@ Implementation guidance:
 
 ## Related
 
-- [Consolidate @moq-demos/ui CSP asset Vite plugin, package metadata, and submodule embed docs](/quest/m2/shared-ui-embed-hardening.md) - parallel companion quest for Vite asset hosting, `boy` `sideEffects`, and `#27` docs
 - [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - replaces `voice/src/element.tsx` with plain-DOM `voice/src/element.ts` on `EmbedElement`

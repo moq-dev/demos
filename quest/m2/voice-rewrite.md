@@ -31,4 +31,3 @@ Implementation guidance:
 ## Related
 
 - [Add simulated 3s network drop test to Voice AI](/quest/m2/voice-network-freeze.md) - plugs its local broadcast forwarding pump and 3s freeze control into the rewritten `VoiceSession`
-- [Harden shared/ui EmbedElement and document submodule embed consumption](/quest/m2/shared-ui-embed-hardening.md) - shared `EmbedElement` contract and `EMBED.md` updates
