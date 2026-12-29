@@ -24,7 +24,7 @@ Decided 2026-12-28 (resource/concurrency audit, `/quest-plan`):
 - ✅ Pin the sim↔worker Unix-socket NDJSON IPC contract below so `scene.md` runs in parallel with the relay worker and web player once `bridge-gate.md` passes (all converging into `packaging-and-acceptance.md`), removing serial hops from the fleet critical path without relaxing the `bridge-gate.md` renderer gate.
 
 Decided 2026-12-28 (maintainer, `/quest-plan` interview):
-- ✅ Split `teleop.md` (`[M]`) into parallel [`worker.md`](/quest/m2/fleet/worker.md) (`[S]`, Rust `fleet/worker`) and [`web.md`](/quest/m2/fleet/web.md) (`[S]`, TypeScript `@moq/demo-fleet`) on the pinned `fleet/status` and `viewer/fleet` MoQ JSON contract below, keeping both behind `bridge-gate.md` alongside `scene.md` so post-gate work fans out 3-way while preserving the Godot Vulkan bridge kill-switch (rejected: unblocking `web.md` / `worker.md` ahead of `bridge-gate.md`; keeping `teleop.md` combined).
+- ✅ Split `teleop.md` (`[M]`) into parallel [`worker.md`](/quest/m2/fleet/worker.md) (`[S]`, Rust `fleet/worker`) and `@moq/demo-fleet` (`[S]`, TypeScript) on the pinned `fleet/status` and `viewer/fleet` MoQ JSON contract below, keeping both behind `bridge-gate.md` alongside `scene.md` so post-gate work fans out 3-way while preserving the Godot Vulkan bridge kill-switch (rejected: unblocking teleop work ahead of `bridge-gate.md`; keeping `teleop.md` combined).
 
 ### Shared Fleet Architecture & Wire Contract
 

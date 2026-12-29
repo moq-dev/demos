@@ -6,7 +6,7 @@ A Rust MoQ fleet worker (`fleet/worker`, added to root `Cargo.toml`) bridges `sh
 
 ## Plan
 
-Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`web.md`](/quest/m2/fleet/web.md) once `bridge-gate.md` passes; end-to-end live integration against the real Godot simulator and `@moq/demo-fleet` runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
+Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) once `bridge-gate.md` passes; end-to-end live integration against the real Godot simulator and `@moq/demo-fleet` runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
 
 Implementation guidance:
 - **Crate & dependencies (`fleet/worker`, added to root `Cargo.toml` and `just check-rs`):**
@@ -26,4 +26,4 @@ Implementation guidance:
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
 - [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - parallel simulator implementation speaking the same NDJSON IPC contract from `quest/m2/fleet/README.md`
-- [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - parallel browser player speaking the same `fleet/status` and `viewer/fleet` MoQ contract
+- `@moq/demo-fleet` - browser player speaking the same `fleet/status` and `viewer/fleet` MoQ contract
