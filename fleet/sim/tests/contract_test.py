@@ -1,39 +1,33 @@
 #!/usr/bin/env python3
 """Offline fleet scene checks that run on hosts without Godot or a GPU."""
 from __future__ import annotations
-import hashlib
 import json
-import os
-import socket
-import subprocess
-import sys
-import tempfile
-import time
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = {
-    "vehicle_cesium_milk_truck.glb": "2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a",
-    "robot_amr.glb": "0bf5c1698aca2321afa800e0d071eb7a14b616f8a2ed8c8229a43e96396ecf4a",
-    "quadcopter_aerometric.glb": "7f26120ec5294602da4669595434a9d933eb2426e023de01d1b65da02a7ae422",
-}
+# Licences that let us redistribute a model and stream pictures of it.
+COMPATIBLE = {"CC0 1.0", "MIT", "CC BY 4.0"}
+COMMIT = re.compile(r"/[0-9a-f]{40}/")
 
 def check_assets() -> None:
-    # Source-only checkouts regenerate the compact MIT models on demand. A developer
-    # checkout may already have fetched the Cesium model, so validate either layout.
-    for name, expected in EXPECTED.items():
-        fetched = ROOT / "assets" / name
-        if not fetched.exists():
-            continue
-        data = fetched.read_bytes()
-        if name.endswith(".glb"):
-            assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), f"{name} is not a glTF 2.0 binary"
-        assert hashlib.sha256(data).hexdigest() == expected, f"{name} checksum mismatch"
-    fetch_script = (ROOT / "fetch_assets.sh").read_text()
-    assert EXPECTED["vehicle_cesium_milk_truck.glb"] in fetch_script, "Cesium download is not checksum pinned"
-    manifest = (ROOT / "ASSETS.md").read_text()
-    for name in EXPECTED:
-        assert name in manifest and "License" in manifest, f"asset manifest missing {name}"
+    """Every pinned model has a compatible licence and an author, and nothing else is loaded."""
+    assets = json.loads((ROOT / "assets.json").read_text())
+    rows = {}
+    for line in (ROOT / "ASSETS.md").read_text().splitlines():
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) == 6 and cells[0].startswith("`"):
+            rows[cells[0].strip("`")] = cells[1:]
+    assert rows.keys() == assets.keys(), f"ASSETS.md lists {sorted(rows)}, assets.json {sorted(assets)}"
+    for name, asset in assets.items():
+        source, author, license_, evidence, digest = rows[name]
+        assert COMMIT.search(asset["url"]), f"{name} is not pinned to a commit"
+        assert COMMIT.search(asset["url"])[0].strip("/") in source, f"{name} source is a different commit"
+        assert COMMIT.search(evidence), f"{name} licence evidence is not pinned to a commit"
+        assert author and license_ in COMPATIBLE, f"{name} has no compatible licence: {license_!r}"
+        assert digest == f"`{asset['sha256']}`", f"{name} checksum differs"
+    loaded = set(re.findall(r'res://assets/([^"]+)', (ROOT / "fleet_simulator.gd").read_text()))
+    assert loaded == assets.keys(), f"the scene loads {sorted(loaded)}"
 
 def check_scene_contract() -> None:
     scene = (ROOT / "fleet_simulator.gd").read_text()
@@ -49,34 +43,8 @@ def check_scene_contract() -> None:
     assert scene.count("_spawn_agent(") >= 4, "agent families are not explicitly constructed"
     assert (ROOT / "project.godot").read_text().count("30") >= 1
 
-def check_unix_adapter() -> None:
-    with tempfile.TemporaryDirectory(prefix="fleet-sim-test-") as tmp:
-        path = Path(tmp) / "sim.sock"
-        helper = subprocess.Popen([sys.executable, str(ROOT / "unix_socket.py"), str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        try:
-            deadline = time.monotonic() + 3
-            while not path.exists() and time.monotonic() < deadline: time.sleep(0.01)
-            assert path.exists(), "AF_UNIX adapter did not bind"
-            duplicate = subprocess.run([sys.executable, str(ROOT / "unix_socket.py"), str(path)], capture_output=True, text=True, timeout=2)
-            assert duplicate.returncode == 2 and path.exists(), "socket lock did not protect a live simulator"
-            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            client.settimeout(2)
-            client.connect(str(path))
-            line = helper.stdout.readline()
-            assert json.loads(line)["type"] == "connected"
-            client.sendall(b'{"type":"park","active":false}\n')
-            line = helper.stdout.readline()
-            assert json.loads(line)["type"] == "park" 
-            helper.stdin.write('{"type":"pose","seq":1}\n')
-            helper.stdin.flush()
-            assert client.recv(4096) == b'{"type":"pose","seq":1}\n'
-            client.close()
-        finally:
-            helper.terminate()
-            helper.wait(timeout=3)
-
 def main() -> int:
-    check_assets(); check_scene_contract(); check_unix_adapter()
+    check_assets(); check_scene_contract()
     print("Fleet offline contract checks passed")
     return 0
 

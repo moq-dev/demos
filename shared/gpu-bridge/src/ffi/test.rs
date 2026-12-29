@@ -241,14 +241,16 @@ fn version_size_backend_capacity_and_shutdown() {
 		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null());
 		cfg.backend = V2_BACKEND_AUTO;
 		cfg.capacity_mode = V2_CAPACITY_PROBE;
+		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null(), "a probe needs a ceiling");
 		cfg.hd = 1;
-		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null());
-		cfg.hd = 0;
 		let ptr = gpu_bridge_open(V2_ABI, &cfg);
 		assert!(!ptr.is_null(), "{}", error());
 		assert!((&*ptr).shared.admission.limited());
 		gpu_bridge_close(ptr);
 		assert!(!socket.exists());
+		cfg.capacity_mode = 0;
+		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null(), "unlimited takes no counts");
+		cfg.hd = 0;
 		for enabled in [0, 1] {
 			cfg.capacity_mode = enabled;
 			let ptr = gpu_bridge_open(V2_ABI, &cfg);

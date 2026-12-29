@@ -18,11 +18,6 @@ cleanup() {
 trap cleanup EXIT
 export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=wayland-fleet FLEET_RUNTIME="$runtime"
 export FLEET_SOCKET="$runtime/bridge" FLEET_DONE="$runtime/done"
-if [[ $GPU_BRIDGE_BACKEND == vulkan ]]; then
-    if [[ -n ${FLEET_RADV:-} ]]; then
-        export VK_DRIVER_FILES="$FLEET_RADV"
-    fi
-fi
 if [[ -n ${FLEET_EGL:-} ]]; then
     export __EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL"
 fi

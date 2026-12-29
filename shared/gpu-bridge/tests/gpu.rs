@@ -324,8 +324,7 @@ fn limited_demand(gpu: &Gpu) {
 		dir.path().join("limited.sock"),
 		Options {
 			hardware,
-			capacity: Some(gpu_bridge::EncoderCapacity { hd: 0, sd: 1 }),
-			probe_capacity: false,
+			capacity: gpu_bridge::Capacity::Limited(gpu_bridge::EncoderCapacity { hd: 0, sd: 1 }),
 		},
 	)
 	.unwrap();
@@ -379,8 +378,7 @@ fn gpu_video_reaches_the_worker() {
 		dir.path().join("bridge.sock"),
 		Options {
 			hardware: standin::hardware(),
-			capacity: None,
-			probe_capacity: false,
+			capacity: gpu_bridge::Capacity::Unlimited,
 		},
 	)
 	.expect("listen");
@@ -587,7 +585,7 @@ fn capacity_is_shared_between_streams_and_released_on_close_and_park() {
 	let bridge = Bridge::start(
 		dir.path().join("bridge.sock"),
 		Options {
-			capacity: Some(gpu_bridge::EncoderCapacity { hd: 1, sd: 1 }),
+			capacity: gpu_bridge::Capacity::Limited(gpu_bridge::EncoderCapacity { hd: 1, sd: 1 }),
 			..Default::default()
 		},
 	)

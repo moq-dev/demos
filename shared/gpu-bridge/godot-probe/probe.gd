@@ -16,7 +16,7 @@ func _ready():
     marker.color = Color.WHITE
     viewport.add_child(marker)
     await RenderingServer.frame_post_draw
-    if not FleetBridge.open(OS.get_environment("FLEET_SOCKET"), OS.get_environment("GPU_BRIDGE_BACKEND")):
+    if not FleetBridge.open(OS.get_environment("FLEET_SOCKET"), OS.get_environment("GPU_BRIDGE_BACKEND"), 1):
         get_tree().quit(1)
         return
     if not FleetBridge.add_camera(viewport.get_viewport_rid(), "front"):

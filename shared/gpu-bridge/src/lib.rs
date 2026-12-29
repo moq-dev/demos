@@ -47,7 +47,7 @@ use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
 
 pub use backend::Hardware;
-pub use capacity::{EncoderCapacity, fleet_profiles};
+pub use capacity::{Capacity, EncoderCapacity, fleet_profiles};
 pub use moq_video::Size;
 pub use moq_video::frame::vulkan::{Device, Format};
 pub use source::{Acquired, Previous, Source};
@@ -73,12 +73,7 @@ pub struct Bridge {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
 	pub hardware: Hardware,
-	/// Set only for workers that understand Fleet's Status event. Limited
-	/// streams use track names "hd" and "sd" and demand before waiting for config.
-	pub capacity: Option<EncoderCapacity>,
-	/// Probe real hardware session capacity when the first source registers.
-	/// This is disabled for the legacy CARLA path and enabled by the Fleet ABI.
-	pub probe_capacity: bool,
+	pub capacity: Capacity,
 }
 
 pub(crate) struct Shared {
@@ -100,9 +95,6 @@ impl Bridge {
 	/// Listen with an explicit hardware backend and optional startup budget.
 	pub fn start(path: impl Into<PathBuf>, options: Options) -> Result<Self> {
 		options.hardware.backend()?;
-		if options.probe_capacity && options.capacity.is_some() {
-			bail!("cannot combine explicit and probed capacity");
-		}
 		let path = path.into();
 		// A socket file cannot say whether its listener is alive, and probing it
 		// with a connection would displace that bridge's worker. An flock beside
@@ -136,11 +128,7 @@ impl Bridge {
 		let listener = UnixListener::bind(&path).with_context(|| format!("listen on {}", path.display()))?;
 		let shared = Arc::new(Shared {
 			hardware: options.hardware,
-			admission: if options.probe_capacity {
-				Admission::measured()
-			} else {
-				Admission::new(options.capacity)
-			},
+			admission: Admission::new(options.capacity),
 			path,
 			output: Arc::default(),
 			streams: Mutex::default(),

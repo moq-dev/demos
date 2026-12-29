@@ -15,7 +15,7 @@ class FleetBridge : public Object {
 
 protected:
     static void _bind_methods() {
-        ClassDB::bind_method(D_METHOD("open", "socket", "backend"), &FleetBridge::open);
+        ClassDB::bind_method(D_METHOD("open", "socket", "backend", "encoder_pairs"), &FleetBridge::open);
         ClassDB::bind_method(D_METHOD("add_camera", "viewport", "stream"), &FleetBridge::add_camera);
         ClassDB::bind_method(D_METHOD("healthy"), &FleetBridge::healthy);
         ClassDB::bind_method(D_METHOD("camera_wanted", "viewport"), &FleetBridge::camera_wanted);
@@ -23,7 +23,9 @@ protected:
     }
 
 public:
-    bool open(const String &socket, const String &backend) {
+    /// Allow up to `encoder_pairs` HD and as many SD encoders, if the GPU sustains them.
+    bool open(const String &socket, const String &backend, int encoder_pairs) {
+        ERR_FAIL_COND_V(encoder_pairs < 1, false);
         ERR_FAIL_COND_V(!RS::get_singleton()->is_on_render_thread() || bridge, false);
         ERR_FAIL_COND_V(!RD::get_singleton() || OS::get_singleton()->get_current_rendering_driver_name() != "vulkan", false);
         ERR_FAIL_COND_V(backend != "vulkan" && backend != "nvenc", false);
@@ -32,6 +34,7 @@ public:
         config.socket = path.get_data();
         config.backend = backend == "vulkan" ? GPU_BRIDGE_BACKEND_VULKAN : GPU_BRIDGE_BACKEND_NVENC;
         config.capacity_mode = GPU_BRIDGE_CAPACITY_PROBE;
+        config.hd = config.sd = encoder_pairs;
         bridge = gpu_bridge_open(GPU_BRIDGE_ABI_VERSION, &config);
         ERR_FAIL_NULL_V_MSG(bridge, false, String::utf8(gpu_bridge_error()));
         return true;

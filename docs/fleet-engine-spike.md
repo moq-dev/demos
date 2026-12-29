@@ -173,7 +173,7 @@ under `.tmp/` and are not part of the change.
 
 The follow-up plan is four ordered implementation work packages tracked by
 [issue #21](https://github.com/moq-dev/demos/issues/21) (see
-[`fleet/README.md`](../fleet/README.md) for the current bridge gate status).
+[`fleet/README.md`](../fleet/README.md) for the result).
 First, prove the Godot-to-Vulkan-slot handoff, reuse the existing CARLA bridge,
 select the `moq-video` backend, and add a PipeWire and DMA-BUF fallback. Second,
 create the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic

@@ -65,8 +65,7 @@ pub unsafe extern "C" fn carla_bridge_source_open(
 				socket,
 				Options {
 					hardware: Hardware::NvidiaNvenc,
-					capacity: None,
-					probe_capacity: false,
+					capacity: Capacity::Unlimited,
 				},
 			)?),
 		};
