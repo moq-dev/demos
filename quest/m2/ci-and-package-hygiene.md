@@ -2,7 +2,7 @@
 
 ## Goal
 
-Close the small reliability and hygiene gaps surfaced across the 2026-12-28/29 PR wave: eliminate the animation-frame race in `hang/app/test/media.browser.ts` ([#59](https://github.com/moq-dev/demos/issues/59)), restore manual `workflow_dispatch` on `.github/workflows/deploy-hang.yml`, add `"sideEffects"` to `voice/package.json` and simplify `voice/src/element.ts`'s `token-url` parser, and root-cause the intermittent parallel `just ci` `NotFound` noise reported in [PR #49](https://github.com/moq-dev/demos/pull/49).
+Close the small reliability and hygiene gaps surfaced across the 2026-12-28/29 PR wave: eliminate the animation-frame race in `hang/app/test/media.browser.ts` ([#59](https://github.com/moq-dev/demos/issues/59)), make `just check` / `just check-js` / `just build` fail fast before launching parallel jobs on fresh worktrees missing `node_modules`, restore manual `workflow_dispatch` on `.github/workflows/deploy-hang.yml`, add `"sideEffects"` to `voice/package.json` and simplify `voice/src/element.ts`'s `token-url` parser, and root-cause the intermittent parallel `just ci` `NotFound` noise reported in [PR #49](https://github.com/moq-dev/demos/pull/49).
 
 ## Plan
 
@@ -12,6 +12,8 @@ Decided 2026-12-29 (maintainer, `/quest-plan` audit of 2026-12-28/29 PRs):
 Implementation guidance:
 - **Hang media test flake ([#59](https://github.com/moq-dev/demos/issues/59)):**
   - In `hang/app/test/media.browser.ts`, read the Retry, Mute, and chat bounding rectangles inside a single synchronous `page.evaluate(...)` call so the animating tile entry cannot shift positions between separate Playwright IPC calls and report false overlap. Keep both clearance assertions and the subsequent recovery check, and run `just hang-test-media`.
+- **Fail-fast JS dependency check in `justfile` (hit by PRs #68 and #71):**
+  - Add a lightweight helper check verifying `node_modules/.bin/tsc` and `node_modules/.bin/biome` exist (failing immediately with `"missing JS dependencies; run 'just install'"`) and invoke it at the top of `just check` (before `shared/jobs.sh` launches parallel Rust, CARLA, and JS jobs, since `finish_jobs` drains all started jobs even on error) as well as at the top of `just check-js` and `just build` when run directly.
 - **Manual Hang deploy trigger ([PR #44](https://github.com/moq-dev/demos/pull/44)):**
   - Add `workflow_dispatch:` to `.github/workflows/deploy-hang.yml` (matching `.github/workflows/deploy-sites.yml`) so `hang.live` can be manually redeployed after Cloudflare transients or secret rotations.
 - **Voice package metadata & `token-url` cleanup ([PR #47](https://github.com/moq-dev/demos/pull/47), [PR #49](https://github.com/moq-dev/demos/pull/49)):**
