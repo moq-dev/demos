@@ -206,3 +206,63 @@ fn a_superseded_connection_changes_nothing() {
 	assert!(err.to_string().contains("superseded"), "{err:#}");
 	assert!(bridge.shared.streams.lock().is_empty());
 }
+
+/// Whatever a worker writes, the bridge answers with whole events, hangs up, and serves the
+/// next worker. No camera is attached, so no session reaches an encoder.
+#[test]
+fn a_hostile_worker_cannot_wedge_the_bridge() {
+	use proptest::prelude::*;
+
+	let connect = |bridge: &crate::Bridge| {
+		let mut peer = UnixStream::connect(bridge.path()).unwrap();
+		peer.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+		peer.write_all(&Request::Hello { version: VERSION }.encode().unwrap())
+			.unwrap();
+		peer
+	};
+	let track = protocol::Rendition {
+		name: "sd".into(),
+		width: 64,
+		height: 64,
+		bitrate: 1,
+		framerate: 1,
+	};
+	// Mostly well-formed requests, which get past validation and into the streams.
+	let open = (0..4u32, crate::prop::name()).prop_map(move |(id, name)| {
+		let renditions = vec![track.clone()];
+		Request::Open { id, name, renditions }.encode().unwrap().to_vec()
+	});
+	let request = protocol::fuzz::request().prop_map(|request| request.encode().unwrap().to_vec());
+	let garbage = prop::collection::vec(any::<u8>(), 0..32);
+	let message = prop_oneof![4 => open, 4 => request, 1 => garbage];
+
+	proptest::test_runner::TestRunner::new(crate::prop::config(128))
+		.run(&prop::collection::vec(message, 1..8), |messages| {
+			// A bridge of its own bounds the stream threads, which live as long as it does.
+			let dir = tempfile::tempdir().unwrap();
+			let bridge = crate::Bridge::listen(dir.path().join("bridge.sock")).unwrap();
+			let mut peer = connect(&bridge);
+			// The bridge may hang up on the first bad message.
+			let _ = peer.write_all(&messages.concat());
+			let _ = peer.shutdown(Shutdown::Write);
+			let mut hello = false;
+			loop {
+				match protocol::read(&mut peer) {
+					Ok(Some((kind, body))) => {
+						let event = Event::decode(kind, body).unwrap();
+						hello |= event == Event::Hello { version: VERSION };
+					}
+					Ok(None) => break,
+					Err(err) if err.kind() == io::ErrorKind::ConnectionReset => break,
+					Err(err) => return Err(TestCaseError::fail(format!("the bridge never hung up: {err}"))),
+				}
+			}
+			prop_assert!(hello, "the bridge dropped a valid hello");
+
+			let mut next = connect(&bridge);
+			let (kind, body) = protocol::read(&mut next).unwrap().expect("a live bridge");
+			prop_assert_eq!(Event::decode(kind, body).unwrap(), Event::Hello { version: VERSION });
+			Ok(())
+		})
+		.unwrap();
+}

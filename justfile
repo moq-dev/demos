@@ -25,6 +25,7 @@ check: _check-js-deps
     js=$((JOBS - carla - 1))
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
+    run_job fleet just fleet-sim-check
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
     run_job stage just check-stage
     finish_jobs
@@ -141,6 +142,13 @@ gpu-bridge-check:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
+
+# Check the pure-Rust FFI config, lease and protocol tests for undefined behavior. Not part of just ci.
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-miri:
+    MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" CARGO_TARGET_DIR=target/miri \
+        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
+        protocol:: capacity:: ffi::model:: --skip ffi::model::lifecycle_matches_its_model
 
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-gpu:
@@ -367,6 +375,9 @@ sites-deploy mode="staging": (sites-build mode)
 # Godot or GPU dependency, so it remains part of just ci on every host.
 fleet-bridge-check:
     ./fleet/build/preflight.test.sh
+
+fleet-sim-check:
+    ./fleet/sim/check.sh
 
 # Godot Forward+ handle and synchronization probe.
 [working-directory("shared/gpu-bridge")]

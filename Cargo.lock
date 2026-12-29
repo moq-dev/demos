@@ -1894,6 +1894,7 @@ dependencies = [
  "anyhow",
  "kio",
  "moq-net",
+ "proptest",
  "tokio",
  "tracing",
 ]

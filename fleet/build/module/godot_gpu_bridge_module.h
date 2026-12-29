@@ -19,6 +19,7 @@ struct Camera {
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     uint32_t family = 0;
     GpuBridgeSource *source = nullptr;
+    String stream;
     VkImage image = VK_NULL_HANDLE;
     VkExtent2D extent{};
     VkFormat format = VK_FORMAT_UNDEFINED;

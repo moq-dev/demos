@@ -414,6 +414,20 @@ impl Source {
 		self.inner.stream.fail_producer(self.inner.id, message);
 	}
 
+	/// How many slots are idle and acquired, once every submitted one has left the queue.
+	#[cfg(test)]
+	pub(crate) fn balance(&self) -> (usize, usize) {
+		let mut slots = self.inner.slots.lock();
+		while slots.states.iter().any(|state| matches!(state, State::Queued)) {
+			self.inner.settled.wait(&mut slots);
+		}
+		let count = |want: fn(&State) -> bool| slots.states.iter().filter(|state| want(state)).count();
+		(
+			count(|state| matches!(state, State::Idle { .. })),
+			count(|state| matches!(state, State::Acquired { .. })),
+		)
+	}
+
 	/// Frames dropped so far because every slot was busy.
 	pub fn dropped(&self) -> u64 {
 		self.inner.dropped.load(Ordering::Relaxed)
