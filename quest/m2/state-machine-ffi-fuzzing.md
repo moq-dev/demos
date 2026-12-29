@@ -7,7 +7,7 @@ Prove exclusive-lease/demand state-machine invariants (`shared/rs`, `fleet/worke
 ## Plan
 
 Decided 2026-12-29 (maintainer, `/quest-plan` vision/verification audit):
-- ✅ Split property/fuzz verification into two parallel `[M]` quests—[`wire-differential-fuzzing.md`](/quest/m2/wire-differential-fuzzing.md) for cross-language wire protocols and this quest for stateful leases, unsafe C-FFI, and Worker security oracles.
+- ✅ Split property/fuzz verification into two parallel `[M]` quests—one, now done, for cross-language wire protocols and this quest for stateful leases, unsafe C-FFI, and Worker security oracles.
 
 Implementation guidance:
 - **Lease & demand state-machine oracle (`shared/rs`):**
@@ -25,5 +25,4 @@ Implementation guidance:
 
 ## Related
 
-- [Add cross-language differential and property tests for wire protocols](/quest/m2/wire-differential-fuzzing.md) - companion property/differential suite for binary & JSON wire formats
 - [Add transparent, control-free OBS Browser Source mode to moq.watch](/quest/m2/moq-watch-obs-source.md) - adds strict `#jwt=` fragment auth and secret-redaction paths in `sites/`
