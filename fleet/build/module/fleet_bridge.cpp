@@ -25,6 +25,7 @@ uint32_t memory_type(VkPhysicalDevice physical, uint32_t bits, VkMemoryPropertyF
 }
 
 bool create_slot(Camera &camera, Camera::Slot &slot, GpuBridgeSlotImport &entry) {
+
     VkExternalMemoryImageCreateInfo external_image{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
     external_image.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
     VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -102,7 +103,6 @@ bool Camera::open(GpuBridge *bridge, const String &stream, RID texture) {
     ERR_FAIL_COND_V_MSG(!(desc.usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT), false,
             "SubViewport lacks VK_IMAGE_USAGE_TRANSFER_SRC_BIT");
     ERR_FAIL_COND_V(desc.samples != RD::TEXTURE_SAMPLES_1 || desc.array_layers != 1, false);
-    target = texture;
     extent = {desc.width, desc.height};
     device = reinterpret_cast<VkDevice>(rd->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE));
     physical = reinterpret_cast<VkPhysicalDevice>(rd->get_driver_resource(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE));
@@ -151,13 +151,7 @@ void Camera::draw(RID texture) {
     if (wanted < 0) return fail(String::utf8(gpu_bridge_error()));
     if (!wanted) return;
     RD *rd = RD::get_singleton();
-    if (target != texture || !rd->texture_is_valid(texture)) {
-        return fail("SubViewport texture replaced while registered");
-    }
-    const auto desc = rd->texture_get_format(texture);
-    if (desc.width != extent.width || desc.height != extent.height ||
-            format != VkFormat(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, texture)) ||
-            image != reinterpret_cast<VkImage>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, texture))) {
+    if (!rd->texture_is_valid(texture) || image != reinterpret_cast<VkImage>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, texture))) {
         return fail("SubViewport changed while registered");
     }
     timespec now{};

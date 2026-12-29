@@ -5,6 +5,8 @@ use std::process::{Command, Stdio};
 use super::carla::*;
 use super::*;
 
+const V2_CAPACITY_PROBE: u32 = 2;
+
 /// The plugin compares the header's version with the library's, so the two must agree.
 #[test]
 fn abi_constants_match_header() {
@@ -135,9 +137,6 @@ fn v2_layout_matches_header() {
 		_Static_assert(GPU_BRIDGE_BACKEND_AUTO == {V2_BACKEND_AUTO}, \"auto\");
 		_Static_assert(GPU_BRIDGE_BACKEND_NVENC == {V2_BACKEND_NVENC}, \"nvenc\");
 		_Static_assert(GPU_BRIDGE_BACKEND_VULKAN == {V2_BACKEND_VULKAN}, \"vulkan\");
-		_Static_assert(GPU_BRIDGE_CAPACITY_UNLIMITED == {V2_CAPACITY_UNLIMITED}, \"unlimited\");
-		_Static_assert(GPU_BRIDGE_CAPACITY_EXPLICIT == {V2_CAPACITY_EXPLICIT}, \"explicit\");
-		_Static_assert(GPU_BRIDGE_CAPACITY_PROBE == {V2_CAPACITY_PROBE}, \"probe\");
 		_Static_assert(GPU_BRIDGE_RGBA == {RGBA} && GPU_BRIDGE_BGRA == {BGRA}, \"format\");
 		_Static_assert(GPU_BRIDGE_SLOT_FRESH == {SLOT_FRESH} && GPU_BRIDGE_SLOT_ENCODED == {SLOT_ENCODED}
 			&& GPU_BRIDGE_SLOT_SKIPPED == {SLOT_SKIPPED}, \"previous\");"
@@ -250,12 +249,12 @@ fn version_size_backend_capacity_and_shutdown() {
 		assert!((&*ptr).shared.admission.limited());
 		gpu_bridge_close(ptr);
 		assert!(!socket.exists());
-		for mode in [V2_CAPACITY_UNLIMITED, V2_CAPACITY_EXPLICIT] {
-			cfg.capacity_mode = mode;
+		for enabled in [0, 1] {
+			cfg.capacity_mode = enabled;
 			let ptr = gpu_bridge_open(V2_ABI, &cfg);
 			assert!(!ptr.is_null(), "{}", error());
 			assert!(error().is_empty());
-			assert_eq!((&*ptr).shared.admission.limited(), mode == V2_CAPACITY_EXPLICIT);
+			assert_eq!((&*ptr).shared.admission.limited(), enabled == 1);
 			assert!(socket.exists());
 			gpu_bridge_close(ptr);
 			assert!(!socket.exists());

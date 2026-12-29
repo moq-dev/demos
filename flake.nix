@@ -68,7 +68,32 @@
               pkgs.clang
             ];
           };
-          devShells.fleet = import ./fleet/build/shell.nix { inherit pkgs moqTools; };
+          devShells.fleet = pkgs.mkShell {
+            packages = moqTools ++ (with pkgs; [
+              scons
+              wayland-scanner
+              python3
+              clang
+              lld
+              pkg-config
+              weston
+              vulkan-tools
+              ffmpeg
+              just
+              rustc
+              cargo
+              cmake
+              git
+            ]);
+            FLEET_RADV = "${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
+            FLEET_EGL = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+              pkgs.vulkan-loader
+              pkgs.wayland
+              pkgs.libxkbcommon
+              pkgs.libdecor
+            ];
+          };
           devShells.web = pkgs.mkShellNoCC {
             packages = with pkgs; [
               bun
