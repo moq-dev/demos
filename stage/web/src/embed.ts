@@ -5,6 +5,7 @@ import { AssetLoader, cacheKey } from "./assets.ts";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
 import { Teleop } from "./teleop.ts";
+import { openFeed, VideoTextures } from "./video.ts";
 import { decodeState, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
 
 export { AssetLoader, sha256, validateAsset } from "./assets.ts";
@@ -47,6 +48,8 @@ export class Stage {
 	#assetWarning = "";
 	#since = performance.now();
 	#lastBytes = 0;
+	#videos?: VideoTextures;
+	#lastMediaBytes = 0;
 
 	constructor(connection: BorrowedConnection, options: StageOptions = {}) {
 		this.broadcast = new Moq.Signals.Signal(Moq.Path.from(options.broadcast ?? DEFAULT_BROADCAST));
@@ -83,6 +86,9 @@ export class Stage {
 					.ordered();
 				let loader: AssetLoader | undefined;
 				let currentGroup: bigint | undefined;
+				const videos =
+					options.canvas && new VideoTextures((entry) => openFeed(connection.origin, entry), options.canvas);
+				this.#videos = videos;
 				const assetCache = new Map<string, Uint8Array>();
 				const initial = Promise.withResolvers<void>();
 				let manifestChanged = Promise.withResolvers<void>();
@@ -98,6 +104,8 @@ export class Stage {
 					assetCache.clear();
 					this.#renderer?.close(false);
 					this.#renderer = undefined;
+					videos?.close();
+					this.#videos = undefined;
 					this.#camera = undefined;
 					this.teleop.scene(undefined);
 					this.#assetWarning = "";
@@ -107,6 +115,7 @@ export class Stage {
 						this.stats.mediaKbps =
 						this.stats.assetBytes =
 						this.#lastBytes =
+						this.#lastMediaBytes =
 							0;
 					this.#since = performance.now();
 				});
@@ -152,6 +161,7 @@ export class Stage {
 							this.#message = "Waiting for keyframe…";
 							this.#assetWarning = "";
 							const renderer = options.canvas ? new StageRenderer(camera, options.canvas) : undefined;
+							if (renderer) renderer.videos = videos;
 							this.#renderer = renderer;
 							const assets = new AssetLoader(
 								active,
@@ -357,13 +367,16 @@ export class Stage {
 		return !!this.#camera?.ready;
 	}
 	get message() {
-		return this.#renderer?.warning || this.#message || this.#assetWarning;
+		return this.#renderer?.warning || this.#message || this.#assetWarning || this.#videos?.warning || "";
 	}
 	sample(now = performance.now()) {
 		const elapsed = now - this.#since;
 		if (elapsed >= 1000) {
 			this.stats.stateKbps = (8 * (this.stats.stateBytes - this.#lastBytes)) / elapsed;
 			this.#lastBytes = this.stats.stateBytes;
+			const mediaBytes = this.#videos?.bytes ?? 0;
+			this.stats.mediaKbps = (8 * (mediaBytes - this.#lastMediaBytes)) / elapsed;
+			this.#lastMediaBytes = mediaBytes;
 			this.#since = now;
 		}
 		return this.stats;

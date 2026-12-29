@@ -1,3 +1,6 @@
 import { defineConfig } from "vite";
 
-export default defineConfig({ build: { target: "esnext" } });
+export default defineConfig({
+	build: { target: "esnext" },
+	optimizeDeps: { exclude: ["@moq/libav"] },
+});

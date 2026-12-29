@@ -98,6 +98,13 @@ test("the full player still opens the truck its page's URL names", async () => {
 	expect(card?.getAttribute("role")).toBe("dialog");
 });
 
+test("the element leaves the page's landmarks to its host", () => {
+	document.body.innerHTML = "<moq-carla></moq-carla>";
+	const root = document.querySelector("moq-carla")?.shadowRoot;
+	expect(root?.querySelector(".map-panel")).not.toBeNull();
+	expect(root?.querySelector("main, header, footer, [role=main], [role=banner], [role=contentinfo]")).toBeNull();
+});
+
 test("the element takes the page's tokens and shadows none", () => {
 	document.body.innerHTML = `<moq-carla></moq-carla><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-carla></moq-carla></div>`;
 	const [alone, branded] = document.querySelectorAll("moq-carla");

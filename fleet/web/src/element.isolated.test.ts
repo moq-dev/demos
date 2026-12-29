@@ -1,0 +1,327 @@
+import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
+import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
+import * as Json from "@moq/json";
+import * as Moq from "@moq/net";
+import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { FleetController } from "./fleet.ts";
+import type { ControlInput, FleetAgent, FleetStatus } from "./schemas.ts";
+
+let clock: Manual;
+let installed: Installed;
+beforeEach(() => {
+	clock = new Manual();
+	installed = clock.install();
+});
+afterEach(() => {
+	document.body.replaceChildren();
+	installed.close();
+});
+
+const { default: MoqFleet } = await import("./element.ts");
+
+const settle = async () => {
+	for (let i = 0; i < 10; i++) await yieldNow();
+};
+
+function agent(id: string, lease: Partial<FleetAgent["lease"]> = {}, video: "ok" | "unavailable" = "ok"): FleetAgent {
+	return {
+		id,
+		kind: "car",
+		cameras: [{ id: "front", video_state: video }],
+		pose: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 3 },
+		lease: {
+			mode: lease.driver_id ? "piloted" : "autonomous",
+			driver_id: null,
+			estopped: false,
+			cmd_seq: null,
+			cmd_sent_ms: null,
+			...lease,
+		},
+	};
+}
+
+/** A lent relay whose worker publishes the given agents, played by one element. */
+async function fleet(attributes = "") {
+	const { connection, origin } = lend();
+	const route = origin.route(Moq.Path.from("fleet/status"));
+	const track = route.broadcast.createTrack("status", { timescale: Moq.Time.Timescale.MICRO });
+	if (!track) throw new Error("the status track already exists");
+	const producer = new Json.Snapshot.Producer<FleetStatus>({ track, deltas: false });
+	document.body.innerHTML = `<moq-fleet ${attributes}></moq-fleet>`;
+	const el = document.querySelector("moq-fleet");
+	if (!el) throw new Error("the page did not render");
+	onTestFinished(() => {
+		el.remove();
+		origin.close();
+	});
+	el.connection = connection;
+	await settle();
+
+	let seq = 0;
+	const publish = async (...agents: FleetAgent[]) => {
+		seq++;
+		const capacity = { hd_active: 0, hd_max: null, sd_active: 0, sd_max: null, degraded: false };
+		producer.update(
+			{ version: 1, seq, timestamp_us: seq, parked: false, capacity, agents },
+			Moq.Time.Timestamp.fromMicros(seq),
+		);
+		await settle();
+	};
+	const find = <T extends HTMLElement>(selector: string) => {
+		const found = el.shadowRoot?.querySelector<T>(selector);
+		if (!found) throw new Error(`missing ${selector}`);
+		return found;
+	};
+	const press = (type: "keydown" | "keyup", code: string, init: KeyboardEventInit = {}) =>
+		find("canvas").dispatchEvent(new KeyboardEvent(type, { ...init, code, bubbles: true, cancelable: true }));
+	return { el, connection, origin, publish, find, press };
+}
+
+/** The viewers currently claiming `id`. */
+function claims(origin: Moq.Origin.Producer, id: string) {
+	const live = new Set<string>();
+	const announced = origin.announced(Moq.Path.from("viewer/fleet", id));
+	onTestFinished(() => announced.close());
+	void (async () => {
+		for (;;) {
+			const next = await announced.next();
+			if (!next) return;
+			const viewer = next.prefix.split("/").at(-1) ?? "";
+			if (next.kind === "absent") live.delete(viewer);
+			else live.add(viewer);
+		}
+	})();
+	return live;
+}
+
+test("the element registers and stays idle while paused or off screen", async () => {
+	expect(customElements.get("moq-fleet")).toBe(MoqFleet);
+	const { el } = await fleet("paused");
+	expect(el.shadowRoot?.querySelector("main")).toBeNull();
+	el.paused = false;
+	expect(el.shadowRoot?.querySelector("main")).not.toBeNull();
+
+	el.compact = true;
+	expect(el.shadowRoot?.querySelector("main")).toBeNull();
+	scroll(el, true);
+	expect(el.shadowRoot?.querySelector("main")).not.toBeNull();
+	scroll(el, false);
+	expect(el.shadowRoot?.querySelector("main")).toBeNull();
+});
+
+test("the element plays a lent connection and leaves it open", async () => {
+	const { el, connection, origin, publish, find } = await fleet();
+	await publish(agent("car-1"), agent("car-2"));
+	expect(find(".notice").textContent).toBe("2 agents online");
+	el.remove();
+	await settle();
+	expect(connection.status.peek()).toBe("connected");
+	expect(origin.closed.peek()).toBeUndefined();
+	el.connection = undefined;
+	expect(el.connection).not.toBe(connection);
+});
+
+test("a viewer claims a free agent and drives it until another pilot takes it", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await settle();
+	await publish(agent("car-1"));
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	const [viewer] = live;
+
+	// The worker has yet to award the lease.
+	await publish(agent("car-1"));
+	expect([...live]).toEqual([viewer]);
+
+	const broadcast = await origin.request(Moq.Path.from("viewer/fleet/car-1", viewer)).broadcast();
+	const commands = new Json.Snapshot.Consumer<ControlInput>({ track: broadcast.track("control") });
+	onTestFinished(() => commands.close());
+	const command = (await commands.next())?.value;
+	expect(command).toMatchObject({ type: "control", kind: "car", throttle: 1 });
+	if (!command) throw new Error("no command");
+
+	const lease = { driver_id: viewer, cmd_seq: command.seq, cmd_sent_ms: command.sent_ms };
+	await clock.advance(Duration.millis(20));
+	await publish(agent("car-1", lease));
+	expect(find(".agent").className).toContain("agent--piloted");
+	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+	// Status repeats the echo until a newer command reaches it.
+	await publish(agent("car-1", lease));
+	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+
+	await publish(agent("car-1", { driver_id: "rival" }));
+	expect(live.size).toBe(0);
+	expect(find(".fleet-hud").textContent).toContain("control RTT —");
+	expect(find(".fleet-hud").textContent).toContain("spectator");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+
+	// Free again, with nothing left held.
+	press("keyup", "KeyW");
+	await publish(agent("car-1"));
+	expect(live.size).toBe(0);
+	press("keydown", "KeyA");
+	await settle();
+	expect(live.size).toBe(1);
+});
+
+test("an agent already piloted cannot be claimed before the next snapshot", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1", { driver_id: "rival" }));
+	find(".agent").click();
+	await settle();
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+});
+
+test("browser shortcuts neither drive nor leave a key held", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await settle();
+	for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+		// Not prevented, so the browser still acts on it.
+		expect(press("keydown", "KeyD", { [modifier]: true })).toBe(true);
+	}
+	await settle();
+	expect(live.size).toBe(0);
+	expect(press("keydown", "KeyD")).toBe(false);
+	await settle();
+	expect(live.size).toBe(1);
+});
+
+test("a gamepad drives only while the window and the stage have focus", async () => {
+	let forward = 0;
+	let focused = true;
+	const { hasFocus } = document;
+	document.hasFocus = () => focused;
+	const pads = () => [null, { index: 1, axes: [0, -forward], buttons: [] }];
+	Object.defineProperty(navigator, "getGamepads", { value: pads, configurable: true });
+	onTestFinished(() => {
+		document.hasFocus = hasFocus;
+		Reflect.deleteProperty(navigator, "getGamepads");
+	});
+	const frames = async () => {
+		for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+		await settle();
+	};
+	const { origin, publish, find } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await frames();
+	focused = false;
+	forward = 1;
+	await frames();
+	expect(live.size).toBe(0);
+	focused = true;
+	await frames();
+	expect(live.size).toBe(1);
+});
+
+test("hovering previews another agent, but never while piloting", async () => {
+	const { el, publish, find, press } = await fleet();
+	const agents = [agent("car-1"), agent("car-2", {}, "unavailable")];
+	await publish(...agents);
+	find(".agent").click();
+	await settle();
+	const second = el.shadowRoot?.querySelectorAll(".agent")[1];
+	const hud = find(".fleet-hud");
+	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	await settle();
+	expect(hud.textContent).toContain("SD");
+	expect(hud.textContent).toContain("camera unavailable");
+	second?.dispatchEvent(new MouseEvent("mouseleave"));
+	await settle();
+	expect(hud.textContent).toContain("HD");
+
+	press("keydown", "KeyW");
+	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	await settle();
+	expect(hud.textContent).toContain("HD");
+	expect(hud.textContent).not.toContain("camera unavailable");
+});
+
+test("actions are offered only when they can act", async () => {
+	const { el, publish, find, press } = await fleet();
+	const enabled = () =>
+		[...(el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".fleet-actions button") ?? [])]
+			.filter((button) => !button.disabled)
+			.map((button) => button.textContent);
+	await publish(agent("car-1", { estopped: true }));
+	expect(enabled()).toEqual([]);
+	expect(find(".fleet-hud").textContent).toContain("e-stopped");
+	find(".agent").click();
+	await settle();
+	expect(enabled()).toEqual(["E-Stop", "Resume"]);
+	press("keydown", "KeyW");
+	await settle();
+	expect(enabled()).toEqual(["E-Stop", "Resume", "Respawn", "Release"]);
+});
+
+test("a card keeps its elements across snapshots, so a click in progress lands", async () => {
+	const { publish, find } = await fleet();
+	await publish(agent("car-1"));
+	const state = find(".agent small");
+	expect(state.textContent).toBe("autonomous · 3.0 m/s");
+	await publish(agent("car-1", { driver_id: "rival" }));
+	expect(find(".agent small")).toBe(state);
+	expect(find(".agent").textContent).toBe("car car-1spectator · 3.0 m/s");
+	state.click();
+	await settle();
+	expect(find(".fleet-hud").textContent).toContain("HD");
+});
+
+test("a compact stage explains the agent it shows by default", async () => {
+	const { el, publish, find } = await fleet("compact");
+	scroll(el, true);
+	await settle();
+	await publish(agent("car-1", { driver_id: "rival" }, "unavailable"), agent("car-2"));
+	const hud = find(".fleet-hud");
+	expect(hud.textContent).toContain("camera unavailable");
+	expect(hud.textContent).toContain("spectator");
+	expect(hud.textContent).toContain("video latency —");
+
+	find(".fleet-switcher button:last-child").click();
+	await settle();
+	expect(hud.textContent).not.toContain("camera unavailable");
+	expect(hud.textContent).not.toContain("spectator");
+});
+
+test("video latency is how far the painted frame trails the newest received one", async () => {
+	const { connection, origin } = lend();
+	const controller = new FleetController({ connection });
+	onTestFinished(() => {
+		controller.close();
+		origin.close();
+	});
+	expect(controller.videoLatency()).toBeUndefined();
+	// Stand in for the decoder and renderer, which need WebCodecs.
+	const { video, renderer } = controller.player;
+	const stats = video.out.stats as Moq.Signals.Signal<ReturnType<typeof video.out.stats.peek>>;
+	const arrival = { timestamp: Duration.millis(5_000), wall: wall() };
+	stats.set({ frames: 1, bytes: 1, late: 0, errors: 0, stalls: 0, stalled: Duration.ZERO, arrival });
+	expect(controller.videoLatency()).toBeUndefined();
+	Object.assign(renderer.out.timestamp, { peek: () => Duration.millis(4_960) });
+	expect(controller.videoLatency()).toBe(40);
+	// It grows while nothing arrives.
+	await clock.advance(Duration.millis(10));
+	expect(controller.videoLatency()).toBe(50);
+});
+
+test("the element takes the page's tokens and shadows none", () => {
+	document.body.innerHTML = `<moq-fleet></moq-fleet><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-fleet></moq-fleet></div>`;
+	const [alone, branded] = document.querySelectorAll("moq-fleet");
+	expect(shadowed(alone)).toEqual([]);
+	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
+	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
+});
