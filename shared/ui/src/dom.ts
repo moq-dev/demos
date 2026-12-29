@@ -23,6 +23,9 @@ export function create<K extends keyof HTMLElementTagNameMap>(
 	options: CreateOptions<HTMLElementTagNameMap[K] & HTMLElement> = {},
 	...children: (HTMLElement | string)[]
 ): HTMLElementTagNameMap[K] {
+	if (children.length && ("textContent" in options || "innerHTML" in options)) {
+		throw new Error("Cannot combine children with textContent or innerHTML");
+	}
 	const element = document.createElement(tagName);
 
 	const { style, classList, dataset, attributes, ...props } = options;
@@ -30,11 +33,6 @@ export function create<K extends keyof HTMLElementTagNameMap>(
 	// Apply styles
 	if (style) {
 		Object.assign(element.style, style);
-	}
-
-	// Apply class list
-	if (classList) {
-		element.classList.add(...classList);
 	}
 
 	// Apply dataset
@@ -51,19 +49,11 @@ export function create<K extends keyof HTMLElementTagNameMap>(
 		});
 	}
 
-	// Append children
-	if (children) {
-		children.forEach((child) => {
-			if (typeof child === "string") {
-				element.appendChild(document.createTextNode(child));
-			} else {
-				element.appendChild(child);
-			}
-		});
-	}
+	element.append(...children);
 
-	// Apply other properties
+	// Apply className before adding individual classes so both survive.
 	Object.assign(element, props);
+	if (classList) element.classList.add(...classList);
 
 	return element;
 }

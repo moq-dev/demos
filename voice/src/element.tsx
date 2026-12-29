@@ -7,15 +7,20 @@
  * @module
  */
 
-import { Net } from "@moq/publish";
-import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
-import { type Accessor, createSignal, type Setter } from "solid-js";
+import { Net, type Signals } from "@moq/publish";
+import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import { createSignal, onCleanup } from "solid-js";
 import { render } from "solid-js/web";
 import css from "./stage.css?inline";
 import VoiceDemo from "./voice-demo";
 
-/** The attributes the element observes. */
-const OBSERVED = [...EMBED_ATTRIBUTES, "site-key", "token-url"] as const;
+const attributes = { "site-key": Attr.string(), "token-url": Attr.string() };
+
+function accessor(source: Signals.Getter<string | undefined>) {
+	const [get, set] = createSignal(source.peek());
+	onCleanup(source.subscribe(set));
+	return get;
+}
 
 /**
  * `<moq-voice>` web component: talk to the voice agent.
@@ -30,29 +35,28 @@ const OBSERVED = [...EMBED_ATTRIBUTES, "site-key", "token-url"] as const;
  * The connection, its own at `url` or one the page lends, is to the voice relay project and only
  * reads whether the agent is free. Each call dials its own with the token it is given.
  */
-export default class MoqVoice extends EmbedElement {
+export default class MoqVoice extends EmbedElement<typeof attributes> {
 	/** The attributes the browser reports changes to. */
-	static observedAttributes: typeof OBSERVED = OBSERVED;
-
-	readonly #siteKey: [Accessor<string | undefined>, Setter<string | undefined>] = createSignal();
-	readonly #tokenUrl: [Accessor<string | undefined>, Setter<string | undefined>] = createSignal();
+	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
 
 	constructor() {
 		super({
 			name: "Voice AI",
 			css,
+			attributes,
+			layout: "compact-only",
 			connect: (enabled) => new Net.Connection({ enabled }),
 			play: ({ root, connection }) => {
 				const challenge = document.createElement("div");
 				challenge.slot = "challenge";
 				this.append(challenge);
-				const [siteKey] = this.#siteKey;
-				const [tokenUrl] = this.#tokenUrl;
 				let hangup: (() => void) | undefined;
 				const container = document.createElement("div");
 				root.append(container);
-				const dispose = render(
-					() => (
+				const dispose = render(() => {
+					const siteKey = accessor(this.values["site-key"]);
+					const tokenUrl = accessor(this.values["token-url"]);
+					return (
 						<VoiceDemo
 							connection={connection}
 							siteKey={siteKey()}
@@ -64,9 +68,8 @@ export default class MoqVoice extends EmbedElement {
 								},
 							}}
 						/>
-					),
-					container,
-				);
+					);
+				}, container);
 				return () => {
 					hangup?.();
 					dispose();
@@ -76,17 +79,20 @@ export default class MoqVoice extends EmbedElement {
 		});
 	}
 
-	/** Called by the browser when the element joins a document. */
-	override connectedCallback(): void {
-		this.compact = true;
-		super.connectedCallback();
+	get siteKey() {
+		return this.values["site-key"].peek();
 	}
 
-	/** Called by the browser when an observed attribute changes. */
-	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
-		super.attributeChangedCallback(name, oldValue, newValue);
-		if (name === "site-key") this.#siteKey[1](newValue ?? undefined);
-		else if (name === "token-url") this.#tokenUrl[1](newValue ?? undefined);
+	set siteKey(value: string | undefined) {
+		this.setValue("site-key", value);
+	}
+
+	get tokenUrl() {
+		return this.values["token-url"].peek();
+	}
+
+	set tokenUrl(value: string | undefined) {
+		this.setValue("token-url", value);
 	}
 }
 

@@ -2,14 +2,14 @@
 // project. A call passes Turnstile and gets a token from POST /voice/token
 // (worker/voice.ts) that reaches only its own broadcasts (src/lib/voice.ts): <moq-publish> sends
 // the mic to the caller broadcast, <moq-watch> plays the agent's reply, and RTVI rides a
-// `transcript.json.z` side track in each direction. A hidden <moq-watch> follows the public status
-// broadcast for live capacity.
+// `transcript.json.z` side track in each direction. The public status broadcast reports live capacity.
 import * as Json from "@moq/json";
 import { Clock, MediaClock, Net, Signals } from "@moq/publish";
 import "@moq/publish/element";
 import type MoqPublish from "@moq/publish/element";
 import "@moq/watch/element";
 import type MoqWatch from "@moq/watch/element";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { type AgentRecord, CallLog, Timeline } from "./call";
 import Cat from "./cat";
@@ -65,7 +65,7 @@ export interface VoiceProps {
 	 * The connection to the voice relay project, which carries the agent's live capacity and names
 	 * the project calls use. Borrowed: each call still dials its own, since its token is its own.
 	 */
-	connection?: Net.Connection;
+	connection?: BorrowedConnection;
 	/** The page's Turnstile site key. */
 	siteKey?: string;
 	/** Where the page serves `@moq/demo-voice/worker` (default: "/voice/token"). */
@@ -347,10 +347,16 @@ function unavailable(state: AgentStatus | undefined): Outcome | undefined {
 	return undefined;
 }
 
+function standaloneConnection(): BorrowedConnection {
+	const connection = new Net.Connection({ url: RELAY_URL, enabled: true });
+	onCleanup(() => connection.close());
+	return connection;
+}
+
 export default function VoiceDemo(props: VoiceProps) {
-	const [lentUrl, setLentUrl] = createSignal(props.connection?.url.peek());
-	if (props.connection) onCleanup(props.connection.url.subscribe(setLentUrl));
-	const relayUrl = () => (props.connection ? lentUrl() : RELAY_URL);
+	const connection = props.connection ?? standaloneConnection();
+	const [relayUrl, setRelayUrl] = createSignal(connection.url.peek());
+	onCleanup(connection.url.subscribe(setRelayUrl));
 	const siteKey = () => props.siteKey ?? SITE_KEY;
 
 	const [state, setState] = createSignal<State>({ kind: "idle" });
@@ -568,12 +574,19 @@ export default function VoiceDemo(props: VoiceProps) {
 	const statusEffects = new Signals.Effect();
 	onCleanup(() => statusEffects.close());
 
-	const bindStatus = (el: MoqWatch) => {
-		statusEffects.run((effect) => {
-			setRelayConnected(effect.get(effect.get(el.out.connection).status) === "connected");
-		});
-		statusEffects.run((effect) => {
-			const active = effect.get(el.broadcast.out.active);
+	statusEffects.run((effect) => {
+		setRelayConnected(effect.get(connection.status) === "connected");
+	});
+	statusEffects.run((session) => {
+		const origin = session.get(connection.origin);
+		if (!origin) {
+			setAgentStatus(undefined);
+			return;
+		}
+		const following = origin.follow(Net.Path.from(Voice.STATUS));
+		session.cleanup(() => following.close());
+		session.run((effect) => {
+			const active = effect.get(following.active);
 			if (!active) {
 				setAgentStatus(undefined);
 				return;
@@ -607,7 +620,7 @@ export default function VoiceDemo(props: VoiceProps) {
 				}
 			});
 		});
-	};
+	});
 
 	// Each new publisher broadcast starts with our whole RTVI log, including queued messages.
 	const bindPublish = (effects: Signals.Effect, el: MoqPublish, current: Call) => {
@@ -743,21 +756,6 @@ export default function VoiceDemo(props: VoiceProps) {
 	// What carries the call. None of it shows.
 	const elements = () => (
 		<>
-			{/* Hidden status watcher so availability updates live over MoQ without polling. */}
-			<Show when={relayUrl()}>
-				{(url) => (
-					<moq-watch
-						ref={bindStatus}
-						class="hidden"
-						// A URL is for the player's own connection, which it would dial beside a lent one.
-						prop:url={props.connection ? undefined : url()}
-						prop:connection={props.connection}
-						prop:name={Net.Path.from(Voice.STATUS)}
-						prop:muted={true}
-					/>
-				)}
-			</Show>
-
 			<Show when={call()} keyed>
 				{(current) => {
 					const effects = new Signals.Effect();

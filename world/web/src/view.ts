@@ -5,6 +5,7 @@
  */
 
 import * as Moq from "@moq/net";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { residual } from "./latency.ts";
 import template from "./view.html?raw";
 import type { World } from "./world.ts";
@@ -14,7 +15,7 @@ import type { World } from "./world.ts";
  */
 export function mount(
 	root: ShadowRoot,
-	connection: Moq.Connection,
+	connection: BorrowedConnection,
 	open: (canvas: HTMLCanvasElement) => World,
 ): () => void {
 	const content = document.createElement("template");

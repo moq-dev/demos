@@ -7,26 +7,78 @@
  */
 
 import * as Moq from "@moq/net";
+import frame from "./embed.css?inline";
+import { findShadowedTokens } from "./theme.ts";
 
 /** The attributes every embed observes, for a subclass to list beside its own. */
-export const EMBED_ATTRIBUTES = ["url", "compact", "paused"] as const;
+export const EMBED_ATTRIBUTES = ["url", "compact", "paused", "full"] as const;
+
+/** The part of a connection a player can use, whoever owns it. */
+export interface BorrowedConnection
+	extends Pick<Moq.Connection, "status" | "error" | "origin" | "probe" | "viewers" | "allocator" | "announced"> {
+	readonly url: Moq.Signals.Getter<URL | undefined>;
+}
+
+function borrow(connection: Moq.Connection): BorrowedConnection {
+	// A Getter may be a writable Signal at runtime. Derived exposes only reads, and each URL
+	// is a copy so even editing its pathname or searchParams cannot retarget the page.
+	const read = <T>(source: Moq.Signals.Getter<T>) => new Moq.Signals.Derived([source], (value) => value);
+	return Object.freeze({
+		url: new Moq.Signals.Derived([connection.url], (url) => url && new URL(url)),
+		status: read(connection.status),
+		error: read(connection.error),
+		origin: read(connection.origin),
+		probe: read(connection.probe),
+		viewers: read(connection.viewers),
+		allocator: read(connection.allocator),
+		announced: connection.announced.bind(connection),
+	});
+}
+
+type Parser<T> = (value: string | null) => T;
+type Attributes = Record<string, Parser<unknown>>;
+type Values<A extends Attributes> = { readonly [K in keyof A]: Moq.Signals.Getter<ReturnType<A[K]>> };
+
+function path(fallback: string): Parser<Moq.Path.Valid>;
+function path(): Parser<Moq.Path.Valid | undefined>;
+function path(fallback?: string): Parser<Moq.Path.Valid | undefined> {
+	const initial = fallback === undefined ? undefined : Moq.Path.from(fallback);
+	return (value) => (value === null ? initial : Moq.Path.from(value));
+}
+
+/** Parsers for demo attributes. Removal restores the default and clears any refusal. */
+export const Attr = {
+	path,
+	flag: (): Parser<boolean> => (value) => value !== null,
+	string:
+		(validate?: (value: string) => void): Parser<string | undefined> =>
+		(value) => {
+			if (value === null) return undefined;
+			validate?.(value);
+			return value;
+		},
+};
 
 /** Where a player renders, and over what. */
 export interface Stage {
 	/** The shadow root, holding only the element's stylesheet. Emptied after the player stops. */
 	root: ShadowRoot;
-	/** The connection to play over. It may be the page's, so never configure or close it. */
-	connection: Moq.Connection;
+	/** Read and subscribe over this connection. The host controls its lifetime and settings. */
+	connection: BorrowedConnection;
 	/** Whether to fill a small stage instead of laying out a page section. */
 	compact: boolean;
 }
 
 /** What a demo supplies to become an embed. */
-export interface EmbedProps {
+export interface EmbedProps<A extends Attributes = Attributes> {
 	/** The demo's name, for its play button. */
 	name: string;
-	/** The stylesheet, which imports `@moq-demos/ui/embed.css`. */
+	/** Demo styles, applied after the shared frame and theme. */
 	css: string;
+	/** Demo attributes, in addition to EMBED_ATTRIBUTES. */
+	attributes?: A;
+	/** Full unless compact, always compact, or compact unless full. */
+	layout?: "full-default" | "compact-only" | "compact-default";
 	/** Create the element's own connection, which may dial only while `enabled`. */
 	connect: (enabled: Moq.Signals.Signal<boolean>) => Moq.Connection;
 	/** Play on `stage` until the returned function is called. */
@@ -69,10 +121,14 @@ const cleanup = new FinalizationRegistry<Moq.Connection>((connection) => connect
  * Attributes:
  *   - `url` - relay URL of the element's own connection
  *   - `compact` - fill a 16:9 stage the host page sizes, without page chrome
+ *   - `full` - opt into a full page on a compact-default element
  *   - `paused` - stay idle, showing a play button that removes the attribute
  */
-export abstract class EmbedElement extends HTMLElement {
-	readonly #props: EmbedProps;
+export abstract class EmbedElement<A extends Attributes = Attributes> extends HTMLElement {
+	readonly #props: EmbedProps<A>;
+	readonly #css: string;
+	readonly #values: Record<string, Moq.Signals.Signal<unknown>>;
+	#reflecting?: string;
 	readonly #enabled = new Enabled();
 	readonly #own: Moq.Connection;
 	#lent?: Moq.Connection;
@@ -87,8 +143,18 @@ export abstract class EmbedElement extends HTMLElement {
 	#unobserve?: () => void;
 	#playing?: { connection: Moq.Connection; compact: boolean; stop: () => void };
 
-	constructor(props: EmbedProps) {
+	constructor(props: EmbedProps<A>) {
 		super();
+		const observed = (this.constructor as { observedAttributes?: readonly string[] }).observedAttributes;
+		const attributes = Object.entries(props.attributes ?? {});
+		for (const name of [...EMBED_ATTRIBUTES, ...attributes.map(([name]) => name)]) {
+			if (!observed?.includes(name)) throw new Error(`Missing "${name}" in observedAttributes`);
+		}
+		const shadowed = findShadowedTokens(props.css);
+		if (shadowed.length) throw new Error(`Demo CSS shadows host theme tokens: ${shadowed.join(", ")}`);
+		this.#css = `${frame}\n${props.css}`;
+		this.#compact = props.layout === "compact-only" || props.layout === "compact-default";
+		this.#values = Object.fromEntries(attributes.map(([name, parse]) => [name, new Moq.Signals.Signal(parse(null))]));
 		this.#props = props;
 		this.#own = props.connect(this.#enabled);
 		cleanup.register(this, this.#own);
@@ -96,6 +162,8 @@ export abstract class EmbedElement extends HTMLElement {
 
 	/** Called by the browser when the element joins a document. */
 	connectedCallback(): void {
+		// A custom element cannot add attributes in its constructor.
+		this.#reflect("compact", this.#compact ? "" : null);
 		this.#attached = true;
 		this.#update();
 	}
@@ -108,14 +176,53 @@ export abstract class EmbedElement extends HTMLElement {
 
 	/** Called by the browser when an observed attribute changes. */
 	attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
+		if (name === this.#reflecting) return;
 		if (name === "url") {
 			this.url = newValue ?? undefined;
 		} else if (name === "compact") {
-			this.#compact = newValue !== null;
-			this.#update();
+			this.compact = newValue !== null;
+		} else if (name === "full") {
+			if (this.#props.layout === "compact-default") this.compact = newValue === null;
 		} else if (name === "paused") {
 			this.#paused = newValue !== null;
 			this.#update();
+		} else {
+			this.#write(name, newValue);
+		}
+	}
+
+	/** Parsed, per-element signals for the player and property getters. */
+	protected get values(): Values<A> {
+		return this.#values as Values<A>;
+	}
+
+	/** Validate in the setter itself. Browsers report callback exceptions without rethrowing to setAttribute. */
+	protected setValue<K extends keyof A & string>(
+		name: K,
+		value: ReturnType<A[K]> extends boolean ? boolean : string | undefined,
+	): void;
+	protected setValue(name: string, value: string | boolean | undefined): void {
+		const raw = typeof value === "boolean" ? (value ? "" : null) : (value ?? null);
+		this.#write(name, raw, true);
+	}
+
+	#write(name: string, raw: string | null, reflect = false): void {
+		this.#validate(name, () => {
+			const parse = this.#props.attributes?.[name];
+			if (!parse) throw new Error(`Undeclared embed attribute "${name}"`);
+			this.#values[name].set(parse(raw));
+			if (reflect) this.#reflect(name, raw);
+		});
+	}
+
+	#reflect(name: string, value: string | null): void {
+		if (this.getAttribute(name) === value) return;
+		this.#reflecting = name;
+		try {
+			if (value === null) this.removeAttribute(name);
+			else this.setAttribute(name, value);
+		} finally {
+			this.#reflecting = undefined;
 		}
 	}
 
@@ -140,7 +247,7 @@ export abstract class EmbedElement extends HTMLElement {
 	}
 
 	set url(value: string | URL | undefined) {
-		this.#own.url.set(value ? new URL(value) : undefined);
+		this.#validate("url", () => this.#own.url.set(value === undefined ? undefined : new URL(value)));
 	}
 
 	/** Whether the element fills a small stage, mirrored by the `compact` attribute. */
@@ -149,7 +256,10 @@ export abstract class EmbedElement extends HTMLElement {
 	}
 
 	set compact(value: boolean) {
-		this.toggleAttribute("compact", value);
+		this.#compact = this.#props.layout === "compact-only" || value;
+		this.#reflect("compact", this.#compact ? "" : null);
+		if (this.#props.layout === "compact-default") this.#reflect("full", this.#compact ? null : "");
+		this.#update();
 	}
 
 	/** Whether the element stays idle, mirrored by the `paused` attribute. */
@@ -161,11 +271,16 @@ export abstract class EmbedElement extends HTMLElement {
 		this.toggleAttribute("paused", value);
 	}
 
-	/** Idle the element while the attribute `name` holds an invalid value. */
-	protected refuse(name: string, refused: boolean): void {
-		if (refused) this.#refused.add(name);
-		else this.#refused.delete(name);
-		this.#update();
+	#validate(name: string, apply: () => void): void {
+		let valid = false;
+		try {
+			apply();
+			valid = true;
+		} finally {
+			if (valid) this.#refused.delete(name);
+			else this.#refused.add(name);
+			this.#update();
+		}
 	}
 
 	#update(): void {
@@ -186,10 +301,16 @@ export abstract class EmbedElement extends HTMLElement {
 
 		const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
 		const style = document.createElement("style");
-		style.textContent = this.#props.css;
+		style.textContent = this.#css;
 		root.replaceChildren(style);
 		if (play) {
-			this.#playing = { connection, compact, stop: this.#props.play({ root, connection, compact }) };
+			try {
+				const stop = this.#props.play({ root, connection: borrow(connection), compact });
+				this.#playing = { connection, compact, stop };
+			} catch (error) {
+				this.#enabled.run(false);
+				throw error;
+			}
 		} else if (this.#paused) {
 			root.append(this.#button());
 		}

@@ -72,8 +72,32 @@ function open() {
 	if (!(el instanceof MoqVoice)) throw new Error("the element was not upgraded");
 	el.connection = connection;
 	const find = <T extends HTMLElement = HTMLElement>(selector: string) => el.shadowRoot?.querySelector<T>(selector);
-	return { el, find };
+	return { el, find, track };
 }
+
+test("voice properties mirror the page's settings and compact cannot be disabled", () => {
+	const { el } = open();
+	expect(el.siteKey).toBe("key");
+	el.siteKey = "other";
+	el.tokenUrl = "/token";
+	expect(el.getAttribute("site-key")).toBe("other");
+	expect(el.getAttribute("token-url")).toBe("/token");
+	el.removeAttribute("token-url");
+	expect(el.tokenUrl).toBeUndefined();
+	el.compact = false;
+	expect(el.hasAttribute("compact")).toBe(true);
+});
+
+test("status follows the lent origin directly and stops with the stage", async () => {
+	const { el, find, track } = open();
+	scroll(el, true);
+	await until(() => find(".voice__start:not(:disabled)"));
+	expect(find("moq-watch")).toBeNull();
+	expect(track.demand().wanted.peek()).toBe(true);
+	scroll(el, false);
+	await until(() => !track.demand().wanted.peek());
+	expect(dialed).toEqual([]);
+});
 
 test("the stage idles off screen, and shows where the audio goes before a call can start", () => {
 	const { el, find } = open();

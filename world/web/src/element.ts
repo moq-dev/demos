@@ -7,16 +7,16 @@
  */
 
 import * as Moq from "@moq/net";
-import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import css from "./style.css?inline";
 import { mount } from "./view.ts";
 import { World } from "./world.ts";
 
-/** The attributes the element observes. */
-const OBSERVED = [...EMBED_ATTRIBUTES, "broadcast", "viewer-prefix", "single-viewer"] as const;
-
-const DEFAULT_BROADCAST = Moq.Path.from("world.hang");
-const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/world");
+const attributes = {
+	broadcast: Attr.path("world.hang"),
+	"viewer-prefix": Attr.path("viewer/world"),
+	"single-viewer": Attr.flag(),
+};
 
 /**
  * `<moq-world>` web component: renders the world and its latency in a Shadow DOM.
@@ -29,48 +29,51 @@ const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/world");
  *
  * While a viewer gives input, it publishes a control broadcast at `{viewer-prefix}/{id}`.
  */
-export default class MoqWorld extends EmbedElement {
+export default class MoqWorld extends EmbedElement<typeof attributes> {
 	/** The attributes the browser reports changes to. */
-	static observedAttributes: typeof OBSERVED = OBSERVED;
-
-	readonly #broadcast = new Moq.Signals.Signal<Moq.Path.Valid>(DEFAULT_BROADCAST);
-	readonly #viewerPrefix = new Moq.Signals.Signal<Moq.Path.Valid>(DEFAULT_VIEWER_PREFIX);
-	readonly #singleViewer = new Moq.Signals.Signal(false);
+	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
 
 	constructor() {
 		super({
 			name: "MoQ World",
 			css,
+			attributes,
 			connect: (enabled) => new Moq.Connection({ enabled }),
 			play: ({ root, connection }) =>
 				mount(root, connection, (canvas) => {
 					return new World({
 						connection,
-						broadcast: this.#broadcast,
-						viewerPrefix: this.#viewerPrefix,
-						singleViewer: this.#singleViewer,
+						broadcast: this.values.broadcast,
+						viewerPrefix: this.values["viewer-prefix"],
+						singleViewer: this.values["single-viewer"],
 						canvas,
 					});
 				}),
 		});
 	}
 
-	/** Called by the browser when an observed attribute changes. */
-	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null) {
-		super.attributeChangedCallback(name, oldValue, newValue);
-		if (name === "single-viewer") {
-			this.#singleViewer.set(newValue !== null);
-		} else if (name === "broadcast" || name === "viewer-prefix") {
-			const [path, fallback] =
-				name === "broadcast" ? [this.#broadcast, DEFAULT_BROADCAST] : [this.#viewerPrefix, DEFAULT_VIEWER_PREFIX];
-			let valid = false;
-			try {
-				path.set(newValue === null ? fallback : Moq.Path.from(newValue));
-				valid = true;
-			} finally {
-				this.refuse(name, !valid);
-			}
-		}
+	get broadcast() {
+		return this.values.broadcast.peek();
+	}
+
+	set broadcast(value: string | undefined) {
+		this.setValue("broadcast", value);
+	}
+
+	get viewerPrefix() {
+		return this.values["viewer-prefix"].peek();
+	}
+
+	set viewerPrefix(value: string | undefined) {
+		this.setValue("viewer-prefix", value);
+	}
+
+	get singleViewer() {
+		return this.values["single-viewer"].peek();
+	}
+
+	set singleViewer(value: boolean) {
+		this.setValue("single-viewer", value);
 	}
 }
 
