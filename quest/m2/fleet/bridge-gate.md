@@ -11,6 +11,12 @@ Hard first gate for the Godot 4 fleet simulator (from `docs/fleet-engine-spike.m
 Decided 2026-12-28 (maintainer, `/quest-back`):
 - ✅ Build a thin Godot 4 C++ engine module + minimal Vulkan sync patch (mirroring `carla/build/plugin/MoqBridge`) rather than waiting on Godot upstream GDExtension APIs or pivoting to Rust Vulkan/wgpu / Bevy (rejected: waiting on Godot upstream; pivoting to Bevy/custom wgpu; faking zero-copy via CPU `get_image()` readback). Why: PR #23's probe proved stock Godot 4.7.2 GDExtension lacks external-semaphore export and main-device `submit()`/`sync()`, while Godot 4 Forward+ already hits 60 fps at 16 agents / 32 cameras in 960 MiB VRAM.
 
+Decided 2026-12-29 (maintainer, `/quest-plan` audit of PR #46, PR #63, and draft PR #66):
+- ✅ Fold three `shared/gpu-bridge` v2 refinements into this gate rather than splitting a separate prerequisite quest or keeping `capacity_enabled = 2` (rejected: standalone `[XS]` quest ahead of PR #66; keeping `capacity_enabled = 2` overloaded on a boolean-named field):
+  1. Replace `GpuBridgeConfig.capacity_enabled` in `shared/gpu-bridge/include/gpu_bridge.h` with a clean explicit capacity-mode enum (e.g. `GPU_BRIDGE_CAPACITY_UNLIMITED` / `GPU_BRIDGE_CAPACITY_EXPLICIT` / `GPU_BRIDGE_CAPACITY_PROBE`) or a dedicated startup capacity-probe C ABI function (leaving `carla/include/carla_bridge.h` untouched).
+  2. Release `state.permits` in `shared/gpu-bridge/src/stream.rs` when the last camera detaches (non-fatal `detach` currently closes encoders in `encoder_demand()` while keeping `state.permits` allocated, starving other streams until demand changes or the session closes), re-admitting cleanly when a camera reattaches.
+  3. Update stale `AGENTS.md` (line 5) and `shared/gpu-bridge/Cargo.toml` comments to document `shared/gpu-bridge/include/gpu_bridge.h` as the v2 C ABI alongside CARLA's frozen v1 compat header.
+
 Already available in the shared bridge:
 - `shared/gpu-bridge/` owns the Unix socket, Vulkan slot ring, backend selection and admission. Run the baseline RX 9070 probe with `just fleet-bridge-gpu`.
 

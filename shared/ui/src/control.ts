@@ -11,6 +11,11 @@ const MAX_PENDING = 256;
 export interface Stamp {
 	sequence: number;
 	sentMs: number;
+	sentUs: number;
+}
+
+function timestamps(elapsed: Duration) {
+	return { sentMs: Math.floor(elapsed.asMillis()), sentUs: Math.floor(elapsed.asMicros()) };
 }
 
 export interface ControlProps<T> {
@@ -39,7 +44,7 @@ export class ControlPublisher<T> {
 	readonly #session = new Moq.Signals.Signal<Session<T> | undefined>(undefined);
 	readonly #effects = new Moq.Signals.Effect();
 	readonly #activity = new Moq.Signals.Signal<number | undefined>(0);
-	readonly #pending = new Map<number, number>();
+	readonly #pending = new Map<number, Instant>();
 	#sequence = 0;
 	#micros = 0;
 	#closed = false;
@@ -114,15 +119,16 @@ export class ControlPublisher<T> {
 			this.stop();
 			return;
 		}
-		// Keep World's u32 sequence across restarts and separate same-tick MoQ groups.
+		// Keep World's u32 sequence across restarts.
 		this.#sequence = (this.#sequence + 1) >>> 0;
 		const sequence = this.#sequence;
-		const elapsed = now().since(Instant.ZERO);
-		const sentMs = Math.floor(elapsed.asMillis());
-		const stamp = { sequence, sentMs };
+		const sent = now();
+		const elapsed = sent.since(Instant.ZERO);
+		const stamp = { sequence, ...timestamps(elapsed) };
+		// Only the transport needs distinct timestamps for sends in the same clock tick.
 		this.#micros = Math.max(this.#micros + 1, Math.round(elapsed.asMicros()));
 		session.producer.update(snapshot(stamp), Moq.Time.Timestamp.fromMicros(this.#micros));
-		this.#pending.set(sequence, sentMs);
+		this.#pending.set(sequence, sent);
 		if (this.#pending.size > MAX_PENDING) {
 			const oldest = this.#pending.keys().next();
 			if (!oldest.done) this.#pending.delete(oldest.value);
@@ -130,16 +136,20 @@ export class ControlPublisher<T> {
 		return stamp;
 	}
 
-	/** Match one status echo once. Only trust the send time remembered locally. */
-	echo(viewer: string, sequence: number, sentMs?: number): number | undefined {
+	/** Match a sentMs or sentUs echo once and return RTT in milliseconds on the local clock. */
+	echo(viewer: string, sequence: number, timestamp?: number): number | undefined {
 		if (viewer !== this.viewer.peek()) return;
 		const sent = this.#pending.get(sequence);
-		if (sent === undefined || (sentMs !== undefined && sentMs !== sent)) return;
+		if (sent === undefined) return;
+		if (timestamp !== undefined) {
+			const { sentMs, sentUs } = timestamps(sent.since(Instant.ZERO));
+			if (timestamp !== sentMs && timestamp !== sentUs) return;
+		}
 		for (const earlier of this.#pending.keys()) {
 			this.#pending.delete(earlier);
 			if (earlier === sequence) break;
 		}
-		return now().since(Instant.ZERO).asMillis() - sent;
+		return now().since(sent).asMillis();
 	}
 
 	/** Withdraw the broadcast, leaving the borrowed origin usable. */
