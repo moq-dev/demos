@@ -57,6 +57,9 @@ canvas {
 	aspect-ratio: 16 / 9;
 	background: var(--_surface-2);
 	border-radius: 0.5rem;
+	outline: none;
+}
+canvas:focus {
 	outline: 2px solid var(--_accent);
 	outline-offset: 3px;
 }
@@ -101,6 +104,7 @@ button {
 }
 :host([compact]) canvas {
 	height: 100%;
+	object-fit: contain;
 	border-radius: 0;
 }
 :host([compact]) .fleet-switcher {

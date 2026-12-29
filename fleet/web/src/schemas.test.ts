@@ -35,11 +35,12 @@ test("parses fleet/status and distinguishes pilot, spectator, autonomous", () =>
 test("maps car, robot, and drone controls to their wire shapes", () => {
 	const stamp = { sequence: 7, sentMs: 42, sentUs: 42000 };
 	const held = mapKeyboard("car", new Set(["KeyW", "KeyA"]));
-	expect(controlFromHeld("car", held, stamp)).toMatchObject({ kind: "car", throttle: 1, steer: -1 });
-	expect(controlFromHeld("robot", held, stamp)).toMatchObject({ kind: "robot", linear: 1, angular: -1 });
-	expect(controlFromHeld("drone", { forward: 1, lateral: -1, vertical: 1, yaw: 0, brake: false }, stamp)).toMatchObject(
-		{ kind: "drone", vx: -1, vy: 1, vz: 1 },
-	);
+	expect(controlFromHeld("car", held, stamp)).toMatchObject({ kind: "car", throttle: 1, steer: 1 });
+	expect(controlFromHeld("robot", held, stamp)).toMatchObject({ kind: "robot", linear: 1, angular: 1 });
+	expect(
+		controlFromHeld("drone", { forward: 1, lateral: -1, vertical: 0.5, yaw: 1, brake: false }, stamp),
+	).toMatchObject({ kind: "drone", vx: -1, vy: 0.5, vz: -1, yaw_rate: -1 });
+	expect(controlFromHeld("car", { ...held, brake: true }, stamp)).toMatchObject({ throttle: 0, steer: 1, brake: 1 });
 });
 test("reads a fleet/status snapshot from a mock MoQ broadcast", async () => {
 	const origin = new Moq.Origin.Producer();

@@ -24,28 +24,29 @@ afterEach(() => {
 	installed.close();
 });
 
-const pad = (forward: number) => ({ axes: [0, -forward], buttons: [] }) as unknown as Gamepad;
+const pad = (forward: number, index = 0) => ({ index, axes: [0, -forward], buttons: [] }) as unknown as Gamepad;
 
 test("an idle gamepad neither claims the agent nor overrides held keys", () => {
-	control.setGamepad(pad(0));
+	control.setGamepads([pad(0)]);
 	expect(control.viewer.peek()).toBeUndefined();
 	control.setKey("KeyW", true);
-	control.setGamepad(pad(0.05));
+	control.setGamepads([pad(0.05)]);
 	expect(control.current().forward).toBe(1);
 });
 
 for (const [name, released] of [
-	["centered", pad(0)],
-	["disconnected", undefined],
+	["centered", [pad(0)]],
+	["disconnected", [null]],
 ] as const) {
 	test(`a ${name} stick stops the agent and resumes the idle timer`, async () => {
-		control.setGamepad(pad(0.5));
+		control.setGamepads([pad(0)]);
+		control.setGamepads([pad(0.5)]);
 		expect(control.current().forward).toBe(0.5);
 		await yieldNow();
 		await clock.advance(Duration.secs(31));
 		expect(control.viewer.peek()).toBeDefined();
 
-		control.setGamepad(released);
+		control.setGamepads(released);
 		expect(control.isNeutral()).toBe(true);
 		await yieldNow();
 		await clock.advance(Duration.secs(31));
@@ -53,11 +54,44 @@ for (const [name, released] of [
 	});
 }
 
+test("only a pad seen at rest drives, whichever slot it holds", () => {
+	control.setGamepads([pad(-1), null, pad(0, 2)]);
+	expect(control.viewer.peek()).toBeUndefined();
+	control.setGamepads([pad(-1), null, pad(0.5, 2)]);
+	expect(control.viewer.peek()).toBeDefined();
+	expect(control.current().forward).toBe(0.5);
+});
+
+test("input held through a handback does not claim the agent again", () => {
+	control.setKey("KeyW", true);
+	control.setGamepads([pad(0)]);
+	control.setGamepads([pad(1)]);
+	control.publisher.status(control.viewer.peek());
+	control.publisher.status(undefined);
+	expect(control.viewer.peek()).toBeUndefined();
+	control.setKey("KeyW", true);
+	control.setGamepads([pad(1)]);
+	expect(control.viewer.peek()).toBeUndefined();
+
+	control.setGamepads([pad(0)]);
+	control.setGamepads([pad(1)]);
+	expect(control.viewer.peek()).toBeDefined();
+});
+
+test("a steady stick sends nothing, leaving repeats to the heartbeat", () => {
+	control.setGamepads([pad(0)]);
+	control.setGamepads([pad(1)]);
+	const before = control.publisher.send()?.sequence ?? 0;
+	control.setGamepads([pad(1)]);
+	expect(control.publisher.send()?.sequence).toBe(before + 1);
+});
+
 test("centering the stick keeps the lease while a key is held", async () => {
 	control.setKey("KeyW", true);
-	control.setGamepad(pad(-1));
+	control.setGamepads([pad(0)]);
+	control.setGamepads([pad(-1)]);
 	expect(control.current().forward).toBe(-1);
-	control.setGamepad(pad(0));
+	control.setGamepads([pad(0)]);
 	expect(control.current().forward).toBe(1);
 	await yieldNow();
 	await clock.advance(Duration.secs(31));

@@ -73,8 +73,8 @@ async function fleet(attributes = "") {
 		if (!found) throw new Error(`missing ${selector}`);
 		return found;
 	};
-	const press = (type: "keydown" | "keyup", code: string) =>
-		find("canvas").dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+	const press = (type: "keydown" | "keyup", code: string, init: KeyboardEventInit = {}) =>
+		find("canvas").dispatchEvent(new KeyboardEvent(type, { ...init, code, bubbles: true, cancelable: true }));
 	return { el, connection, origin, publish, find, press };
 }
 
@@ -180,6 +180,92 @@ test("an agent already piloted cannot be claimed before the next snapshot", asyn
 	press("keydown", "KeyW");
 	await settle();
 	expect(live.size).toBe(0);
+});
+
+test("browser shortcuts neither drive nor leave a key held", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await settle();
+	for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+		// Not prevented, so the browser still acts on it.
+		expect(press("keydown", "KeyD", { [modifier]: true })).toBe(true);
+	}
+	await settle();
+	expect(live.size).toBe(0);
+	expect(press("keydown", "KeyD")).toBe(false);
+	await settle();
+	expect(live.size).toBe(1);
+});
+
+test("a gamepad drives only while the window and the stage have focus", async () => {
+	let forward = 0;
+	let focused = true;
+	const { hasFocus } = document;
+	document.hasFocus = () => focused;
+	const pads = () => [null, { index: 1, axes: [0, -forward], buttons: [] }];
+	Object.defineProperty(navigator, "getGamepads", { value: pads, configurable: true });
+	onTestFinished(() => {
+		document.hasFocus = hasFocus;
+		Reflect.deleteProperty(navigator, "getGamepads");
+	});
+	const frames = async () => {
+		for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+		await settle();
+	};
+	const { origin, publish, find } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await frames();
+	focused = false;
+	forward = 1;
+	await frames();
+	expect(live.size).toBe(0);
+	focused = true;
+	await frames();
+	expect(live.size).toBe(1);
+});
+
+test("hovering previews another agent, but never while piloting", async () => {
+	const { el, publish, find, press } = await fleet();
+	const agents = [agent("car-1"), agent("car-2", {}, "unavailable")];
+	await publish(...agents);
+	find(".agent").click();
+	await settle();
+	const second = el.shadowRoot?.querySelectorAll(".agent")[1];
+	const hud = find(".fleet-hud");
+	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	await settle();
+	expect(hud.textContent).toContain("SD");
+	expect(hud.textContent).toContain("camera unavailable");
+	second?.dispatchEvent(new MouseEvent("mouseleave"));
+	await settle();
+	expect(hud.textContent).toContain("HD");
+
+	press("keydown", "KeyW");
+	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	await settle();
+	expect(hud.textContent).toContain("HD");
+	expect(hud.textContent).not.toContain("camera unavailable");
+});
+
+test("actions are offered only when they can act", async () => {
+	const { el, publish, find, press } = await fleet();
+	const enabled = () =>
+		[...(el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".fleet-actions button") ?? [])]
+			.filter((button) => !button.disabled)
+			.map((button) => button.textContent);
+	await publish(agent("car-1", { estopped: true }));
+	expect(enabled()).toEqual([]);
+	expect(find(".fleet-hud").textContent).toContain("e-stopped");
+	find(".agent").click();
+	await settle();
+	expect(enabled()).toEqual(["E-Stop", "Resume"]);
+	press("keydown", "KeyW");
+	await settle();
+	expect(enabled()).toEqual(["E-Stop", "Resume", "Respawn", "Release"]);
 });
 
 test("a card keeps its elements across snapshots, so a click in progress lands", async () => {

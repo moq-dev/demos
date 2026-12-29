@@ -4,6 +4,15 @@ import { create } from "@moq-demos/ui/dom";
 import type { FleetController } from "./fleet.ts";
 import { leaseState } from "./schemas.ts";
 
+function gamepads(): readonly (Gamepad | null)[] {
+	try {
+		return navigator.getGamepads?.() ?? [];
+	} catch {
+		// An iframe without the gamepad permission throws.
+		return [];
+	}
+}
+
 const POLL = Duration.millis(250);
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
 
@@ -62,18 +71,23 @@ export class PovView {
 		controller.setCanvas(canvas);
 		const hud = create("output", { className: "fleet-hud" });
 		const controls = create("div", { className: "fleet-actions" });
-		for (const [label, action] of [
-			["E-Stop", () => controller.estop(true)],
-			["Resume", () => controller.estop(false)],
-			["Respawn", () => controller.respawn()],
-			["Release", () => controller.release()],
+		const effect = new Moq.Signals.Effect();
+		// E-Stop and Resume claim the focused agent. The others only act on a claim.
+		for (const [label, action, claimed] of [
+			["E-Stop", () => controller.estop(true), false],
+			["Resume", () => controller.estop(false), false],
+			["Respawn", () => controller.respawn(), true],
+			["Release", () => controller.release(), true],
 		] as const) {
 			const button = create("button", { type: "button", textContent: label });
 			button.onclick = action;
+			effect.run((inner) => {
+				const control = inner.get(controller.control);
+				button.disabled = !control || (claimed && inner.get(control.viewer) === undefined);
+			});
 			controls.append(button);
 		}
 		this.element.append(hud, controls);
-		const effect = new Moq.Signals.Effect();
 		const latency = new Moq.Signals.Signal(millis(undefined));
 		effect.interval(() => latency.set(millis(controller.videoLatency())), POLL);
 		effect.run((inner) => {
@@ -94,24 +108,31 @@ export class PovView {
 						? " · SD fallback"
 						: "";
 			const spectator = agent && leaseState(agent, viewer) === "spectator" ? " · spectator" : "";
-			hud.textContent = `${inner.get(controller.message)} · ${inner.get(controller.rendition).toUpperCase()} · video latency ${inner.get(latency)} · control RTT ${millis(rtt)}${capacity}${cameraNotice}${spectator}`;
+			const estopped = agent?.lease.estopped ? " · e-stopped" : "";
+			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
+			hud.textContent = `${inner.get(controller.message)} · ${rendition.toUpperCase()} · video latency ${inner.get(latency)} · control RTT ${millis(rtt)}${capacity}${cameraNotice}${estopped}${spectator}`;
 		});
 		effect.event(canvas, "click", () => {
-			if (!controller.focused.peek())
-				controller.setFocused(controller.hovered.peek() ?? controller.status.peek()?.agents[0]?.id);
+			if (!controller.focused.peek()) controller.setFocused(controller.displayed.peek());
 			canvas.focus();
 		});
 		effect.event(canvas, "keydown", (event) => {
+			// Leave the browser its shortcuts. macOS sends no keyup while Cmd is down, so let go of everything.
+			if (event.metaKey) controller.control.peek()?.clear();
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
 			if (controller.control.peek()?.setKey(event.code, true)) event.preventDefault();
 		});
 		effect.event(canvas, "keyup", (event) => {
 			controller.control.peek()?.setKey(event.code, false);
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
-		effect.interval(() => {
-			if ((canvas.getRootNode() as ShadowRoot).activeElement !== canvas) return;
-			controller.control.peek()?.setGamepad(navigator.getGamepads?.()[0] ?? undefined);
-		}, POLL);
+		const poll = () => {
+			// Another window's game may be using the same pad.
+			if (document.hasFocus() && (canvas.getRootNode() as ShadowRoot).activeElement === canvas)
+				controller.control.peek()?.setGamepads(gamepads());
+			effect.animate(poll);
+		};
+		effect.animate(poll);
 		(this.element as HTMLElement & { dispose?: () => void }).dispose = () => effect.close();
 	}
 }

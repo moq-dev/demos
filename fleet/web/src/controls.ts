@@ -2,6 +2,7 @@ import { Duration } from "@moq/clock";
 import * as Moq from "@moq/net";
 import { LeaseClient, type Stamp } from "@moq-demos/ui/control";
 import type { AgentKind, ControlInput } from "./schemas.ts";
+/** What the pilot asks for. Positive is forward, right, up, and clockwise. */
 export interface HeldControls {
 	forward: number;
 	lateral: number;
@@ -12,6 +13,12 @@ export interface HeldControls {
 export const neutralControls = (): HeldControls => ({ forward: 0, lateral: 0, vertical: 0, yaw: 0, brake: false });
 const isNeutral = (value: HeldControls): boolean =>
 	value.forward === 0 && value.lateral === 0 && value.vertical === 0 && value.yaw === 0 && !value.brake;
+const isEqual = (a: HeldControls, b: HeldControls): boolean =>
+	a.forward === b.forward &&
+	a.lateral === b.lateral &&
+	a.vertical === b.vertical &&
+	a.yaw === b.yaw &&
+	a.brake === b.brake;
 const keys = new Set([
 	"KeyW",
 	"KeyA",
@@ -60,10 +67,19 @@ export function mapGamepad(kind: AgentKind, pad: Gamepad): HeldControls {
 		};
 	return { forward: -axis(1), lateral: axis(0), vertical: 0, yaw: 0, brake };
 }
+/** Map to the wire, where +Y is up, -Z is forward, and turning left is positive. */
 export function controlFromHeld(kind: AgentKind, held: HeldControls, stamp: Stamp): ControlInput {
 	if (held.brake)
 		return kind === "car"
-			? { type: "control", seq: stamp.sequence, sent_ms: stamp.sentMs, kind, throttle: 0, steer: 0, brake: 1 }
+			? {
+					type: "control",
+					seq: stamp.sequence,
+					sent_ms: stamp.sentMs,
+					kind,
+					throttle: 0,
+					steer: -held.lateral,
+					brake: 1,
+				}
 			: kind === "robot"
 				? { type: "control", seq: stamp.sequence, sent_ms: stamp.sentMs, kind, linear: 0, angular: 0 }
 				: { type: "control", seq: stamp.sequence, sent_ms: stamp.sentMs, kind, vx: 0, vy: 0, vz: 0, yaw_rate: 0 };
@@ -74,7 +90,7 @@ export function controlFromHeld(kind: AgentKind, held: HeldControls, stamp: Stam
 			sent_ms: stamp.sentMs,
 			kind,
 			throttle: held.forward,
-			steer: held.lateral,
+			steer: -held.lateral,
 			brake: 0,
 		};
 	if (kind === "robot")
@@ -84,7 +100,7 @@ export function controlFromHeld(kind: AgentKind, held: HeldControls, stamp: Stam
 			sent_ms: stamp.sentMs,
 			kind,
 			linear: held.forward,
-			angular: held.lateral,
+			angular: -held.lateral,
 		};
 	return {
 		type: "control",
@@ -92,9 +108,9 @@ export function controlFromHeld(kind: AgentKind, held: HeldControls, stamp: Stam
 		sent_ms: stamp.sentMs,
 		kind,
 		vx: held.lateral,
-		vy: held.forward,
-		vz: held.vertical,
-		yaw_rate: held.yaw,
+		vy: held.vertical,
+		vz: -held.forward,
+		yaw_rate: -held.yaw,
 	};
 }
 export interface FleetControlProps {
@@ -107,7 +123,9 @@ export class FleetControl {
 	readonly viewer: Moq.Signals.Getter<string | undefined>;
 	readonly held = new Moq.Signals.Signal<ReadonlySet<string>>(new Set());
 	readonly #props: FleetControlProps;
-	#pad?: Gamepad;
+	#pad?: HeldControls;
+	// Pads seen at rest since the last claim, so one stuck deflected cannot claim an agent again and again.
+	readonly #centered = new Set<number>();
 	#estop?: boolean;
 	#spectator = false;
 	#rtt?: { viewer: string; ms: number };
@@ -118,17 +136,17 @@ export class FleetControl {
 			viewerPrefix: props.viewerPrefix,
 			idle: Duration.secs(30),
 			snapshot: (stamp) => this.#snapshot(stamp),
-			// The server clears estop with the lease, so the next claim must not repeat it.
 			onStop: () => {
+				// The server clears estop with the lease, so the next claim must not repeat it.
 				this.#estop = undefined;
+				this.#pad = undefined;
+				this.#centered.clear();
 			},
 		});
 		this.viewer = this.publisher.viewer;
 	}
 	current(): HeldControls {
-		return this.#pad
-			? mapGamepad(this.#props.kind.peek(), this.#pad)
-			: mapKeyboard(this.#props.kind.peek(), this.held.peek());
+		return this.#pad ?? mapKeyboard(this.#props.kind.peek(), this.held.peek());
 	}
 	start(): void {
 		this.publisher.start();
@@ -138,7 +156,8 @@ export class FleetControl {
 		if (this.#props.kind.peek() !== "drone" && ["KeyQ", "KeyE", "ShiftLeft", "ShiftRight"].includes(code)) return false;
 		if (!keys.has(code)) return false;
 		const next = new Set(this.held.peek());
-		if (!pressed && !next.has(code)) return true;
+		// Key repeat is not new input.
+		if (pressed === next.has(code)) return true;
 		pressed ? next.add(code) : next.delete(code);
 		this.held.set(next);
 		if (pressed) this.publisher.start();
@@ -150,18 +169,21 @@ export class FleetControl {
 		this.#pad = undefined;
 		if (this.publisher.viewer.peek()) this.publisher.send({ held: false });
 	}
-	/** Drive with a deflected pad. A neutral or disconnected one hands control back to the keyboard. */
-	setGamepad(pad: Gamepad | undefined): void {
+	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
+	setGamepads(pads: readonly (Gamepad | null)[]): void {
 		if (this.#spectator) return;
-		if (!pad || isNeutral(mapGamepad(this.#props.kind.peek(), pad))) {
-			if (!this.#pad) return;
-			this.#pad = undefined;
-			this.publisher.send({ held: this.held.peek().size > 0 });
-			return;
+		let next: HeldControls | undefined;
+		for (const pad of pads) {
+			if (!pad) continue;
+			const mapped = mapGamepad(this.#props.kind.peek(), pad);
+			if (isNeutral(mapped)) this.#centered.add(pad.index);
+			else if (this.#centered.has(pad.index)) next ??= mapped;
 		}
-		this.#pad = pad;
-		this.publisher.start();
-		this.publisher.send({ held: true });
+		const last = this.#pad;
+		if (next === last || (next && last && isEqual(next, last))) return;
+		this.#pad = next;
+		if (next) this.publisher.start();
+		this.publisher.send({ held: next !== undefined || this.held.peek().size > 0 });
 	}
 	estop(active: boolean): void {
 		if (this.#spectator) return;

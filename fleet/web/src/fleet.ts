@@ -19,7 +19,7 @@ export class FleetController {
 	readonly status = new Moq.Signals.Signal<FleetStatus | undefined>(undefined);
 	readonly focused = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly hovered = new Moq.Signals.Signal<string | undefined>(undefined);
-	/** The agent on the stage: focused, else hovered, else the first. */
+	/** The agent on the stage: hovered unless piloting, else focused, else the first. */
 	readonly displayed = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly rendition = new Moq.Signals.Signal<"sd" | "hd">("sd");
 	readonly message = new Moq.Signals.Signal("Connecting…");
@@ -69,6 +69,7 @@ export class FleetController {
 	}
 	setFocused(id: string | undefined): void {
 		this.focused.set(id);
+		this.hovered.set(undefined);
 		this.#display();
 	}
 	setHovered(id: string | undefined): void {
@@ -103,18 +104,20 @@ export class FleetController {
 		this.#effects.close();
 		this.control.peek()?.close();
 	}
-	/** Show the focused agent, else the hovered one, else the first. */
+	/** Show the hovered agent, else the focused one, else the first. Nothing takes the picture from a pilot. */
 	#display(): void {
 		const agents = this.status.peek()?.agents ?? [];
 		const focused = agents.find((agent) => agent.id === this.focused.peek());
-		const agent = focused ?? agents.find((agent) => agent.id === this.hovered.peek()) ?? agents[0];
+		const piloting = focused && this.control.peek()?.viewer.peek() !== undefined;
+		const hovered = piloting ? undefined : agents.find((agent) => agent.id === this.hovered.peek());
+		const agent = hovered ?? focused ?? agents[0];
 		this.displayed.set(agent?.id);
 		const camera = agent?.cameras[0];
 		if (!camera) {
 			this.#enabled.set(false);
 			return;
 		}
-		this.rendition.set(focused ? "hd" : "sd");
+		this.rendition.set(agent === focused ? "hd" : "sd");
 		this.#videoPath.set(Moq.Path.from("fleet", agent.id, `${camera.id}.hang`));
 		this.#enabled.set(camera.video_state !== "unavailable");
 	}

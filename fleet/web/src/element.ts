@@ -25,7 +25,10 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 				});
 				const pov = new PovView(controller);
 				main.append(pov.element);
-				const map = new MapView(controller, (id) => controller.setFocused(id));
+				const map = new MapView(controller, (id) => {
+					controller.setFocused(id);
+					controller.focusCanvas();
+				});
 				main.prepend(map.element);
 				const switcher = new CompactSwitcher(controller);
 				main.append(switcher.element);
