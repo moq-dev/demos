@@ -398,6 +398,11 @@ export class CallLog {
 		});
 	}
 
+	/** Whether reply audio is currently playing. */
+	get isReplying(): boolean {
+		return this.#replying;
+	}
+
 	/** The reply started or stopped playing at local time `at`. */
 	replying(playing: boolean, at: number) {
 		if (this.#replying && !playing) this.#replyStopped = at;
