@@ -86,7 +86,7 @@ void fleet_viewport_drawn(RID viewport, RID target) {
 
 void initialize_fleet_bridge_module(ModuleInitializationLevel level) {
     if (level == MODULE_INITIALIZATION_LEVEL_SCENE) {
-        GDREGISTER_CLASS(FleetBridge);
+        GDREGISTER_ABSTRACT_CLASS(FleetBridge);
         fleet = memnew(FleetBridge);
         Engine::get_singleton()->add_singleton(Engine::Singleton("FleetBridge", fleet));
     }

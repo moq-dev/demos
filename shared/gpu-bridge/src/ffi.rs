@@ -123,6 +123,10 @@ pub struct GpuBridgeLease {
 }
 
 const V2_ABI: u32 = 2;
+const V2_CAPACITY_UNLIMITED: u32 = 0;
+const V2_CAPACITY_EXPLICIT: u32 = 1;
+const V2_CAPACITY_PROBE: u32 = 2;
+
 const V2_BACKEND_AUTO: u32 = 0;
 const V2_BACKEND_NVENC: u32 = 1;
 const V2_BACKEND_VULKAN: u32 = 2;
@@ -229,15 +233,15 @@ pub unsafe extern "C" fn gpu_bridge_open(abi_version: u32, cfg: *const GpuBridge
 		}
 		let hardware = v2_backend(config.backend)?;
 		let (capacity, probe_capacity) = match config.capacity_mode {
-			0 if config.hd == 0 && config.sd == 0 => (None, false),
-			1 => (
+			V2_CAPACITY_UNLIMITED if config.hd == 0 && config.sd == 0 => (None, false),
+			V2_CAPACITY_EXPLICIT => (
 				Some(crate::EncoderCapacity {
 					hd: config.hd as usize,
 					sd: config.sd as usize,
 				}),
 				false,
 			),
-			2 if config.hd == 0 && config.sd == 0 => (None, true),
+			V2_CAPACITY_PROBE if config.hd == 0 && config.sd == 0 => (None, true),
 			_ => bail!("invalid capacity configuration"),
 		};
 		init_log();

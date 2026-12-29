@@ -22,7 +22,8 @@ nvidia = ["moq-video/nvidia"]
 vulkan-video = ["moq-video/vulkan-video"]
 
 [lib]
-# cdylib: what the CARLA plugin loads through carla/include/carla_bridge.h.
+# cdylib: the frozen CARLA v1 adapter in carla/include/carla_bridge.h.
+# staticlib: the Fleet Godot module links the v2 ABI in shared/gpu-bridge/include/gpu_bridge.h.
 # rlib: what the tests link.
 crate-type = ["cdylib", "rlib", "staticlib"]
 
