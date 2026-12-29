@@ -148,7 +148,7 @@ export type VoiceState = "idle" | "checking" | "challenge" | "minting" | "dialin
 
 export interface VoiceSessionProps {
 	/** Borrowed for capacity and the relay project. Calls dial their own connection. */
-	connection: Pick<Net.Connection, "url" | "origin" | "status">;
+	connection: Pick<Net.Connection, "origin" | "status"> & { readonly url: Getter<URL | undefined> };
 	/** Resolve with a Turnstile token. Remove the widget on abort, including after success. */
 	challenge: GetterInit<((signal: AbortSignal) => Promise<string>) | undefined>;
 	/** Defaults to /voice/token. */

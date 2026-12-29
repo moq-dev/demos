@@ -5,7 +5,7 @@ import type { Game } from "../../game.ts";
 import { gameCard } from "./game-card.ts";
 
 /** What the grid reads from the element. */
-type GridSource = Pick<MoqBoy, "games" | "expanded"> & { connection: Pick<MoqBoy["connection"], "status"> };
+export type GridSource = Pick<MoqBoy, "games" | "expanded"> & { connection: Pick<MoqBoy["connection"], "status"> };
 
 /** Every discovered game, or why there is none. When `compact`, it takes focus and the game's keys. */
 export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElement {

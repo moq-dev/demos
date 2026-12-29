@@ -22,8 +22,8 @@ Implementation guidance:
   - Fix `address(ip)` (`voice/worker/voice.ts:62-72`): unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d` and hex-form `::ffff:xxxx:xxxx`) to the IPv4 key instead of collapsing every IPv4-mapped caller into `0:0:0:0::/64` alongside `::1`, and reject malformed IPv6 strings (multiple `::`, >8 groups, invalid hex) with an explicit error instead of throwing `RangeError: Invalid array length`.
   - Require Turnstile `siteverify`'s `hostname` field to be a non-empty string matching `new URL(request.url).hostname` (or an explicit `VOICE_TURNSTILE_HOSTNAMES` allowlist in `VoiceEnv` for staging/proxied/test-key deploys), refusing missing or mismatched hostnames with `403 challenge` (updating `voice/worker/voice.isolated.test.ts`'s siteverify mock to include `hostname`).
   - Cap the minted caller publish grant bitrate (`publish: [{ path: Voice.caller(id), rate: Voice.PUBLISH_RATE_BPS }]` with `PUBLISH_RATE_BPS = 256_000`, giving >2.5x headroom for Opus voice + deflated RTVI JSON while preventing relay bandwidth abuse now that `cdn.moq.dev` enforces capped grants over both QUIC and WebSocket).
-- **Client wiring (`voice/src/element.ts` / `voice/src/session.ts`):**
-  - Validate `token-url` via `parseSameOriginUrl` (refusing invalid/cross-origin values via `refuse("token-url", true)` before rethrowing) and validate relay URLs have a non-empty project via `parseRelayProject` (failing closed before offering "Start talking" instead of crashing after mic + Turnstile + quota burn).
+  - **Client wiring (`voice/src/element.ts` / `voice/src/session.ts`):**
+  - Validate `token-url` via `parseSameOriginUrl` in an `Attr.string` validator (refusing invalid/cross-origin values before rethrowing) and validate relay URLs have a non-empty project via `parseRelayProject` (failing closed before offering "Start talking" instead of crashing after mic + Turnstile + quota burn).
   - Switch ticket/refusal/status parsing and call URL construction to the shared `voice/src/lib.ts` helpers.
 - **Tests:**
   - Add `voice/src/lib.test.ts` testing `SessionId` validation (`caller`/`agent` rejecting `"**"`, `"../x"`, `""`), `normalizeProject` (trailing slash, leading slash, empty), `parseRelayProject`, `parseSameOriginUrl`, `callRelayUrl` (stripping lent query params), and `parseTicket`/`parseRefusal`.
@@ -31,5 +31,4 @@ Implementation guidance:
 
 ## Related
 
-- [Make @moq-demos/ui EmbedElement fail-closed on lent connections, theme tokens, and attributes](/quest/m2/embed-fail-closed-contract.md) - companion embed-attribute refusal mechanism for `token-url` and `url`
 - [Cap external publishers' bitrate in hang.live](/quest/m2/hang/external-rate-cap.md) - sibling `@moq/auth` publish bitrate cap on `cdn.moq.dev`

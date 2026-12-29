@@ -33,7 +33,9 @@ Each element adds its own attributes, listed on its class. All of them share thr
 | `compact` | Fill a 16:9 stage instead of laying out a page section. |
 | `paused` | Stay idle and show a play button, which removes the attribute. |
 
-Each is also a property (`el.url`, `el.compact`, `el.paused`).
+Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud and World, `viewerPrefix` and `singleViewer` on World, and `siteKey` and `tokenUrl` on Voice.
+
+An invalid URL or path immediately stops playback, even on a lent connection. JavaScript setters throw synchronously. The browser reports exceptions from HTML attribute changes to the page's error handler. Correct or clear each invalid input to resume. Assign `undefined` to reset a path or URL. Setting `el.url` only updates the element's own relay and does not copy the URL into the markup.
 
 ## When it plays
 
@@ -65,6 +67,8 @@ stage.connection = connection; // assign undefined to take it back
 
 The element never dials, configures, or closes a lent connection, and its own stays idle meanwhile. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
 
+The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `viewers`, and `allocator`, and call `announced()`. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
+
 ## Size
 
 A compact element fills its container's width at 16:9 and is laid out for 400px and up. Size it like any element; the page's rules win over the element's own:
@@ -93,7 +97,7 @@ Set these on any ancestor, usually `:root`, and the demo takes them on. Each fal
 
 Tailwind drops theme variables that no class uses, and a demo's shadow root is not scanned. Declare them with `@theme static`.
 
-**Never declare `--color-*` or `--font-*` inside a demo.** Custom properties inherit through a shadow root, but a declaration on `:host` replaces the inherited value, and the page's branding with it. [`theme.css`](src/theme.css) reads each token once into a private alias (`--_bg: var(--color-bg, #06121f)`). Style with the aliases.
+`EmbedElement` prepends [`embed.css`](src/embed.css) to every demo stylesheet. Its [`theme.css`](src/theme.css) reads each token once into a private alias (`--_bg: var(--color-bg, #06121f)`). Style with the aliases. The constructor rejects demo stylesheets that declare `--color-*` or `--font-*`, since a declaration on `:host` overrides the page's branding. References and comments are fine.
 
 ## Host build
 
@@ -173,8 +177,34 @@ session.close();
 
 ## Adding a demo
 
-1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. The base handles every rule under "When it plays" about being idle.
-2. Never set the connection's `url` or `enabled`, or close it, in the player. It may be the page's.
-3. Import `@moq-demos/ui/embed.css` from the stylesheet and use its `--_*` aliases. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
-4. Export `./element` and `./embed`.
-5. Test with `@moq-demos/ui/test-dom`: the exports, that page tokens win inside the shadow root, and that a lent connection is neither dialed nor closed.
+1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. Use the stage's borrowed connection. If mounting throws, the base disables its own connection before rethrowing.
+2. Declare demo attributes with `Attr.path(defaultPath?)`, `Attr.flag()`, or `Attr.string(validate?)`. A validator throws to refuse a value. Pass the descriptor map as `attributes` and include every key alongside `EMBED_ATTRIBUTES` in `static observedAttributes`. Construction fails if any are missing. Read the parsed signals from `this.values` and route property setters through `this.setValue`. The base owns `attributeChangedCallback` and handles refusal and recovery.
+3. Choose a `layout`. The default, `full-default`, fills a page unless `compact` is set. Use `compact-only` for a stage with no full layout. Use `compact-default` to start compact and let hosts select the full layout with `full` or `el.compact = false`.
+4. Pass only the demo's CSS. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
+5. Export `./element` and `./embed`. Test with `@moq-demos/ui/test-dom` that the exports work, page tokens win inside the shadow root, and a lent connection stays under host control.
+
+For example, a player can subscribe to `this.values.broadcast` for the lifetime of a stage.
+
+```ts
+const attributes = { broadcast: Attr.path("demo/live") };
+
+class Demo extends EmbedElement<typeof attributes> {
+	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
+
+	constructor() {
+		super({
+			name: "Demo", css, attributes,
+			connect: (enabled) => new Moq.Connection({ enabled }),
+			play: (stage) => mount(stage, this.values.broadcast),
+		});
+	}
+
+	get broadcast() {
+		return this.values.broadcast.peek();
+	}
+
+	set broadcast(value: string | undefined) {
+		this.setValue("broadcast", value);
+	}
+}
+```
