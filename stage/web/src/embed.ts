@@ -78,7 +78,9 @@ export class Stage {
 					.ordered();
 				let loader: AssetLoader | undefined;
 				let currentGroup: bigint | undefined;
+				const initial = Promise.withResolvers<void>();
 				session.cleanup(() => {
+					initial.resolve();
 					state.close();
 					statuses.close();
 					manifests.close();
@@ -109,15 +111,18 @@ export class Stage {
 					}
 				});
 				session.spawn(async () => {
+					let manifestRevision = 0;
 					try {
 						for await (const { value: manifest } of manifests) {
 							if (session.abort.aborted) return;
-							if (this.manifest && manifest.revision <= this.manifest.revision) continue;
+							if (manifest.revision <= manifestRevision) continue;
+							manifestRevision = manifest.revision;
 							loader?.close();
 							this.#renderer?.close(false);
 							const camera = new CameraController(manifest);
 							this.#camera = camera;
 							currentGroup = undefined;
+							initial.resolve();
 							this.#message = "Waiting for keyframe…";
 							this.#assetWarning = "";
 							const renderer = options.canvas ? new StageRenderer(camera, options.canvas) : undefined;
@@ -149,30 +154,50 @@ export class Stage {
 						}
 					} finally {
 						manifests.close();
+						initial.resolve();
 					}
 				});
 				session.spawn(async () => {
+					await initial.promise;
+					if (session.abort.aborted) return;
 					try {
 						for (;;) {
-							const frame = await state.readFrame();
-							if (session.abort.aborted) return;
-							if (!frame) break;
-							this.stats.stateBytes += frame.payload.byteLength;
-							this.sample();
-							const camera = this.#camera;
-							if (!camera) continue;
-							// Skip a group that beats its manifest. Only frame zero can restart playback.
-							if (frame.frame !== 0 && currentGroup !== frame.group) continue;
+							const group = await state.nextGroup();
+							if (session.abort.aborted) {
+								group?.close();
+								return;
+							}
+							if (!group) break;
+							let index = 0;
 							try {
-								const decoded = decodeState(frame.payload);
-								if (decoded.keyframe !== (frame.frame === 0) || !camera.apply(decoded))
-									throw new Error("Missing matching keyframe");
-								currentGroup = frame.group;
-								this.#message = "";
+								for (;;) {
+									const frame = await group.readFrame();
+									if (session.abort.aborted) return;
+									if (!frame) break;
+									this.stats.stateBytes += frame.payload.byteLength;
+									this.sample();
+									const camera = this.#camera;
+									if (camera && (index === 0 || currentGroup === group.start)) {
+										try {
+											const decoded = decodeState(frame.payload, camera.manifest);
+											if (decoded.keyframe !== (index === 0) || !camera.apply(decoded))
+												throw new Error("Missing matching keyframe");
+											currentGroup = group.start;
+											this.#message = "";
+										} catch {
+											camera.invalidateGroup();
+											currentGroup = undefined;
+											this.#message = "Waiting for keyframe…";
+										}
+									}
+									index++;
+								}
 							} catch {
-								camera.invalidateGroup();
+								this.#camera?.invalidateGroup();
 								currentGroup = undefined;
 								this.#message = "Waiting for keyframe…";
+							} finally {
+								group.close();
 							}
 						}
 					} catch (error) {
