@@ -62,8 +62,6 @@ export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLE
  * aimed within it, and gamepads only while it has focus.
  */
 function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTMLElement) {
-	const isActive = () => expanded.peek() || game.hovered.peek();
-
 	// The button each key holds. An arrow, its WASD alias and a gamepad can hold the same one at once.
 	const held = new Map<string, string>();
 	const hold = (key: string, button: string) => {
@@ -87,7 +85,7 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 	};
 
 	parent.event(document, "keydown", (e) => {
-		if (!isActive()) return;
+		if (!game.active.peek()) return;
 		if (scope && !e.composedPath().includes(scope)) return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -103,7 +101,7 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 	});
 
 	parent.event(document, "keyup", (e) => {
-		if (!isActive()) return;
+		if (!game.active.peek()) return;
 
 		const key = e.code || e.key.toLowerCase();
 		if (!held.has(key)) return;

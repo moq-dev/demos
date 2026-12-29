@@ -1,4 +1,4 @@
-// Steers a real world from headless Chromium through a private relay. Run it with `just world smoke`.
+// Steers a real world from headless Chromium through a private relay. Run it with `just world-smoke`.
 import { strict as assert } from "node:assert";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
@@ -6,23 +6,24 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
 import { createServer as createViteServer } from "vite";
+import { chromiumEnvironment } from "../../shared/test/chromium.ts";
 
 const root = resolve(import.meta.dir, "../..");
-const debug = resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "debug");
+const producer = resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "debug", "moq-world");
 
 // A port free for both QUIC over UDP and HTTP over TCP, so parallel runs never share a relay.
 async function freePort(): Promise<number> {
 	for (;;) {
-		const tcp = createServer().listen(0, "::");
+		const tcp = createServer().listen(0, "127.0.0.1");
 		await once(tcp, "listening");
 		const address = tcp.address();
 		assert(address && typeof address === "object");
-		const udp = createSocket("udp6");
+		const udp = createSocket("udp4");
 		const bound = new Promise<boolean>((resolve) => {
 			udp.once("listening", () => resolve(true));
 			udp.once("error", () => resolve(false));
 		});
-		udp.bind(address.port, "::");
+		udp.bind(address.port, "127.0.0.1");
 		const free = await bound;
 		if (free) udp.close();
 		tcp.close();
@@ -32,9 +33,9 @@ async function freePort(): Promise<number> {
 }
 
 const children: Bun.Subprocess[] = [];
-function start(name: string, args: string[], env: Record<string, string> = {}): Bun.Subprocess {
-	const child = Bun.spawn([resolve(debug, name), ...args], {
-		env: { ...process.env, RUST_LOG: "warn", ...env },
+function start(...command: string[]): Bun.Subprocess {
+	const child = Bun.spawn(command, {
+		env: { ...process.env, RUST_LOG: "warn" },
 		stdout: "inherit",
 		stderr: "inherit",
 	});
@@ -44,12 +45,20 @@ function start(name: string, args: string[], env: Record<string, string> = {}): 
 
 async function startRelay(): Promise<string> {
 	const port = await freePort();
-	const listen = `[::]:${port}`;
-	const relay = start("moq-relay", [resolve(root, "demo/relay/localhost.toml")], {
-		MOQ_LISTEN: listen,
-		MOQ_WEB_HTTP_LISTEN: listen,
-	});
-	const url = `http://localhost:${port}`;
+	const listen = `127.0.0.1:${port}`;
+	const relay = start(
+		"moq-relay",
+		"--listen",
+		listen,
+		"--listen-tls-generate",
+		"localhost",
+		"--web-http-listen",
+		listen,
+		"--auth-public=",
+		"--drain-timeout",
+		"0s",
+	);
+	const url = `http://${listen}`;
 	for (;;) {
 		assert.equal(relay.exitCode, null, "moq-relay exited before listening");
 		const ready = await fetch(`${url}/certificate.sha256`).then(
@@ -164,10 +173,10 @@ const web = await createViteServer({ root: import.meta.dir, server: { host: "127
 try {
 	const relay = await startRelay();
 	const connect = ["--connect", relay];
-	start("moq-world", connect);
+	start(producer, ...connect);
 	// Its viewers publish beneath the first world's prefix, which must not steer it.
 	const plain = ["--broadcast", "world/plain.hang", "--viewer-prefix", "viewer/world/plain", "--no-marker"];
-	start("moq-world", [...connect, ...plain]);
+	start(producer, ...connect, ...plain);
 
 	await web.listen();
 	const local = web.resolvedUrls?.local[0];
@@ -179,7 +188,10 @@ try {
 	plainUrl.searchParams.set("viewerPrefix", "viewer/world/plain");
 
 	const executablePath = process.env.CHROME_PATH;
-	const browser = await chromium.launch(executablePath ? { executablePath } : { channel: "chromium" });
+	const browser = await chromium.launch({
+		env: chromiumEnvironment(),
+		...(executablePath ? { executablePath } : { channel: "chromium" }),
+	});
 	try {
 		const idle = await open(browser, url);
 		const page = await open(browser, plainUrl);

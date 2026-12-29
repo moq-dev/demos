@@ -3,6 +3,7 @@ resolver = "3"
 members = [
 	"boy/rs",
 	"pointcloud/rs",
+	"shared/rs",
 	"world/rs",
 ]
 # shared/gpu-bridge has its own workspace and Cargo.lock so carla/build/build.sh can
@@ -20,3 +21,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.lints.clippy]
 allow_attributes_without_reason = "warn"
+
+# Keep workspace crates debuggable without linking dependency debuginfo.
+[profile.dev.package."*"]
+debug = false

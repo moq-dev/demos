@@ -1,6 +1,9 @@
 # Standalone for the CARLA bullseye build.
 [workspace]
 
+[profile.dev.package."*"]
+debug = false
+
 [package]
 name = "gpu-bridge"
 description = "Encode external Vulkan images and serve compressed H.264 over a Unix socket."
