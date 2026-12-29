@@ -27,4 +27,3 @@ Implementation guidance:
 - [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - consumes `@moq-demos/ui/control` for fleet teleop leases
 - [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - consumes `@moq-demos/ui/control` for robot teleop leases
 - [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - consumes `shared/rs` (`ViewerFollower`, `ExclusiveLease`, `DemandGate`) in `stage/godot/rs`
-- [Migrate MoQ Boy web session onto Watch.Player](/quest/m2/boy-watch-player.md) - companion cleanup simplifying `boy/web/src/game.ts`

@@ -135,6 +135,8 @@ export class Game {
 	// The video rendition target, owned here and wired into the video source as an input.
 	readonly #target = new Moq.Signals.Signal<Watch.Video.Target | undefined>(undefined);
 
+	readonly #player: Watch.Player;
+
 	/** The game's broadcast. */
 	readonly broadcast: Watch.Broadcast;
 	/** The clock that keeps video and audio in step. */
@@ -173,76 +175,34 @@ export class Game {
 		// Derive active state from expanded + hovered.
 		this.#signals.run(this.#runActive.bind(this));
 
-		// Video pipeline.
-		this.broadcast = new Watch.Broadcast({
+		// Keep the renderer's 20% viewport margin on the grid and the expanded game.
+		const visible = new Moq.Signals.Derived([expanded], (id) =>
+			id === undefined || id === sessionId ? "20%" : "never",
+		);
+		const audioMuted = new Moq.Signals.Derived([this.userMuted, this.active], (muted, active) => muted || !active);
+		const player = new Watch.Player({
 			origin: config.origin,
 			name: Moq.Path.from(gamePrefix, sessionId),
-			enabled: true,
+			delay: this.delay,
+			video: { target: this.#target, canvas: this.canvas, visible },
+			audio: { volume: this.volume, muted: audioMuted },
+			viewer: { viewers: connection.viewers },
 		});
-		this.#signals.cleanup(() => this.broadcast.close());
+		this.#player = player;
+		this.#signals.cleanup(() => player.close());
 
-		this.videoSource = new Watch.Video.Source({
-			broadcast: this.broadcast,
-			target: this.#target,
-			rate: new Moq.Signals.Derived([connection.probe], (probe) => probe?.estimatedRecvRate),
-		});
-		this.#signals.cleanup(() => this.videoSource.close());
-
-		this.audioSource = new Watch.Audio.Source({
-			broadcast: this.broadcast,
-		});
-		this.#signals.cleanup(() => this.audioSource.close());
-
-		this.sync = new Watch.Sync({ delay: this.delay });
-		this.#signals.cleanup(() => this.sync.close());
+		// Keep the headless Game API while Player owns the pipeline.
+		this.broadcast = player.broadcast;
+		this.sync = player.sync;
+		this.videoSource = player.video.source;
+		this.videoDecoder = player.video;
+		this.videoRenderer = player.renderer;
+		this.audioSource = player.audio.source;
+		this.audioDecoder = player.audio;
+		this.audioEmitter = player.emitter;
 
 		this.#signals.run((effect) => this.dimensions.set(nativeDimensions(effect.get(this.videoSource.out.catalog))));
 		this.#signals.run(this.#runPixelBudget.bind(this));
-
-		const videoEnabled = new Moq.Signals.Signal(true);
-		this.videoDecoder = new Watch.Video.Decoder({
-			source: this.videoSource,
-			sync: this.sync,
-			enabled: videoEnabled,
-		});
-		this.#signals.cleanup(() => this.videoDecoder.close());
-
-		// Renderer needs a canvas created by the UI layer, set via `canvas`.
-		this.videoRenderer = new Watch.Video.Renderer({ decoder: this.videoDecoder, canvas: this.canvas });
-		this.#signals.cleanup(() => this.videoRenderer.close());
-
-		// Download on the grid or when expanded, but only while the tile is on-screen.
-		// Reads the renderer's visibility, so it must run after the renderer exists.
-		this.#signals.run(this.#runVideoEnabled.bind(this, videoEnabled));
-
-		// Audio pipeline. The emitter stops the download when muted or paused.
-		const audioEnabled = new Moq.Signals.Signal(false);
-		this.audioDecoder = new Watch.Audio.Decoder({
-			source: this.audioSource,
-			sync: this.sync,
-			enabled: audioEnabled,
-		});
-		this.#signals.cleanup(() => this.audioDecoder.close());
-
-		const audioPaused = new Moq.Signals.Signal(true);
-		this.#signals.run(this.#runAudioPaused.bind(this, audioPaused));
-
-		this.audioEmitter = new Watch.Audio.Emitter({
-			decoder: this.audioDecoder,
-			volume: this.volume,
-			muted: this.userMuted,
-			paused: audioPaused,
-		});
-		this.#signals.cleanup(() => this.audioEmitter.close());
-		this.#signals.proxy(audioEnabled, this.audioEmitter.out.enabled);
-
-		// Resume AudioContext on first user interaction (browser autoplay policy).
-		for (const event of ["click", "touchstart", "touchend", "mousedown", "keydown"]) {
-			this.#signals.event(document, event, () => {
-				const ctx = this.audioDecoder.out.context.peek();
-				if (ctx?.state === "suspended") ctx.resume();
-			});
-		}
 
 		// Subscribe to status track.
 		this.#signals.run(this.#runStatus.bind(this));
@@ -282,11 +242,11 @@ export class Game {
 	/** Collect media timestamps, in milliseconds, at each pipeline stage for latency measurement. */
 	#timestamps(): { label: string; ts: number }[] {
 		const entries: { label: string; ts: number }[] = [];
-		const received = this.sync.out.timestamp.peek();
+		const received = this.#player.sync.out.timestamp.peek();
 		if (received != null) entries.push({ label: "received", ts: received.asMillis() });
-		const decoded = this.videoDecoder.out.timestamp.peek();
+		const decoded = this.#player.video.out.timestamp.peek();
 		if (decoded != null) entries.push({ label: "decoded", ts: decoded.asMillis() });
-		const rendered = this.videoRenderer.out.timestamp.peek();
+		const rendered = this.#player.renderer.out.timestamp.peek();
 		if (rendered != null) entries.push({ label: "rendered", ts: rendered.asMillis() });
 		return entries;
 	}
@@ -300,8 +260,7 @@ export class Game {
 
 	#runActive(effect: Moq.Signals.Effect) {
 		const exp = effect.get(this.expanded);
-		const hover = effect.get(this.hovered);
-		this.active.set(exp === this.sessionId || hover);
+		this.active.set(exp === undefined ? effect.get(this.hovered) : exp === this.sessionId);
 	}
 
 	#runPixelBudget(effect: Moq.Signals.Effect) {
@@ -324,18 +283,6 @@ export class Game {
 		this.controllers.set(controllers);
 		// The game can come back with fewer controllers than the one picked.
 		if (this.controller.peek() >= controllers) this.controller.set(0);
-	}
-
-	#runVideoEnabled(videoEnabled: Moq.Signals.Signal<boolean>, effect: Moq.Signals.Effect) {
-		const exp = effect.get(this.expanded);
-		const visible = effect.get(this.videoRenderer.out.visible);
-		// On the grid or when expanded, but never download an off-screen tile.
-		videoEnabled.set((exp === undefined || exp === this.sessionId) && visible);
-	}
-
-	#runAudioPaused(audioPaused: Moq.Signals.Signal<boolean>, effect: Moq.Signals.Effect) {
-		const active = effect.get(this.active);
-		audioPaused.set(!active);
 	}
 
 	#runStatus(effect: Moq.Signals.Effect) {

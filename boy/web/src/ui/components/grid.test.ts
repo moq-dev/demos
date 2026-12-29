@@ -1,8 +1,8 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { Manual } from "@moq/clock/test";
-import { stubGlobals } from "@moq-demos/ui/test";
 import * as Moq from "@moq/net";
 import { Effect, Signal } from "@moq/signals";
+import { stubGlobals } from "@moq-demos/ui/test";
 
 /** The element features the card builds its markup from. */
 class FakeNode extends EventTarget {
@@ -81,7 +81,10 @@ function stubDom(navigator: object = {}) {
 		Node: FakeNode,
 		DocumentFragment: class {},
 		IntersectionObserver: class {
-			observe() {}
+			constructor(readonly notify: (entries: { isIntersecting: boolean }[]) => void) {}
+			observe() {
+				this.notify([{ isIntersecting: true }]);
+			}
 			disconnect() {}
 		},
 		window: new EventTarget(),
@@ -104,6 +107,41 @@ function stubDom(navigator: object = {}) {
 	};
 	return { frame, [Symbol.dispose]: () => dom[Symbol.dispose]() };
 }
+
+test("only visible games download video, with four times the pixel budget when expanded", async () => {
+	onTestFinished(new Manual().install().close);
+	using _dom = stubDom();
+	const connection = new Moq.Connection({ enabled: false });
+	const origin = new Moq.Origin.Producer();
+	const expanded = new Signal<string | undefined>(undefined);
+	const game = new Game({ sessionId: "gb", connection, origin, expanded, gamePrefix: "game", viewerPrefix: "viewer" });
+	try {
+		game.canvas.set(document.createElement("canvas"));
+		await settle();
+		game.dimensions.set({ width: 160, height: 144 });
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(true);
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(160 * 144);
+
+		expanded.set("other");
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(false);
+
+		expanded.set(game.sessionId);
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(true);
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(4 * 160 * 144);
+
+		Object.assign(document, { hidden: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(false);
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
 
 test("a card keeps its nodes while other games come and go, and releases its buttons on close", async () => {
 	const clock = new Manual().install();
