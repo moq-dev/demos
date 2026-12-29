@@ -16,6 +16,8 @@ check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
+    shellcheck shared/upload-version*.sh
+    shared/upload-version.test.sh
     source shared/jobs.sh
     # Divide the budget between Rust, plugin compiles and JS. Below three
     # slots the pool also serializes groups as needed.
@@ -34,6 +36,29 @@ check-stage:
     PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
     PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
     PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+    just stage-differential
+
+# Prove the Rust, Python and TypeScript Stage codecs agree on one generated corpus.
+# Its features match check-rs, so both share one build.
+stage-differential:
+    cargo build --quiet --workspace --features openh264 --example stage_wire_peer
+    PYTHONPATH=stage/mujoco STAGE_WIRE_PEER="${CARGO_TARGET_DIR:-target}/debug/examples/stage_wire_peer" \
+        bun stage/web/differential.ts
+
+# Run every wire property and differential suite with a larger budget than just ci.
+fuzz-wire cases="10000" seed="2": _check-js-deps
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export FUZZ_CASES={{ quote(cases) }} FUZZ_SEED={{ quote(seed) }}
+    export PROPTEST_CASES=$FUZZ_CASES PROPTEST_RNG_SEED=$FUZZ_SEED
+    source shared/jobs.sh
+    run_job rust cargo test -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
+    run_job python env PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests/test_wire_fuzz.py
+    run_job differential just stage-differential
+    # Bun fails any test over five seconds by default.
+    run_job web bun test --only-failures --timeout 3600000 \
+        ./stage/web/src/fuzz.test.ts ./pointcloud/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
+    finish_jobs
 
 stage-mujoco-venv *args:
     shared/python/venv.sh stage/mujoco {{ args }}
@@ -273,6 +298,7 @@ hang-dev:
 hang-build:
     bun run build
 
+# Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-hang.yml.
 hang-deploy: hang-build
     nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
@@ -290,6 +316,7 @@ watch-dev:
 sites-build mode="staging":
     bun run "build:{{ mode }}"
 
+# Escape hatch: deploys straight to 100%, skipping the preview-URL smoke in deploy-sites.yml.
 sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"

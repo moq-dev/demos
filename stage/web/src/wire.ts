@@ -34,7 +34,9 @@ function unitQuaternion(quat: readonly number[]): boolean {
 
 function normalizedQuat(values: readonly number[]): [number, number, number, number] {
 	if (!unitQuaternion(values)) throw new Error("quat must be finite and non-zero");
-	const length = Math.hypot(...values);
+	// Math.hypot rounds differently per engine. Encoders must agree to the last bit.
+	const [x, y, z, w] = values;
+	const length = Math.sqrt(x * x + y * y + z * z + w * w);
 	return [values[0] / length, values[1] / length, values[2] / length, values[3] / length];
 }
 

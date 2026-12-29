@@ -4,6 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import type { AssetLevel, LoadedAsset } from "./assets.ts";
 import type { CameraController, Pose } from "./camera.ts";
+import type { VideoTextures } from "./video.ts";
 
 function transform(object: THREE.Object3D, pose: Pose) {
 	object.position.set(...pose.pos);
@@ -48,8 +49,11 @@ export class StageRenderer {
 	#spark?: SparkRenderer;
 	#splats?: SplatMesh;
 	#controls?: OrbitControls;
+	#orbitEnabled = true;
 	#last = performance.now();
 	#raf?: number;
+	/** Drawn onto this scene each frame. Its owner closes it. */
+	videos?: VideoTextures;
 	warning = "";
 	frames = 0;
 
@@ -120,9 +124,19 @@ export class StageRenderer {
 		this.#render();
 	}
 
+	/** Turn off while a gizmo owns the pointer, even midway through an orbit. */
+	set orbitEnabled(enabled: boolean) {
+		this.#orbitEnabled = enabled;
+		if (this.#controls) this.#controls.enabled = enabled;
+	}
+
 	/** Stable world anchors for mesh binding, camera feeds and gizmos. */
 	entityObject(id: number) {
 		return this.#entities.get(id);
+	}
+	/** The entity's proxy box or its newest loaded model. */
+	entityGeometry(id: number) {
+		return this.#geometry.get(id);
 	}
 	findEntityAt(x: number, y: number) {
 		const ray = new THREE.Raycaster();
@@ -175,7 +189,7 @@ export class StageRenderer {
 			});
 			const draco = new DRACOLoader();
 			const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
-			const { scene } = await decoded(
+			const { scene, parser } = await decoded(
 				loader.parseAsync(new Uint8Array(loaded.bytes).buffer, ""),
 				this.#events.signal,
 			).finally(() => draco.dispose());
@@ -183,6 +197,11 @@ export class StageRenderer {
 				dispose(scene);
 				return;
 			}
+			// A node's name replaces its mesh's, so keep both for video textures. Clones copy userData.
+			scene.traverse((object) => {
+				const mesh = parser.associations.get(object)?.meshes;
+				if (mesh !== undefined) object.userData.meshName = parser.json.meshes[mesh].name;
+			});
 			for (const entity of manifest.entities) {
 				if (entity.assetId !== id) continue;
 				const group = this.#entities.get(entity.id);
@@ -225,6 +244,7 @@ export class StageRenderer {
 				const bounds = this.controller.manifest.bounds;
 				const center = new THREE.Vector3(...bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
 				const orbit = new OrbitControls(camera);
+				orbit.enabled = this.#orbitEnabled;
 				camera.position.set(...view.pos);
 				orbit.target
 					.copy(camera.position)
@@ -262,6 +282,7 @@ export class StageRenderer {
 			transform(group, this.controller.worldTransform(id));
 			group.visible = this.controller.visibility.get(id) ?? true;
 		}
+		this.videos?.update(this, now);
 	}
 	#render = () => {
 		if (this.#events.signal.aborted) return;
@@ -273,6 +294,7 @@ export class StageRenderer {
 			console.warn("Stage rendering failed", error);
 			if (!this.#spark) {
 				this.warning = "WebGL2 rendering failed";
+				this.videos?.stop();
 				return;
 			}
 			const splats = this.#splats;
@@ -292,6 +314,7 @@ export class StageRenderer {
 		this.#events.abort();
 		if (this.#raf !== undefined) cancelAnimationFrame(this.#raf);
 		this.#controls?.dispose();
+		this.videos?.unbind();
 		this.#splats?.dispose();
 		this.#spark?.dispose();
 		for (const object of this.#geometry.values()) dispose(object);

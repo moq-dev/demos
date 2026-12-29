@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { publish, watch } from "./try";
+import { isRetryable, publish, Unavailable, watch, watchToken } from "./try";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -85,4 +85,19 @@ test("failed or mismatched credentials fail closed", async () => {
 	}
 	response({ ...token, broadcast: "abcdefghjk.hang" });
 	await expect(watch(api, broadcast, new URLSearchParams())).rejects.toThrow();
+});
+
+test("watchToken returns expiry metadata and aborts without retry classification", async () => {
+	const fetch = response(token);
+	const minted = await watchToken(api, broadcast);
+	expect(minted.watchToken).toBe("watch-secret");
+	expect(minted.expiresAt).toEqual(new Date(expires * 1000));
+	expect(fetch).toHaveBeenCalledTimes(1);
+	const controller = new AbortController();
+	controller.abort();
+	globalThis.fetch = mock(async () => {
+		throw new DOMException("aborted", "AbortError");
+	}) as unknown as typeof globalThis.fetch;
+	await expect(watchToken(api, broadcast, controller.signal)).rejects.toThrow();
+	expect(isRetryable(new Unavailable("temporary"))).toBe(true);
 });

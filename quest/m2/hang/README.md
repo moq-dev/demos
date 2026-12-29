@@ -10,3 +10,6 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
 - ✅ Keep `hang.live` stateless and login-free (`/@room` guest identity, no accounts/OAuth/D1/R2) while expanding it into a full-featured conferencing showcase and migrating the still-open `m2` quests from `moq-dev/hang.live` (rejected: adding accounts/persistent rooms/host auth; leaving Hang without pre-join preview or grid/speaker layouts).
 - `hang/VISION.md` was updated alongside this plan to reflect stateless full-featured conferencing and solo demoability.
 - All migrated quests consume published `@moq/*` npm packages rather than the retired `moq/` git submodule.
+
+Decided 2026-12-29 (maintainer, `/quest-plan` vision/verification audit):
+- ✅ Reframe `hang/VISION.md` anti-goals to continue rejecting SaaS sprawl and manual UI knob clutter while allowing bold MoQ-native showcases (such as read-only `?watch` town-hall fan-out on the same room prefix) and automated zero-human preview-URL smoke deploys with instant rollback (rejected: keeping the demand gate against `?watch` town-hall mode and banning automated preview-URL deploy verification as "staging/release ceremony").

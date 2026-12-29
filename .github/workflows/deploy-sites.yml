@@ -6,6 +6,8 @@ on:
     paths:
       - "sites/**"
       - "shared/ui/**"
+      - "shared/test/**"
+      - "shared/upload-version.sh"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/deploy-sites.yml"
@@ -56,13 +58,46 @@ jobs:
             bun install --frozen-lockfile
             just sites-build "$MODE"
           '
-      - name: Deploy
+      # An upload does not apply routes or `preview_urls`, and its preview URL needs the latter.
+      - name: Apply triggers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           # shellcheck disable=SC2016 # Expand MODE in the Nix shell.
           nix develop .#web --command bash -euo pipefail -c '
-            cd sites
-            wrangler deploy --config pub/wrangler.jsonc --env "$MODE"
-            wrangler deploy --config watch/wrangler.jsonc --env "$MODE"
+            wrangler triggers deploy --cwd sites --config pub/wrangler.jsonc --env "$MODE"
+            wrangler triggers deploy --cwd sites --config watch/wrangler.jsonc --env "$MODE"
+          '
+      - name: Upload moq.pub version
+        id: pub
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          nix develop .#web --command shared/upload-version.sh \
+            --cwd sites --config pub/wrangler.jsonc --env "$MODE" >> "$GITHUB_OUTPUT"
+      - name: Upload moq.watch version
+        id: watch
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          nix develop .#web --command shared/upload-version.sh \
+            --cwd sites --config watch/wrangler.jsonc --env "$MODE" >> "$GITHUB_OUTPUT"
+      # A failure here ends the job, so visitors to both sites stay on the previous versions.
+      - name: Smoke the preview URLs
+        env:
+          PUB_URL: ${{ steps.pub.outputs.preview_url }}
+          WATCH_URL: ${{ steps.watch.outputs.preview_url }}
+        run: |
+          nix develop .#smoke --command bun run --cwd sites smoke \
+            "$PUB_URL" "$WATCH_URL" ${{ env.MODE == 'staging' && '--noindex' || '' }}
+      - name: Promote to 100%
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PUB_VERSION: ${{ steps.pub.outputs.version_id }}
+          WATCH_VERSION: ${{ steps.watch.outputs.version_id }}
+        run: |
+          # shellcheck disable=SC2016 # Expand the variables in the Nix shell.
+          nix develop .#web --command bash -euo pipefail -c '
+            wrangler versions deploy "$PUB_VERSION@100%" --cwd sites --config pub/wrangler.jsonc --env "$MODE" --yes
+            wrangler versions deploy "$WATCH_VERSION@100%" --cwd sites --config watch/wrangler.jsonc --env "$MODE" --yes
           '

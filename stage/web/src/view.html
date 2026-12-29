@@ -5,8 +5,23 @@
         <button type="button" aria-pressed="false" title="Drag to orbit, right drag to pan, WASD to fly">Free cam</button>
     </div>
     <span role="status"></span>
+    <section class="teleop" aria-label="Robot control" hidden>
+        <label><span class="dot"></span><select id="robot" aria-label="Robot"></select></label>
+        <p id="lease" aria-live="polite"></p>
+        <p id="alert" role="alert"></p>
+        <p id="hint"></p>
+        <div class="actions">
+            <button type="button" id="claim">Take control</button>
+            <button type="button" id="gripper">Close gripper</button>
+            <button type="button" id="respawn">Respawn</button>
+            <button type="button" id="release">Release</button>
+            <button type="button" id="estop">E-Stop</button>
+            <button type="button" id="resume">Resume</button>
+        </div>
+        <p id="latency">Control RTT<strong id="rtt">—</strong></p>
+    </section>
     <div class="hud">
-        <span>Scene<strong id="rate">—</strong></span>
+        <span>State + video<strong id="rate">—</strong></span>
         <span>1080p30 H.264<strong id="video">—</strong></span>
         <span>Assets · once<strong id="assets">—</strong></span>
     </div>

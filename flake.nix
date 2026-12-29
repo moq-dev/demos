@@ -66,6 +66,13 @@
               pkgs.pkg-config
               pkgs.cmake
               pkgs.clang
+              # Replaces the preset interpreter of the same name to add hypothesis.
+              (pkgs.python3.withPackages (ps: [
+                ps.hypothesis
+                ps.pytest
+                ps.pytest-asyncio
+                ps.pytest-timeout
+              ]))
             ];
           };
           devShells.fleet = pkgs.mkShell {
@@ -97,6 +104,7 @@
           devShells.web = pkgs.mkShellNoCC {
             packages = with pkgs; [
               bun
+              jq
               just
               # Keep the wrangler.jsonc schema URLs in sync when this version changes.
               wrangler
