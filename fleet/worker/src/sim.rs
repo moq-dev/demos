@@ -228,6 +228,7 @@ async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Pose> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use proptest::prelude::*;
 	use serde_json::json;
 
 	#[tokio::test]
@@ -282,42 +283,186 @@ mod tests {
 		assert_eq!((last["a"], last["b"]), (COUNT, COUNT));
 	}
 
+	fn fixtures() -> serde_json::Value {
+		serde_json::from_str(include_str!("../../fixtures/ipc.json")).unwrap()
+	}
+
+	#[tokio::test]
+	async fn golden_poses_decode_and_hostile_lines_do_not() {
+		let mut fixtures = fixtures();
+		for golden in fixtures["poses"]["valid"].as_array_mut().unwrap() {
+			let line = golden["line"].take();
+			let pose = read(&mut format!("{}\n", line.as_str().unwrap()).as_bytes())
+				.await
+				.unwrap();
+			assert_eq!(pose, serde_json::from_value(golden.take()).unwrap());
+		}
+		for hostile in fixtures["poses"]["hostile"].as_array().unwrap() {
+			let line = format!("{}\n", hostile["line"].as_str().unwrap());
+			assert!(
+				read(&mut line.as_bytes()).await.is_err(),
+				"accepted {}",
+				hostile["reason"]
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn a_line_must_end_within_the_limit() {
+		let pose = br#"{"type":"pose","timestamp_us":0,"parked":true,"agents":[]}"#;
+		let padded = |length: usize| {
+			let mut line = pose.to_vec();
+			line.resize(length - 1, b' ');
+			line.push(b'\n');
+			line
+		};
+		assert!(read(&mut padded(MAX_LINE as usize).as_slice()).await.is_ok());
+		let error = read(&mut padded(MAX_LINE as usize + 1).as_slice()).await.unwrap_err();
+		assert!(error.to_string().contains("oversized"), "{error}");
+		assert!(read(&mut pose.as_slice()).await.is_err(), "no newline");
+	}
+
 	#[test]
-	fn commands_match_the_contract() {
-		let agent = || "a".to_owned();
-		for (command, expected) in [
-			(
-				Command::Control {
-					agent: agent(),
-					cmd_seq: 7,
-					motion: Motion::Drone {
-						vx: 9.,
-						vy: -9.,
-						vz: 0.5,
-						yaw_rate: 0.,
-					}
-					.clamped(),
+	fn golden_commands_encode_byte_for_byte() {
+		let agent = |kind: &str| format!("{kind}-1");
+		let control = |cmd_seq, motion: Motion| Command::Control {
+			agent: serde_json::to_value(motion.kind())
+				.map(|kind| agent(kind.as_str().unwrap()))
+				.unwrap(),
+			cmd_seq,
+			motion,
+		};
+		let commands = [
+			control(
+				1,
+				Motion::Car {
+					throttle: 1.,
+					steer: -0.5,
+					brake: 0.,
 				},
-				json!({"type":"control","agent":"a","cmd_seq":7,"kind":"drone","vx":1.0,"vy":-1.0,"vz":0.5,"yaw_rate":0.0}),
 			),
-			(
-				Command::Release { agent: agent() },
-				json!({"type":"release","agent":"a"}),
-			),
-			(
-				Command::Estop {
-					agent: agent(),
-					active: true,
+			control(
+				2,
+				Motion::Robot {
+					linear: 0.1,
+					angular: -1.,
 				},
-				json!({"type":"estop","agent":"a","active":true}),
 			),
-			(
-				Command::Respawn { agent: agent() },
-				json!({"type":"respawn","agent":"a"}),
+			control(
+				u64::MAX,
+				Motion::Drone {
+					vx: 1.,
+					vy: -1.,
+					vz: 0.5,
+					yaw_rate: 0.,
+				},
 			),
-			(Command::Park { active: true }, json!({"type":"park","active":true})),
-		] {
-			assert_eq!(serde_json::to_value(command).unwrap(), expected);
+			Command::Release { agent: agent("car") },
+			Command::Estop {
+				agent: agent("car"),
+				active: true,
+			},
+			Command::Estop {
+				agent: agent("car"),
+				active: false,
+			},
+			Command::Respawn { agent: agent("car") },
+			Command::Park { active: true },
+			Command::Park { active: false },
+		];
+		let lines: Vec<_> = commands
+			.iter()
+			.map(|command| serde_json::to_string(command).unwrap())
+			.collect();
+		assert_eq!(json!(lines), fixtures()["commands"]);
+	}
+
+	fn number() -> impl Strategy<Value = f64> {
+		any::<f64>().prop_filter("finite", |v| v.is_finite())
+	}
+
+	fn motion() -> impl Strategy<Value = Motion> {
+		// A JSON number beyond binary32 narrows to infinity. None is NaN.
+		let axis = || prop_oneof![-2f32..2.0, any::<f32>().prop_filter("a number", |v| !v.is_nan())];
+		prop_oneof![
+			(axis(), axis(), axis()).prop_map(|(throttle, steer, brake)| Motion::Car { throttle, steer, brake }),
+			(axis(), axis()).prop_map(|(linear, angular)| Motion::Robot { linear, angular }),
+			(axis(), axis(), axis(), axis()).prop_map(|(vx, vy, vz, yaw_rate)| Motion::Drone { vx, vy, vz, yaw_rate }),
+		]
+	}
+
+	/// `read` on a whole buffer, which never waits.
+	fn read_now(mut bytes: &[u8]) -> Result<Pose> {
+		let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+		match std::pin::pin!(read(&mut bytes)).poll(&mut context) {
+			std::task::Poll::Ready(pose) => pose,
+			std::task::Poll::Pending => unreachable!("a slice is always ready"),
+		}
+	}
+
+	proptest! {
+		#![proptest_config(crate::proptest_config())]
+
+		#[test]
+		fn any_pose_is_read_back_with_its_echo(
+			timestamp_us in any::<u64>(),
+			parked in any::<bool>(),
+			agents in prop::collection::vec((any::<String>(), 0..3usize, [number(), number(), number()], any::<Option<u64>>()), 0..6),
+		) {
+			let kinds = [AgentKind::Car, AgentKind::Robot, AgentKind::Drone];
+			let rows: Vec<_> = agents.iter().map(|(id, kind, [x, y, yaw], cmd_seq)| {
+				json!({"id":id,"kind":kinds[*kind],"x":x,"y":y,"z":0,"yaw":yaw,"pitch":0,"roll":0,"speed":1,"cmd_seq":cmd_seq})
+			}).collect();
+			let line = json!({"type":"pose","timestamp_us":timestamp_us,"parked":parked,"agents":rows});
+			let pose = read_now(format!("{line}\n").as_bytes()).unwrap();
+			prop_assert_eq!((pose.timestamp_us, pose.parked, pose.agents.len()), (timestamp_us, parked, agents.len()));
+			for (read, (id, kind, position, cmd_seq)) in pose.agents.iter().zip(&agents) {
+				prop_assert_eq!((&read.id, read.kind, read.cmd_seq), (id, kinds[*kind], *cmd_seq));
+				// serde_json may miss the last bit.
+				for (a, b) in [read.position.x, read.position.y, read.position.yaw].iter().zip(position) {
+					prop_assert!((a - b).abs() <= b.abs() * 1e-15 + f64::MIN_POSITIVE, "{} is not {}", a, b);
+				}
+			}
+		}
+
+		#[test]
+		fn hostile_lines_never_panic_or_yield_a_non_finite_pose(
+			row in any::<prop::sample::Index>(),
+			edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..4),
+			noise in prop::collection::vec(any::<u8>(), 0..64),
+		) {
+			let _ = read_now(&noise);
+			let fixtures = fixtures();
+			let valid = fixtures["poses"]["valid"].as_array().unwrap();
+			let mut line = format!("{}\n", valid[row.index(valid.len())]["line"].as_str().unwrap()).into_bytes();
+			for (at, value) in edits {
+				let at = at.index(line.len());
+				line[at] = value;
+			}
+			if let Ok(pose) = read_now(&line) {
+				for AgentPose { position: p, .. } in pose.agents {
+					prop_assert!([p.x, p.y, p.z, p.yaw, p.pitch, p.roll, p.speed].iter().all(|v| v.is_finite()));
+				}
+			}
+		}
+
+		#[test]
+		fn any_command_is_one_line_with_clamped_axes_and_its_sequence(
+			agent in any::<String>(), cmd_seq in any::<u64>(), motion in motion()
+		) {
+			let motion = motion.clamped();
+			let line = serde_json::to_string(&Command::Control { agent: agent.clone(), cmd_seq, motion }).unwrap();
+			prop_assert!(!line.contains('\n'));
+			let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+			prop_assert_eq!(value["agent"].as_str(), Some(agent.as_str()));
+			prop_assert_eq!(value["cmd_seq"].as_u64(), Some(cmd_seq));
+			for (key, axis) in value.as_object().unwrap() {
+				if ["type", "agent", "cmd_seq", "kind"].contains(&key.as_str()) {
+					continue;
+				}
+				let low = if key == "brake" { 0. } else { -1. };
+				prop_assert!((low..=1.).contains(&axis.as_f64().unwrap()), "{} = {}", key, axis);
+			}
 		}
 	}
 }

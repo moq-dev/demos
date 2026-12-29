@@ -41,6 +41,7 @@ tracing = "0.1"
 usage-rs = { version = "7.3.0", features = ["completions", "config"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 tempfile = "3"
 
 [lints]

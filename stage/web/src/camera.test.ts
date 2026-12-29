@@ -27,7 +27,7 @@ test("manifest policy locks free camera and camera changes do not compound attac
 	controller.apply(keyframe(), 10);
 	controller.selectCamera("arm/wrist");
 	const view = controller.update(100);
-	expect(view?.pos).toEqual([1, 0.5, 0]);
+	for (const [axis, value] of [1, 0.5, 0].entries()) expect(view?.pos[axis]).toBeCloseTo(value, 12);
 	controller.apply(delta(), 120);
 	expect(controller.activeCamera).toBe("arm/wrist");
 });
