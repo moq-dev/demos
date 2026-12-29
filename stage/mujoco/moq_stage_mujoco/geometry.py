@@ -78,6 +78,17 @@ def quat_yup_to_zup(quat: Iterable[float]) -> Quat:
     return _rotate_basis(normalize_quat(quat), quat_conjugate(_ZUP_TO_YUP))
 
 
+def camera_quat_zup_to_yup(quat: Iterable[float]) -> Quat:
+    """Re-express a camera's world rotation in Stage axes.
+
+    MuJoCo and Stage cameras both look along local -Z with +Y up, so only the
+    world side changes basis. Conjugating, as for bodies whose meshes are also
+    converted, would aim the camera along its own up vector.
+    """
+
+    return normalize_quat(quat_multiply(_ZUP_TO_YUP, normalize_quat(quat)))
+
+
 def rotation_angle(left: Iterable[float], right: Iterable[float]) -> float:
     """Return the shortest angle in radians between two unit quaternions."""
 
