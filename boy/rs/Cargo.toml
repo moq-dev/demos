@@ -36,9 +36,7 @@ moq-json = { version = "0.22.6", features = ["async"] }
 moq-mux = "0.22.11"
 moq-net = "0.22.6"
 moq-tokio = { version = "0.22.6", features = ["env-filter", "watch"] }
-# Select the Linux NVIDIA and VAAPI codecs explicitly; software H.264 is the
-# `openh264` feature.
-moq-video = { version = "0.22.11", features = ["nvidia", "vaapi"] }
+moq-video = { version = "0.22.11", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The NES core. It turns on tracing's `release_max_level_info`, so a release build of anything sharing
