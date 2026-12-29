@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 use crate::wire::{CameraPose, EntityPose};
 
 // A 24 MiB asset expands to 32 MiB when base64 encoded, plus the JSON envelope.
-pub const MAX_MESSAGE: usize = MAX_ASSET / 3 * 4 + 1024;
+pub const MAX_MESSAGE: usize = MAX_ASSET / 3 * 4 + 4 * 1024;
 pub const MAX_ASSET: usize = 24 * 1024 * 1024;
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 
@@ -77,13 +77,12 @@ pub async fn read_message<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Eng
 		.read_until(b'\n', &mut line)
 		.await?;
 	ensure!(read > 0, "Godot disconnected");
-	ensure!(
-		read <= MAX_MESSAGE && line.last() == Some(&b'\n'),
-		"oversized or incomplete engine message"
-	);
+	ensure!(line.last() == Some(&b'\n'), "oversized or incomplete engine message");
+	let size = read - 1;
+	ensure!(size <= MAX_MESSAGE, "oversized engine message");
 	let message = serde_json::from_slice(&line).context("invalid engine message")?;
 	ensure!(
-		read <= MAX_FRAME || matches!(message, EngineMessage::RegisterAsset { .. }),
+		size <= MAX_FRAME || matches!(message, EngineMessage::RegisterAsset { .. }),
 		"engine frame exceeds 4 MiB"
 	);
 	Ok(message)
@@ -118,5 +117,25 @@ mod test {
 		] {
 			assert!(read_message(&mut line.as_bytes()).await.is_err());
 		}
+	}
+
+	#[test]
+	fn telemetry_is_flat_and_rejects_unknown_fields() {
+		let parsed: EngineMessage = serde_json::from_value(serde_json::json!({
+			"type": "telemetry",
+			"tickHz": 30.0,
+			"equivalentVideoKbps": 6000.0,
+		}))
+		.unwrap();
+		assert!(matches!(parsed, EngineMessage::Telemetry(_)));
+		assert!(
+			serde_json::from_value::<EngineMessage>(serde_json::json!({
+				"type": "telemetry",
+				"tickHz": 30.0,
+				"equivalentVideoKbps": 6000.0,
+				"extra": true,
+			}))
+			.is_err()
+		);
 	}
 }

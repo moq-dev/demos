@@ -244,8 +244,8 @@ impl Tracks {
 			self.gate.wait().await?;
 		} else {
 			tokio::select! {
-				result=self.state_demand.wanted_changed()=>{result?;},
-				result=self.status_demand.wanted_changed()=>{result?;}
+				result = self.state_demand.wanted_changed() => { result?; },
+				result = self.status_demand.wanted_changed() => { result?; }
 			}
 		}
 		Ok(())
@@ -253,7 +253,13 @@ impl Tracks {
 
 	fn status(&mut self, active: bool, telemetry: &Telemetry, agents: &HashMap<String, Agent>) -> Result<()> {
 		let agents: serde_json::Map<_, _> = agents.iter().map(|(name, a)| (name.clone(), a.status())).collect();
-		let status = json!({"agents":agents,"demand":active,"parked":!active,"tickHz":if active {telemetry.tick_hz}else{0.},"equivalentVideoKbps":telemetry.equivalent_video_kbps});
+		let status = json!({
+			"agents": agents,
+			"demand": active,
+			"parked": !active,
+			"tickHz": if active { telemetry.tick_hz } else { 0. },
+			"equivalentVideoKbps": telemetry.equivalent_video_kbps,
+		});
 		let elapsed = u64::try_from(clock::now().saturating_duration_since(self.start).as_micros())?;
 		self.last_status = elapsed.max(self.last_status + 1);
 		self.status.update(&status, Timestamp::from_micros(self.last_status)?)?;
@@ -291,9 +297,9 @@ impl Tracks {
 
 async fn stream(
 	mut tracks: Tracks,
-	mut reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
 	mut writer: tokio::net::tcp::OwnedWriteHalf,
 	mut input: mpsc::Receiver<Event>,
+	mut messages: mpsc::Receiver<Result<EngineMessage>>,
 ) -> Result<()> {
 	let mut agents: HashMap<_, _> = tracks
 		.scene
@@ -307,16 +313,13 @@ async fn stream(
 	tracks.status(active, &telemetry, &agents)?;
 	write_message(&mut writer, &json!({"type":"Demand","active":false})).await?;
 	loop {
-		// Keep the partially consumed JSON line when a control or demand change wins.
-		let message = read_message(&mut reader);
-		tokio::pin!(message);
 		let message = loop {
 			let mut event = None;
 			tokio::select! {
-				incoming=&mut message=>break incoming?,
-				changed=tracks.changed(active)=>changed?,
-				Some(next)=input.recv()=>event=Some(next),
-				_=clock::sleep_until(deadline)=>{deadline=clock::now().saturating_add(teleop::HEARTBEAT);}
+				incoming = messages.recv() => break incoming.context("engine reader stopped")??,
+				changed = tracks.changed(active) => changed?,
+				Some(next) = input.recv() => event = Some(next),
+				_ = clock::sleep_until(deadline) => deadline = clock::now().saturating_add(teleop::HEARTBEAT),
 			}
 			let mut dirty = false;
 			let now = clock::now();
@@ -403,10 +406,20 @@ async fn publish(socket: TcpStream, route: &moq_net::origin::Route, viewers: &mo
 		events,
 	};
 	let follower = ViewerFollower::default();
+	let (messages_tx, messages_rx) = mpsc::channel(1);
+	tokio::spawn(async move {
+		let mut reader = reader;
+		loop {
+			let result = read_message(&mut reader).await;
+			if messages_tx.send(result).await.is_err() {
+				break;
+			}
+		}
+	});
 	route.announce()?;
 	tokio::select! {
-		result=stream(tracks,reader,writer,input)=>result,
-		result=follower.run(viewers,followers)=>result,
+		result = stream(tracks, writer, input, messages_rx) => result,
+		result = follower.run(viewers, followers) => result,
 	}
 }
 
@@ -417,7 +430,7 @@ async fn run(config: Config) -> Result<()> {
 		"invalid stage name"
 	);
 	let listener = TcpListener::bind(config.socket).await?;
-	println!("Engine socket {}", listener.local_addr()?);
+
 	let url = config.client.target.url.clone().context("--connect is required")?;
 	let client = config.client.init(config.quic)?;
 	let origin = moq_tokio::origin::spawn();
@@ -430,13 +443,18 @@ async fn run(config: Config) -> Result<()> {
 		moq_net::origin::RouteOptions::hidden(),
 	)?;
 	let connection = client
+		.with_reconnect(false)
 		.with_publisher(&origin)
 		.with_subscriber(incoming)
 		.connect(url)
 		.await?;
+	println!("Engine socket {}", listener.local_addr()?);
 	let result = tokio::select! {
-		result=async{let (socket,_)=listener.accept().await?; publish(socket,&route,&viewers).await}=>result,
-		result=connection.closed()=>{result?;anyhow::bail!("relay disconnected")},
+		result = async {
+			let (socket, _) = listener.accept().await?;
+			publish(socket, &route, &viewers).await
+		} => result,
+		result = connection.closed() => { result?; anyhow::bail!("relay disconnected") },
 	};
 	route.broadcast().close();
 	result
@@ -450,5 +468,67 @@ async fn main() -> Result<()> {
 	tokio::select! {
 		result = run(config) => result,
 		result = tokio::signal::ctrl_c() => result.context("failed to listen for ctrl-c"),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use base64::Engine;
+	use moq_net::broadcast;
+
+	#[tokio::test]
+	async fn late_viewer_reads_one_chunked_group_per_digest() -> Result<()> {
+		let stage = broadcast::Producer::new(Default::default());
+		let mut catalog = Catalog::default();
+		let bytes = include_bytes!("../../../fixtures/fine.glb");
+		let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+		let manifest: Value = serde_json::from_str(include_str!("../../../fixtures/manifest.json"))?;
+		let chunks: Value = serde_json::from_str(include_str!("../../../fixtures/chunks.json"))?;
+		let reference = &manifest["assets"]["panel"]["lods"]["fine"];
+		for id in ["panel", "copy"] {
+			catalog.register(&stage, id.into(), AssetKind::Glb, Lod::Fine, &encoded)?;
+			assert_eq!(&catalog.assets[id]["lods"]["fine"], reference);
+		}
+		assert_eq!(catalog.tracks.len(), 1);
+		let track = stage.consume().track(reference["track"].as_str().unwrap())?;
+		let mut sub = track.subscribe(None).await?;
+		assert_eq!(sub.info().max_age, None);
+		let mut group = sub.newest_group().await?.unwrap();
+		let mut lengths = Vec::new();
+		let mut received = Vec::new();
+		while let Some(frame) = group.read_frame().await? {
+			lengths.push(frame.payload.len());
+			received.extend_from_slice(&frame.payload);
+		}
+		assert_eq!(chunks["fine.glb"], json!(lengths));
+		assert_eq!(received, bytes);
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn demand_parks_until_either_live_track_is_wanted() -> Result<()> {
+		let stage = broadcast::Producer::new(Default::default());
+		let mut manifest: Value = serde_json::from_str(include_str!("../../../fixtures/manifest.json"))?;
+		let catalog = Catalog {
+			assets: manifest["assets"].take().as_object().unwrap().clone(),
+			..Default::default()
+		};
+		let mut tracks = Tracks::new(&stage, catalog, manifest)?;
+		let viewer = stage.consume();
+		let _manifest = viewer.track("manifest")?.subscribe(None).await?;
+		assert!(!tracks.wanted());
+		let state = viewer.track("state")?.subscribe(None).await?;
+		tracks.changed(false).await?;
+		assert!(tracks.wanted());
+		let status = viewer.track("status")?.subscribe(None).await?;
+		drop(state);
+		assert!(tracks.wanted());
+		drop(status);
+		assert!(!tracks.wanted());
+		let _status = viewer.track("status")?.subscribe(None).await?;
+		tracks.changed(false).await?;
+		assert!(tracks.wanted());
+		Ok(())
 	}
 }
