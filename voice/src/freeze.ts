@@ -85,6 +85,7 @@ export class ReplyForwarder {
 		const pending = new Set<string>();
 		const fixed = new Set<string>();
 		let announced = false;
+		let catalogSeen = false;
 		scope.cleanup(() => {
 			route.close();
 			for (const producer of producers.values()) producer.close();
@@ -101,6 +102,18 @@ export class ReplyForwarder {
 			scope.run((child) =>
 				child.spawn(() => this.#forwardTrack(child, name, remote.track(name), producer, () => cleanup(name, producer))),
 			);
+		};
+		const announceIfReady = () => {
+			if (
+				!announced &&
+				catalogSeen &&
+				fixed.has(CATALOG_TRACK) &&
+				fixed.has("transcript.json.z") &&
+				fixed.has("voice.json")
+			) {
+				route.announce();
+				announced = true;
+			}
 		};
 		const ensure = async (name: string, info?: Net.Track.Info) => {
 			if (this.#closed || scope.abort.aborted || producers.has(name) || pending.has(name)) return;
@@ -131,9 +144,12 @@ export class ReplyForwarder {
 		scope.spawn(async () => {
 			try {
 				for await (const { value: catalog } of Watch.Hang.Catalog.watch(remote)) {
-					for (const section of [catalog.video?.renditions, catalog.audio?.renditions, catalog.text?.renditions]) {
-						for (const [id, entry] of Object.entries(section ?? {})) void ensure(entry.track ?? id);
-					}
+					const names = [catalog.video?.renditions, catalog.audio?.renditions, catalog.text?.renditions].flatMap(
+						(section) => Object.entries(section ?? {}).map(([id, entry]) => entry.track ?? id),
+					);
+					await Promise.all(names.map((name) => ensure(name)));
+					catalogSeen = true;
+					announceIfReady();
 				}
 			} catch {
 				// The ordinary catalog forwarder remains authoritative if parsing is unavailable.
