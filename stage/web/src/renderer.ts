@@ -29,7 +29,7 @@ export class StageRenderer {
 	readonly levels = new Map<string, AssetLevel>();
 	readonly #entities = new Map<number, THREE.Group>();
 	readonly #models = new Map<string, THREE.Object3D>();
-	readonly #proxies = new Map<number, THREE.Mesh>();
+	readonly #geometry = new Map<number, THREE.Object3D>();
 	readonly #events = new AbortController();
 	readonly #keys = new Set<string>();
 	#renderer?: THREE.WebGLRenderer;
@@ -68,7 +68,7 @@ export class StageRenderer {
 				);
 				proxy.position.set(...min).addScaledVector(size, 0.5);
 				group.add(proxy);
-				this.#proxies.set(entity.id, proxy);
+				this.#geometry.set(entity.id, proxy);
 			}
 		}
 		if (!canvas) return;
@@ -172,12 +172,12 @@ export class StageRenderer {
 				if (entity.assetId !== id) continue;
 				const group = this.#entities.get(entity.id);
 				if (!group) continue;
-				const proxy = this.#proxies.get(entity.id);
-				if (proxy) {
-					dispose(proxy);
-					this.#proxies.delete(entity.id);
-				}
-				group.clear().add(scene.clone(true));
+				const next = scene.clone(true);
+				const previous = this.#geometry.get(entity.id);
+				if (previous instanceof THREE.Mesh) dispose(previous);
+				else previous?.removeFromParent();
+				group.add(next);
+				this.#geometry.set(entity.id, next);
 			}
 			const old = this.#models.get(id);
 			if (old) dispose(old);
@@ -273,7 +273,7 @@ export class StageRenderer {
 		this.#controls?.dispose();
 		this.#splats?.dispose();
 		this.#spark?.dispose();
-		for (const proxy of this.#proxies.values()) dispose(proxy);
+		for (const object of this.#geometry.values()) if (object instanceof THREE.Mesh) dispose(object);
 		for (const source of this.#models.values()) dispose(source);
 		this.scene.clear();
 		this.#renderer?.dispose();
