@@ -39,3 +39,16 @@ Implementation guidance:
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer implementing the same Stage v1 contract
 - [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel second engine adapter proving the same wire contract
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - integrates and benchmarks MuJoCo + `<moq-stage>` in a real browser
+
+## Decisions
+
+- Agent: Keep protocol and lease logic dependency-free and load `mujoco`, `moq`, and `av` only at runtime. This lets `just ci` validate the Stage wire contract on hosts without native MuJoCo or a relay.
+- Agent: Use the checked-in Stage fixture assets as deterministic CC0 development proxies. Deployments can replace them with the documented Menagerie models and recompute the content-addressed digests without changing the producer.
+- Agent: Park physics from a single demand set covering `state`, `status`, and producer-owned camera tracks. A wake increments a generation so the next state frame is a keyframe.
+
+## Validation
+
+- `just check-stage` passed with Ruff, Pyright, and 10 Python tests.
+- Stage fixture tests passed through `just ci` with 11 Bun tests and the Python suite.
+- `quest gate just ci` reached the repository-wide gate. Rust and CARLA checks passed. The existing JavaScript workspace checks failed because this clean checkout has no installed `tsc` or published `@moq/*` dependencies, and the final CI recipe consequently failed before the web build.
+- `PYTHONPATH=stage/mujoco python -m moq_stage_mujoco --duration 0.08` produced a demand-driven 30 Hz offline run and status snapshot.
