@@ -244,8 +244,7 @@ export class Gesture<T extends Tile> {
 		if (!tile) return undefined;
 
 		// Fingers rarely lift together, and the last one off a remote tile's pinch must not drag it for everyone.
-		if (this.#touches.size === 0 || (this.#touches.size === 1 && tile.source.role === "watch"))
-			return this.#release();
+		if (this.#touches.size === 0 || (this.#touches.size === 1 && tile.source.role === "watch")) return this.#release();
 
 		// A pinch down to one finger drags, switching to the tile under that finger if it's another one.
 		if (this.#touches.size === 1 && remaining.length === 1) {
