@@ -115,6 +115,7 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		freeze.disabled =
 			state !== "live" ||
 			!log ||
+			!session.freezeAvailable.peek() ||
 			!freezeEnabled(log.isReplying, lead, log.replyFinished) ||
 			session.freezeRemaining.peek() !== undefined;
 		freeze.textContent =

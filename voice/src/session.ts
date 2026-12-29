@@ -133,6 +133,7 @@ export class VoiceSession {
 	readonly #log = new Signal<CallLog | undefined>(undefined);
 	readonly #remaining = new Signal<number | undefined>(undefined);
 	readonly #freezeRemaining = new Signal<number | undefined>(undefined);
+	readonly #freezeAvailable = new Signal(false);
 	#forwarder?: ReplyForwarder;
 
 	readonly agent: Getter<AgentStatus | undefined> = this.#agent;
@@ -146,6 +147,7 @@ export class VoiceSession {
 	/** Seconds left while live. */
 	readonly remaining: Getter<number | undefined> = this.#remaining;
 	readonly freezeRemaining: Getter<number | undefined> = this.#freezeRemaining;
+	readonly freezeAvailable: Getter<boolean> = this.#freezeAvailable;
 	readonly configured: Getter<boolean>;
 	readonly connected: Getter<boolean>;
 	readonly #challenge: Getter<((signal: AbortSignal) => Promise<string>) | undefined>;
@@ -309,13 +311,15 @@ export class VoiceSession {
 		const name = Net.Path.from(Voice.agent(id));
 		const forwarder = this.#props.replyOrigin ? undefined : new ReplyForwarder(call, connection, name);
 		this.#forwarder = forwarder;
+		this.#freezeAvailable.set(!!forwarder);
 		if (forwarder) {
 			call.watch(forwarder.remaining, (remaining) => this.#freezeRemaining.set(remaining));
 			call.watch(forwarder.finished, (finished) => {
-				if (finished) log.replyFinished = true;
+				log.replyFinished = finished;
 			});
 			call.cleanup(() => {
 				this.#forwarder = undefined;
+				this.#freezeAvailable.set(false);
 				this.#freezeRemaining.set(undefined);
 			});
 		}
@@ -469,7 +473,7 @@ export class VoiceSession {
 					const text = data?.text;
 					switch (type) {
 						case "user-started-speaking":
-							this.#forwarder?.resume();
+							this.#forwarder?.resume(true);
 							player.reset();
 							log.reset();
 							break;

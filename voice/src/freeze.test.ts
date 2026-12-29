@@ -85,7 +85,16 @@ test("mirrors Info and pauses only media while controls keep flowing", async () 
 	const mediaReader = mirrored.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
 	const mediaPending = mediaReader.recvGroup();
 	forwarder.freeze(3000);
-	fixture.catalog.writeFrame({ payload: new TextEncoder().encode("{}"), timestamp: Net.Time.Timestamp.fromMillis(0) });
+	fixture.catalog.writeFrame({
+		payload: new TextEncoder().encode(
+			JSON.stringify({
+				audio: {
+					renditions: { audio: { codec: "opus", container: { kind: "raw" }, sampleRate: 48000, numberOfChannels: 1 } },
+				},
+			}),
+		),
+		timestamp: Net.Time.Timestamp.fromMillis(0),
+	});
 	fixture.transcript.writeFrame({ payload: new Uint8Array([2]), timestamp: Net.Time.Timestamp.fromMillis(0) });
 	fixture.media.writeFrame({ payload: new Uint8Array([3]), timestamp: Net.Time.Timestamp.fromMillis(0) });
 	const controlReader = mirrored.track("transcript.json.z").subscribe({ ranges: [{ order: "ascending" }] });

@@ -83,6 +83,7 @@ export class ReplyForwarder {
 		const route = this.#origin.route(this.#name, { hidden: true });
 		const producers = new Map<string, Net.Track.Producer>();
 		const pending = new Set<string>();
+		const fixed = new Set<string>();
 		let announced = false;
 		scope.cleanup(() => {
 			route.close();
@@ -108,9 +109,10 @@ export class ReplyForwarder {
 				const producer = route.broadcast.createTrack(name, resolved);
 				if (!producer) return;
 				producers.set(name, producer);
+				if (CONTROL_TRACKS.has(name)) fixed.add(name);
 				if (!CONTROL_TRACKS.has(name)) this.#finished.set(false);
 				forward(name, producer);
-				if (name === CATALOG_TRACK && !announced) {
+				if (!announced && fixed.has(CATALOG_TRACK) && fixed.has("transcript.json.z") && fixed.has("voice.json")) {
 					route.announce();
 					announced = true;
 				}
@@ -142,11 +144,9 @@ export class ReplyForwarder {
 				for await (const event of tracks) {
 					if (scope.abort.aborted || this.#closed) return;
 					if (event.kind === "added" && event.type === "track") await ensure(event.name, event.info);
-					if ((event.kind === "removed" || event.kind === "finished") && event.type === "track") {
-						const old = producers.get(event.name);
-						cleanup(event.name, old);
-						if (event.kind === "finished" && !CONTROL_TRACKS.has(event.name)) this.#finished.set(true);
-					}
+					if (event.kind === "removed" && event.type === "track") cleanup(event.name, producers.get(event.name));
+					if (event.kind === "finished" && event.type === "track" && !CONTROL_TRACKS.has(event.name))
+						this.#finished.set(true);
 				}
 			} catch {
 				// moq-transport and older relays reject listings. Fixed/catalog discovery continues.
@@ -168,9 +168,20 @@ export class ReplyForwarder {
 		try {
 			for (;;) {
 				if (scope.abort.aborted || this.#closed) return;
-				const group = await subscriber.nextGroup();
+				let group: Net.Group.Consumer | undefined;
+				try {
+					group = await subscriber.nextGroup();
+				} catch {
+					try {
+						target.close();
+					} catch {
+						/* already closed */
+					}
+					return;
+				}
 				if (!group) {
 					target.finish();
+					if (!CONTROL_TRACKS.has(name)) this.#finished.set(true);
 					return;
 				}
 				let output: Net.Group.Producer | undefined;
