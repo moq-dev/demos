@@ -6,20 +6,21 @@ const tab = Protocol.secret();
 // Ask for a grant to `room` as this tab's guest identity, the same one on every renewal.
 export async function join(room: string, signal: AbortSignal): Promise<Protocol.Grant> {
 	const body: Protocol.JoinRequest = { secret: tab };
-	return await post(`/room/${room}/join`, {
+	const raw = await post(`/room/${encodeURIComponent(Protocol.parseRoomName(room))}/join`, {
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify(body),
 		signal,
 	});
+	return Protocol.parseGrant(raw);
 }
 
 // Mint tokens for a tool outside the browser to stream into or watch `room`.
 export async function external(room: string): Promise<Protocol.External> {
-	return await post(`/room/${room}/external`);
+	return Protocol.parseExternal(await post(`/room/${encodeURIComponent(Protocol.parseRoomName(room))}/external`));
 }
 
-// Call the Worker that served this page. A response is typed, not checked, since both ship together.
-async function post<T>(path: string, init?: RequestInit): Promise<T> {
+// Call the Worker that served this page.
+async function post(path: string, init?: RequestInit): Promise<unknown> {
 	const response = await fetch(path, { ...init, method: "POST" });
 	if (!response.ok) throw new Error(await failure(response));
 	return await response.json();

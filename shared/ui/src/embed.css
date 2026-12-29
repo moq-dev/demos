@@ -36,12 +36,6 @@
 	cursor: pointer;
 }
 
-:host([compact]) .embed__play {
-	position: absolute;
-	inset: 0;
-	margin: auto;
-}
-
 .embed__play:hover {
 	background: color-mix(in srgb, var(--_accent) 85%, var(--_ink));
 }
@@ -49,6 +43,12 @@
 .embed__play:focus-visible {
 	outline: 2px solid var(--_ink);
 	outline-offset: 3px;
+}
+
+:host([compact]) .embed__play {
+	position: absolute;
+	inset: 0;
+	margin: auto;
 }
 
 .embed__play svg {

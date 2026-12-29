@@ -10,12 +10,35 @@ install:
 
 # Run all offline checks (Rust, JS/TS, Python, CARLA C/C++/shell tests).
 check:
-    just check-rs
-    just check-js
-    just check-carla
+    #!/usr/bin/env bash
+    set -euo pipefail
+    .githooks/pre-push.test.sh
+    source shared/jobs.sh
+    # Divide the budget between Rust, plugin compiles and JS. Below three
+    # slots the pool also serializes groups as needed.
+    carla=$((JOBS >= 5 ? 2 : 1))
+    js=$((JOBS - carla - 1))
+    run_job rust just check-rs
+    run_job carla env JOBS="$carla" just check-carla
+    run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
+    finish_jobs
 
-# Full CI gate: checks + web builds.
-ci: check build
+# Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
+ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    stamp=$(git rev-parse --git-dir)/ci-passed-head
+    rm -f "$stamp"
+    start_head=$(git rev-parse HEAD)
+    status=$(git status --porcelain --untracked-files=all)
+    just check
+    just build
+    if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
+        status=$(git status --porcelain --untracked-files=all)
+        if [[ -z "$status" ]]; then
+            echo "$start_head" > "$stamp"
+        fi
+    fi
 
 # Auto-fix formatting and lint issues.
 fix:
@@ -25,13 +48,7 @@ fix:
 
 # Build all web apps and components.
 build:
-    bun run --cwd boy/web build
-    bun run --cwd carla/web build
-    bun run --cwd world/web build
-    bun run --cwd pointcloud/web build
-    bun run --cwd hang/app build
-    bun run --cwd sites build
-    bun run --cwd voice build
+    bun run build
 
 # Rust workspace + CARLA bridge checks.
 check-rs:
@@ -43,22 +60,15 @@ check-rs:
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
-    bun run --cwd shared/ui check
-    bun run --cwd shared/ui test
-    bun run --cwd boy/web check
-    bun run --cwd boy/web test
-    bun run --cwd carla/web check
-    bun run --cwd carla/web test
-    bun run --cwd world/web check
-    bun run --cwd world/web test
-    bun run --cwd pointcloud/web check
-    bun run --cwd pointcloud/web test
-    bun run --cwd hang/app check
-    bun run --cwd hang/app test
-    bun run --cwd sites check
-    bun run --cwd sites test
-    bun run --cwd voice check
-    bun run --cwd voice test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source shared/jobs.sh
+    run_job biome bunx biome check .
+    for pkg in shared/ui boy/web carla/web world/web pointcloud/web hang/app sites voice; do
+        run_job "$pkg check" bun run --cwd "$pkg" check
+        run_job "$pkg test" bun run --cwd "$pkg" test
+    done
+    finish_jobs
 
 # Offline CARLA checks (build scripts, plugin tests, sim tests, bridge).
 check-carla:
@@ -76,7 +86,7 @@ carla-build *args:
 
 [working-directory("carla/build")]
 carla-build-check:
-    shellcheck ./*.sh
+    shellcheck -x ./*.sh
     ./sources.test.sh
     ./preflight.test.sh
     ./patches.test.sh

@@ -15,7 +15,7 @@ const SLEEP_CHECK = Clock.Duration.secs(10);
  * one's `lifetime` seconds passed; a grant without one ends the renewals. The other half covers a
  * hidden tab, whose timers a browser may hold back by a minute, and a Worker outage. A failed renewal is
  * retried with backoff until one succeeds, even past the token's expiry, as the connection keeps
- * redialing and takes up a new token once there is one. Only the first sign failing throws.
+ * redialing and takes up a new token once there is one. A failed first sign or an invalid lifetime throws.
  *
  * Each change of `wake`, as when the page returns from a sleep or comes back online, checks at once whether
  * a renewal is due, and ends the wait after a failed one.
@@ -27,20 +27,14 @@ export async function* renew<T extends { lifetime?: number }>(
 ): AsyncGenerator<T, void, undefined> {
 	let signed = false;
 	let retry = RETRY_MIN;
-	for (;;) {
+	while (!signal.aborted) {
 		// Counted from before the request, so never later than the Worker's own count.
 		const start = { now: Clock.now(), wall: Clock.wall() };
 		const woken = wake.peek();
-		let failed = false;
-		let wait: Clock.Duration;
+		let grant: T | undefined;
+		let wait = retry;
 		try {
-			const grant = await sign();
-			if (signal.aborted) return;
-			yield grant;
-			if (grant.lifetime === undefined) return;
-			signed = true;
-			retry = RETRY_MIN;
-			wait = Clock.Duration.secs(grant.lifetime).div(2);
+			grant = await sign();
 		} catch (err) {
 			if (signal.aborted) return;
 			if (!signed) throw err;
@@ -48,15 +42,28 @@ export async function* renew<T extends { lifetime?: number }>(
 			// From the failure, as the request may have taken a while to fail.
 			start.now = Clock.now();
 			start.wall = Clock.wall();
-			failed = true;
-			wait = retry;
 			retry = retry.mul(2).min(RETRY_MAX);
+		}
+
+		if (signal.aborted) return;
+		if (grant) {
+			const { lifetime } = grant;
+			if (lifetime === undefined) {
+				yield grant;
+				return;
+			}
+			if (!Number.isFinite(lifetime) || lifetime <= 0) throw new Error("Invalid grant lifetime");
+			wait = Clock.Duration.secs(lifetime).div(2);
+			if (wait.isZero()) throw new Error("Grant lifetime is too short to renew");
+			signed = true;
+			retry = RETRY_MIN;
+			yield grant;
 		}
 
 		try {
 			for (;;) {
 				// Compared to before the request, so a wake while it was failing counts too.
-				if (failed && wake.peek() !== woken) {
+				if (!grant && wake.peek() !== woken) {
 					retry = RETRY_MIN;
 					break;
 				}

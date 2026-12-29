@@ -11,6 +11,8 @@ if [ "$(uname -s)" != Linux ]; then
     exit 0
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../shared/jobs.sh
+source "$here/../../shared/jobs.sh"
 tests="$here/tests/plugin"
 header="$here/../include/carla_bridge.h"
 cc=${CC:-cc}
@@ -27,29 +29,25 @@ flags=("${warnings[@]}" -g -O1 '-fsanitize=address,undefined' -fno-sanitize-reco
 
 # The library the plugin loads, then one missing each entry point in turn,
 # which goes by another name there.
-"$cc" -std=c11 "${warnings[@]}" -shared -fPIC -I"$here/../include" -o "$tmp/libcarla_bridge.so" "$tests/bridge.c"
+run_job bridge "$cc" -std=c11 "${warnings[@]}" -shared -fPIC -I"$here/../include" -o "$tmp/libcarla_bridge.so" "$tests/bridge.c"
 symbols=()
 for symbol in open import wanted acquire submit cancel fail close; do
     symbols+=("carla_bridge_source_$symbol")
 done
 for symbol in "${symbols[@]}" carla_bridge_abi_version carla_bridge_error; do
-    "$cc" -std=c11 "${warnings[@]}" -shared -fPIC -I"$here/../include" "-D$symbol=missing" \
+    run_job "$symbol" "$cc" -std=c11 "${warnings[@]}" -shared -fPIC -I"$here/../include" "-D$symbol=missing" \
         -o "$tmp/without_$symbol.so" "$tests/bridge.c"
 done
 
 # Unreal 4.26 compiles its modules as C++14.
 sources=("$here"/plugin/MoqBridge/Private/*.cpp "$tests/unreal/Core.cpp" "$tests"/*.cpp)
 objects=()
-pids=()
 for source in "${sources[@]}"; do
     object="$tmp/$(basename "$source").o"
-    "$cxx" -std=c++14 "${flags[@]}" -c -o "$object" "$source" &
-    pids+=("$!")
+    run_job "${source##*/}" "$cxx" -std=c++14 "${flags[@]}" -c -o "$object" "$source"
     objects+=("$object")
 done
-for pid in "${pids[@]}"; do
-    wait "$pid"
-done
+finish_jobs
 # The library's calls resolve to the model inside the executable.
 "$cxx" -fsanitize=address,undefined -rdynamic -o "$tmp/test" "${objects[@]}" -ldl
 # Without address randomization: AddressSanitizer in GCC 13, Ubuntu 24.04's,

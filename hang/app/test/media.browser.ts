@@ -4,6 +4,8 @@ import * as Util from "node:util";
 import * as Playwright from "playwright";
 import * as Vite from "vite";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
+import { parseGrant } from "../src/protocol";
+import { LIFETIME } from "../worker/room";
 import { isRenderError } from "./console.ts";
 import type { Progress } from "./media.tsx";
 import { relayAddress, startRelay } from "./servers.ts";
@@ -695,6 +697,11 @@ Test.test(
 	60_000,
 );
 
+// Direct media tests dial WebSocket, while the room API supplies an HTTP relay URL.
+function roomGrant(relay: string, id: string) {
+	return parseGrant({ relay: relay.replace(/^ws:/, "http:"), path: `guest/${id}`, token: "test", lifetime: LIFETIME });
+}
+
 function refusingRelay(onDial: () => void) {
 	return Bun.serve({
 		hostname: "127.0.0.1",
@@ -716,7 +723,7 @@ Test.test(
 			let joins = 0;
 			await page.route("**/room/preview/join", (route) => {
 				joins++;
-				return route.fulfill({ json: { relay: relayUrl, path: "preview", token: "test" } });
+				return route.fulfill({ json: roomGrant(relayUrl, "preview") });
 			});
 			await page.goto(new URL("@preview", base).href);
 			await page.getByRole("button", { name: "Join muted" }).waitFor();
@@ -769,7 +776,7 @@ Test.test(
 			await page.route("**/room/offline/join", (route) => {
 				joins++;
 				return route.fulfill({
-					json: { relay: `ws://127.0.0.1:${refusing.port}/offline`, path: "guest", token: "test" },
+					json: roomGrant(`http://127.0.0.1:${refusing.port}/offline`, "offline"),
 				});
 			});
 			await page.goto(new URL("@offline", base).href);
