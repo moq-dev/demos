@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Exercise the real hook and ci recipe with a scratch history and stubbed tools.
+set -euo pipefail
+hook=$PWD/.githooks/pre-push
+real_just=$(command -v just)
+mkdir -p .tmp
+tmp=$(mktemp -d "$PWD/.tmp/pre-push.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin" "$tmp/repo"
+cp justfile "$tmp/repo"
+# A hook may inherit the linked worktree's Git environment.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+cd "$tmp/repo"
+git init -q -b main
+git config user.name Test
+git config user.email test@example.org
+git config commit.gpgSign false
+git config core.hooksPath /dev/null
+touch flake.nix
+git add .
+git commit -qm base
+base=$(git rev-parse HEAD)
+zero=${base//?/0}
+git update-ref refs/remotes/origin/main "$base"
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+export IN_NIX_SHELL=impure PATH="$tmp/bin:$PATH"
+for tool in quest just nix cargo bun; do
+    cat > "$tmp/bin/$tool" <<'STUB'
+#!/usr/bin/env bash
+echo "${0##*/} $*"
+if [[ $1 == check ]]; then
+    case ${CHANGE:-} in
+        dirty) touch untracked ;;
+        clean) rm untracked ;;
+        head) git commit --allow-empty -qm moved ;;
+        fail) exit 1 ;;
+    esac
+fi
+STUB
+    chmod +x "$tmp/bin/$tool"
+done
+
+expect() {
+    local actual
+    actual=$("$hook" origin <<< "$2")
+    if [[ $actual != "$1" ]]; then
+        echo "pre-push for $2: expected '$1', got '$actual'" >&2
+        exit 1
+    fi
+}
+
+mkdir docs quest
+touch README.md docs/example.txt quest/plan
+git add .
+git commit -qm docs
+docs=$(git rev-parse HEAD)
+expect 'quest check' "a $docs b $base"
+expect 'quest check' "a $docs b $zero"
+expect '' "(delete) $zero b $docs"
+
+echo code > code
+git add code
+git commit -qm code
+tip=$(git rev-parse HEAD)
+push="a $tip b $base"
+expect 'just ci' "$push"
+IN_NIX_SHELL='' expect 'nix develop --command just ci' "$push"
+expect 'just ci' "a $tip b ${zero//0/f}" 2>/dev/null
+
+stamp=.git/ci-passed-head
+if CHANGE=fail "$real_just" ci >/dev/null 2>&1; then exit 1; fi
+[[ ! -e $stamp ]]
+CHANGE=dirty "$real_just" ci >/dev/null
+[[ ! -e $stamp ]]
+CHANGE=clean "$real_just" ci >/dev/null
+[[ ! -e $stamp ]]
+"$real_just" ci >/dev/null
+[[ $(cat "$stamp") == "$tip" ]]
+expect '' "$push"
+touch untracked
+expect 'just ci' "$push"
+rm untracked
+expect 'just ci' "$push
+c $docs d $base"
+echo change >> code
+expect 'just ci' "$push"
+git add code
+expect 'just ci' "$push"
+git restore --staged --worktree code
+rm "$stamp"
+CHANGE='head' "$real_just" ci >/dev/null
+[[ ! -e $stamp ]]
+
+# A code change and its revert must not disappear behind the final docs diff.
+git rm -q code
+git commit -qm revert
+expect 'just ci' "a $(git rev-parse HEAD) b $base"
+echo "pre-push.test.sh: ok"

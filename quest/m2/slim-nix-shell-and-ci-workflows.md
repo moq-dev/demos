@@ -28,4 +28,3 @@ Implementation guidance:
 
 - [Make browser smoke and media tests pass from a fresh nix develop checkout](/quest/m2/browser-tests-fresh-checkout.md) - coordinates `devShells.smoke` and pinned `moq`/`moq-relay` binaries for browser smoke recipes
 - [Drop workspace wrangler bloat and scope bun test isolation to DOM and mock tests](/quest/m2/slim-node-modules-and-test-isolation.md) - determines how `deploy.yml` invokes pinned Wrangler once removed from workspace `devDependencies`
-- [Parallelize just ci checks and builds and avoid redundant pre-push reruns](/quest/m2/parallel-ci-and-smart-pre-push.md) - speeds up the `just ci` step executed by `check.yml`
