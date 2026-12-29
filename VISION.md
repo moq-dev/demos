@@ -1,6 +1,6 @@
 # Vision
 
-`moq-dev/demos` is the home for every live showcase app and toy built on [Media over QUIC](https://moq.dev): CARLA teleoperation, MoQ Boy, MoQ World, [hang.live](https://hang.live), [moq.pub](https://moq.pub), [moq.watch](https://moq.watch), and Voice AI.
+`moq-dev/demos` is the home for every live showcase app and toy built on [Media over QUIC](https://moq.dev): CARLA teleoperation, MoQ Boy, MoQ World, MoQ Point Cloud, [hang.live](https://hang.live), [moq.pub](https://moq.pub), [moq.watch](https://moq.watch), and Voice AI.
 
 ## North Star
 

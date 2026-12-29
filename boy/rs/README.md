@@ -1,34 +1,32 @@
-<p align="center">
-	<img height="128px" src="https://raw.githubusercontent.com/moq-dev/moq/main/.github/logo.svg" alt="Media over QUIC">
-</p>
-
-[![Documentation](https://docs.rs/moq-boy/badge.svg)](https://docs.rs/moq-boy/)
-[![Crates.io](https://img.shields.io/crates/v/moq-boy.svg)](https://crates.io/crates/moq-boy)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/moq-dev/moq/blob/main/LICENSE-MIT)
-
 # moq-boy
 
 A crowd-controlled Game Boy Color and NES emulator that streams video and audio over [Media over QUIC](https://moq.dev).
 
-Viewers connect via the `<moq-boy>` element in [`demo/boy`](https://github.com/moq-dev/moq/tree/main/demo/boy), watch the stream with sub-second latency, and collectively send button inputs back to the emulator. The emulator auto-pauses when nobody is watching.
+Viewers connect via the `<moq-boy>` element in [`../web/`](../web/) (`@moq/demo-boy`), watch with sub-second latency, and share button inputs. The emulator auto-pauses when nobody is watching. See [`../README.md`](../README.md) for supported consoles, reset voting, controls, and ROM hosting.
 
-See the [demo](https://github.com/moq-dev/moq/tree/main/demo/boy) for the orchestration `justfile` and ROM hosting setup.
+## Usage
 
-## Consoles
-
-The ROM's extension picks the console:
-
-| ROM | Console | Controllers |
-| --- | --- | --- |
-| `.gb`, `.gbc` | Game Boy Color, 160×144 | 1 |
-| `.nes` | NES, 256×240 | 2, or 1 to 4 with `--controllers` |
-
-Everyone on a controller shares it: a button is pressed while any of them holds it. Viewers of an NES game pick which controller to play, and resetting it takes a majority of the players.
-
-## Install
+From the repository root:
 
 ```bash
-cargo install moq-boy --features openh264
+just boy-start path/to/game.gbc
+# or directly:
+cargo run --bin moq-boy --features openh264 -- --connect http://localhost:4443 --rom path/to/game.gbc
 ```
 
-The `openh264` feature is required: a console's frame can be below every hardware encoder's minimum size, so Cargo refuses to build or install the binary without the software encoder.
+The `openh264` feature is required: a console's frame can be below hardware encoders' minimum size, so Cargo refuses to build the binary without the software encoder.
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--connect` | *(required)* | MoQ relay URL |
+| `--rom` | *(required)* | path to `.gb`, `.gbc`, or `.nes` ROM |
+| `--controllers` | `1` (GB/GBC) or `2` (NES) | controllers viewers can pick between (1–4 for NES) |
+| `--name` | ROM filename stem | single-segment session name in the broadcast path |
+| `--prefix` | `boy` | base path prefix deriving game and viewer prefixes |
+| `--prefix-game` | `{prefix}/game` | prefix for game broadcasts (`{prefix-game}/{name}`) |
+| `--prefix-viewer` | `{prefix}/viewer` | prefix for viewer broadcasts (`{prefix-viewer}/{name}/{viewer}`) |
+| `--location` | | location label shown in viewer stats (e.g. `Dallas, TX`) |
+
+## License
+
+Dual-licensed under [Apache-2.0](../../LICENSE-APACHE) or [MIT](../../LICENSE-MIT), at your option.

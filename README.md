@@ -4,16 +4,22 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 
 ## Demos
 
-| Directory | Live Demo | Package / Binary | Description |
+| Directory | Live / Local | Packages / Binaries | Description |
 | --- | --- | --- | --- |
-| [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-bridge`, `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoQBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
-| [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Multiplayer (anarchy) Game Boy and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
-| [`world/`](world/) | local (`just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
-| [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Explore a live LiDAR and RGB-D warehouse in WebGL2. The camera selects which tiles to stream and at what detail. |
+| [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-bridge`, `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
+| [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
+| [`world/`](world/) | local (`just world-producer`, `just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
+| [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
 | [`hang/`](hang/) | [hang.live](https://hang.live) | `@hang/live` | Real-time WebGL2 spatial conferencing app built on MoQ with zero WebRTC. |
 | [`sites/`](sites/) | [moq.pub](https://moq.pub), [moq.watch](https://moq.watch) | `@moq-demos/sites` | Bare-bones MoQ publisher (`moq.pub`) and player (`moq.watch`) sites. |
 | [`voice/`](voice/) | [moq.dev/voice](https://moq.dev/voice) | `@moq/demo-voice` | Voice AI demo frontend and `/voice/token` Cloudflare Worker for the Pipecat MoQ voice agent. |
-| [`shared/`](shared/) | — | `@moq-demos/ui`, `shared/python/` | Shared embed base and theme, DOM/formatting/sparkline/Vite helpers and Python demo worker launcher/systemd installer. |
+
+## Shared & In Progress
+
+| Directory | Contents | Description |
+| --- | --- | --- |
+| [`shared/`](shared/) | `@moq-demos/ui`, `shared/python/` | Shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
+| [`fleet/`](fleet/) | `moq-fleet-bridge` | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
 
 ## Development
 
@@ -22,14 +28,17 @@ Enter the Nix dev shell (or use `direnv allow`):
 ```bash
 nix develop
 just install
-just check
+just ci
 ```
 
-Run `just --list` for per-demo development, build, and deploy recipes.
+- `just check` runs all offline Rust, JS/TS, Python, shell, and CARLA plugin checks.
+- `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
+- `just fix` auto-formats JS/TS and Rust.
+- `just --list` shows per-demo dev, build, and deploy recipes.
 
 All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, `@moq/demo-world`, and `@moq/demo-voice` from this repository as a git submodule.
 
-To mount a demo on your own page, see [Embedding a demo](shared/ui/EMBED.md).
+See [`VISION.md`](VISION.md) for scope and principles, and [Embedding a demo](shared/ui/EMBED.md) to mount a demo on your own page.
 
 ## License
 
