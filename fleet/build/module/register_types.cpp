@@ -18,7 +18,7 @@ protected:
         ClassDB::bind_method(D_METHOD("open", "socket", "backend"), &FleetBridge::open);
         ClassDB::bind_method(D_METHOD("add_camera", "viewport", "stream"), &FleetBridge::add_camera);
         ClassDB::bind_method(D_METHOD("healthy"), &FleetBridge::healthy);
-        ClassDB::bind_method(D_METHOD("camera_wanted", "stream"), &FleetBridge::camera_wanted);
+        ClassDB::bind_method(D_METHOD("camera_wanted", "viewport"), &FleetBridge::camera_wanted);
         ClassDB::bind_method(D_METHOD("close"), &FleetBridge::close);
     }
 
@@ -37,12 +37,11 @@ public:
         return true;
     }
 
-    int camera_wanted(const String &stream) const {
-        for (const auto &entry : cameras) {
-            if (entry.value->stream != stream) continue;
-            return gpu_bridge_source_wanted(entry.value->source);
-        }
-        return -1;
+    int camera_wanted(RID viewport) const {
+        ERR_FAIL_COND_V(!RS::get_singleton()->is_on_render_thread(), -1);
+        Camera *const *camera = cameras.getptr(viewport);
+        if (!camera) return -1;
+        return gpu_bridge_source_wanted((*camera)->source);
     }
 
     bool add_camera(RID viewport, const String &stream) {

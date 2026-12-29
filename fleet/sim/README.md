@@ -43,6 +43,6 @@ registered with the `FleetBridge` singleton, which performs the on-demand shared
 ## Captures
 
 Pass `--capture-dir /absolute/path` to save car, robot, drone, and yard-overview PNGs once the
-scene has rendered its first frames. Capture requests are best exercised with a display or a
-Forward+ Vulkan host. The capture path is guarded on dummy headless drivers and leaves the process
-usable for automation when no render target exists.
+scene has rendered its first frames. Capture requests require a display or a Forward+ Vulkan host.
+The capture path is guarded on dummy headless drivers and leaves the process usable for automation
+when no render target exists.

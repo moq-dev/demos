@@ -37,6 +37,7 @@ var _materials: Dictionary = {}
 
 func _ready() -> void:
     Engine.physics_ticks_per_second = SIM_HZ
+    Engine.max_fps = SIM_HZ
     process_mode = Node.PROCESS_MODE_ALWAYS
     socket_path = _argument("--sim-socket", OS.get_environment("FLEET_SIM_SOCKET"))
     if socket_path.is_empty():
@@ -227,13 +228,14 @@ func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 
         push_error("Could not instantiate PBR glTF %s" % path)
         return _fallback_visual(parent, path)
     visual.scale = Vector3.ONE * scale
-    visual.position = Vector3(0, -0.10 if path.ends_with("warehouse_robot.glb") else -0.38, 0)
+    var grounded_offset := -0.45 if path.ends_with("warehouse_robot.glb") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
+    visual.position = Vector3(0, grounded_offset, 0)
     visual.rotation.y = yaw_correction
     parent.add_child(visual)
     return visual
 
 func _fallback_visual(parent: Node3D, path: String) -> Node3D:
-    # This is only a missing-asset recovery path. Normal builds use the checked-in glTF PBR files.
+    # This is only a missing-asset recovery path. Normal builds use the fetched/generated glTF PBR files.
     var fallback := Node3D.new()
     fallback.name = "missing asset fallback " + path.get_file()
     parent.add_child(fallback)
@@ -284,6 +286,9 @@ func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], 
     var body := CharacterBody3D.new()
     body.name = id
     body.position = at
+    if route.size() > 1:
+        var initial_direction := (route[1] - at).normalized()
+        body.rotation.y = atan2(-initial_direction.x, -initial_direction.z)
     body.collision_layer = 1
     body.collision_mask = 1
     var collision := CollisionShape3D.new()
@@ -326,8 +331,8 @@ func _make_agent_camera(body: Node3D, id: String, kind: String) -> Dictionary:
         camera.fov = 72.0 if kind != "drone" else 78.0
         camera.near = 0.05
         camera.far = 180.0
-        camera.position = Vector3(0, 1.35 if kind != "drone" else -0.1, -1.8 if kind != "drone" else 0.9)
-        camera.rotation_degrees = Vector3(-5.0 if kind != "drone" else -18.0, 0, 0)
+        camera.position = Vector3(0, 1.25 if kind != "drone" else 0.35, -2.1 if kind != "drone" else -0.55)
+        camera.rotation_degrees = Vector3(-5.0 if kind != "drone" else -12.0, 0, 0)
         viewport.add_child(camera)
         add_child(viewport)
         result[rendition] = {"viewport": viewport, "camera": camera, "mount": camera.transform, "active": false}
@@ -365,8 +370,9 @@ func _open_gpu_bridge() -> void:
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
-            if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), "%s/%s" % [agent["id"], rendition]):
-                push_error("FleetBridge rejected camera %s/%s" % [agent["id"], rendition])
+            var stream := "%s/front" % agent["id"]
+            if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), stream):
+                push_error("FleetBridge rejected camera %s" % stream)
     gpu_bridge_ready = true
 
 func _process(_delta: float) -> void:
@@ -382,7 +388,7 @@ func _poll_bridge_demand() -> void:
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
-            var wanted := int(bridge.call("camera_wanted", "%s/%s" % [agent["id"], rendition]))
+            var wanted := int(bridge.call("camera_wanted", camera["viewport"].get_viewport_rid()))
             if wanted < 0:
                 continue
             camera["active"] = wanted > 0

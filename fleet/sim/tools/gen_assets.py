@@ -57,27 +57,32 @@ def cube(b,name,size,mat,at=(0,0,0)):
     return b.mesh(name,verts,norms,inds,mat)
 
 def cylinder(b,name,r,h,mat,at=(0,0,0),segments=16):
-    # Centered cylinder. Placement belongs to the glTF node so animated rotors and wheels
-    # spin around their own hubs instead of orbiting the model origin.
+    # Centered cylinder with outward-facing caps and sides. Placement is part of the
+    # mesh for the fixed mast, lidar and gimbal pieces. Wheels and rotors use node
+    # translations so they can spin around their own hubs instead of orbiting.
     verts=[]; norms=[]; inds=[]
     for y, normal in ((-h/2,(0,-1,0)), (h/2,(0,1,0))):
         for i in range(segments):
             a=2*math.pi*i/segments
-            verts += [r*math.cos(a), y, r*math.sin(a)]
+            verts += [r*math.cos(a)+at[0], y+at[1], r*math.sin(a)+at[2]]
             norms += list(normal)
     for i in range(segments):
         a=2*math.pi*i/segments
-        verts += [r*math.cos(a), -h/2, r*math.sin(a)]
+        verts += [r*math.cos(a)+at[0], -h/2+at[1], r*math.sin(a)+at[2]]
         norms += [math.cos(a),0,math.sin(a)]
-        verts += [r*math.cos(a), h/2, r*math.sin(a)]
+        verts += [r*math.cos(a)+at[0], h/2+at[1], r*math.sin(a)+at[2]]
         norms += [math.cos(a),0,math.sin(a)]
+    bottom_center=len(verts)//3
+    verts += [at[0], -h/2+at[1], at[2]]; norms += [0,-1,0]
+    top_center=len(verts)//3
+    verts += [at[0], h/2+at[1], at[2]]; norms += [0,1,0]
     for i in range(segments):
         j=(i+1)%segments
-        # Bottom and top caps.
-        inds += [0,j,i, segments,segments+i,segments+j]
-        # Side wall, using the final two rings.
+        # Bottom and top caps. The winding follows the declared outward normals.
+        inds += [bottom_center,i,j, top_center,segments+j,segments+i]
+        # Side wall, using the final two rings and outward-facing winding.
         a=2*segments+2*i; btm=2*segments+2*j; top=btm+1; atop=a+1
-        inds += [a,btm,top, a,top,atop]
+        inds += [a,top,btm, a,atop,top]
     return b.mesh(name,verts,norms,inds,mat)
 
 def robot(out):
@@ -96,7 +101,9 @@ def drone(out):
     b.node('battery',cube(b,'battery',(0.46,0.14,0.30),orange,at=(0,0.51,0)))
     for x in (-0.78,0.78):
         for z in (-0.58,0.58):
-            b.node('arm',cube(b,'arm',(1.25,0.075,0.075),arm,at=(x/2,0.39,z/2)))
+            arm_length=math.sqrt(x*x+z*z)
+            arm_angle=math.atan2(-z,x)
+            b.node('arm',cube(b,'arm',(arm_length,0.075,0.075),arm),translation=(x/2,0.39,z/2),rotation=(0,math.sin(arm_angle/2),0,math.cos(arm_angle/2)))
             b.node('motor',cylinder(b,'motor',0.10,0.16,arm),translation=(x,0.44,z))
             b.node('rotor',cube(b,'rotor',(0.62,0.025,0.055),prop),translation=(x,0.55,z))
             b.node('rotor blade',cube(b,'rotor blade',(0.055,0.025,0.62),prop),translation=(x,0.56,z))
@@ -107,8 +114,8 @@ def drone(out):
 def van(out):
     b=Builder(); body=b.material('van paint',(0.08,0.32,0.55),0.48,0.3); dark=b.material('rubber',(0.018,0.022,0.026),0.05,0.7); glass=b.material('window glass',(0.02,0.15,0.22),0.25,0.15); lamp=b.material('lamp',(1.0,0.78,0.26),0.05,0.25)
     b.node('van chassis',cube(b,'van chassis',(1.65,0.38,3.2),body,at=(0,0.56,0)))
-    b.node('van cab',cube(b,'van cab',(1.5,0.78,1.18),body,at=(0,1.12,0.68)))
-    b.node('windshield',cube(b,'windshield',(1.25,0.43,0.04),glass,at=(0,1.20,0.10)))
+    b.node('van cab',cube(b,'van cab',(1.5,0.78,1.18),body,at=(0,1.12,-0.68)))
+    b.node('windshield',cube(b,'windshield',(1.25,0.43,0.04),glass,at=(0,1.20,-1.20)))
     for x in (-0.82,0.82):
         for z in (-1.05,1.05):
             b.node('wheel',cylinder(b,'wheel',0.28,0.18,dark),translation=(x,0.28,z),rotation=(0,0,0.707,0.707))

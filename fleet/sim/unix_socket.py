@@ -9,6 +9,7 @@ into an unintended disconnect.
 """
 from __future__ import annotations
 import json
+import fcntl
 import os
 import selectors
 import socket
@@ -29,6 +30,16 @@ def main(path: str) -> int:
         os.chmod(socket_path.parent, 0o700)
     except PermissionError:
         pass
+    # Keep a stable lock inode beside the endpoint. A second simulator must fail
+    # without unlinking the first one's live socket.
+    lock_path = socket_path.with_name(socket_path.name + ".lock")
+    lock_file = lock_path.open("a+")
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"fleet socket already owned: {socket_path}", file=sys.stderr)
+        lock_file.close()
+        return 2
     try:
         socket_path.unlink()
     except FileNotFoundError:
@@ -156,6 +167,8 @@ def main(path: str) -> int:
             socket_path.unlink()
         except FileNotFoundError:
             pass
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        lock_file.close()
     return 0
 
 if __name__ == "__main__":

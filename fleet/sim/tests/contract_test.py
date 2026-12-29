@@ -14,9 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
     "vehicle_cesium_milk_truck.glb": "2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a",
-    "vehicle_delivery_van.glb": "af12ea2ba4ab8e27957558d2edcd4b40bec82f0852050bad6d55e930585bd263",
-    "warehouse_robot.glb": "f906e631c49fcb101ba39a58364817418cb658fce27521813725116d32027181",
-    "quadcopter_drone.glb": "b970f1c76e5752e623666cb3ebd6b9d8f87a9ee36c320e316d66cfaf29860e88",
+    "vehicle_delivery_van.glb": "2ac93dd45938187c38971cf513d10b8fbaff73b6a3ca4114e1485fb69390c076",
+    "warehouse_robot.glb": "dcda486a4cf50329e41ab4925bd0274183bd30948b79c5c3172210831ec319d0",
+    "quadcopter_drone.glb": "e03db40e6f7b76a999880cd81926f6246fff544e73c693d012ff3faaf6192302",
 }
 
 def check_assets() -> None:
@@ -50,6 +50,7 @@ def check_scene_contract() -> None:
     assert scene.count('_spawn_agent("drone-') >= 1
     for token in ("pose", "timestamp_us", "cmd_seq", "estopped", "park", "respawn", "release", "FleetBridge", "UPDATE_DISABLED"):
         assert token in scene, f"missing contract feature {token}"
+    assert '"%s/front" % agent["id"]' in scene, "bridge streams must use the worker's {agent}/front names"
     assert scene.count("_spawn_agent(") >= 4, "agent families are not explicitly constructed"
     assert (ROOT / "project.godot").read_text().count("30") >= 1
 
@@ -61,6 +62,8 @@ def check_unix_adapter() -> None:
             deadline = time.monotonic() + 3
             while not path.exists() and time.monotonic() < deadline: time.sleep(0.01)
             assert path.exists(), "AF_UNIX adapter did not bind"
+            duplicate = subprocess.run([sys.executable, str(ROOT / "unix_socket.py"), str(path)], capture_output=True, text=True, timeout=2)
+            assert duplicate.returncode == 2 and path.exists(), "socket lock did not protect a live simulator"
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             client.settimeout(2)
             client.connect(str(path))
