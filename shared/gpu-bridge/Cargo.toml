@@ -23,8 +23,9 @@ vulkan-video = ["moq-video/vulkan-video"]
 
 [lib]
 # cdylib: what the CARLA plugin loads through carla/include/carla_bridge.h.
+# staticlib: what the Godot Fleet module links through shared/gpu-bridge/include/gpu_bridge.h (v2 C ABI).
 # rlib: what the tests link.
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib", "rlib", "staticlib"]
 
 # Linux only: elsewhere the crate is empty, so it still builds on a Mac.
 [target.'cfg(target_os = "linux")'.dependencies]

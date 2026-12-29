@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { relay } from "./broadcast";
 
 const broadcast = { project: "cloudflare-token", name: "room/camera.hang" };
-const fallback = "https://cdn.moq.dev";
+const fallback = "https://cdn.kixel.ai";
 
 describe("relay", () => {
 	test("uses the default relay", () => {
-		expect(relay(broadcast, new URLSearchParams(), fallback)?.toString()).toBe("https://cdn.moq.dev/cloudflare-token");
+		expect(relay(broadcast, new URLSearchParams(), fallback)?.toString()).toBe("https://cdn.kixel.ai/cloudflare-token");
 	});
 
 	test("builds a Cloudflare relay from one subdomain label", () => {

@@ -46,7 +46,7 @@
 				"custom_domain": true
 			},
 			"vars": {
-				"RELAY_URL": "https://cdn.moq.dev",
+				"RELAY_URL": "https://cdn.kixel.ai",
 				"RELAY_PREFIX": "hang"
 			},
 			"secrets": {

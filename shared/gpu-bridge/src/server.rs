@@ -275,10 +275,7 @@ impl Connection<'_> {
 					bail!("stream id 0 is reserved for the connection");
 				}
 				validate(&name, &renditions)?;
-				if self.shared.admission.limited() && renditions.iter().any(|r| !matches!(r.name.as_str(), "hd" | "sd"))
-				{
-					bail!("limited streams support only hd and sd renditions");
-				}
+				self.shared.admission.validate(&renditions)?;
 				if self.streams.contains_key(&id) {
 					bail!("stream {id} is already open");
 				}
