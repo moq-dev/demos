@@ -8,8 +8,11 @@ default:
 install:
     bun install
 
+_check-js-deps:
+    @[[ -x node_modules/.bin/tsc && -x node_modules/.bin/biome ]] || { echo "missing JS dependencies; run 'just install'" >&2; exit 1; }
+
 # Run all offline checks (Rust, JS/TS, Python, CARLA C/C++/shell tests).
-check:
+check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
@@ -61,7 +64,7 @@ fix:
     cd shared/gpu-bridge && cargo fmt
 
 # Build all web apps and components.
-build:
+build: _check-js-deps
     bun run build
 
 # Rust workspace + shared GPU bridge checks.
@@ -72,11 +75,12 @@ check-rs:
     just gpu-bridge-check
 
 # JS/TS typecheck, tests, and formatting/lint.
-check-js:
+check-js: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     source shared/jobs.sh
     run_job biome bunx biome check .
+    run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
     for pkg in shared/ui boy/web carla/web world/web pointcloud/web hang/app sites voice; do
         run_job "$pkg check" bun run --cwd "$pkg" check
