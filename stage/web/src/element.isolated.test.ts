@@ -137,8 +137,17 @@ test("live state consumes each delta, discards mismatched groups and resyncs on 
 		state.appendGroup(frame("keyframe", 2)).finish();
 		await yieldNow();
 		expect(viewer.ready).toBe(true);
-		state.appendGroup(frame("keyframe", 3)).finish();
+		// A manifest that ends before revision 3 arrives must not strand the state reader.
+		const orphan = state.appendGroup(frame("keyframe", 3));
 		await yieldNow();
+		expect(viewer.ready).toBe(false);
+		manifests.finish();
+		await yieldNow();
+		orphan.finish();
+		state.appendGroup(frame("keyframe", 2)).finish();
+		await yieldNow();
+		expect(viewer.manifest?.revision).toBe(2);
+		expect(viewer.ready).toBe(true);
 		viewer.close();
 		await yieldNow();
 	} finally {
