@@ -179,7 +179,13 @@ test("re-adds a finished track and recovers after a source close", async () => {
 	expect(recovered).toBeDefined();
 	const recoveredMirror = await mirroredBroadcast(forwarder, fixture.path);
 	await waitForInfo(recoveredMirror, "audio");
+	const recoveredReader = recoveredMirror.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
 	recovered?.writeFrame({ payload: new Uint8Array([10]), timestamp: Net.Time.Timestamp.fromMillis(40) });
+	const recoveredGroup = await recoveredReader.recvGroup();
+	expect(recoveredGroup).toBeDefined();
+	expect((await recoveredGroup?.readFrame())?.payload[0]).toBe(10);
+	recoveredGroup?.close();
+	recoveredReader.close();
 	forwarder.close();
 	effect.close();
 	fixture.origin.close();
@@ -266,6 +272,25 @@ test("drops media queued during a freeze when resumed for barge-in", async () =>
 		expect((await next?.readFrame())?.payload[0]).toBe(expected);
 		next?.close();
 	}
+	reader.close();
+	forwarder.close();
+	effect.close();
+	fixture.origin.close();
+});
+
+test("does not drop the first media group when barge-in finds an idle loop", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+	const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+	await waitForInfo(mirrored, "audio");
+	forwarder.freeze(3000);
+	forwarder.resume(true);
+	const reader = mirrored.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
+	fixture.media.writeFrame({ payload: new Uint8Array([31]), timestamp: Net.Time.Timestamp.fromMillis(0) });
+	const group = await reader.recvGroup();
+	expect((await group?.readFrame())?.payload[0]).toBe(31);
+	group?.close();
 	reader.close();
 	forwarder.close();
 	effect.close();

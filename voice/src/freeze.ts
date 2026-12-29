@@ -107,7 +107,15 @@ export class ReplyForwarder {
 		if (!this.#paused) return;
 		this.#paused = false;
 		if (dropMedia) this.#generation++;
-		if (dropMedia) for (const drop of this.#mediaSubscribers) drop();
+		if (dropMedia) {
+			for (const drop of this.#mediaSubscribers) {
+				try {
+					drop();
+				} catch {
+					// A failed subscriber is already closed. Its forwarding loop cleans it up.
+				}
+			}
+		}
 		this.#remaining.set(undefined);
 		this.#freezeDispose?.();
 		this.#freezeDispose = undefined;
@@ -127,7 +135,7 @@ export class ReplyForwarder {
 		const producers = new Map<string, Net.Track.Producer>();
 		const pending = new Set<string>();
 		const pendingEnsures = new Map<string, Promise<void>>();
-		const readded = new Set<string>();
+		const readdPending = new Set<string>();
 		const fixed = new Set<string>();
 		let announced = false;
 		let catalog: Record<string, unknown> = {};
@@ -143,7 +151,7 @@ export class ReplyForwarder {
 			fixed.delete(name);
 			producer?.close();
 			route.broadcast.removeTrack(name);
-			if (readded.delete(name)) void ensure(name);
+			if (readdPending.delete(name)) void ensure(name);
 		};
 		const forward = (name: string, producer: Net.Track.Producer) => {
 			scope.run((child) =>
@@ -155,7 +163,8 @@ export class ReplyForwarder {
 						producer,
 						() => cleanup(name, producer),
 						name === CATALOG_TRACK
-							? async (frame) => {
+							? async (frame, first) => {
+									if (first) catalog = {};
 									const patch = catalogPatch(frame.payload);
 									if (!patch) return;
 									catalog = mergeCatalog(catalog, patch);
@@ -222,12 +231,14 @@ export class ReplyForwarder {
 				for await (const event of tracks) {
 					if (scope.abort.aborted || this.#closed) return;
 					if (event.kind === "added" && event.type === "track") {
-						if (producers.has(event.name)) readded.add(event.name);
+						if (producers.has(event.name) && readdPending.has(event.name)) readdPending.delete(event.name);
 						else await ensure(event.name, event.info);
 					}
-					if (event.kind === "removed" && event.type === "track") cleanup(event.name, producers.get(event.name));
-					if (event.kind === "finished" && event.type === "track" && !CONTROL_TRACKS.has(event.name))
-						this.#finished.set(true);
+					if ((event.kind === "removed" || event.kind === "finished") && event.type === "track") {
+						readdPending.add(event.name);
+						if (event.kind === "removed") cleanup(event.name, producers.get(event.name));
+						if (event.kind === "finished" && !CONTROL_TRACKS.has(event.name)) this.#finished.set(true);
+					}
 				}
 			} catch {
 				// moq-transport and older relays reject listings. Fixed/catalog discovery continues.
@@ -245,25 +256,29 @@ export class ReplyForwarder {
 		source: Net.Track.Consumer,
 		target: Net.Track.Producer,
 		onEnd: () => void,
-		beforeFrame?: (frame: Net.Group.Frame) => Promise<void>,
+		beforeFrame?: (frame: Net.Group.Frame, first: boolean) => Promise<void>,
 	): Promise<void> {
 		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
 		let generation = this.#generation;
 		const dropQueued = () => {
-			for (;;) {
-				const queued = subscriber.tryNextGroup();
-				if (!queued) return;
-				queued.close();
+			try {
+				for (;;) {
+					const queued = subscriber.tryNextGroup();
+					if (!queued) return;
+					queued.close();
+				}
+			} catch {
+				return;
 			}
 		};
-		this.#mediaSubscribers.add(dropQueued);
-		scope.cleanup(() => this.#mediaSubscribers.delete(dropQueued));
+		if (!CONTROL_TRACKS.has(name)) {
+			this.#mediaSubscribers.add(dropQueued);
+			scope.cleanup(() => this.#mediaSubscribers.delete(dropQueued));
+		}
 		try {
 			for (;;) {
 				if (scope.abort.aborted || this.#closed) return;
-				if (generation !== this.#generation) {
-					generation = this.#generation;
-				}
+				const pausedAtRead = this.#paused;
 				let group: Net.Group.Consumer | undefined;
 				try {
 					group = await subscriber.nextGroup();
@@ -276,6 +291,7 @@ export class ReplyForwarder {
 					onEnd();
 					return;
 				}
+				if (!pausedAtRead) generation = this.#generation;
 				if (!group) {
 					try {
 						target.finish();
@@ -288,12 +304,14 @@ export class ReplyForwarder {
 				}
 				let output: Net.Group.Producer | undefined;
 				let outputClosed = false;
-				const groupGeneration = generation;
+				const groupGeneration = pausedAtRead ? generation : this.#generation;
 				try {
+					let firstFrame = true;
 					for (;;) {
 						const frame = await group.readFrame();
 						if (!frame) break;
-						await beforeFrame?.(frame);
+						await beforeFrame?.(frame, firstFrame);
+						firstFrame = false;
 						if (!CONTROL_TRACKS.has(name)) {
 							await this.#waitIfPaused(scope);
 							if (groupGeneration !== this.#generation) {
