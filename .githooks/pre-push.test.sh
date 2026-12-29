@@ -89,7 +89,10 @@ expect 'just ci' "$push"
 git add code
 expect 'just ci' "$push"
 git restore --staged --worktree code
-rm "$stamp"
+# A failed rerun invalidates an earlier success on the very same commit.
+if CHANGE=fail "$real_just" ci >/dev/null 2>&1; then exit 1; fi
+[[ ! -e $stamp ]]
+expect 'just ci' "$push"
 CHANGE='head' "$real_just" ci >/dev/null
 [[ ! -e $stamp ]]
 

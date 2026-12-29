@@ -27,6 +27,8 @@ check:
 ci:
     #!/usr/bin/env bash
     set -euo pipefail
+    stamp=$(git rev-parse --git-dir)/ci-passed-head
+    rm -f "$stamp"
     start_head=$(git rev-parse HEAD)
     status=$(git status --porcelain --untracked-files=all)
     just check
@@ -34,7 +36,7 @@ ci:
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
-            echo "$start_head" > "$(git rev-parse --git-dir)/ci-passed-head"
+            echo "$start_head" > "$stamp"
         fi
     fi
 

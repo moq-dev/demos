@@ -18,7 +18,15 @@ run_job() {
     local label=$1
     shift
     if ((running >= JOBS)); then wait_job; fi
-    ( "$@" 2>&1 | awk -v label="$label" '{ print "[" label "] " $0; fflush() }' ) &
+    (
+        # Bash backgrounds jobs with SIGINT ignored. Restore Ctrl-C for
+        # the entire pipeline, including any nested pools.
+        trap - INT
+        if ! "$@" 2>&1 | awk -v label="$label" '{ print "[" label "] " $0; fflush() }'; then
+            echo "[$label] failed" >&2
+            exit 1
+        fi
+    ) &
     running=$((running + 1))
 }
 
