@@ -82,6 +82,28 @@ fn idle_stop_clears_and_another_pilot_can_take_over() {
 	assert!(lease.expire(at(1250)));
 }
 
+#[test]
+fn motion_while_stopped_counts_as_activity_but_cannot_resume_the_agent() {
+	let mut lease = ExclusiveLease::default();
+	let owner = pilot("alice", "owner");
+	assert!(lease.accept(&owner, Estop, at(0)));
+	for t in (250..=31_000).step_by(250) {
+		assert!(!lease.accept(&owner, Motion(t), at(t)));
+		assert!(lease.estopped());
+	}
+	for t in (31_250..=61_250).step_by(250) {
+		assert!(!lease.accept(&owner, Motion(31_000), at(t)));
+	}
+	assert_eq!(lease.pilot(), None);
+	assert!(!lease.estopped());
+
+	let other = pilot("bob", "other");
+	assert!(lease.accept(&other, Motion(1), at(62_000)));
+	assert!(lease.release(&other));
+	assert!(!lease.accept(&owner, Motion(31_000), at(62_250)));
+	assert!(lease.accept(&owner, Motion(0), at(62_500)));
+}
+
 #[derive(Debug, PartialEq)]
 enum Event {
 	Started(Viewer),

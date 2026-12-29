@@ -57,13 +57,15 @@ test("the initial snapshot, one-shot actions and heartbeats use separate groups"
 	expect(id).toMatch(/^[0-9a-z]{6}$/);
 	const broadcast = await origin.request(Moq.Path.from(PREFIX, id)).broadcast();
 	const track = broadcast.track("control");
-	const consumer = new Json.Snapshot.Consumer<Command>({ track });
+	const consumer = new Json.Snapshot.Consumer<Command>({ track, delay: Duration.millis(250) });
 	try {
 		expect((await track.info()).maxAge?.asMillis()).toBe(250);
 		expect((await consumer.next())?.value).toEqual({ type: "control", seq: 1, sent_ms: 0 });
+		await clock.advance(Duration.millis(248));
 		client.send({ once: (stamp) => ({ ...drive(stamp), type: "respawn" }) });
-		expect((await consumer.next())?.value).toEqual({ type: "respawn", seq: 2, sent_ms: 0 });
-		await clock.advance(Duration.millis(250));
+		// Both groups arrive before the worker reads either.
+		await clock.advance(Duration.millis(2));
+		expect((await consumer.next())?.value).toEqual({ type: "respawn", seq: 2, sent_ms: 248 });
 		expect((await consumer.next())?.value).toEqual({ type: "control", seq: 3, sent_ms: 250 });
 	} finally {
 		consumer.close();
@@ -121,4 +123,18 @@ test("a server handback ends heartbeats after ownership was confirmed", () => {
 	expect(client.status(client.viewer.peek())).toBe("piloted");
 	expect(client.status(undefined)).toBe("autonomous");
 	expect(route.announced).toBe(false);
+});
+
+test("a late status for the previous route cannot cancel a fresh claim", () => {
+	client.start();
+	const previous = required(client.viewer.peek());
+	expect(client.status(previous)).toBe("piloted");
+	client.stop();
+	client.start();
+	const current = required(client.viewer.peek());
+	expect(client.status(previous)).toBe("autonomous");
+	expect(client.viewer.peek()).toBe(current);
+	expect(client.status(current)).toBe("piloted");
+	expect(client.status(previous)).toBe("spectator");
+	expect(client.viewer.peek()).toBeUndefined();
 });

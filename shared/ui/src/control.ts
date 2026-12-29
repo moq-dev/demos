@@ -93,6 +93,8 @@ export class ControlPublisher<T> {
 	}
 
 	/** Record real input. A one-shot command such as respawn is never repeated by a heartbeat.
+	 * Lease readers must use next() with a 250 ms delay so a heartbeat cannot supersede a
+	 * buffered action. Keep safety requests like estop in snapshot until status acknowledges them.
 	 * World suspends the idle timer while a key is held. */
 	send(options: { once?: (stamp: Stamp) => T; held?: boolean } = {}): Stamp | undefined {
 		const session = this.#session.peek();
@@ -165,12 +167,18 @@ export class ControlPublisher<T> {
 /** Heartbeats for an exclusive agent. Yield when status awards it to another pilot. */
 export class LeaseClient<T> extends ControlPublisher<T> {
 	#owned = false;
+	#previous?: string;
 
 	constructor(props: Omit<ControlProps<T>, "heartbeat">) {
 		super({ ...props, heartbeat: true });
 	}
 
 	status(pilot: string | undefined): "autonomous" | "piloted" | "spectator" {
+		// A status still in flight when we restarted can name the route we just closed.
+		if (pilot !== undefined && pilot === this.#previous && this.viewer.peek() !== undefined) {
+			return "autonomous";
+		}
+		this.#previous = undefined;
 		if (pilot === undefined) {
 			// Ignore initial free status while claiming, but respect a server handback.
 			if (this.#owned) this.stop();
@@ -186,6 +194,7 @@ export class LeaseClient<T> extends ControlPublisher<T> {
 
 	override stop(): void {
 		this.#owned = false;
+		this.#previous = this.viewer.peek() ?? this.#previous;
 		super.stop();
 	}
 }

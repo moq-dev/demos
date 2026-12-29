@@ -3,11 +3,22 @@
 Code shared across multiple demos in this repository.
 
 ```text
+├── rs/      # moq-demos-common — viewer discovery, control leases, and demand parking
 ├── ui/      # @moq-demos/ui — EmbedElement base, Midnight Tide theme, DOM/formatting/sparkline/Vite/test helpers
 └── python/  # Shared Python 3.12 virtualenv, loader wrapper, and rootless systemd user-service installer
 ```
 
+## Rust helpers (`moq-demos-common`)
+
+Use [`ViewerFollower`](rs/src/viewer.rs) on a viewer prefix and [`DemandGate`](rs/src/demand.rs) on the output tracks that should wake a producer. For exclusive control, scope the follower to one agent, key [`ExclusiveLease`](rs/src/lease.rs) by the resolved viewer, and call `expire` on simulation ticks. Pass only sanitized motion values to `Motion`. Exclude timestamps and sequence numbers so heartbeats cannot prevent idle handback.
+
+Lease readers should read the `control` track in order with `moq_json::snapshot::Consumer::next` and `Config.delay` set to 250 ms, matching the publisher's maximum age. Reading only the latest snapshot can skip a one-shot command followed closely by a heartbeat.
+
+Run `cargo test -p moq-demos-common` to check the crate.
+
 ## Web UI (`@moq-demos/ui`)
+
+[`@moq-demos/ui/control`](ui/src/control.ts) exports `ControlPublisher` for input snapshots on a borrowed origin and `LeaseClient` for exclusive control with 250 ms heartbeats. Keep an emergency stop in the continuous snapshot until the server confirms it.
 
 See [`ui/EMBED.md`](ui/EMBED.md) for the custom-element embed contract, shared CSS tokens, connection lending, and how to add a new embeddable demo.
 

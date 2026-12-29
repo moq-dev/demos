@@ -3,15 +3,18 @@ use std::collections::{BTreeSet, HashMap};
 use moq_net::{Identity, Path, announce::Event, broadcast, origin};
 use tokio::{sync::oneshot, task::JoinHandle};
 
-/// One publishing run. Only the path segment is suitable for public status echoes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One publishing run. `id` is the whole path relative to the follower origin.
+/// Scope it to one agent to get a pilot ID. Never expose `identity` in status.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Viewer {
 	pub id: String,
 	pub identity: Identity,
 }
 
 /// A takeover is not proof the old publisher disconnected. Release crowd input in
-/// either case, but let an exclusive lease time out on takeover.
+/// either case, but let an exclusive lease time out on takeover. This requires
+/// continuous announcements (moq-lite-07). Older peers can report a takeover
+/// as a disconnect followed by a fresh announcement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Departure {
 	Disconnected,

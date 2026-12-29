@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use kio::clock::Instant;
@@ -20,6 +21,7 @@ struct Holder<Id> {
 	heartbeat: Instant,
 	changed: Instant,
 	estopped: bool,
+	replaced: bool,
 }
 
 /// One agent's arbitration state. Call [`Self::expire`] on simulation ticks even
@@ -28,8 +30,9 @@ pub struct ExclusiveLease<Id> {
 	watchdog: Duration,
 	idle: Duration,
 	holder: Option<Holder<Id>>,
-	// A held control must not immediately reclaim an idle lease on its next heartbeat.
-	parked: Option<(Viewer, LeaseCommand<Id>)>,
+	// At most one entry per still-followed viewer. A different pilot taking and
+	// releasing the lease must not let unattended heartbeats reclaim it.
+	parked: HashMap<Viewer, LeaseCommand<Id>>,
 }
 
 impl<Id> Default for ExclusiveLease<Id> {
@@ -44,7 +47,7 @@ impl<Id> ExclusiveLease<Id> {
 			watchdog,
 			idle,
 			holder: None,
-			parked: None,
+			parked: HashMap::new(),
 		}
 	}
 
@@ -61,7 +64,9 @@ impl<Id> ExclusiveLease<Id> {
 		let Some(holder) = &self.holder else { return false };
 		if now.saturating_duration_since(holder.changed) >= self.idle {
 			let holder = self.holder.take().unwrap();
-			self.parked = Some((holder.viewer, holder.command));
+			if !holder.replaced {
+				self.parked.insert(holder.viewer, holder.command);
+			}
 		} else if now.saturating_duration_since(holder.heartbeat) >= self.watchdog {
 			self.holder = None;
 		} else {
@@ -72,14 +77,21 @@ impl<Id> ExclusiveLease<Id> {
 
 	/// Another publisher taking the path cannot use that takeover as a release.
 	pub fn left(&mut self, viewer: &Viewer, reason: Departure) -> bool {
-		reason == Departure::Disconnected && self.release(viewer)
+		if reason == Departure::Disconnected {
+			return self.release(viewer);
+		}
+		self.parked.remove(viewer);
+		if let Some(holder) = &mut self.holder
+			&& &holder.viewer == viewer
+		{
+			holder.replaced = true;
+		}
+		false
 	}
 
 	/// Stale departures and releases by a different publisher have no effect.
 	pub fn release(&mut self, viewer: &Viewer) -> bool {
-		if self.parked.as_ref().is_some_and(|(old, _)| old == viewer) {
-			self.parked = None;
-		}
+		self.parked.remove(viewer);
 		if self.pilot() != Some(viewer) {
 			return false;
 		}
@@ -90,7 +102,7 @@ impl<Id> ExclusiveLease<Id> {
 
 impl<Id: PartialEq> ExclusiveLease<Id> {
 	/// Accept a command or heartbeat only from the owner, claiming a free lease.
-	/// Motion while stopped only refreshes the watchdog. Return true only for commands to apply.
+	/// While stopped, track motion for idle detection but never apply it.
 	#[must_use]
 	pub fn accept(&mut self, viewer: &Viewer, command: LeaseCommand<Id>, now: Instant) -> bool {
 		self.expire(now);
@@ -99,9 +111,7 @@ impl<Id: PartialEq> ExclusiveLease<Id> {
 				return false;
 			}
 			holder.heartbeat = now;
-			if holder.estopped && matches!(command, LeaseCommand::Motion(_)) {
-				return false;
-			}
+			holder.replaced = false;
 			if holder.command != command {
 				holder.changed = now;
 				holder.command = command;
@@ -109,19 +119,16 @@ impl<Id: PartialEq> ExclusiveLease<Id> {
 			match holder.command {
 				LeaseCommand::Estop => holder.estopped = true,
 				LeaseCommand::ResetEstop | LeaseCommand::Respawn => holder.estopped = false,
-				LeaseCommand::Motion(_) => {}
+				LeaseCommand::Motion(_) => return !holder.estopped,
 			}
 		} else {
-			if self
-				.parked
-				.as_ref()
-				.is_some_and(|(old, last)| old == viewer && last == &command)
-			{
+			if self.parked.get(viewer) == Some(&command) {
 				return false;
 			}
-			self.parked = None;
+			self.parked.remove(viewer);
 			self.holder = Some(Holder {
 				viewer: viewer.clone(),
+				replaced: false,
 				estopped: matches!(command, LeaseCommand::Estop),
 				command,
 				heartbeat: now,
