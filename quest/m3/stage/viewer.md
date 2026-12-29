@@ -31,10 +31,6 @@ Implementation guidance:
   - Add `stage/web` (`@moq/demo-stage`) to root `package.json` (`workspaces` and `scripts.build`), root `justfile` (`check-js`, `build`, `just stage-web`, plus a separate `just stage-smoke` Playwright recipe kept out of `just ci`), and the exports table in `shared/ui/EMBED.md`.
   - Add offline unit tests (`bun test`) covering wire encode/decode round-trips against `stage/fixtures/`, hostile-input/SHA-256/size rejection, coarse->fine LOD swap, out-of-order keyframe/manifest buffering, camera policy lock/unlock + director cut snapping, and `shared/ui/EMBED.md` idle/lending/theme contracts, plus a standalone local fixture mode exercised by `just stage-smoke` in headless Chromium without needing MuJoCo or Godot installed.
 
-## Required
-
-- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - completes the record-level hostile conformance vectors and removes binary overflow bloat before viewer decoding is written
-
 ## Related
 
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - parallel viewer extension binding `.hang` streams onto 3D surfaces and frustums

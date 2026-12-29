@@ -433,6 +433,7 @@ test("a broadcast without Hang's location, as OBS publishes, is placed locally",
 		expect(extras.location.window.position.peek()).toBeUndefined();
 		expect(extras.location.window.handle.peek()).toBeUndefined();
 
+		net.createTrack("hang/location.json");
 		catalog.set({ hang: { location: { track: "hang/location.json" } } });
 		await flush();
 		expect(extras.located.peek()).toBe(true);
