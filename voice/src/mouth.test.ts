@@ -82,3 +82,21 @@ test("every shape has a mouth file", () => {
 		expect(existsSync(new URL(`../public/voice/mouth/${shape}.svg`, import.meta.url))).toBe(true);
 	}
 });
+
+test("the homepage cat preloads all mouths and rests with reduced motion", async () => {
+	await import("@moq-demos/ui/test-dom");
+	const { default: Cat } = await import("@moq/demo-voice/cat");
+	document.documentElement.classList.add("still");
+	const cat = Cat({ babble: true, class: "logo" });
+	if (!(cat instanceof HTMLElement)) throw new Error("missing cat");
+	document.body.append(cat);
+	try {
+		expect(cat.className).toBe("logo");
+		expect(cat.shadowRoot?.querySelectorAll("image")).toHaveLength(SHAPES.length);
+		expect(cat.shadowRoot?.querySelector("image[visibility=visible]")?.getAttribute("href")).toContain("rest");
+	} finally {
+		cat.remove();
+		document.documentElement.classList.remove("still");
+	}
+	expect(cat.shadowRoot?.querySelector("svg")).toBeNull();
+});

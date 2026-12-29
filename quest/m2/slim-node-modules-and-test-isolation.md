@@ -24,6 +24,5 @@ Implementation guidance:
 
 ## Related
 
-- [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - removes another ~20+ MB of duplicate `solid-js@1.x` + `@babel/*` from `node_modules`
 - [Remove Playwright Chromium from default nix develop and slim and cache GitHub Actions](/quest/m2/slim-nix-shell-and-ci-workflows.md) - shares the deploy-time `wrangler` invocation path in `deploy.yml` / `devShells.web`
 - [Parallelize just ci checks and builds and avoid redundant pre-push reruns](/quest/m2/parallel-ci-and-smart-pre-push.md) - compounds with faster per-package test execution

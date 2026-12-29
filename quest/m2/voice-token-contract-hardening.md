@@ -31,6 +31,5 @@ Implementation guidance:
 
 ## Related
 
-- [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - parallel companion quest consuming these shared `voice/src/lib.ts` parsers inside headless `VoiceSession`
 - [Make @moq-demos/ui EmbedElement fail-closed on lent connections, theme tokens, and attributes](/quest/m2/embed-fail-closed-contract.md) - companion embed-attribute refusal mechanism for `token-url` and `url`
 - [Cap external publishers' bitrate in hang.live](/quest/m2/hang/external-rate-cap.md) - sibling `@moq/auth` publish bitrate cap on `cdn.moq.dev`
