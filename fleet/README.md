@@ -67,7 +67,9 @@ Radeon RX 9070, Mesa 26.3.2, 24-thread desktop. Other builds were using its CPU.
 
 Capture to browser canvas with all 16 agents watched: **40.6 / 49.1 / 52.0 ms**. This ends when
 headless Chromium draws the picture, so it leaves out the display's own delay. No encoder limit
-was reached: the default ceiling is 16 + 16. The container passed the same stages.
+was reached: the default ceiling is 16 + 16. The container passed the same stages without the
+browser. Tails move with the host's load: another run at 16 agents gave 29.7 fps, 32.6 / 49.5 /
+63.2 ms to the subscriber and 41.0 / 60.2 / 80.0 ms to the canvas.
 
 ### NVIDIA
 
@@ -110,7 +112,7 @@ which parks the yard until the next viewer.
 
 | Host | Watchdog handback | Control round trip |
 | --- | --- | --- |
-| AMD | 948–967 ms | 47–67 ms |
+| AMD | 948–968 ms | 47–73 ms |
 | NVIDIA | 925–979 ms | 61–74 ms |
 
 ## GPU handoff
