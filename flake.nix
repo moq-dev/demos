@@ -102,6 +102,20 @@
               pkgs.libdecor
             ];
           };
+          # Miri ships only with nightly. Keep it out of the default shell's pinned toolchain.
+          devShells.miri = pkgs.mkShell {
+            packages = [
+              pkgs.just
+              pkgs.cmake
+              pkgs.clang
+              ((quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages).nightly."2026-12-01".minimal.override {
+                extensions = [
+                  "miri"
+                  "rust-src"
+                ];
+              })
+            ];
+          };
           devShells.web = pkgs.mkShellNoCC {
             packages = with pkgs; [
               bun

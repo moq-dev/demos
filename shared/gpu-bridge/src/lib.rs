@@ -26,6 +26,8 @@
 mod backend;
 mod capacity;
 mod ffi;
+#[cfg(test)]
+mod prop;
 pub mod protocol;
 mod server;
 mod source;

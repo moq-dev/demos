@@ -3,6 +3,8 @@
 //! and upholds the Vulkan ownership and synchronization contract in the header.
 mod carla;
 #[cfg(test)]
+mod model;
+#[cfg(test)]
 mod test;
 
 use std::cell::RefCell;

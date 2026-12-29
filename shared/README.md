@@ -13,7 +13,8 @@ Code shared across multiple demos in this repository.
 ## GPU bridge
 
 Run `just gpu-bridge-check` for offline checks and `just gpu-bridge-gpu` on
-Linux with NVIDIA NVENC or AMD RADV. See [Fleet](../fleet/README.md) for
+Linux with NVIDIA NVENC or AMD RADV. `just gpu-bridge-miri` runs the FFI config,
+lease and protocol tests under Miri. See [Fleet](../fleet/README.md) for
 backend selection and worker startup, and [CARLA](../carla/README.md) for
 the v1 appliance build.
 
