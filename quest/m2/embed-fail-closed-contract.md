@@ -32,7 +32,3 @@ Implementation guidance:
 - **Tests & docs:**
   - Expand `shared/ui/src/embed.isolated.test.ts` (and add `shared/ui/src/dom.test.ts`) covering: `BorrowedConnection` runtime rejection of `close`/`enabled`/`url.set`, `#enabled` rollback when `play()` throws, constructor rejection of `--color-*`/`--font-*` declarations (while allowing comments), missing `observedAttributes` constructor failure, invalid `url` and declarative attribute/property refuse-and-recover, `"compact-only"` and `"compact-default"` layouts, and `DOM.create` class/children safety.
   - Migrate `boy/web/src/element.ts`, `carla/web/src/element.ts`, `pointcloud/web/src/element.ts`, `world/web/src/element.ts`, and `voice/src/element.ts` and update `shared/ui/EMBED.md` to reflect the enforced contract. Run `just ci`.
-
-## Related
-
-- [Consolidate @moq-demos/ui CSP asset Vite plugin, package metadata, and submodule embed docs](/quest/m2/shared-ui-embed-hardening.md) - parallel companion quest for Vite asset hosting, `boy` `sideEffects`, and `#27` docs
