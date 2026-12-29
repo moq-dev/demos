@@ -473,7 +473,7 @@ export class VoiceSession {
 					const text = data?.text;
 					switch (type) {
 						case "user-started-speaking":
-							this.#forwarder?.resume(true);
+							this.#forwarder?.resume();
 							player.reset();
 							log.reset();
 							break;
