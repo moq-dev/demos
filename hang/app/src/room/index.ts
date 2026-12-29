@@ -42,7 +42,7 @@ export class Room {
 	constructor(props: RoomProps) {
 		this.connection = props.connection;
 		this.local = props.local;
-		this.#signals.set(this.local.core.enabled, true, false);
+		this.#signals.cleanup(this.local.publish());
 		this.space = new Space(props.canvas);
 
 		// Our camera's tile is up for as long as we're in the room, and our screen's while we share it.
@@ -67,7 +67,9 @@ export class Room {
 		// The connection URL already carries the room, so the whole origin is the room.
 		const room = new MoqRoom({
 			origin: this.connection.origin,
-			identity: this.local.identity,
+			// Keep filtering our own announcements until the publisher has withdrawn them.
+			identity: this.local.core.in.identity,
+			enabled: this.local.core.enabled,
 			viewers: this.connection.viewers,
 		});
 		this.#signals.cleanup(() => room.close());

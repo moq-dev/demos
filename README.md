@@ -18,7 +18,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 
 | Directory | Contents | Description |
 | --- | --- | --- |
-| [`shared/`](shared/) | `@moq-demos/ui`, `shared/python/` | Shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
+| [`shared/`](shared/) | `moq-demos-common`, `@moq-demos/ui`, `shared/python/` | Viewer following, demand parking, teleop leases and `@moq-demos/ui/control`, shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
 | [`fleet/`](fleet/) | `moq-fleet-bridge` | In-progress Godot 4 GPU bridge gate for a future CARLA replacement; see [`docs/fleet-engine-spike.md`](docs/fleet-engine-spike.md). |
 
 ## Development
@@ -33,6 +33,8 @@ just ci
 
 - `just check` runs all offline Rust, JS/TS, Python, shell, and CARLA plugin checks.
 - `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
+- Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
+- The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available.
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
 - Deploy recipes use `nix develop .#web --command wrangler …` so the CLI comes from the pinned Nix packages.

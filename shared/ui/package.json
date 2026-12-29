@@ -6,6 +6,7 @@
 	"description": "Shared embed base, theme, DOM, formatting, sparkline, Vite, and test helpers for MoQ demos",
 	"license": "(MIT OR Apache-2.0)",
 	"exports": {
+		"./control": "./src/control.ts",
 		".": "./src/index.ts",
 		"./dom": "./src/dom.ts",
 		"./embed": "./src/embed.ts",
@@ -21,12 +22,13 @@
 		"test": "bun test --only-failures --pass-with-no-tests --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},
 	"dependencies": {
+		"@moq/clock": "^0.22.1",
+		"@moq/json": "^0.22.2",
 		"@moq/net": "^0.22.3",
 		"@moq/signals": "^0.22.1"
 	},
 	"devDependencies": {
 		"@happy-dom/global-registrator": "21.0.4",
-		"@moq/clock": "^0.22.1",
 		"@types/bun": "^1.5.0",
 		"rolldown": "^1.6.0",
 		"typescript": "7.1.2",

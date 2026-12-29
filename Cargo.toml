@@ -3,12 +3,13 @@ resolver = "3"
 members = [
 	"boy/rs",
 	"pointcloud/rs",
+	"shared/rs",
 	"world/rs",
 ]
-# carla/bridge has its own workspace and Cargo.lock so carla/build/build.sh can
-# compile it standalone inside the Debian bullseye container for CARLA 0.9.16.
+# The GPU bridges build independently, including CARLA's Debian bullseye build.
 exclude = [
 	"carla/bridge",
+	"fleet/bridge",
 ]
 
 [workspace.package]
@@ -20,3 +21,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.lints.clippy]
 allow_attributes_without_reason = "warn"
+
+# Keep workspace crates debuggable without linking dependency debuginfo.
+[profile.dev.package."*"]
+debug = false

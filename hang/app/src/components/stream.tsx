@@ -171,9 +171,7 @@ export function StreamButton(props: { name: string; room: Room }): JSX.Element {
 								</Show>
 							}
 						>
-							{(minted) => (
-								<Details minted={minted()} room={props.room} picked={picked()} onPick={setPicked} />
-							)}
+							{(minted) => <Details minted={minted()} room={props.room} picked={picked()} onPick={setPicked} />}
 						</Show>
 					</div>
 				</div>
@@ -241,8 +239,8 @@ function Details(props: {
 			<section class="flex flex-col gap-2">
 				<h3 class="font-semibold">Stream in</h3>
 				<p class="text-sm text-gray-400">
-					In OBS's MoQ dock or moq-studio, enter this relay URL and broadcast. Your stream joins the hang as
-					its own tile.
+					In OBS's MoQ dock or moq-studio, enter this relay URL and broadcast. Your stream joins the hang as its own
+					tile.
 				</p>
 				<Copy label="Relay URL" value={Stream.url(external().relay, external().publish)} />
 				<Copy label="Broadcast" value={Stream.broadcast(external())} />
@@ -296,8 +294,8 @@ function Details(props: {
 
 			<p class="text-sm text-gray-400">
 				Install the CLI with <code>curl -fsSL https://moq.sh | sh</code>. These tokens work until{" "}
-				{new Date(props.minted.expires.asUnixMillis()).toLocaleTimeString()}; anyone holding them can stream
-				into or watch this hang.
+				{new Date(props.minted.expires.asUnixMillis()).toLocaleTimeString()}; anyone holding them can stream into or
+				watch this hang.
 			</p>
 		</div>
 	);
