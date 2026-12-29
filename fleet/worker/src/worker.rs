@@ -45,7 +45,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	let mut sim = Sim::connect(&options.sim_socket).await?;
 	let bridge = Bridge::connect(&options.bridge_socket).await?;
 	// The roster comes from a pose, and a parked simulator sends none.
-	sim.send(Command::Park { active: false })?;
+	sim.send(Command::Park { active: false });
 	let first = sim.next().await?;
 
 	let (events, mut inputs) = mpsc::channel(1);
@@ -277,7 +277,7 @@ impl Worker {
 		let wanted: Vec<u8> = self.cameras.iter().map(Camera::wanted).collect();
 		let awake = self.status_demand.wanted() || wanted.iter().any(|mask| *mask != 0);
 		if awake && !self.awake {
-			self.sim.send(Command::Park { active: false })?;
+			self.sim.send(Command::Park { active: false });
 		}
 		for (camera, mask) in self.cameras.iter_mut().zip(wanted) {
 			if camera.fault.is_some() || !camera.admission.request(mask) {
@@ -295,10 +295,10 @@ impl Worker {
 			}
 			for agent in &mut self.agents {
 				for command in agent.teleop.park() {
-					self.sim.send(command)?;
+					self.sim.send(command);
 				}
 			}
-			self.sim.send(Command::Park { active: true })?;
+			self.sim.send(Command::Park { active: true });
 			self.awake = false;
 			// The last word until somebody watches again.
 			self.publish()?;
@@ -404,7 +404,7 @@ impl Worker {
 			.find(|agent| agent.pose.id == id)
 			.context("a viewer of an unknown agent")?;
 		for command in agent.teleop.apply(event, clock::now()) {
-			self.sim.send(command)?;
+			self.sim.send(command);
 		}
 		Ok(())
 	}
@@ -426,7 +426,7 @@ impl Worker {
 		let now = clock::now();
 		for agent in &mut self.agents {
 			for command in agent.teleop.expire(now) {
-				self.sim.send(command)?;
+				self.sim.send(command);
 			}
 		}
 		Ok(())

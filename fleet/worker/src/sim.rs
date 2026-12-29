@@ -1,18 +1,18 @@
 //! The simulator's newline-delimited JSON socket.
 
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
 /// Far above 16 agents' poses, and small enough to buffer.
 const MAX_LINE: u64 = 1 << 20;
-/// Room for every agent to be handed back at once.
-const COMMANDS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -113,11 +113,55 @@ pub enum Command {
 	},
 }
 
+impl Command {
+	/// Whether this makes an unsent `older` command pointless: only the last of a kind
+	/// matters to each agent.
+	fn supersedes(&self, older: &Self) -> bool {
+		std::mem::discriminant(self) == std::mem::discriminant(older) && self.agent() == older.agent()
+	}
+
+	fn agent(&self) -> Option<&str> {
+		match self {
+			Self::Control { agent, .. }
+			| Self::Release { agent }
+			| Self::Estop { agent, .. }
+			| Self::Respawn { agent } => Some(agent),
+			Self::Park { .. } => None,
+		}
+	}
+}
+
+/// Commands the simulator has not read yet. Anyone can send motion as fast as they like, so
+/// this holds at most one of each kind per agent.
+#[derive(Default)]
+struct Outbox {
+	queue: Mutex<VecDeque<Command>>,
+	ready: Notify,
+}
+
+impl Outbox {
+	fn push(&self, command: Command) {
+		let mut queue = self.queue.lock().expect("outbox poisoned");
+		queue.retain(|older| !command.supersedes(older));
+		queue.push_back(command);
+		self.ready.notify_one();
+	}
+
+	async fn next(&self) -> Command {
+		loop {
+			if let Some(command) = self.queue.lock().expect("outbox poisoned").pop_front() {
+				return command;
+			}
+			self.ready.notified().await;
+		}
+	}
+}
+
 /// One connection. Dropping it closes the socket, which makes the simulator hand every
 /// agent back to autonomy.
 pub struct Sim {
 	poses: mpsc::Receiver<Result<Pose>>,
-	commands: mpsc::Sender<Command>,
+	commands: Arc<Outbox>,
 	_tasks: JoinSet<()>,
 }
 
@@ -128,7 +172,8 @@ impl Sim {
 			.with_context(|| format!("connect to the simulator at {}", path.display()))?;
 		let (reader, mut writer) = socket.into_split();
 		let (poses_tx, poses) = mpsc::channel(4);
-		let (commands, mut commands_rx) = mpsc::channel::<Command>(COMMANDS);
+		let commands = Arc::new(Outbox::default());
+		let outbox = commands.clone();
 		let mut tasks = JoinSet::new();
 		tasks.spawn(async move {
 			let mut reader = BufReader::new(reader);
@@ -141,8 +186,8 @@ impl Sim {
 			}
 		});
 		tasks.spawn(async move {
-			while let Some(command) = commands_rx.recv().await {
-				let mut line = serde_json::to_vec(&command).expect("commands are plain JSON");
+			loop {
+				let mut line = serde_json::to_vec(&outbox.next().await).expect("commands are plain JSON");
 				line.push(b'\n');
 				// The reader reports why the socket ended.
 				if writer.write_all(&line).await.is_err() {
@@ -161,11 +206,9 @@ impl Sim {
 		self.poses.recv().await.context("the simulator reader stopped")?
 	}
 
-	/// Never waits: a simulator that stopped reading must not stall video.
-	pub fn send(&self, command: Command) -> Result<()> {
-		self.commands
-			.try_send(command)
-			.context("the simulator stopped reading commands")
+	/// Never waits or fails: a simulator that stopped reading must not stall video.
+	pub fn send(&self, command: Command) {
+		self.commands.push(command);
 	}
 }
 
@@ -196,6 +239,47 @@ mod tests {
 		for bad in ["", "{\"type\":\"pose\"}\n", "{\"type\":\"other\"}\n", "{}"] {
 			assert!(read(&mut bad.as_bytes()).await.is_err(), "{bad:?}");
 		}
+	}
+
+	#[tokio::test]
+	async fn a_stalled_simulator_keeps_only_the_last_command_of_each_kind() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("sim");
+		let listener = tokio::net::UnixListener::bind(&path).unwrap();
+		let sim = Sim::connect(&path).await.unwrap();
+		let (mut socket, _) = listener.accept().await.unwrap();
+		const COUNT: u64 = 20_000;
+		for cmd_seq in 1..=COUNT {
+			for agent in ["a", "b"] {
+				sim.send(Command::Control {
+					agent: agent.into(),
+					cmd_seq,
+					motion: Motion::Robot {
+						linear: 1.,
+						angular: 0.,
+					},
+				});
+			}
+			if cmd_seq % 100 == 0 {
+				// Let the writer fill the socket.
+				tokio::task::yield_now().await;
+			}
+		}
+		sim.send(Command::Release { agent: "a".into() });
+		assert!(sim.commands.queue.lock().unwrap().len() <= 3);
+		let mut lines = BufReader::new(&mut socket).lines();
+		let mut last = std::collections::HashMap::new();
+		loop {
+			let line: serde_json::Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+			if line["type"] == "release" {
+				break;
+			}
+			last.insert(
+				line["agent"].as_str().unwrap().to_owned(),
+				line["cmd_seq"].as_u64().unwrap(),
+			);
+		}
+		assert_eq!((last["a"], last["b"]), (COUNT, COUNT));
 	}
 
 	#[test]
