@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -44,4 +45,8 @@ def test_hostile_vector_rejected(row: dict[str, str]) -> None:
 def test_multiple_directors_rejected() -> None:
     cameras = tuple(CameraPose(i, Transform((0, 0, 0), (0, 0, 0, 1)), 60, 0.1, 10, True) for i in range(2))
     with pytest.raises(ValueError, match="multiple directors"):
-        decode_state(encode_state(StateFrame(1, 0, (), cameras, True)))
+        encode_state(StateFrame(1, 0, (), cameras, True))
+    data = bytearray(encode_state(StateFrame(1, 0, (), (cameras[0], replace(cameras[1], director_active=False)), True)))
+    data[20 + 36 + 2] = 1
+    with pytest.raises(ValueError, match="multiple directors"):
+        decode_state(data)

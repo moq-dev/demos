@@ -94,6 +94,11 @@ fn put_pose(out: &mut Vec<u8>, pose: &Pose) -> Result<()> {
 pub fn encode_state(frame: &StateFrame) -> Result<Vec<u8>> {
 	ensure!(frame.entities.len() <= MAX_ENTITIES, "too many entities");
 	ensure!(frame.cameras.len() <= MAX_CAMERAS, "too many cameras");
+	ensure!(frame.revision > 0, "invalid manifest revision");
+	ensure!(
+		frame.cameras.iter().filter(|c| c.flags != 0).count() <= 1,
+		"multiple directors"
+	);
 	ensure!(
 		frame.entities.iter().map(|e| e.id).collect::<HashSet<_>>().len() == frame.entities.len(),
 		"duplicate entity id"
@@ -395,6 +400,17 @@ mod test {
 			assert_eq!(frame.cameras, cameras);
 			assert_eq!(encode_state(&frame).unwrap(), bytes);
 		}
+	}
+
+	#[test]
+	fn rejects_multiple_directors() {
+		let mut frame = decode(&fixture("state-keyframe.bin")).unwrap();
+		let mut bytes = encode_state(&frame).unwrap();
+		let second = HEADER_BYTES + frame.entities.len() * ENTITY_BYTES + CAMERA_BYTES;
+		bytes[second + 2] = 1;
+		assert!(decode(&bytes).is_err());
+		frame.cameras[1].flags = 1;
+		assert!(encode_state(&frame).is_err());
 	}
 
 	#[test]

@@ -258,7 +258,8 @@ just stage-mujoco --connect http://localhost:4443 --camera-video
 **Godot 4** ([details](godot/README.md)) exports a yard with two delivery bots
 and a rover from an unmodified headless engine. It also publishes `stage/bay`,
 so rename the MuJoCo stage to run both. Here Godot's screen shows MuJoCo's
-wrist camera.
+wrist camera, stretched from 4:3 to 16:9. Without `--serve`, the recipe runs a
+smoke test and exits.
 
 ```sh
 just stage-mujoco --connect http://localhost:4443 --name robots --camera-video

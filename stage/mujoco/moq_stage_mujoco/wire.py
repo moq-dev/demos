@@ -68,10 +68,12 @@ def encode_state(frame: StateFrame) -> bytes:
     cameras = tuple(frame.cameras)
     if len(entities) > MAX_ENTITIES or len(cameras) > MAX_CAMERAS:
         raise ValueError("state record count overflow")
-    if frame.manifest_revision < 0 or frame.manifest_revision > 0xFFFFFFFF:
+    if frame.manifest_revision < 1 or frame.manifest_revision > 0xFFFFFFFF:
         raise ValueError("manifest revision out of range")
     if frame.timestamp_us < 0 or frame.timestamp_us > 0xFFFFFFFFFFFFFFFF:
         raise ValueError("timestamp out of range")
+    if sum(camera.director_active for camera in cameras) > 1:
+        raise ValueError("multiple directors")
     out = bytearray(
         HEADER.pack(
             1, 1 if frame.keyframe else 0, 0, frame.manifest_revision, frame.timestamp_us, len(entities), len(cameras)
