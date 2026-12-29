@@ -24,7 +24,7 @@ Decided 2026-12-28 (resource/concurrency audit, `/quest-plan`):
 - ✅ Pin the sim↔worker Unix-socket NDJSON IPC contract below so `scene.md` runs in parallel with the relay worker and web player once `bridge-gate.md` passes (all converging into `packaging-and-acceptance.md`), removing serial hops from the fleet critical path without relaxing the `bridge-gate.md` renderer gate.
 
 Decided 2026-12-28 (maintainer, `/quest-plan` interview):
-- ✅ Split `teleop.md` (`[M]`) into parallel `worker.md` (`[S]`, Rust `fleet/worker`) and [`web.md`](/quest/m2/fleet/web.md) (`[S]`, TypeScript `@moq/demo-fleet`) on the pinned `fleet/status` and `viewer/fleet` MoQ JSON contract below, keeping both behind `bridge-gate.md` alongside `scene.md` so post-gate work fans out 3-way while preserving the Godot Vulkan bridge kill-switch (rejected: unblocking `web.md` / `worker.md` ahead of `bridge-gate.md`; keeping `teleop.md` combined).
+- ✅ Split `teleop.md` (`[M]`) into parallel `worker.md` (`[S]`, Rust `fleet/worker`) and `@moq/demo-fleet` (`[S]`, TypeScript) on the pinned `fleet/status` and `viewer/fleet` MoQ JSON contract below, keeping both behind `bridge-gate.md` alongside `scene.md` so post-gate work fans out 3-way while preserving the Godot Vulkan bridge kill-switch (rejected: unblocking teleop work ahead of `bridge-gate.md`; keeping `teleop.md` combined).
 
 ### Shared Fleet Architecture & Wire Contract
 
@@ -35,7 +35,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
   - `fleet/web` (TypeScript, `@moq/demo-fleet`, `web.md`) consumes `fleet/{agentId}/{camera}.hang` and `fleet/status` over MoQ and publishes exclusive viewer commands to `viewer/fleet/{agentId}/{driverId}`.
 - **Sim ↔ Worker NDJSON IPC Contract (enabling `scene.md` and `worker.md` to build in parallel after `bridge-gate.md`):**
   - **Transport & socket path:** Local Unix stream socket (`AF_UNIX`, `SOCK_STREAM`) carrying UTF-8 newline-delimited JSON objects (`\n`). Configured via `FLEET_SIM_SOCKET` / `--sim-socket`, defaulting to `${XDG_RUNTIME_DIR:-/tmp}/fleet-sim/sim.sock` (parent directory mode `0700`).
-  - **Coordinates & units:** Godot right-handed **Y-up** world metres (`+X` right, `+Y` up, `-Z` forward); orientation (`yaw`, `pitch`, `roll`) in **radians**; `speed` in **m/s**.
+  - **Coordinates & units:** Godot right-handed **Y-up** world metres (`+X` right, `+Y` up, `-Z` forward); orientation (`yaw`, `pitch`, `roll`) in **radians**; `speed` in **m/s**. Commands share these axes: drone `vy` climbs and `vz` is negative forward, and positive `steer`, `angular`, and `yaw_rate` turn left (counter-clockwise from above).
   - **`fleet/sim` → `fleet/worker` (30 Hz):** `{"type":"pose","seq":u64,"timestamp_us":u64,"parked":bool,"agents":[{"id":str,"kind":"car"|"robot"|"drone","x":f64,"y":f64,"z":f64,"yaw":f64,"pitch":f64,"roll":f64,"speed":f64,"estopped":bool,"cmd_seq":u64|null}]}` where `"cmd_seq"` is `null` while autonomous and echoes the latest accepted command's `cmd_seq` while under teleop so `fleet/worker` can compute control RTT.
   - **`fleet/worker` → `fleet/sim`:**
     - `{"type":"control","agent":str,"cmd_seq":u64,"kind":"car","throttle":f32,"steer":f32,"brake":f32}` (clamped `[-1, 1]` / `[0, 1]`)

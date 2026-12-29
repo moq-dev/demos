@@ -23,4 +23,4 @@ Implementation guidance:
 ## Related
 
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
-- [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - parallel browser player integrated in `packaging-and-acceptance.md`
+- `@moq/demo-fleet` - browser player integrated in `packaging-and-acceptance.md`
