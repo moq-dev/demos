@@ -1733,6 +1733,7 @@ dependencies = [
  "hang",
  "kio",
  "moq-audio",
+ "moq-demos-common",
  "moq-json",
  "moq-mux",
  "moq-net",
@@ -1771,6 +1772,17 @@ dependencies = [
  "usage-rs",
  "webpki-roots",
  "x509-parser",
+]
+
+[[package]]
+name = "moq-demos-common"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "kio",
+ "moq-net",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1864,6 +1876,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "kio",
+ "moq-demos-common",
  "moq-json",
  "moq-net",
  "moq-tokio",
@@ -1966,6 +1979,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "kio",
+ "moq-demos-common",
  "moq-json",
  "moq-mux",
  "moq-net",

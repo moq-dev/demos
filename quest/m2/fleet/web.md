@@ -11,7 +11,7 @@ Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`worker.md`](/
 Implementation guidance:
 - **Embeddable surface (`fleet/web`, `@moq/demo-fleet`):**
   - Implement `shared/ui/EMBED.md` verbatim: `./element` (`<moq-fleet>`) and `./embed` (headless `FleetController` + compact 16:9 front-page stage with borrowed `Moq.Connection`, `paused` attribute, idle when off-screen/hidden, inherited semantic CSS tokens with Midnight Tide fallbacks via `var(...)` private `--_*` aliases).
-  - Structure the UI cleanly around `Watch.Player`, `@moq-demos/ui/control` (`ControlPublisher`, if [`shared-teleop-primitives.md`](/quest/m2/shared-teleop-primitives.md) has landed), and small signal-driven `@moq-demos/ui/dom` views (`MapView`, `PovView`, `CompactSwitcher`)—do **not** port `carla/web/src/player.ts`'s 1,237-line raw-HTML closure, legacy shared-driver/estop fallbacks, or `carla/web/src/wheel.ts`'s custom steering-wheel calibration modal.
+  - Structure the UI cleanly around `Watch.Player`, `@moq-demos/ui/control` (`ControlPublisher`), and small signal-driven `@moq-demos/ui/dom` views (`MapView`, `PovView`, `CompactSwitcher`)—do **not** port `carla/web/src/player.ts`'s 1,237-line raw-HTML closure, legacy shared-driver/estop fallbacks, or `carla/web/src/wheel.ts`'s custom steering-wheel calibration modal.
 - **Full & compact modes speaking the pinned MoQ contract (`quest/m2/fleet/README.md`):**
   - Subscribe to broadcast `fleet/status` (track `status`, `moq-json` snapshot) and `fleet/{agentId}/{cam}.hang` (`sd` on hover/preview, `hd` on focused POV), rendering capacity/degraded/spectator notices cleanly when the worker reports per-camera `cameras[].video_state` (`sd_fallback` / `unavailable`) or another pilot holds the lease.
   - Full mode: interactive 2D fleet map/grid showing all 16+ agents color-coded by kind (`car`, `robot`, `drone`) and lease state (`autonomous` / `piloted` / `spectator`), hover for instant `sd` preview, select for `hd` POV + telemetry HUD (video latency, control RTT from echoed `cmd_seq`/`cmd_sent_ms`, active rendition, encoder-capacity notice).
@@ -30,4 +30,3 @@ Implementation guidance:
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
 - [Build Rust fleet teleop relay worker](/quest/m2/fleet/worker.md) - parallel MoQ relay worker speaking the same `fleet/status` and `viewer/fleet` contract
 - [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - parallel simulator implementation
-- [Extract shared demo teleop lease, viewer-follower, and demand primitives](/quest/m2/shared-teleop-primitives.md) - provides the shared `@moq-demos/ui/control` `ControlPublisher` helper

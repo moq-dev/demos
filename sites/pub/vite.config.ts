@@ -16,7 +16,8 @@ export default defineConfig({
 		emptyOutDir: true,
 	},
 	server: {
-		port: 5174,
+		port: Number(process.env.PORT || 5174),
+		strictPort: Boolean(process.env.PORT),
 		// sites/lib is shared with moq.watch, so it lives outside this root.
 		fs: { allow: ["../.."] },
 	},

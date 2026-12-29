@@ -3,6 +3,7 @@ resolver = "3"
 members = [
 	"boy/rs",
 	"pointcloud/rs",
+	"shared/rs",
 	"world/rs",
 ]
 # The GPU bridges build independently, including CARLA's Debian bullseye build.

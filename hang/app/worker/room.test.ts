@@ -1,6 +1,14 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import * as MoqAuth from "@moq/auth";
-import { type External, type Grant, isValidRoom, secret } from "../src/protocol";
+import {
+	type External,
+	type Grant,
+	isValidRoom,
+	parseExternal,
+	parseGrant,
+	ROOM_NAME_ERROR,
+	secret,
+} from "../src/protocol";
 import * as Room from "./room";
 
 // @moq/clock's host clock reads wall time from Date, so pinning it pins token times.
@@ -155,9 +163,72 @@ test("an external publisher streams only as its fresh identity, until it expires
 	await expect(MoqAuth.Key.verify(key, mint.subscribe)).rejects.toThrow("expired");
 });
 
-test("signing rejects a wildcard identity even outside the join route", async () => {
+test("direct joins require a routable room and exactly one literal participant identity", async () => {
 	const { env } = await relay();
-	await expect(Room.join(env, "friends", "guest/**")).rejects.toThrow();
+	for (const path of [
+		"",
+		"*",
+		"**",
+		"guest",
+		"guest/",
+		"guest/.",
+		"guest/..",
+		"guest/**",
+		"guest/a/b",
+		"guest/a/",
+		"/guest/a",
+		"admin/a",
+		"external/*",
+		"external/%2e",
+		"external/a b",
+	]) {
+		await expect(Room.join(env, "friends", path)).rejects.toThrow("participant path");
+	}
+	for (const room of [...dotSegments, tooLong, "one/two", "**"]) {
+		await expect(Room.join(env, room, "guest/a")).rejects.toThrow(ROOM_NAME_ERROR);
+	}
+	expect((await Room.join(env, "friends", "external/a.b_-1")).path).toBe("external/a.b_-1");
+});
+
+test("both token routes append a nested prefix after the base URL and forbid caching", async () => {
+	const { key, env, post } = await routes();
+	env.RELAY_PREFIX = "team/hang";
+	for (const base of ["http://localhost:4443/v1", "http://localhost:4443/v1/"]) {
+		env.RELAY_URL = base;
+		for (const action of ["join", "external"]) {
+			const response = await post(`/room/friends/${action}`, "{}");
+			expect(response.headers.get("Cache-Control")).toBe("no-store");
+			const raw = await response.json();
+			const grant = action === "join" ? parseGrant(raw) : parseExternal(raw);
+			expect(grant.relay).toBe("http://localhost:4443/v1/team/hang/friends");
+			const token = "token" in grant ? grant.token : grant.publish;
+			expect((await MoqAuth.Key.verify(key, token)).root).toBe("team/hang/friends");
+		}
+	}
+});
+
+test("invalid relay bindings leave both routes unavailable without returning key material", async () => {
+	const { key, env } = await relay();
+	using logged = spyOn(console, "error").mockImplementation(() => {});
+	for (const invalid of [
+		...["", "relative", "ftp://example.com"].map((RELAY_URL) => ({ RELAY_URL })),
+		...["", "/hang", "hang/", "x//y", ".", "x/../y", "%2E", "x?y", "x#y", "**"].map((RELAY_PREFIX) => ({
+			RELAY_PREFIX,
+		})),
+		{ RELAY_SECRET: "broken" },
+		{ RELAY_SECRET: JSON.stringify({ ...key, key_ops: ["verify"] }) },
+	]) {
+		for (const action of ["join", "external"]) {
+			const request = new Request(`https://hang.example/room/friends/${action}`, { method: "POST", body: "{}" });
+			const response = await Room.route(request, { ...env, ...invalid });
+			expect(response?.status).toBe(503);
+			expect(response?.headers.get("content-type")).toStartWith("text/plain");
+			expect(await response?.text()).toBe("Relay signing is unavailable");
+			const message = logged.mock.calls.at(-1)?.[0];
+			expect(message).toContain(Object.keys(invalid)[0]);
+			expect(message).not.toContain(env.RELAY_SECRET);
+		}
+	}
 });
 
 const dotSegments = [".", "..", "%2e%2e", "%2E", ""];
