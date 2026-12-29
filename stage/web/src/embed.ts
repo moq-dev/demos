@@ -79,6 +79,7 @@ export class Stage {
 				let loader: AssetLoader | undefined;
 				let currentGroup: bigint | undefined;
 				const initial = Promise.withResolvers<void>();
+				let manifestChanged = Promise.withResolvers<void>();
 				session.cleanup(() => {
 					initial.resolve();
 					state.close();
@@ -122,6 +123,8 @@ export class Stage {
 							const camera = new CameraController(manifest);
 							this.#camera = camera;
 							currentGroup = undefined;
+							manifestChanged.resolve();
+							manifestChanged = Promise.withResolvers<void>();
 							initial.resolve();
 							this.#message = "Waiting for keyframe…";
 							this.#assetWarning = "";
@@ -169,6 +172,7 @@ export class Stage {
 							}
 							if (!group) break;
 							let index = 0;
+							let buffered: { revision: number; payloads: Uint8Array[] } | undefined;
 							try {
 								for (;;) {
 									const frame = await group.readFrame();
@@ -176,7 +180,31 @@ export class Stage {
 									if (!frame) break;
 									this.stats.stateBytes += frame.payload.byteLength;
 									this.sample();
+									if (buffered) {
+										buffered.payloads.push(frame.payload);
+										index++;
+										continue;
+									}
 									const camera = this.#camera;
+									let header: ReturnType<typeof decodeState> | undefined;
+									try {
+										header = decodeState(frame.payload);
+									} catch {
+										this.#camera?.invalidateGroup();
+										currentGroup = undefined;
+										this.#message = "Waiting for keyframe…";
+										index++;
+										continue;
+									}
+									if (
+										index === 0 &&
+										header.keyframe &&
+										(!camera || header.manifestRevision !== camera.manifest.revision)
+									) {
+										buffered = { revision: header.manifestRevision, payloads: [frame.payload] };
+										index++;
+										continue;
+									}
 									if (camera && (index === 0 || currentGroup === group.start)) {
 										try {
 											const decoded = decodeState(frame.payload, camera.manifest);
@@ -198,6 +226,35 @@ export class Stage {
 								this.#message = "Waiting for keyframe…";
 							} finally {
 								group.close();
+							}
+							if (buffered) {
+								while (!session.abort.aborted) {
+									const camera = this.#camera;
+									if (camera?.manifest.revision === buffered.revision) break;
+									if (camera && camera.manifest.revision > buffered.revision) {
+										buffered = undefined;
+										break;
+									}
+									const changed = manifestChanged.promise;
+									await changed;
+								}
+								if (session.abort.aborted) return;
+								const camera = this.#camera;
+								if (buffered && camera?.manifest.revision === buffered.revision) {
+									try {
+										for (const [frameIndex, payload] of buffered.payloads.entries()) {
+											const decoded = decodeState(payload, camera.manifest);
+											if (decoded.keyframe !== (frameIndex === 0) || !camera.apply(decoded))
+												throw new Error("Missing matching keyframe");
+										}
+										currentGroup = group.start;
+										this.#message = "";
+									} catch {
+										camera.invalidateGroup();
+										currentGroup = undefined;
+										this.#message = "Waiting for keyframe…";
+									}
+								}
 							}
 						}
 					} catch (error) {

@@ -174,8 +174,7 @@ export class StageRenderer {
 				if (!group) continue;
 				const next = scene.clone(true);
 				const previous = this.#geometry.get(entity.id);
-				if (previous instanceof THREE.Mesh) dispose(previous);
-				else previous?.removeFromParent();
+				if (previous) dispose(previous);
 				group.add(next);
 				this.#geometry.set(entity.id, next);
 			}
@@ -273,7 +272,7 @@ export class StageRenderer {
 		this.#controls?.dispose();
 		this.#splats?.dispose();
 		this.#spark?.dispose();
-		for (const object of this.#geometry.values()) if (object instanceof THREE.Mesh) dispose(object);
+		for (const object of this.#geometry.values()) dispose(object);
 		for (const source of this.#models.values()) dispose(source);
 		this.scene.clear();
 		this.#renderer?.dispose();
