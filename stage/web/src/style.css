@@ -125,6 +125,71 @@ button[aria-pressed="true"]:hover:enabled {
 	color: var(--_ink);
 	font: 600 0.86rem var(--_font-mono);
 }
+.teleop {
+	position: absolute;
+	top: 1rem;
+	right: 1rem;
+	display: grid;
+	gap: 0.5rem;
+	width: 15rem;
+	max-width: calc(50% - 1rem);
+	max-height: calc(100% - 2rem);
+	box-sizing: border-box;
+	overflow: auto;
+	padding: 0.6rem;
+	border: 1px solid var(--_line-strong);
+	border-radius: 0.8rem;
+	background: var(--_scrim);
+	box-shadow: 0 4px 16px #0002;
+	backdrop-filter: blur(12px);
+	font-size: 0.75rem;
+}
+.teleop label {
+	padding: 0;
+}
+.teleop select {
+	flex: 1;
+	max-width: 100%;
+}
+.teleop p {
+	margin: 0;
+	overflow-wrap: anywhere;
+	color: var(--_ink-2);
+}
+.teleop[hidden],
+.teleop [hidden],
+.teleop p:empty {
+	display: none;
+}
+.teleop[data-phase="spectating"] #lease {
+	color: var(--_marker);
+}
+.teleop[data-phase="piloting"] #lease {
+	color: var(--_accent);
+}
+.teleop #alert {
+	color: var(--_danger);
+	font-weight: 700;
+}
+.teleop strong {
+	margin-left: 0.4rem;
+	color: var(--_ink);
+	font: 600 0.75rem var(--_font-mono);
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+}
+.teleop .actions button {
+	padding: 0.4rem 0.7rem;
+	font-size: 0.72rem;
+}
+#estop,
+#estop:hover:enabled {
+	background: var(--_danger);
+	color: #1a0505;
+}
 #rate {
 	color: var(--_accent);
 }
@@ -144,5 +209,13 @@ button[aria-pressed="true"]:hover:enabled {
 	}
 	.toolbar {
 		top: 0.5rem;
+	}
+	.teleop {
+		top: 3.25rem;
+		right: 0.5rem;
+		max-height: calc(100% - 3.75rem);
+	}
+	#hint {
+		display: none;
 	}
 }

@@ -38,14 +38,15 @@ class Scene:
         for i in range(1, model.nbody):
             body = model.body(i)
             name = body.name
-            self.assets.add(name, "glb", glb(model, body, fine=False), glb(model, body, fine=True))
             pose = simulation.body_transform(name)
             entity: dict[str, Any] = {
                 "id": i,
                 "name": name,
-                "assetId": name,
                 "initialTransform": {"pos": pose.pos, "quat": pose.quat, "uniformScale": 1},
             }
+            if body.geomnum[0]:
+                self.assets.add(name, "glb", glb(model, body, fine=False), glb(model, body, fine=True))
+                entity["assetId"] = name
             if name in STATIC:
                 entity["kind"] = "screen" if name == "screen" else "static"
             else:

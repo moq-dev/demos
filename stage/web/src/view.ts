@@ -2,6 +2,7 @@ import * as Moq from "@moq/net";
 import type { Stage as Embed } from "@moq-demos/ui/embed";
 import type { CameraController } from "./camera.ts";
 import { Stage } from "./embed.ts";
+import { mountTeleop, option } from "./teleop-view.ts";
 import template from "./view.html?raw";
 
 export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter<Moq.Path.Valid>) {
@@ -21,15 +22,10 @@ export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter
 	const stage = new Stage(connection, { broadcast: broadcast.peek(), canvas });
 	const effects = new Moq.Signals.Effect();
 	effects.watch(broadcast, (path) => stage.broadcast.set(path));
+	const teleop = mountTeleop(root, canvas, stage);
 	const observer = new ResizeObserver(() => stage.renderer?.resize(canvas.clientWidth, canvas.clientHeight));
 	observer.observe(canvas);
 	let current: CameraController | undefined;
-	function option(value: string, label: string) {
-		const o = document.createElement("option");
-		o.value = value;
-		o.textContent = label;
-		return o;
-	}
 	const refresh = () => {
 		const camera = stage.camera;
 		toolbar.hidden = !camera;
@@ -67,6 +63,7 @@ export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter
 		stage,
 		close() {
 			window.clearInterval(timer);
+			teleop.close();
 			observer.disconnect();
 			effects.close();
 			stage.close();

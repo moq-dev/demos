@@ -6,7 +6,7 @@ Exercise both the MuJoCo robotics producer (`stage/mujoco`) and stock headless G
 
 ## Plan
 
-Final convergence quest for [`quest/m3/stage/`](/quest/m3/stage/README.md) so `viewer.md`, `video-textures.md`, and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) can build and land independently in parallel first.
+Final convergence quest for [`quest/m3/stage/`](/quest/m3/stage/README.md) so `viewer.md`, `video-textures.md`, and `teleop-ui.md` can build and land independently in parallel first.
 
 Implementation guidance:
 - **Live MuJoCo + `<moq-stage>` acceptance (`just stage-mujoco` + local `moq-relay` + browser):**
@@ -17,10 +17,6 @@ Implementation guidance:
   - Capture review screenshots across both producers (MuJoCo bay overview, close-up arm IK teleop + live monitor video texture, Godot 4 yard overview + rover POV) and fix any cross-component integration paper cuts surfaced during testing.
   - Populate `stage/README.md` with setup instructions for both producers and measured steady-state `state` kbps + one-time coarse/fine asset MB compared against equivalent 1080p30 H.264 video bitrate.
   - Audit `stage/mujoco/ASSETS.md` and `stage/godot/ASSETS.md` license manifests, add a test in each Stage decoder (`stage/web` TypeScript, `stage/mujoco` Python, and `stage/godot/rs` Rust) that loads `stage/fixtures/state-vectors.json` and iterates every row in `invalid`—implementing or fixing any missing record-level validation in each decoder (including full Rust entity/camera record validation in `stage/godot/rs/src/wire.rs` and non-finite/`far = Inf` rejection in `stage/mujoco`) so every decoder passes 100% of the positive and hostile fixtures in `just ci`—add `stage/` to the root `README.md` demos table, and verify `just ci` passes cleanly.
-
-## Required
-
-- [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - provides interactive IK/drive teleop controls in `<moq-stage>`
 
 ## Related
 

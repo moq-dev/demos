@@ -64,7 +64,9 @@ AssetRef = { track: string, sha256: string, bytes: number }
 - Allow up to 256 assets, 4096 entities and 1–64 cameras. Entities reference GLB
   meshes. Their optional local `proxyBox` can stand in while geometry loads.
   Parents form an acyclic hierarchy. Parts sharing an agent ID share one robot,
-  command kind, workspace and lease. IK bounds are in stage space.
+  command kind, workspace and lease. IK bounds are in stage space. List an
+  `ik_target` agent's tool centre as its last part, with or without geometry.
+  Viewers start their target there, so claiming does not move the robot.
 - The environment references an SPZ asset with an optional world transform
   (default identity). Colors are linear RGB triples in [0,1]. Light direction
   points along the rays and intensities are nonnegative.
