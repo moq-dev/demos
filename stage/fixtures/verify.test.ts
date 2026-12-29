@@ -114,7 +114,7 @@ function header(b: Buffer) {
 	if (entityCount > 4096) throw Error("entity count overflow");
 	if (cameraCount > 64) throw Error("camera count overflow");
 	const length = 20 + 32 * entityCount + 36 * cameraCount;
-	if (b.length < length) throw Error("truncated");
+	if (b.length < length) throw Error("truncated record");
 	if (b.length > length) throw Error("trailing bytes");
 	return {
 		version: b[0],
@@ -169,10 +169,11 @@ for (const frame of [vectors.keyframe, vectors.delta]) {
 	});
 }
 
-for (const { reason, hex } of vectors.invalid) {
+for (const { reason, hex, file } of vectors.invalid) {
 	test(reason, () => {
-		const data = Buffer.from(hex, "hex");
-		expect(data.toString("hex")).toBe(hex);
+		const data = hex !== undefined ? Buffer.from(hex, "hex") : read(file);
+		if (hex !== undefined) expect(data.toString("hex")).toBe(hex);
+		else expect(data.length).toBe(20 + 32 * data.readUInt16LE(16) + 36 * data.readUInt16LE(18));
 		expect(() => header(data)).toThrow(reason);
 	});
 }

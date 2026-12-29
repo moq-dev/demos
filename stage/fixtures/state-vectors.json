@@ -113,16 +113,20 @@
 			"hex": "01000000010000000a8b020001000000000000"
 		},
 		{
+			"reason": "truncated record",
+			"hex": "0100000001000000d5080200010000000100010004000000000000c0000000000000603f000000c00000d96e0000803f01000000020000000000e0bf0000003f0000203f00007ea50000825a000070420000003e0000c8"
+		},
+		{
 			"reason": "trailing bytes",
 			"hex": "01000000010000000a8b0200010000000000000000"
 		},
 		{
 			"reason": "entity count overflow",
-			"hex": "01000000010000000a8b02000100000001100000"
+			"file": "state-overflow-entities.bin"
 		},
 		{
 			"reason": "camera count overflow",
-			"hex": "01000000010000000a8b02000100000000004100"
+			"file": "state-overflow-cameras.bin"
 		}
 	]
 }

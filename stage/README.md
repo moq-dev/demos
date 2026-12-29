@@ -83,7 +83,8 @@ AssetRef = { track: string, sha256: string, bytes: number }
 `sha256` is the 64 lowercase hex digits of SHA-256 over the exact file bytes.
 `track` must equal `assets/` followed by that digest. `bytes` is a positive
 integer, at most 4 MiB for coarse or 24 MiB for fine. Serve each track on
-demand or retain its one finished group. Each frame carries 1–65536 raw bytes.
+demand or retain its one finished group. Use no publisher age limit
+(`max_age: None`) for immutable assets. Each frame carries 1–65536 raw bytes.
 Concatenate in frame order with no prefixes. Stop on excess bytes, require
 group completion and exact length, then verify the digest **before decoding**.
 
@@ -146,9 +147,12 @@ Rotations q and −q are equivalent. For interpolation, choose the closer sign.
    rotation exceeds 0.05° **since its last sent value**, so small movements
    accumulate. Use Euclidean distance and the shortest rotation angle
    `2 acos(min(1, abs(dot(q1,q2))))` in radians, converted to degrees.
+   Normalize and compute this angle in float64 to resolve the threshold.
    Also send changes to scale, visibility, projection or director selection.
    At most one camera is director-active. Send both changed flags for a cut
-   and snap to the new view when following the director.
+   and snap to the new view when following the director. To cut to a camera
+   outside the streamed set, start a new group with that camera active in
+   the keyframe.
 
 ## Status and control
 
@@ -161,10 +165,10 @@ Status = {
   tickHz: number, demand: boolean, parked: boolean, equivalentVideoKbps: number
   agents: { [agentId: string]: {
     mode: "autonomous" | "piloted", pilotId?: string, estopped?: boolean
-    sequence?: number, timestamps?: Timestamp[], workspaceClamped?: boolean
+    sequence?: number, timestamps?: [Timestamp], workspaceClamped?: boolean
   } }
 }
-Timestamp = { label: string, ts: number }
+Timestamp = { label: "sent", ts: number }
 ```
 
 For stage `bay`, Alice controls the arm by publishing
@@ -172,8 +176,10 @@ For stage `bay`, Alice controls the arm by publishing
 `viewer/stage/{stageName}/{agentId}/{pilotId}`, track `control`, maximum age
 250 ms. Send **one UTF-8 JSON object in one frame per finished group**.
 Each [command](fixtures/control.json) has `type`, `sequence` (increasing positive
-JSON safe integer per publication) and `timestamps` (array of labeled viewer
-times in integer microseconds, e.g. `[{"label":"sent","ts":1250000}]`).
+JSON safe integer per publication) and `timestamps`, exactly
+one entry like `[{"label":"sent","ts":1250000}]`. Use the viewer's monotonic
+clock in microseconds (nonnegative JSON safe integer). Reject extra entries,
+fields or other labels before echoing the timestamp.
 
 | Type | Additional fields and effect |
 | --- | --- |
@@ -191,7 +197,9 @@ times in integer microseconds, e.g. `[{"label":"sent","ts":1250000}]`).
   echo the latest accepted sequence and timestamps unchanged. Measure RTT on
   the viewer's own clock. Omitted booleans mean false.
 - Repeat current input every 250 ms with a fresh sequence and timestamps.
-  Send one-shot actions once, then heartbeat with the current safe input.
+  While stopping, send `estop` on every heartbeat until status confirms
+  `estopped` for this lease. Keep heartbeating with `estop` while stopped.
+  Send reset or respawn once, then heartbeat with the current safe input.
   Time out after 1 s without a valid heartbeat or 30 s of unchanged input
   (ignore sequence and timestamps). Measure both deadlines on the producer's
   monotonic clock. Stop publishing on idle, pause, hide or teardown.
@@ -218,7 +226,8 @@ and Bob's drive and stop, before his reset and respawn.
 - [State vectors](fixtures/state-vectors.json) pair each binary filename and
   exact byte count with the decoded header, records, signed `quatI16` and
   normalized `quat`. Compare normalized components with floating-point tolerance.
-  Each invalid row is a complete hex message to reject.
+  Each invalid row provides a complete message to reject as inline `hex`
+  or a binary `file`. The overflow messages have the exact declared length.
 - [Chunk lengths](fixtures/chunks.json) split each `{lod}.{kind}` fixture in
   order. The manifest supplies its digest and total. The synthetic GLBs contain
   a triangle and a quad. Padded JSON places the fine GLB's vertex bytes in the
