@@ -1,7 +1,7 @@
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import type { BorrowedConnection } from "@moq-demos/ui/embed";
-import { AssetLoader } from "./assets.ts";
+import { AssetLoader, cacheKey } from "./assets.ts";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
 import { decodeState, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
@@ -132,9 +132,9 @@ export class Stage {
 							currentGroup = undefined;
 							const wanted = new Set<string>();
 							for (const asset of Object.values(manifest.assets)) {
-								for (const ref of Object.values(asset.lods)) if (ref) wanted.add(ref.sha256);
+								for (const ref of Object.values(asset.lods)) if (ref) wanted.add(cacheKey(asset.kind, ref));
 							}
-							for (const digest of assetCache.keys()) if (!wanted.has(digest)) assetCache.delete(digest);
+							for (const key of assetCache.keys()) if (!wanted.has(key)) assetCache.delete(key);
 							manifestChanged.resolve();
 							manifestChanged = Promise.withResolvers<void>();
 							initial.resolve();

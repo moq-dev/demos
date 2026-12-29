@@ -23,6 +23,17 @@ function dispose(object: THREE.Object3D) {
 	});
 }
 
+/** Bound a worker-backed decode. Its worker may never start, such as under a CSP without `blob:`,
+ * and neither Spark nor DRACOLoader reports that. */
+export function decoded<T>(work: Promise<T>, closed: AbortSignal, timeoutMs = 30_000): Promise<T> {
+	const signal = AbortSignal.any([closed, AbortSignal.timeout(timeoutMs)]);
+	return new Promise((resolve, reject) => {
+		if (signal.aborted) reject(signal.reason);
+		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		work.then(resolve, reject);
+	});
+}
+
 /** One scene per manifest. Entity groups stay stable as their children upgrade. */
 export class StageRenderer {
 	readonly scene = new THREE.Scene();
@@ -137,7 +148,7 @@ export class StageRenderer {
 			// Spark transfers its buffer to a worker. Preserve the immutable asset cache.
 			const mesh = new SplatMesh({ fileBytes: new Uint8Array(loaded.bytes), fileType: SplatFileType.SPZ });
 			try {
-				await mesh.initialized;
+				await decoded(mesh.initialized, this.#events.signal);
 			} catch (error) {
 				mesh.dispose();
 				throw error;
@@ -164,7 +175,10 @@ export class StageRenderer {
 			});
 			const draco = new DRACOLoader();
 			const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
-			const { scene } = await loader.parseAsync(new Uint8Array(loaded.bytes).buffer, "").finally(() => draco.dispose());
+			const { scene } = await decoded(
+				loader.parseAsync(new Uint8Array(loaded.bytes).buffer, ""),
+				this.#events.signal,
+			).finally(() => draco.dispose());
 			if (this.#events.signal.aborted) {
 				dispose(scene);
 				return;

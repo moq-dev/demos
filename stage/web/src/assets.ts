@@ -70,7 +70,12 @@ export async function validateAsset(ref: AssetRef, bytes: Uint8Array, kind?: "gl
 	if (kind === "glb") rejectExternalGlb(bytes);
 }
 
-/** Share a transfer across references to the same digest. */
+/** Validation depends on the kind, so the same bytes under another kind must be checked again. */
+export function cacheKey(kind: "glb" | "spz", ref: AssetRef): string {
+	return `${kind}:${ref.sha256}`;
+}
+
+/** Share a transfer across references to the same digest and kind. */
 export class AssetLoader {
 	#tracks = new Map<Moq.Track.Subscriber, Moq.Group.Consumer | undefined>();
 	readonly #cache: Map<string, Uint8Array>;
@@ -94,21 +99,22 @@ export class AssetLoader {
 		if (!ref) throw new Error("Unknown asset level");
 		if (ref.bytes <= 0 || ref.bytes > (level === "coarse" ? MAX_COARSE_BYTES : MAX_FINE_BYTES))
 			throw new Error("Invalid asset length");
-		let bytes = this.#cache.get(ref.sha256);
+		const key = cacheKey(asset.kind, ref);
+		let bytes = this.#cache.get(key);
 		if (!bytes) {
-			let pending = this.#pending.get(ref.sha256);
+			let pending = this.#pending.get(key);
 			if (!pending) {
 				pending = this.#read(ref, asset.kind, level);
-				this.#pending.set(ref.sha256, pending);
+				this.#pending.set(key, pending);
 				void pending
 					.then(
 						(value) => {
-							if (!this.#closed) this.#cache.set(ref.sha256, value);
+							if (!this.#closed) this.#cache.set(key, value);
 						},
 						() => {},
 					)
 					.then(() => {
-						if (this.#pending.get(ref.sha256) === pending) this.#pending.delete(ref.sha256);
+						if (this.#pending.get(key) === pending) this.#pending.delete(key);
 					});
 			}
 			bytes = await pending;
