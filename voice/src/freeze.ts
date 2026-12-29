@@ -57,7 +57,7 @@ export class ReplyForwarder {
 	readonly #origin = new Net.Origin.Producer();
 	readonly #remaining = new Signal<number | undefined>(undefined);
 	readonly #finished = new Signal(false);
-	readonly #waiters = new Set<() => void>();
+	readonly #waiters = new Set<(drop: boolean) => void>();
 	readonly #mediaSubscribers = new Set<() => void>();
 	#paused = false;
 	#generation = 0;
@@ -119,7 +119,7 @@ export class ReplyForwarder {
 		this.#remaining.set(undefined);
 		this.#freezeDispose?.();
 		this.#freezeDispose = undefined;
-		for (const wake of this.#waiters) wake();
+		for (const wake of this.#waiters) wake(dropMedia);
 		this.#waiters.clear();
 	}
 
@@ -231,11 +231,10 @@ export class ReplyForwarder {
 				for await (const event of tracks) {
 					if (scope.abort.aborted || this.#closed) return;
 					if (event.kind === "added" && event.type === "track") {
-						if (producers.has(event.name) && readdPending.has(event.name)) readdPending.delete(event.name);
+						if (producers.has(event.name)) readdPending.add(event.name);
 						else await ensure(event.name, event.info);
 					}
 					if ((event.kind === "removed" || event.kind === "finished") && event.type === "track") {
-						readdPending.add(event.name);
 						if (event.kind === "removed") cleanup(event.name, producers.get(event.name));
 						if (event.kind === "finished" && !CONTROL_TRACKS.has(event.name)) this.#finished.set(true);
 					}
@@ -259,7 +258,6 @@ export class ReplyForwarder {
 		beforeFrame?: (frame: Net.Group.Frame, first: boolean) => Promise<void>,
 	): Promise<void> {
 		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
-		let generation = this.#generation;
 		const dropQueued = () => {
 			try {
 				for (;;) {
@@ -278,7 +276,6 @@ export class ReplyForwarder {
 		try {
 			for (;;) {
 				if (scope.abort.aborted || this.#closed) return;
-				const pausedAtRead = this.#paused;
 				let group: Net.Group.Consumer | undefined;
 				try {
 					group = await subscriber.nextGroup();
@@ -291,7 +288,6 @@ export class ReplyForwarder {
 					onEnd();
 					return;
 				}
-				if (!pausedAtRead) generation = this.#generation;
 				if (!group) {
 					try {
 						target.finish();
@@ -304,7 +300,6 @@ export class ReplyForwarder {
 				}
 				let output: Net.Group.Producer | undefined;
 				let outputClosed = false;
-				const groupGeneration = pausedAtRead ? generation : this.#generation;
 				try {
 					let firstFrame = true;
 					for (;;) {
@@ -313,8 +308,7 @@ export class ReplyForwarder {
 						await beforeFrame?.(frame, firstFrame);
 						firstFrame = false;
 						if (!CONTROL_TRACKS.has(name)) {
-							await this.#waitIfPaused(scope);
-							if (groupGeneration !== this.#generation) {
+							if (await this.#waitIfPaused(scope)) {
 								try {
 									output?.abort();
 									outputClosed = true;
@@ -356,15 +350,15 @@ export class ReplyForwarder {
 		}
 	}
 
-	#waitIfPaused(scope: Effect): Promise<void> {
-		if (!this.#paused) return Promise.resolve();
+	#waitIfPaused(scope: Effect): Promise<boolean> {
+		if (!this.#paused) return Promise.resolve(false);
 		return new Promise((resolve) => {
-			const wake = () => {
+			const wake = (drop: boolean) => {
 				this.#waiters.delete(wake);
-				resolve();
+				resolve(drop);
 			};
 			this.#waiters.add(wake);
-			scope.cleanup(wake);
+			scope.cleanup(() => wake(false));
 		});
 	}
 }
