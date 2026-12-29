@@ -4,7 +4,14 @@ import type * as Broadcast from "../../lib/broadcast";
 import * as Try from "../../lib/try";
 import { isRetryable } from "../../lib/try";
 import { ObsConfigError, parse, relay, sanitize } from "./obs-config";
-import { canvasVisibility, mediaMessage, recoveryDelay } from "./obs-runtime";
+import {
+	canvasVisibility,
+	connectionRetryDelay,
+	mediaMessage,
+	recoveryAllowed,
+	recoveryDelay,
+	renewalDelay,
+} from "./obs-runtime";
 
 assets("/assets/");
 const canvasNode = document.querySelector("canvas");
@@ -149,7 +156,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		if (closed || retryCancel !== undefined) return;
 		operatorError.set(`Connection unavailable. Retrying soon. (${sanitize(error)})`);
 		enabled.set(false);
-		const delay = Math.min(200 * 2 ** startupRetries++, 5000);
+		const delay = connectionRetryDelay(startupRetries++);
 		const controller = new AbortController();
 		const online = () => {
 			controller.abort();
@@ -177,7 +184,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 	const rebuild = (kind: "renderer" | "decoder") => {
 		if (kind === "decoder" && recoveryCancel !== undefined) return;
 		const count = kind === "renderer" ? ++gpuRetries : ++decoderRetries;
-		if (count > 3) {
+		if (!recoveryAllowed(count)) {
 			operatorError.set(
 				kind === "renderer" ? "The graphics renderer could not recover." : "The video decoder could not recover.",
 			);
@@ -283,7 +290,7 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 	const expiryEffect = new Watch.Signals.Effect((effect) => {
 		const at = effect.get(expiry);
 		if (!config.needsTryToken || at === undefined) return;
-		effect.timer(() => void renew(), Watch.Clock.Duration.millis(Math.max(100, Math.floor((at - Date.now()) / 2))));
+		effect.timer(() => void renew(), Watch.Clock.Duration.millis(renewalDelay(at)));
 	});
 	const pagehide = () => {
 		expiryEffect.close();

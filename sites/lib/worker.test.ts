@@ -26,10 +26,21 @@ test("marks every response noindex on staging only", async () => {
 
 test("watch OBS routes root and broadcasts to obs without redirecting canonical HTML", async () => {
 	const obs = createWorker({ obs: true });
-	for (const path of ["/?obs=1", "/demo/bbb.hang?obs=1", "/demo?obs=1", "/?project=demo&name=bbb.hang&obs=1"]) {
+	for (const path of [
+		"/?obs=1",
+		"/?obs",
+		"/demo/bbb.hang?obs=1",
+		"/demo?obs=1",
+		"/missing?obs=1",
+		"/?project=demo&name=bbb.hang&obs=1",
+	]) {
 		const response = await obs.fetch(new Request(`https://moq.watch${path}`), env());
 		expect(response.status).toBe(path.startsWith("/?project") ? 302 : 200);
 		expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+	}
+	for (const path of ["/?obs=0", "/?obs=false"]) {
+		const response = await obs.fetch(new Request(`https://moq.watch${path}`), env());
+		expect(response.headers.get("referrer-policy")).toBeNull();
 	}
 	const pub = await worker.fetch(new Request("https://moq.pub/?obs=1"), env());
 	expect(await pub.text()).toContain("/");
@@ -81,6 +92,8 @@ test("Vite dispatches only OBS navigations to obs.html", () => {
 	};
 	expect(dispatch("/demo/name.hang?obs=1").req.url).toBe("/obs.html");
 	expect(dispatch("/demo/name.hang?obs=1").headers.get("referrer-policy")).toBe("no-referrer");
+	expect(dispatch("/demo/name.hang?obs").req.url).toBe("/obs.html");
 	expect(dispatch("/demo/name.hang?obs=0").req.url).toBe("/");
+	expect(dispatch("/demo/name.hang?obs=false").req.url).toBe("/");
 	expect(dispatch("/logo.svg?obs=1", "image/svg+xml").next).toBe(true);
 });
