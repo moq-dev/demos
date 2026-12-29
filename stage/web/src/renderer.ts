@@ -1,171 +1,282 @@
+import type { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { AssetLevel, LoadedAsset } from "./assets.ts";
-import { CameraController } from "./camera.ts";
-import type { Manifest } from "./wire.ts";
+import type { CameraController, Pose } from "./camera.ts";
 
-export interface StageRendererOptions {
-	canvas?: HTMLCanvasElement;
-	container?: HTMLElement;
+function transform(object: THREE.Object3D, pose: Pose) {
+	object.position.set(...pose.pos);
+	object.quaternion.set(...pose.quat);
+	object.scale.setScalar(pose.uniformScale);
 }
 
-export interface RenderStats {
-	frames: number;
-	assets: number;
-	status: string;
+function dispose(object: THREE.Object3D) {
+	object.removeFromParent();
+	object.traverse((child) => {
+		if (!(child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.Points)) return;
+		child.geometry.dispose();
+		for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+			for (const value of Object.values(material)) if (value instanceof THREE.Texture) value.dispose();
+			material.dispose();
+		}
+	});
 }
 
-/** Three.js WebGL2 renderer for Stage geometry. Spark is loaded opportunistically for SPZ. */
+/** One scene per manifest. Entity groups stay stable as their children upgrade. */
 export class StageRenderer {
 	readonly scene = new THREE.Scene();
-	readonly camera = new THREE.PerspectiveCamera(60, 1, 0.125, 100);
-	readonly controller: CameraController;
-	readonly stats: RenderStats = { frames: 0, assets: 0, status: "initializing" };
-	readonly canvas?: HTMLCanvasElement;
+	readonly camera = new THREE.PerspectiveCamera();
+	readonly levels = new Map<string, AssetLevel>();
+	readonly #entities = new Map<number, THREE.Group>();
+	readonly #models = new Map<string, THREE.Object3D>();
+	readonly #proxies = new Map<number, THREE.Mesh>();
+	readonly #events = new AbortController();
+	readonly #keys = new Set<string>();
 	#renderer?: THREE.WebGLRenderer;
-	#root = new THREE.Group();
-	#entities = new Map<number, THREE.Object3D>();
-	#assets = new Map<string, THREE.Object3D>();
+	#spark?: SparkRenderer;
+	#splats?: SplatMesh;
+	#controls?: OrbitControls;
+	#last = performance.now();
 	#raf?: number;
-	#closed = false;
+	warning = "";
+	frames = 0;
 
-	constructor(manifest: Manifest, options: StageRendererOptions = {}) {
-		this.controller = new CameraController(manifest);
-		this.canvas = options.canvas;
-		this.scene.background = new THREE.Color(...(manifest.environment.skyColor ?? [0.03, 0.06, 0.1]));
-		this.scene.add(this.#root);
-		const ambient = new THREE.AmbientLight(0xffffff, manifest.environment.ambientIntensity ?? 0.5);
-		this.scene.add(ambient);
-		if (manifest.environment.directionalLight) {
-			const light = manifest.environment.directionalLight;
-			const directional = new THREE.DirectionalLight(new THREE.Color(...light.color), light.intensity);
-			directional.position.set(...light.direction).multiplyScalar(-10);
-			this.scene.add(directional);
+	constructor(
+		readonly controller: CameraController,
+		readonly canvas?: HTMLCanvasElement,
+	) {
+		const { entities, environment } = controller.manifest;
+		this.scene.background = new THREE.Color(...(environment.skyColor ?? [0.03, 0.06, 0.1]));
+		this.scene.add(new THREE.AmbientLight(0xffffff, environment.ambientIntensity ?? 0.5));
+		const sun = environment.directionalLight;
+		if (sun) {
+			const light = new THREE.DirectionalLight(new THREE.Color(...sun.color), sun.intensity);
+			light.position.set(...sun.direction).negate();
+			this.scene.add(light);
 		}
-		if (options.canvas) this.#initialize(options.canvas);
-	}
-
-	#initialize(canvas: HTMLCanvasElement): void {
+		for (const entity of entities) {
+			const group = new THREE.Group();
+			group.name = entity.name;
+			this.#entities.set(entity.id, group);
+			this.scene.add(group);
+			if (entity.proxyBox) {
+				const { min, max } = entity.proxyBox;
+				const size = new THREE.Vector3(...max).sub(new THREE.Vector3(...min));
+				const proxy = new THREE.Mesh(
+					new THREE.BoxGeometry(...size.toArray()),
+					new THREE.MeshBasicMaterial({ color: 0x6de3ff, wireframe: true }),
+				);
+				proxy.position.set(...min).addScaledVector(size, 0.5);
+				group.add(proxy);
+				this.#proxies.set(entity.id, proxy);
+			}
+		}
+		if (!canvas) return;
 		try {
-			this.#renderer = new THREE.WebGLRenderer({
-				canvas,
-				antialias: true,
-				alpha: false,
-				powerPreference: "high-performance",
-			});
-			this.#renderer.outputColorSpace = THREE.SRGBColorSpace;
-			this.stats.status = "ready";
-			this.#renderLoop();
+			this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 		} catch {
-			this.stats.status = "WebGL2 unavailable, showing proxies";
+			this.warning = "WebGL2 unavailable";
+			return;
 		}
+		const { signal } = this.#events;
+		canvas.addEventListener(
+			"keydown",
+			(e) => {
+				if (
+					!controller.freeCam ||
+					controller.wasdCaptured ||
+					e.ctrlKey ||
+					e.metaKey ||
+					e.altKey ||
+					!["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)
+				)
+					return;
+				this.#keys.add(e.code);
+				e.preventDefault();
+			},
+			{ signal },
+		);
+		canvas.addEventListener(
+			"keyup",
+			(e) => {
+				this.#keys.delete(e.code);
+			},
+			{ signal },
+		);
+		canvas.addEventListener("blur", () => this.#keys.clear(), { signal });
+		this.resize(canvas.clientWidth, canvas.clientHeight);
+		this.#render();
 	}
 
-	setManifest(manifest: Manifest): void {
-		this.controller.setManifest(manifest);
-		this.scene.background = new THREE.Color(...(manifest.environment.skyColor ?? [0.03, 0.06, 0.1]));
+	/** Stable world anchors for mesh binding, camera feeds and gizmos. */
+	entityObject(id: number) {
+		return this.#entities.get(id);
+	}
+	findEntityAt(x: number, y: number) {
+		const ray = new THREE.Raycaster();
+		ray.setFromCamera(new THREE.Vector2(x, y), this.camera);
+		const visible = [...this.#entities.values()].filter((group) => group.visible);
+		let hit: THREE.Object3D | undefined = ray.intersectObjects(visible, true)[0]?.object;
+		while (hit && hit.parent !== this.scene) hit = hit.parent ?? undefined;
+		for (const [id, group] of this.#entities) if (group === hit) return id;
+		return undefined;
 	}
 
-	applyState(frame: Parameters<CameraController["apply"]>[0], at = performance.now()): boolean {
-		return this.controller.apply(frame, at);
-	}
-
-	/** Add or replace a loaded GLB/SPZ object. Parsers are intentionally isolated from wire logic. */
-	async setAsset(assetId: string, loaded: LoadedAsset, kind: "glb" | "spz"): Promise<void> {
-		let object: THREE.Object3D;
-		if (kind === "glb") object = await this.#loadGlb(loaded.bytes);
-		else object = await this.#loadSpz(loaded.bytes);
-		const old = this.#assets.get(assetId);
-		if (old) old.removeFromParent();
-		this.#assets.set(assetId, object);
-		this.#root.add(object);
-		this.stats.assets = this.#assets.size;
-	}
-
-	/** Show a wireframe proxy until an entity's actual asset is ready. */
-	setProxy(entityId: number, box: { min: [number, number, number]; max: [number, number, number] }): void {
-		const size = [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]];
-		const geometry = new THREE.BoxGeometry(...size);
-		const material = new THREE.MeshBasicMaterial({
-			color: 0x47d7ff,
-			wireframe: true,
-			transparent: true,
-			opacity: 0.75,
-		});
-		this.#setEntity(entityId, new THREE.Mesh(geometry, material));
-	}
-
-	bindEntity(entityId: number, assetId: string, transform?: THREE.Object3D): void {
-		const source = this.#assets.get(assetId);
-		if (source) this.#setEntity(entityId, transform ? transform : source.clone(true));
-	}
-
-	update(now = performance.now()): void {
-		const view = this.controller.update(now);
-		if (view) {
-			this.camera.position.set(...view.pos);
-			this.camera.quaternion.set(...view.quat);
-			this.camera.fov = view.fovDeg;
-			this.camera.near = view.near;
-			this.camera.far = view.far;
-			this.camera.updateProjectionMatrix();
+	async setAsset(id: string, loaded: LoadedAsset) {
+		const { manifest } = this.controller;
+		if (this.#events.signal.aborted) return;
+		if (manifest.assets[id].kind === "spz") {
+			if (manifest.environment.splatAssetId !== id || !this.#renderer) return;
+			const { SparkRenderer, SplatMesh, SplatFileType } = await import("@sparkjsdev/spark");
+			if (this.#events.signal.aborted) return;
+			if (!this.#spark) {
+				this.#spark = new SparkRenderer({ renderer: this.#renderer, depthTest: true, depthWrite: false });
+				this.scene.add(this.#spark);
+			}
+			// Spark transfers its buffer to a worker. Preserve the immutable asset cache.
+			const mesh = new SplatMesh({ fileBytes: new Uint8Array(loaded.bytes), fileType: SplatFileType.SPZ });
+			try {
+				await mesh.initialized;
+			} catch (error) {
+				mesh.dispose();
+				throw error;
+			}
+			if (this.#events.signal.aborted) {
+				mesh.dispose();
+				return;
+			}
+			if (manifest.environment.transform) transform(mesh, manifest.environment.transform);
+			this.#splats?.removeFromParent();
+			this.#splats?.dispose();
+			this.#splats = mesh;
+			this.scene.add(mesh);
+		} else {
+			const [{ GLTFLoader }, { MeshoptDecoder }, { DRACOLoader }] = await Promise.all([
+				import("three/addons/loaders/GLTFLoader.js"),
+				import("three/addons/libs/meshopt_decoder.module.js"),
+				import("three/addons/loaders/DRACOLoader.js"),
+			]);
+			// Only GLTFLoader's own embedded-image object URLs may be resolved.
+			const manager = new THREE.LoadingManager().setURLModifier((url) => {
+				if (!url.startsWith("blob:")) throw new Error("External GLB resource");
+				return url;
+			});
+			const draco = new DRACOLoader();
+			const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
+			const { scene } = await loader.parseAsync(new Uint8Array(loaded.bytes).buffer, "").finally(() => draco.dispose());
+			if (this.#events.signal.aborted) {
+				dispose(scene);
+				return;
+			}
+			for (const entity of manifest.entities) {
+				if (entity.assetId !== id) continue;
+				const group = this.#entities.get(entity.id);
+				if (!group) continue;
+				const proxy = this.#proxies.get(entity.id);
+				if (proxy) {
+					dispose(proxy);
+					this.#proxies.delete(entity.id);
+				}
+				group.clear().add(scene.clone(true));
+			}
+			const old = this.#models.get(id);
+			if (old) dispose(old);
+			this.#models.set(id, scene);
 		}
-		for (const [id, object] of this.#entities) {
-			const world = this.controller.worldTransform(id);
-			object.position.set(...world.pos);
-			object.quaternion.set(...world.quat);
-			object.scale.setScalar(world.uniformScale);
-		}
+		this.levels.set(id, loaded.level);
 	}
 
-	resize(width: number, height: number): void {
-		if (!height) return;
+	resize(width: number, height: number) {
+		if (!width || !height) return;
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
 		this.#renderer?.setSize(width, height, false);
 	}
 
-	#renderLoop = (): void => {
-		if (this.#closed) return;
-		this.update();
-		this.#renderer?.render(this.scene, this.camera);
-		this.stats.frames++;
-		this.#raf = requestAnimationFrame(this.#renderLoop);
-	};
+	update(now = performance.now()) {
+		const view = this.controller.update(now);
 
-	#setEntity(entityId: number, object: THREE.Object3D): void {
-		this.#entities.get(entityId)?.removeFromParent();
-		this.#entities.set(entityId, object);
-		this.#root.add(object);
-	}
+		const camera = this.camera;
+		camera.position.set(...view.pos);
+		camera.quaternion.set(...view.quat);
+		if (camera.fov !== view.fovDeg || camera.near !== view.near || camera.far !== view.far) {
+			camera.fov = view.fovDeg;
+			camera.near = view.near;
+			camera.far = view.far;
+			camera.updateProjectionMatrix();
+		}
+		if (this.canvas && this.controller.freeCam) {
+			if (!this.#controls) {
+				const forward = camera.getWorldDirection(new THREE.Vector3());
+				const bounds = this.controller.manifest.bounds;
+				const center = new THREE.Vector3(...bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
+				const orbit = new OrbitControls(camera);
+				camera.position.set(...view.pos);
+				orbit.target
+					.copy(camera.position)
+					.addScaledVector(forward, Math.max(camera.near, camera.position.distanceTo(center)));
+				orbit.update();
+				orbit.connect(this.canvas);
+				orbit.addEventListener("change", () => {
+					const current = this.controller.view;
 
-	async #loadGlb(bytes: Uint8Array): Promise<THREE.Object3D> {
-		const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
-		const loader = new GLTFLoader();
-		const copy = new Uint8Array(bytes);
-		const result = await loader.parseAsync(copy.buffer, "");
-		return result.scene;
-	}
-
-	async #loadSpz(bytes: Uint8Array): Promise<THREE.Object3D> {
-		try {
-			const spark = await import("@sparkjsdev/spark");
-			const renderer = this.#renderer ? new spark.SparkRenderer({ renderer: this.#renderer }) : undefined;
-			const mesh = new spark.SplatMesh({ fileBytes: bytes });
-			if (renderer) (renderer as unknown as { scene?: THREE.Scene }).scene?.add(mesh);
-			return mesh;
-		} catch {
-			this.stats.status = "Spark unavailable, showing GLB and proxies";
-			return new THREE.Group();
+					const delta = camera.position.clone().sub(new THREE.Vector3(...current.pos));
+					this.controller.moveFreeCam(delta.toArray(), camera.quaternion.toArray());
+					camera.position.set(...this.controller.view.pos);
+				});
+				this.#controls = orbit;
+			}
+			if (this.controller.wasdCaptured) this.#keys.clear();
+			if (this.#keys.size) {
+				const down = (key: string) => Number(this.#keys.has(`Key${key}`));
+				const movement = new THREE.Vector3(down("D") - down("A"), 0, down("S") - down("W"))
+					.normalize()
+					.applyQuaternion(camera.quaternion);
+				// Fly at one orbit radius per second.
+				movement.multiplyScalar((camera.position.distanceTo(this.#controls.target) * (now - this.#last)) / 1000);
+				this.controller.moveFreeCam(movement.toArray());
+				this.#controls.target.add(new THREE.Vector3(...view.pos).sub(camera.position));
+				camera.position.set(...view.pos);
+			}
+		} else if (this.#controls) {
+			this.#controls.dispose();
+			this.#controls = undefined;
+			this.#keys.clear();
+		}
+		this.#last = now;
+		for (const [id, group] of this.#entities) {
+			transform(group, this.controller.worldTransform(id));
+			group.visible = this.controller.visibility.get(id) ?? true;
 		}
 	}
-
-	close(): void {
-		this.#closed = true;
+	#render = () => {
+		if (this.#events.signal.aborted) return;
+		this.update();
+		try {
+			this.#renderer?.render(this.scene, this.camera);
+			this.frames++;
+		} catch (error) {
+			console.warn("Stage rendering failed", error);
+			if (!this.#spark) {
+				this.warning = "WebGL2 rendering failed";
+				return;
+			}
+			this.#spark.removeFromParent();
+			this.warning = "Splats unavailable · mesh view";
+		}
+		this.#raf = requestAnimationFrame(this.#render);
+	};
+	close(releaseContext = true) {
+		if (this.#events.signal.aborted) return;
+		this.#events.abort();
 		if (this.#raf !== undefined) cancelAnimationFrame(this.#raf);
+		this.#controls?.dispose();
+		this.#splats?.dispose();
+		this.#spark?.dispose();
+		for (const proxy of this.#proxies.values()) dispose(proxy);
+		for (const source of this.#models.values()) dispose(source);
+		this.scene.clear();
 		this.#renderer?.dispose();
-		this.controller.entities.clear();
+		if (releaseContext) this.#renderer?.forceContextLoss();
 	}
 }
-
-export type Renderer = StageRenderer;
-export type { AssetLevel };

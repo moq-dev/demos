@@ -1,7 +1,7 @@
 import * as Moq from "@moq/net";
 import { sha256 as hash } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import {type AssetRef, type Manifest, MAX_FINE_BYTES, MAX_COARSE_BYTES} from "./wire.ts";
+import { type AssetRef, MAX_COARSE_BYTES, MAX_FINE_BYTES, type Manifest } from "./wire.ts";
 
 export type AssetLevel = "coarse" | "fine";
 export interface LoadedAsset {
@@ -11,13 +11,13 @@ export interface LoadedAsset {
 }
 
 /** Pure JS fallback for LAN pages without WebCrypto. */
-export function sha256(bytes:Uint8Array):string {
-    return bytesToHex(hash(bytes));
+export function sha256(bytes: Uint8Array): string {
+	return bytesToHex(hash(bytes));
 }
-async function digest(bytes:Uint8Array):Promise<string>{
-    if (!globalThis.crypto?.subtle) return sha256(bytes);
-    const result=await crypto.subtle.digest("SHA-256",bytes as BufferSource);
-    return bytesToHex(new Uint8Array(result));
+async function digest(bytes: Uint8Array): Promise<string> {
+	if (!globalThis.crypto?.subtle) return sha256(bytes);
+	const result = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+	return bytesToHex(new Uint8Array(result));
 }
 
 function rejectExternalGlb(bytes: Uint8Array): void {
@@ -71,84 +71,108 @@ export async function validateAsset(ref: AssetRef, bytes: Uint8Array, kind?: "gl
 
 /** Share a transfer across references to the same digest. */
 export class AssetLoader {
-    #tracks = new Map<Moq.Track.Subscriber,Moq.Group.Consumer|undefined>();
-    #cache = new Map<string,Promise<Uint8Array>>();
-    #closed=false;
-    constructor(private broadcast:Pick<Moq.Broadcast.Consumer,"track">, readonly manifest:Manifest, private received:(bytes:number)=>void=()=>{}) {}
+	#tracks = new Map<Moq.Track.Subscriber, Moq.Group.Consumer | undefined>();
+	#cache = new Map<string, Promise<Uint8Array>>();
+	#closed = false;
+	constructor(
+		private broadcast: Pick<Moq.Broadcast.Consumer, "track">,
+		readonly manifest: Manifest,
+		private received: (bytes: number) => void = () => {},
+	) {}
 
-    async load(id:string, level:AssetLevel):Promise<LoadedAsset>{
-        if(this.#closed) throw new Error("Asset loader closed");
-        const asset=this.manifest.assets[id];
-        const ref=asset?.lods[level];
-        if(!ref) throw new Error("Unknown asset level");
-        if(ref.bytes<=0 || ref.bytes>(level==="coarse"?MAX_COARSE_BYTES:MAX_FINE_BYTES)) throw new Error("Invalid asset length");
-        let bytes=this.#cache.get(ref.sha256);
-        if(!bytes) {
-            bytes=this.#read(ref,asset.kind,level);
-            this.#cache.set(ref.sha256,bytes);
-        }
-        return {bytes:await bytes,level,ref};
-    }
+	async load(id: string, level: AssetLevel): Promise<LoadedAsset> {
+		if (this.#closed) throw new Error("Asset loader closed");
+		const asset = this.manifest.assets[id];
+		const ref = asset?.lods[level];
+		if (!ref) throw new Error("Unknown asset level");
+		if (ref.bytes <= 0 || ref.bytes > (level === "coarse" ? MAX_COARSE_BYTES : MAX_FINE_BYTES))
+			throw new Error("Invalid asset length");
+		let bytes = this.#cache.get(ref.sha256);
+		if (!bytes) {
+			bytes = this.#read(ref, asset.kind, level);
+			this.#cache.set(ref.sha256, bytes);
+		}
+		return { bytes: await bytes, level, ref };
+	}
 
-    async #read(ref:AssetRef,kind:"glb"|"spz",level:AssetLevel){
-        const track=this.broadcast.track(ref.track).subscribe({ranges:[{start:{live:{min:Moq.Clock.Duration.ZERO,max:Moq.Clock.Duration.ZERO}}, priority:level==="coarse"?1:0}]});
-        this.#tracks.set(track,undefined);
-        try{
-            const group=await track.recvGroup();
-            if(!group) throw new Error("Missing asset group");
-            if(this.#closed){group.close(); throw new Error("Asset loader closed");}
-            this.#tracks.set(track,group);
-            const bytes=new Uint8Array(ref.bytes);
-            let offset=0;
-            for(;;){
-                const frame=await group.readFrame();
-                if(!frame) break;
-                const chunk=frame.payload;
-                if(!chunk.length || chunk.length>65536 || offset+chunk.length>ref.bytes)throw new Error("Invalid asset chunk");
-                bytes.set(chunk,offset);
-                offset+=chunk.length;
-            }
-            if(offset!==ref.bytes || this.#closed) throw new Error("Incomplete asset group");
-            await validateAsset(ref,bytes,kind);
-            if(!this.#closed)this.received(bytes.length);
-            return bytes;
-        }finally{
-            this.#tracks.get(track)?.close();
-            track.close();
-            this.#tracks.delete(track);
-        }
-    }
+	async #read(ref: AssetRef, kind: "glb" | "spz", level: AssetLevel) {
+		const track = this.broadcast
+			.track(ref.track)
+			.subscribe({
+				ranges: [
+					{
+						start: { live: { min: Moq.Clock.Duration.ZERO, max: Moq.Clock.Duration.ZERO } },
+						priority: level === "coarse" ? 1 : 0,
+					},
+				],
+			});
+		this.#tracks.set(track, undefined);
+		try {
+			const group = await track.recvGroup();
+			if (!group) throw new Error("Missing asset group");
+			if (this.#closed) {
+				group.close();
+				throw new Error("Asset loader closed");
+			}
+			this.#tracks.set(track, group);
+			const bytes = new Uint8Array(ref.bytes);
+			let offset = 0;
+			for (;;) {
+				const frame = await group.readFrame();
+				if (!frame) break;
+				const chunk = frame.payload;
+				if (!chunk.length || chunk.length > 65536 || offset + chunk.length > ref.bytes)
+					throw new Error("Invalid asset chunk");
+				bytes.set(chunk, offset);
+				offset += chunk.length;
+			}
+			if (offset !== ref.bytes || this.#closed) throw new Error("Incomplete asset group");
+			await validateAsset(ref, bytes, kind);
+			if (!this.#closed) this.received(bytes.length);
+			return bytes;
+		} finally {
+			this.#tracks.get(track)?.close();
+			track.close();
+			this.#tracks.delete(track);
+		}
+	}
 
-    /** Start coarse requests first. Serialize fine transfers to give live state headroom. */
-    async stream(show:(id:string,asset:LoadedAsset)=>Promise<void>,failed:(id:string,error:unknown)=>void){
-        const ids=Object.keys(this.manifest.assets);
-        const present=async(id:string,level:AssetLevel)=>{
-            if(this.#closed)return;
-            try {
-                const loaded=await this.load(id,level);
-                if(!this.#closed) await show(id,loaded);
-            }catch(error){if(!this.#closed)failed(id,error);}
-        };
-        let fine=Promise.resolve();
-        const upgrade=(id:string)=>{fine=fine.then(()=>present(id,"fine"));};
-        const coarse=ids.filter(id=>this.manifest.assets[id].lods.coarse).map(async id=>{
-            await present(id,"coarse");
-            const {lods}=this.manifest.assets[id];
-            if(lods.coarse?.sha256!==lods.fine.sha256)upgrade(id);
-        });
-        for(const id of ids)if(!this.manifest.assets[id].lods.coarse)upgrade(id);
-        await Promise.all(coarse);
-        await fine;
-        this.#cache.clear();
-    }
+	/** Start coarse requests first. Serialize fine transfers to give live state headroom. */
+	async stream(show: (id: string, asset: LoadedAsset) => Promise<void>, failed: (id: string, error: unknown) => void) {
+		const ids = Object.keys(this.manifest.assets);
+		const present = async (id: string, level: AssetLevel) => {
+			if (this.#closed) return;
+			try {
+				const loaded = await this.load(id, level);
+				if (!this.#closed) await show(id, loaded);
+			} catch (error) {
+				if (!this.#closed) failed(id, error);
+			}
+		};
+		let fine = Promise.resolve();
+		const upgrade = (id: string) => {
+			fine = fine.then(() => present(id, "fine"));
+		};
+		const coarse = ids
+			.filter((id) => this.manifest.assets[id].lods.coarse)
+			.map(async (id) => {
+				await present(id, "coarse");
+				const { lods } = this.manifest.assets[id];
+				if (lods.coarse?.sha256 !== lods.fine.sha256) upgrade(id);
+			});
+		for (const id of ids) if (!this.manifest.assets[id].lods.coarse) upgrade(id);
+		await Promise.all(coarse);
+		await fine;
+		this.#cache.clear();
+	}
 
-    close(){
-        this.#closed=true;
-        for(const [track,group] of this.#tracks){
-            group?.close();
-            track.close();
-        }
-        this.#tracks.clear();
-        this.#cache.clear();
-    }
+	close() {
+		this.#closed = true;
+		for (const [track, group] of this.#tracks) {
+			group?.close();
+			track.close();
+		}
+		this.#tracks.clear();
+		this.#cache.clear();
+	}
 }

@@ -16,7 +16,8 @@ export default class MoqStage extends EmbedElement<typeof attributes> {
 			attributes,
 			layout: "compact-default",
 			connect: (enabled) => new Moq.Connection({ enabled }),
-			play: ({ root, connection }) => mount(root, connection, this.values.broadcast.peek()?.toString()),
+			play: ({ root, connection }) =>
+				mount(root, connection, this.values.broadcast.peek()?.toString(), this.values.broadcast),
 		});
 	}
 

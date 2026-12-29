@@ -19,7 +19,7 @@ test("rejects external GLB resources before parsing", async () => {
 	view.setUint32(8, bytes.length, true);
 	view.setUint32(12, 40, true);
 	view.setUint32(16, 0x4e4f534a, true);
-	new TextEncoder().encodeInto('{"buffers":[{"uri":"x.bin"}]}'.padEnd(32, " "), bytes.subarray(20));
+	new TextEncoder().encodeInto('{"buffers":[{"uri":"x.bin"}]}'.padEnd(40, " "), bytes.subarray(20));
 	const ref = { ...manifest.assets.panel.lods.coarse, bytes: bytes.length };
 	ref.sha256 = sha256(bytes);
 	await expect(validateAsset(ref, bytes, "glb")).rejects.toThrow("external GLB");
