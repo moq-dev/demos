@@ -478,7 +478,7 @@ export function mount({ root, connection, compact }: Stage): () => void {
 		// Read before `inert` drops it. A compact player only moves focus it already has.
 		const focusable = !compact || root.activeElement !== null;
 		els.backdrop.hidden = !open;
-		for (const el of root.querySelectorAll<HTMLElement>("main, footer")) el.inert = open;
+		for (const el of root.querySelectorAll<HTMLElement>(".board, .hints")) el.inert = open;
 		if (id !== previousFocus) {
 			const last = previousFocus;
 			previousFocus = id;
