@@ -1,8 +1,8 @@
 # Fleet visual review
 
-The scene has four capture targets in `fleet_simulator.gd` and the capture command writes
-`car_pov.png`, `drone_pov.png`, `robot_pov.png`, and `yard_overview.png` to `--capture-dir` after
-the first rendered frames. The agent camera mounts follow their bodies, and the capture path wakes
+The scene has four POV targets plus a robot side inspection target in `fleet_simulator.gd`. The capture command writes
+`car_pov.png`, `drone_pov.png`, `robot_pov.png`, `robot_side.png`, and `yard_overview.png` to
+`--capture-dir` after the first rendered frames. The agent camera mounts follow their bodies, and the capture path wakes
 a parked scene before taking the views.
 
 Run this on a machine with the pinned Forward+ Vulkan renderer and the Fleet bridge module.
@@ -14,15 +14,16 @@ GODOT_BIN=/path/to/patched-godot \
   --bridge-socket "${FLEET_BRIDGE_SOCKET:-$XDG_RUNTIME_DIR/fleet-sim/bridge.sock}"
 ```
 
-The four views were rendered and inspected on the `desktop` Radeon Vulkan host with Godot
-4.4.1 Forward+. The capture set was written to `/var/tmp/fleet-captures` and has these SHA-256
+The five views were rendered and inspected on the `desktop` Radeon Vulkan host with Godot
+4.4.1 Forward+. The capture set was written to `/var/tmp/fleet-captures4` and has these SHA-256
 digests.
 
 ```text
-daefcc16af16e0d45d205ae49a1dd9fd6d1a8162848160f0192015d56d9a0cc0  car_pov.png
-c4510f0bd8b922eb907d846ef5a709973400bd3cfb613f8838ce04436cd4924a  drone_pov.png
-a371093b0c516adb7e64795e909dc93aec4f2b2e6ed24941ec7ebdd4b5c4b9b4  robot_pov.png
-5c8c6713a0343357de67bed135ff31cac77eb7bb93d629884ab87d3f2da4bb11  yard_overview.png
+8f1eec2af5bbe9dab4005d61d5655da2ca69c02131bd12d34f6fb008dc2be4b8  car_pov.png
+e88013c0304e47929899a8802c7278ec718522ecbe7070ac3fe895e9949e1883  drone_pov.png
+673bc759cee3a0717f1b3e3f237d6c107c4bc988f2bd4ed8c841a7e158fc9a61  robot_pov.png
+0b11adf4aa39b413c8c4cf5a7c3457aea807d8558b7067b92cfaf3a45ab076b3  robot_side.png
+e03ce6a46f7b4971841b66a1109a7efc58dbf7fb4c9b9a82091d88eabc221ffc  yard_overview.png
 ```
 
 The inspection found visible PBR highlights and shadows on the truck, yard markings, warehouse
@@ -39,4 +40,5 @@ tools can display them without a binary asset diff.
 - [`car_pov.svg`](visual-review/car_pov.svg)
 - [`drone_pov.svg`](visual-review/drone_pov.svg)
 - [`robot_pov.svg`](visual-review/robot_pov.svg)
+- [`robot_side.svg`](visual-review/robot_side.svg)
 - [`yard_overview.svg`](visual-review/yard_overview.svg)

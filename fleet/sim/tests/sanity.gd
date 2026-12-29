@@ -12,10 +12,19 @@ func _init() -> void:
         if agent["kind"] == "drone":
             assert(agent["rotors"].size() == 4, "drone rotor animation nodes missing")
         elif agent["kind"] == "robot":
-            var wheels: Array[Node] = agent["visual"].find_children("wheel_*", "MeshInstance3D", true, false)
+            var robot_visual: Node3D = agent["visual"]
+            var robot_body: Node3D = agent["body"]
+            var wheels: Array[Node] = robot_visual.find_children("wheel_*", "MeshInstance3D", true, false)
             assert(wheels.size() == 4, "AMR wheel geometry missing")
-            assert(absf(float(agent["visual"].position.y) + 0.51) < 0.001, "AMR visual is not grounded")
-            assert(absf(float(agent["visual"].rotation.y) - PI / 2.0) < 0.001, "AMR yaw correction missing")
+            assert(absf(robot_visual.rotation.y - PI / 2.0) < 0.001, "AMR yaw correction missing")
+            for wheel_node in wheels:
+                var wheel: Node3D = wheel_node
+                assert(absf(absf(wheel.position.x) - 0.5) < 0.001, "AMR wheel axle station is wrong")
+                assert(absf(wheel.position.y - 0.17) < 0.001, "AMR wheel height is wrong")
+                assert(absf(absf(wheel.position.z) - 0.6) < 0.001, "AMR wheel side station is wrong")
+                assert(absf(absf(wheel.transform.basis.y.z) - 1.0) < 0.001, "AMR wheel axle is not body-space lateral")
+                assert(absf(wheel.global_position.y - 0.19) < 0.01, "AMR wheel does not contact the ground")
+            assert(absf(robot_body.position.y + robot_visual.position.y - 0.02) < 0.001, "AMR chassis clearance is wrong")
     simulator._wake_world()
     for _frame in 90:
         simulator._physics_process(1.0 / 30.0)

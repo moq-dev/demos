@@ -228,7 +228,7 @@ func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 
         push_error("Could not instantiate PBR glTF %s" % path)
         return _fallback_visual(parent, path)
     visual.scale = Vector3.ONE * scale
-    var grounded_offset := -0.51 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
+    var grounded_offset := -0.44 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
     visual.position = Vector3(0, grounded_offset, 0)
     visual.rotation.y = yaw_correction
     if path.get_file().begins_with("robot_"):
@@ -245,10 +245,9 @@ func _decorate_robot_visual(visual: Node3D) -> void:
     for side in [-1.0, 1.0]:
         for axle in [-1.0, 1.0]:
             var wheel_name := "wheel_%s_%s" % ["left" if side < 0.0 else "right", "front" if axle < 0.0 else "rear"]
-            var tire := _cylinder(visual, 0.19, 0.14, Vector3(0.78 * side, 0.17, 0.34 * axle), tire_material, wheel_name)
-            tire.rotation_degrees = Vector3(0, 0, 90)
-            var hub := _cylinder(tire, 0.095, 0.148, Vector3.ZERO, hub_material, "hub_%s_%s" % ["left" if side < 0.0 else "right", "front" if axle < 0.0 else "rear"])
-            hub.rotation_degrees = Vector3(0, 0, 90)
+            var tire := _cylinder(visual, 0.19, 0.14, Vector3(-0.5 * axle, 0.17, 0.6 * side), tire_material, wheel_name)
+            tire.rotation_degrees = Vector3(90, 0, 0)
+            _cylinder(tire, 0.095, 0.148, Vector3.ZERO, hub_material, "hub_%s_%s" % ["left" if side < 0.0 else "right", "front" if axle < 0.0 else "rear"])
 
 func _fallback_visual(parent: Node3D, path: String) -> Node3D:
     # This is only a missing-asset recovery path. Normal builds use the fetched glTF PBR files.
@@ -717,6 +716,13 @@ func _capture_demo_views() -> void:
         overview_camera.current = true
         await get_tree().process_frame
         _save_capture(directory.path_join("%s_pov.png" % kind))
+    var robot_agent := _find_agent("robot-01")
+    if not robot_agent.is_empty():
+        var robot_body: Node3D = robot_agent["body"]
+        overview_camera.position = robot_body.global_position + Vector3(5.0, 2.3, 0.0)
+        overview_camera.look_at(robot_body.global_position + Vector3(0, 0.45, 0), Vector3.UP)
+        await get_tree().process_frame
+        _save_capture(directory.path_join("robot_side.png"))
     overview_camera.position = Vector3(0, 34, 42)
     overview_camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
     await get_tree().process_frame
