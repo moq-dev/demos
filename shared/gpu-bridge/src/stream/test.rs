@@ -31,6 +31,7 @@ fn state() -> (State, Arc<AtomicBool>, Arc<AtomicBool>) {
 			key: KEY,
 			renditions: vec![rendition("sd", SD), rendition("hd", HD)],
 		}),
+		requested: 0,
 		demand: 0,
 		demand_pending: false,
 		resync: 0,
@@ -405,4 +406,50 @@ fn config_contains_both_parameter_sets_and_no_picture() {
 	assert_eq!(nals(&init).unwrap(), [&[0x67, 1][..], &[0x68, 2][..]]);
 	assert!(parameter_sets(&picture.slice(..5)).is_err());
 	assert!(parameter_sets(&picture.slice(5..)).is_err());
+}
+
+#[test]
+fn last_detach_returns_capacity_and_reattach_rechecks_demand() {
+	let (stream, _work) = stream();
+	let mut session = stream.state.lock().session.clone().unwrap();
+	let admission = Admission::new(Some(crate::EncoderCapacity { hd: 1, sd: 1 }));
+	session.admission = admission.clone();
+	let tracks = session.renditions.clone();
+	stream.open(session);
+	let device = Device {
+		device_uuid: [1; 16],
+		driver_uuid: [2; 16],
+		render_node: None,
+	};
+	stream.state.lock().device = Some(device);
+	stream.demand(KEY, 3).unwrap();
+	stream.detach(10);
+	assert_eq!(admission.update(2, &tracks, &mut Permits::default(), 3).0, 0);
+	stream.detach(20);
+	stream.demand(KEY, 2).unwrap();
+	let mut other = Permits::default();
+	assert_eq!(admission.update(2, &tracks, &mut other, 2).0, 2);
+	let device = Device {
+		device_uuid: [1; 16],
+		driver_uuid: [2; 16],
+		render_node: None,
+	};
+	stream.attach(30, device, HD, Arc::default()).unwrap();
+	let mut state = stream.state.lock();
+	assert!(matches!(
+		state.readmit(),
+		Some((
+			KEY,
+			Event::Status {
+				hd: false,
+				sd: true,
+				..
+			}
+		))
+	));
+	assert_eq!(state.demand, 1);
+	drop(state);
+	drop(other);
+	stream.demand(KEY, 2).unwrap();
+	assert_eq!(stream.state.lock().demand, 2);
 }

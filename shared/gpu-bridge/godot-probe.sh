@@ -1,38 +1,92 @@
 #!/usr/bin/env bash
+# Called inside the pinned Fleet shell, after gpu.sh has selected the backend.
 set -euo pipefail
-
-# Run the checked-in probe through a headless Wayland compositor. Set GODOT_BIN
-# and WESTON_BIN when using pinned binaries from a Nix profile or container.
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-godot=${GODOT_BIN:-godot}
-weston=${WESTON_BIN:-weston}
-runtime=$(mktemp -d)
-socket=fleet-bridge-probe-$$
-weston_pid=''
+cd "$(dirname "$0")"
+if [[ -z ${GODOT_BIN:-} ]]; then
+    GODOT_BIN=$(command -v godot || true)
+fi
+[[ -n $GODOT_BIN ]] || { echo "godot-probe: GODOT_BIN must name the patched Godot binary" >&2; exit 2; }
+runtime=$(mktemp -d /tmp/fleet.XXXXXXXX)
+pids=()
 cleanup() {
-    if [[ -n "$weston_pid" ]]; then
-        kill "$weston_pid" 2>/dev/null || true
-        wait "$weston_pid" 2>/dev/null || true
-    fi
+    for pid in "${pids[@]}"; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
     rm -rf "$runtime"
 }
 trap cleanup EXIT
-
-export XDG_RUNTIME_DIR="$runtime"
-export WAYLAND_DISPLAY="$socket"
-"$weston" --backend=headless --renderer=pixman --socket="$socket" --no-config --idle-time=0 >/dev/null 2>&1 &
-weston_pid=$!
+export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=wayland-fleet FLEET_RUNTIME="$runtime"
+export FLEET_SOCKET="$runtime/bridge" FLEET_DONE="$runtime/done"
+if [[ $GPU_BRIDGE_BACKEND == vulkan ]]; then
+    if [[ -n ${FLEET_RADV:-} ]]; then
+        export VK_DRIVER_FILES="$FLEET_RADV"
+    fi
+fi
+if [[ -n ${FLEET_EGL:-} ]]; then
+    export __EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL"
+fi
+# Headless Pixman lacks the dma-buf support the Vulkan Wayland surface needs.
+weston --backend=headless --renderer=gl --socket="$WAYLAND_DISPLAY" --no-config --idle-time=0 >"$runtime/weston.log" 2>&1 &
+pids+=("$!")
+moq-relay --listen-unix-bind "$runtime/relay" --auth-public "" >"$runtime/relay.log" 2>&1 &
+pids+=("$!")
+wait_for() {
+    local path=$1 pid=$2 log=$3
+    for _ in {1..500}; do
+        [[ -e $path ]] && return
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.02
+    done
+    echo "Failed to create $path" >&2
+    cat "$log" >&2
+    exit 1
+}
+wait_for "$runtime/$WAYLAND_DISPLAY" "${pids[0]}" "$runtime/weston.log"
+wait_for "$runtime/relay" "${pids[1]}" "$runtime/relay.log"
+mkdir -p "$runtime/project/.godot"
+cp godot-probe/* "$runtime/project/"
+printf 'list=[]\n' >"$runtime/project/.godot/global_script_class_cache.cfg"
+stdbuf -oL "$GODOT_BIN" --display-driver wayland --rendering-method forward_plus --rendering-driver vulkan \
+    --audio-driver Dummy --disable-vsync --max-fps 30 --path "$runtime/project" >"$runtime/godot.log" 2>&1 &
+game=$!
+pids+=("$game")
+wait_for "$runtime/ready" "$game" "$runtime/godot.log"
+if ! cargo test --locked --test godot -- --ignored --nocapture; then
+    cat "$runtime"/{godot,relay}.log >&2
+    exit 1
+fi
+touch "$FLEET_DONE"
+forced=0
 for _ in {1..100}; do
-    [[ -S "$runtime/$socket" ]] && break
-    sleep 0.05
+    kill -0 "$game" 2>/dev/null || break
+    sleep 0.02
 done
-[[ -S "$runtime/$socket" ]] || { echo "weston did not create $runtime/$socket" >&2; exit 1; }
-
-timeout 20s "$godot" \
-    --display-driver wayland \
-    --rendering-method forward_plus \
-    --rendering-driver vulkan \
-    --audio-driver Dummy \
-    --disable-vsync \
-    --max-fps 30 \
-    --path "$root/godot-probe"
+if kill -0 "$game" 2>/dev/null; then
+    kill "$game" 2>/dev/null || true
+    forced=1
+fi
+if ! wait "$game"; then
+    ((forced)) || { cat "$runtime/godot.log" >&2; exit 1; }
+fi
+unset 'pids[2]'
+cat "$runtime/godot.log"
+if grep -q 'ERROR:' "$runtime/godot.log"; then exit 1; fi
+for track in sd hd; do
+    size=426x240
+    if [[ $track == hd ]]; then size=1280x720; fi
+    video="$runtime/$track.h264"
+    actual=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$video")
+    [[ $actual == "$size" ]] || { echo "$track: unexpected size $actual" >&2; exit 1; }
+    ffmpeg -v error -xerror -i "$video" -vf scale=1:1 -pix_fmt rgb24 -fps_mode passthrough -f rawvideo - |
+        python3 -c '
+import sys
+pixels = sys.stdin.buffer.read()
+if len(pixels) != 120 * 3:
+    sys.exit(f"expected 120 decoded frames, got {len(pixels) // 3}")
+colors = list(zip(*[iter(pixels)] * 3))
+if not any(r > 2 * b for r,g,b in colors) or not any(b > 2 * r for r,g,b in colors):
+    sys.exit("missing red/blue SubViewport transitions")
+'
+    echo "$track $size decoded 120 frames with both scene colors"
+done

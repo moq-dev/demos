@@ -6,7 +6,7 @@ Enable anonymous visitors in `@moq/demo-stage` (`stage/web/src/teleop.ts`) to cl
 
 ## Plan
 
-Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) (and concurrently with the MuJoCo producer / [`godot.md`](/quest/m3/stage/godot.md)) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
+Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
 
 Implementation guidance:
 - **Teleop controller (`stage/web/src/teleop.ts`):**
@@ -26,5 +26,4 @@ Implementation guidance:
 ## Related
 
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - sibling parallel viewer extension
-- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - handles `drive` rover leases
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - exercises interactive teleop end-to-end against both live producers
