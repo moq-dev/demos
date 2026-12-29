@@ -24,7 +24,21 @@ check: _check-js-deps
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
+    run_job stage just check-stage
     finish_jobs
+
+# Offline MuJoCo stage protocol, geometry, lease, and demand checks.
+check-stage:
+    PYTHONPATH=stage/mujoco ruff check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
+    PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+
+stage-mujoco-venv *args:
+    shared/python/venv.sh stage/mujoco {{ args }}
+
+stage-mujoco *args:
+    shared/python/python.sh stage/mujoco stage-mujoco -m moq_stage_mujoco {{ args }}
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci:

@@ -6,7 +6,7 @@ Enable anonymous visitors in `@moq/demo-stage` (`stage/web/src/teleop.ts`) to cl
 
 ## Plan
 
-Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) once core `viewer.md` lands.
+Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
 
 Implementation guidance:
 - **Teleop controller (`stage/web/src/teleop.ts`):**
@@ -19,8 +19,11 @@ Implementation guidance:
 - **Offline tests:**
   - Add unit tests in `stage/web/src/teleop.test.ts` covering `control.json` wire conformance, 250 ms heartbeats, lease/spectator state transitions, RTT calculation, `ik_target` bounds clamping, WASD drive-vs-free-cam arbitration, and `estop`/`reset_estop`/teardown cleanup. Verify `just ci` passes.
 
+## Required
+
+- [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - provides the `@moq/demo-stage` package, Three.js scene picking hooks, and camera WASD-arbitration seam
+
 ## Related
 
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - sibling parallel viewer extension
-- [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - handles `ik_target` arm and `drive` rover leases
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - exercises interactive teleop end-to-end against both live producers
