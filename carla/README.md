@@ -34,8 +34,9 @@ just carla web                         # terminal 3: web player
 ```
 
 After a full build, `just carla build --bridge-only` can reuse the last matching
-shipping artifacts while another build compiles Unreal. Set `CARLA_BRIDGE_TARGET`
-to a separate Cargo target directory for each simultaneous bridge-only build.
+shipping artifacts while another build compiles Unreal. The default Cargo targets
+are separate for each checkout and build mode. If you set `CARLA_BRIDGE_TARGET`
+for a bridge-only build, keep it unique to that checkout.
 Builds default to 33% of host RAM, capped at 36 GiB. Set `BUILD_MEMORY_PERCENT`
 to change the share or `BUILD_MEMORY` for an explicit limit. `NINJA_JOBS` and
 `UE_JOBS` override the corresponding job counts.

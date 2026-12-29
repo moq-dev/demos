@@ -22,10 +22,12 @@ auth: auth-key
 	set -eu
 	key=root.jwk
 	if [[ -n "${RELAY_SECRET:-}" ]]; then
-		key=/dev/stdin
-		exec <<<"$RELAY_SECRET"
+		# The verifier can reopen the key for concurrent requests.
+		key="$(mktemp)"
+		trap 'rm -f "$key"' EXIT
+		printf '%s' "$RELAY_SECRET" >"$key"
 	fi
-	exec moq auth serve --listen "127.0.0.1:${AUTH_PORT:-4440}" --key "$key" --public-publish anon --public-subscribe anon
+	moq auth serve --listen "127.0.0.1:${AUTH_PORT:-4440}" --key "$key" --public-publish anon --public-subscribe anon
 
 # A caller can supply an ephemeral key to both auth and Vite instead.
 auth-key:

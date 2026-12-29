@@ -28,6 +28,15 @@ just sites-build staging     # build staging (or `live`) + write _headers (stagi
 just sites-deploy staging    # build and deploy both Workers to staging (or `live`)
 ```
 
+Vite tries the next free port when the default is busy. Set `PORT` to require a
+specific port. Point the publisher's share links at your own watch server by
+setting `PUBLIC_WATCH_URL` to its origin. For example, run these in two terminals.
+
+```bash
+PORT=5273 just watch-dev
+PORT=5274 PUBLIC_WATCH_URL=http://localhost:5273 just pub-dev
+```
+
 Checks:
 
 ```bash

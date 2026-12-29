@@ -131,6 +131,12 @@ grep -q 'Repository not found' "$tmp/err" || fail "git's error was hidden"
 mkdir "$work/engine"
 passes
 
+# The remaining integration fixture uses Linux flock and /proc/meminfo.
+if [[ "$(uname -s)" != Linux ]]; then
+    echo "preflight.test.sh: ok (skipped Linux build isolation test)"
+    exit 0
+fi
+
 # Exercise build.sh itself. While a second full build holds the engine lock
 # and has written only part of its binary, build a bridge against the first.
 export CARLA_BUILD="$tmp/build" CARLA_TEST_SCRIPT="$here/build.sh"
@@ -172,8 +178,8 @@ case "$1" in
         [[ "$*" == *runtime.Containerfile* ]] || exit 0
         out="${!#}"
         [[ "$(<"$out/libcarla_bridge.so")" == "$BUILD" ]]
-        if [[ "$BUILD" == bridge ]]; then
-            [[ "$out" != "$work/out" && "$(<"$out/CarlaUE4-Linux-Shipping")" == first ]]
+        if [[ "$BUILD" == bridge* ]]; then
+            [[ "$out" != "$work/out" && "$(<"$out/CarlaUE4-Linux-Shipping")" == "${EXPECTED_SHIPPING:-first}" ]]
         else
             [[ "$(<"$out/CarlaUE4-Linux-Shipping")" == "$BUILD" ]]
         fi ;;
@@ -190,6 +196,11 @@ BUILD=first build
 rmdir "$CARLA_BUILD/carla" "$CARLA_BUILD/engine"
 BUILD=second build --force-carla
 [[ -e "$CARLA_BUILD/bridge.container" ]]
+# A second checkout shares the stamped artifacts, never the Cargo freshness cache.
+mkdir "$tmp/other"
+cp -R "$here" "$here/../include" "$tmp/other/"
+CARLA_TEST_SCRIPT="$tmp/other/build/build.sh" BUILD=bridge2 EXPECTED_SHIPPING=second build --bridge-only
+[[ "$(<"$CARLA_BUILD/bridge.target")" != "$(<"$CARLA_BUILD/bridge2.target")" ]]
 for stage in "$CARLA_BUILD"/stage.*; do
     if [[ -d "$stage" ]]; then fail "left a staging directory"; fi
 done

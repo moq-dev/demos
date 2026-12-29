@@ -56,9 +56,12 @@ read -r memory ninja_jobs ue_jobs <<<"$limits"
 work="$(realpath -m "$work")"
 mkdir -p "$work/logs" "$work/home" "$work/bridge/cargo" "$work/out" "$work/stamps"
 container="moq-carla-build-$(sha256sum <<<"$work" | cut -c1-12)"
-target="$work/bridge/target"
+# Cargo sees every checkout at /carla. Its mtime checks cannot distinguish
+# an older edit in another worktree from the sources it already compiled.
+checkout="$(sha256sum <<<"$carla_root" | cut -c1-12)"
+target="$work/bridge/$checkout/full"
 if [[ "$mode" == bridge ]]; then
-    target="${CARLA_BRIDGE_TARGET:-$work/bridge/bridge-only}"
+    target="${CARLA_BRIDGE_TARGET:-$work/bridge/$checkout/bridge-only}"
 else
     exec 9>"$work/lock"
     if ! flock -n 9; then
