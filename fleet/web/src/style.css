@@ -57,7 +57,8 @@ canvas {
 	aspect-ratio: 16 / 9;
 	background: var(--_surface-2);
 	border-radius: 0.5rem;
-	outline: none;
+	outline: 2px solid var(--_accent);
+	outline-offset: 3px;
 }
 .fleet-hud {
 	position: absolute;

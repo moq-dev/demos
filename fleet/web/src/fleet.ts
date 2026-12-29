@@ -24,8 +24,8 @@ export class FleetController {
 	readonly control: Moq.Signals.Signal<FleetControl | undefined>;
 	readonly #effects = new Moq.Signals.Effect();
 	readonly #connection: BorrowedConnection;
-	readonly #statusPath: Moq.Signals.Signal<Moq.Path.Valid>;
-	readonly #viewerPrefix: Moq.Signals.Signal<Moq.Path.Valid>;
+	readonly #statusPath: Moq.Signals.Getter<Moq.Path.Valid>;
+	readonly #viewerPrefix: Moq.Signals.Getter<Moq.Path.Valid>;
 	readonly #videoPath = new Moq.Signals.Signal<Moq.Path.Valid>(Moq.Path.from("fleet/none/front.hang"));
 	readonly #enabled = new Moq.Signals.Signal(true);
 	readonly #target = new Moq.Signals.Derived([this.rendition], (rendition) => ({ name: rendition }));
@@ -37,11 +37,11 @@ export class FleetController {
 		this.#connection = props.connection;
 		this.#statusPath =
 			props.status && typeof props.status !== "string"
-				? new Moq.Signals.Signal(props.status.peek())
+				? props.status
 				: new Moq.Signals.Signal(props.status ?? DEFAULT_STATUS);
 		this.#viewerPrefix =
 			props.viewerPrefix && typeof props.viewerPrefix !== "string"
-				? new Moq.Signals.Signal(props.viewerPrefix.peek())
+				? props.viewerPrefix
 				: new Moq.Signals.Signal(props.viewerPrefix ?? DEFAULT_VIEWER_PREFIX);
 		this.#canvas.set(props.canvas);
 		this.control = new Moq.Signals.Signal<FleetControl | undefined>(undefined);
@@ -78,7 +78,8 @@ export class FleetController {
 		const agents = this.status.peek()?.agents ?? [];
 		if (!agents.length) return;
 		const current = agents.findIndex((agent) => agent.id === this.focused.peek());
-		this.setFocused(agents[(current + direction + agents.length) % agents.length]?.id);
+		const index = Math.max(current, 0);
+		this.setFocused(agents[(index + direction + agents.length) % agents.length]?.id);
 	}
 	estop(active: boolean): void {
 		this.control.peek()?.estop(active);
@@ -122,7 +123,11 @@ export class FleetController {
 						if (!next) break;
 						this.status.set(next.value);
 						this.message.set(next.value.parked ? "Fleet paused" : `${next.value.agents.length} agents online`);
-						if (!this.focused.peek() && next.value.agents[0]) this.#setVideo(next.value.agents[0], "sd");
+						const target =
+							next.value.agents.find((a) => a.id === this.focused.peek()) ??
+							next.value.agents.find((a) => a.id === this.hovered.peek()) ??
+							next.value.agents[0];
+						if (target) this.#setVideo(target, this.focused.peek() ? "hd" : "sd");
 					}
 				} catch {
 					if (!session.abort.aborted) this.message.set("Invalid fleet status");

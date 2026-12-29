@@ -8,7 +8,6 @@ import { CompactSwitcher, MapView, PovView } from "./views.ts";
 const attributes = { status: Attr.path("fleet/status"), "viewer-prefix": Attr.path("viewer/fleet") };
 export default class MoqFleet extends EmbedElement<typeof attributes> {
 	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
-	readonly focused = new Moq.Signals.Signal<string | undefined>(undefined);
 	constructor() {
 		super({
 			name: "MoQ Fleet",

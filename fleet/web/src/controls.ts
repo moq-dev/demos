@@ -1,8 +1,7 @@
 import { Duration } from "@moq/clock";
 import * as Moq from "@moq/net";
-import { ControlPublisher, type Stamp } from "@moq-demos/ui/control";
+import { LeaseClient, type Stamp } from "@moq-demos/ui/control";
 import type { AgentKind, ControlInput } from "./schemas.ts";
-
 export interface HeldControls {
 	forward: number;
 	lateral: number;
@@ -26,7 +25,6 @@ const keys = new Set([
 	"ShiftRight",
 	"Space",
 ]);
-
 export function mapKeyboard(kind: AgentKind, held: ReadonlySet<string>): HeldControls {
 	const down = (...names: string[]) => names.some((name) => held.has(name));
 	const signed = (positive: string[], negative: string[]) => (down(...positive) ? 1 : 0) - (down(...negative) ? 1 : 0);
@@ -61,6 +59,12 @@ export function mapGamepad(kind: AgentKind, pad: Gamepad): HeldControls {
 	return { forward: -axis(1), lateral: axis(0), vertical: 0, yaw: 0, brake };
 }
 export function controlFromHeld(kind: AgentKind, held: HeldControls, stamp: Stamp): ControlInput {
+	if (held.brake)
+		return kind === "car"
+			? { type: "control", seq: stamp.sequence, sent_ms: stamp.sentMs, kind, throttle: 0, steer: 0, brake: 1 }
+			: kind === "robot"
+				? { type: "control", seq: stamp.sequence, sent_ms: stamp.sentMs, kind, linear: 0, angular: 0 }
+				: { type: "control", seq: stamp.sequence, sent_ms: stamp.sentMs, kind, vx: 0, vy: 0, vz: 0, yaw_rate: 0 };
 	if (kind === "car")
 		return {
 			type: "control",
@@ -69,7 +73,7 @@ export function controlFromHeld(kind: AgentKind, held: HeldControls, stamp: Stam
 			kind,
 			throttle: held.forward,
 			steer: held.lateral,
-			brake: held.brake ? 1 : 0,
+			brake: 0,
 		};
 	if (kind === "robot")
 		return {
@@ -97,42 +101,60 @@ export interface FleetControlProps {
 	kind: Moq.Signals.Getter<AgentKind>;
 }
 export class FleetControl {
-	readonly publisher: ControlPublisher<ControlInput>;
+	readonly publisher: LeaseClient<ControlInput>;
 	readonly viewer: Moq.Signals.Getter<string | undefined>;
 	readonly held = new Moq.Signals.Signal<ReadonlySet<string>>(new Set());
 	readonly #props: FleetControlProps;
+	#pad?: Gamepad;
+	#estop?: boolean;
 	constructor(props: FleetControlProps) {
 		this.#props = props;
-		this.publisher = new ControlPublisher({
+		this.publisher = new LeaseClient({
 			origin: props.origin,
 			viewerPrefix: props.viewerPrefix,
-			heartbeat: true,
 			idle: Duration.secs(30),
-			snapshot: (stamp) => controlFromHeld(props.kind.peek(), this.current(), stamp),
+			snapshot: (stamp) => this.#snapshot(stamp),
 		});
 		this.viewer = this.publisher.viewer;
 	}
 	current(): HeldControls {
-		return mapKeyboard(this.#props.kind.peek(), this.held.peek());
+		return this.#pad
+			? mapGamepad(this.#props.kind.peek(), this.#pad)
+			: mapKeyboard(this.#props.kind.peek(), this.held.peek());
 	}
 	start(): void {
 		this.publisher.start();
 	}
 	setKey(code: string, pressed: boolean): boolean {
+		if (this.#props.kind.peek() !== "drone" && ["KeyQ", "KeyE", "ShiftLeft", "ShiftRight"].includes(code)) return false;
 		if (!keys.has(code)) return false;
 		const next = new Set(this.held.peek());
+		if (!pressed && !next.has(code)) return true;
 		pressed ? next.add(code) : next.delete(code);
 		this.held.set(next);
-		this.publisher.start();
-		this.publisher.send({ held: next.size > 0 });
+		if (pressed) {
+			this.publisher.start();
+			this.publisher.send({ held: next.size > 0 });
+		}
 		return true;
 	}
+	clear(): void {
+		this.held.set(new Set());
+		this.#pad = undefined;
+		if (this.publisher.viewer.peek()) this.publisher.send({ held: false });
+	}
 	setGamepad(pad: Gamepad): void {
+		this.#pad = pad;
 		this.publisher.start();
-		this.publisher.send({ held: true, once: (stamp) => this.#fromGamepad(pad, stamp) });
+		this.publisher.send({ held: !this.isNeutral() });
 	}
 	estop(active: boolean): void {
-		this.publisher.send({ once: (stamp) => ({ type: "estop", seq: stamp.sequence, sent_ms: stamp.sentMs, active }) });
+		this.#estop = active;
+		this.publisher.start();
+		this.publisher.send({
+			held: true,
+			once: (stamp) => ({ type: "estop", seq: stamp.sequence, sent_ms: stamp.sentMs, active }),
+		});
 	}
 	respawn(): void {
 		this.publisher.send({ once: (stamp) => ({ type: "respawn", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
@@ -148,7 +170,13 @@ export class FleetControl {
 	close(): void {
 		this.publisher.close();
 	}
-	#fromGamepad(pad: Gamepad, stamp: Stamp): ControlInput {
-		return controlFromHeld(this.#props.kind.peek(), mapGamepad(this.#props.kind.peek(), pad), stamp);
+	#snapshot(stamp: Stamp): ControlInput {
+		if (this.#estop !== undefined)
+			return { type: "estop", seq: stamp.sequence, sent_ms: stamp.sentMs, active: this.#estop };
+		return controlFromHeld(this.#props.kind.peek(), this.current(), stamp);
+	}
+	isNeutral(): boolean {
+		const value = this.current();
+		return value.forward === 0 && value.lateral === 0 && value.vertical === 0 && value.yaw === 0 && !value.brake;
 	}
 }
