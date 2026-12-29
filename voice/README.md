@@ -11,8 +11,8 @@ Browser frontend (`<moq-voice>`, `@moq/demo-voice`) and `/voice/token` Cloudflar
 ## How a call works
 
 1. The component follows the public `voice/status` broadcast on the voice relay project to check agent capacity (`active`, `max`, `busy`, `budget_exhausted`).
-2. When a visitor starts a call, the page passes a Cloudflare Turnstile challenge to `POST /voice/token` (`@moq/demo-voice/worker`).
-3. The Worker applies a per-IP (IPv6 `/64`) rate limit, verifies Turnstile, generates a 16-character session ID, and returns a 360-second JWT scoped strictly to:
+2. When a visitor starts a call, the page sends a Cloudflare Turnstile challenge as `application/json` to `POST /voice/token` on the page's origin (`@moq/demo-voice/worker`).
+3. The Worker applies a per-IP (IPv6 `/64`) rate limit, verifies Turnstile on the request hostname, generates a 16-character session ID, and returns a 360-second JWT scoped strictly to:
    - **publish:** `viewer/voice/{id}.hang` (caller microphone + RTVI `transcript.json.z`)
    - **subscribe:** `voice/{id}.hang` (agent audio + RTVI `transcript.json.z`) and `voice/status`
 
@@ -21,7 +21,7 @@ Browser frontend (`<moq-voice>`, `@moq/demo-voice`) and `/voice/token` Cloudflar
 | Subpath | Purpose |
 | --- | --- |
 | `@moq/demo-voice/element` | Registers `<moq-voice>` (compact by default, `full` for the transcript) |
-| `@moq/demo-voice/embed` | Headless `VoiceSession`, `CallLog`, `Timeline`, `align`, `STATUS`, `SESSION_ID`, `caller`, `agent` |
+| `@moq/demo-voice/embed` | Headless `VoiceSession`, `CallLog`, `Timeline`, `align`, and the shared `./lib` contract |
 | `@moq/demo-voice/cat` | `mountCat` and the animated `<moq-cat>` used on `moq.dev` |
 | `@moq/demo-voice/lib` | Shared broadcast path helpers (`STATUS`, `SESSION_ID`, `caller`, `agent`, `sessionId`, `TOKEN_SECS`, `Ticket`, `Refusal`) |
 | `@moq/demo-voice/worker` | `ticket(request, env)` Cloudflare Worker handler for `POST /voice/token` |
@@ -36,6 +36,7 @@ See [`../shared/ui/EMBED.md#voice`](../shared/ui/EMBED.md#voice) for embedding `
 | `VOICE_PROJECT` | Relay project root for minted tokens |
 | `VOICE_KEY` | Signing JWK secret on `VOICE_PROJECT` |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret key |
+| `VOICE_TURNSTILE_HOSTNAMES` | Optional comma-separated exact hostnames for proxies or test keys |
 | `VOICE_RATE_LIMIT` | Cloudflare rate-limiting binding (`limit({ key })`) |
 
 ## Development

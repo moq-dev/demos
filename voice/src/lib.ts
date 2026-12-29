@@ -11,9 +11,6 @@ export const RTVI_TRACK = "transcript.json.z";
 export const TIMELINE_TRACK = "voice.json";
 export const RTVI_VERSION = "2.1.0";
 
-/** Bits per second for the caller's Opus audio and compressed RTVI messages together. */
-export const PUBLISH_RATE_BPS = 256_000;
-
 declare const brand: unique symbol;
 export type SessionId = string & { readonly [brand]: "SessionId" };
 export const SESSION_ID = /^[a-z0-9]{16}$/;

@@ -84,7 +84,7 @@ describe("POST /voice/token", () => {
 		const payload = decode(ticket.token);
 		expect({ ...payload, subscribe: payload.subscribe.toSorted() }).toEqual({
 			root: PROJECT,
-			publish: { path: [`${Voice.caller(ticket.id)}/**`], rate: 256_000 },
+			publish: [`${Voice.caller(ticket.id)}/**`],
 			subscribe: [`${Voice.agent(ticket.id)}/**`, `${Voice.STATUS}/**`].toSorted(),
 			exp: payload.exp,
 		});

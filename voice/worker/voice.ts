@@ -64,7 +64,7 @@ export async function ticket(request: Request, env: VoiceEnv): Promise<Response>
 	const id = Voice.sessionId();
 	const claims = {
 		root: project,
-		publish: { path: [Voice.caller(id)], rate: Voice.PUBLISH_RATE_BPS },
+		publish: [Voice.caller(id)],
 		subscribe: [Voice.agent(id), Voice.STATUS],
 	};
 	if (key.scope && !Auth.Scope.allows(key.scope, claims)) return unconfigured("VOICE_KEY");

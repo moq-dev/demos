@@ -4,7 +4,7 @@ import { Net } from "@moq/publish";
 import { Signal } from "@moq/signals";
 import { stubGlobals } from "@moq-demos/ui/test";
 import pkg from "../package.json";
-import { agent, STATUS, VoiceSession } from "./embed";
+import { agent, parseSessionId, STATUS, VoiceSession } from "./embed";
 
 test("the embed entry is headless: it loads without a DOM and registers nothing", async () => {
 	expect(Object.keys(pkg.exports)).toEqual([".", "./element", "./embed", "./cat", "./lib", "./worker"]);
@@ -23,7 +23,7 @@ test("the embed entry is headless: it loads without a DOM and registers nothing"
 });
 
 const at = Net.Time.Timestamp.unscaled(0n);
-const ticket = { project: "kit", id: "abcdefghijklmnop", token: "test-ticket" };
+const ticket = { project: "kit", id: parseSessionId("abcdefghijklmnop"), token: "test-ticket" };
 
 function relay() {
 	const origin = new Net.Origin.Producer();

@@ -5,6 +5,7 @@ import { create } from "@moq-demos/ui/dom";
 import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { VoiceSession } from "./session";
 import { mountStage } from "./stage";
+import { parseSameOriginUrl } from "./lib";
 import css from "./stage.css?inline";
 
 type Turnstile = {
@@ -117,7 +118,21 @@ export default class MoqVoice extends EmbedElement {
 	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
 		super.attributeChangedCallback(name, oldValue, newValue);
 		if (name === "site-key") this.#siteKey.set(newValue ?? undefined);
-		else if (name === "token-url") this.#tokenUrl.set(newValue ?? undefined);
+		else if (name === "token-url") {
+			try {
+				this.#tokenUrl.set(
+					newValue === null
+						? undefined
+						: window.location.origin === "null" && newValue.startsWith("/")
+							? newValue
+							: parseSameOriginUrl(newValue, window.location.origin).href,
+				);
+			} catch (error) {
+				this.refuse(name, true);
+				throw error;
+			}
+			this.refuse(name, false);
+		}
 		else if (name === "full") this.compact = newValue === null;
 	}
 }
