@@ -168,7 +168,7 @@ export async function mount(
 	let renewing = false;
 	let renewalRetries = 0;
 	let renewAbort: AbortController | undefined;
-	const renew = async (restart = false) => {
+	const renew = async (restart = false, reactive = false) => {
 		if (closed || renewing || !config.needsTryToken) return;
 		renewing = true;
 		const controller = new AbortController();
@@ -188,7 +188,9 @@ export async function mount(
 			operatorError.set(undefined);
 		} catch (error) {
 			if (closed) return;
-			if (!isRetryable(error) && restart) {
+			const at = expiry.peek();
+			const expired = at === undefined || at <= Date.now();
+			if (!isRetryable(error) && (restart || reactive || expired)) {
 				terminalError.set("The try relay refused its watch credentials.");
 				enabled.set(false);
 			} else if (!isRetryable(error)) {
@@ -345,7 +347,7 @@ export async function mount(
 		}
 		if (failure && failure !== lastFailure) {
 			lastFailure = failure;
-			if (config.needsTryToken && auth(failure)) void renew();
+			if (config.needsTryToken && auth(failure)) void renew(false, true);
 			else if (config.jwt && auth(failure)) {
 				terminalError.set("The OBS token expired or was revoked.");
 				enabled.set(false);
