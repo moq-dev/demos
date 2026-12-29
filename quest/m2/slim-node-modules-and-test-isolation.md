@@ -25,4 +25,3 @@ Implementation guidance:
 ## Related
 
 - [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - removes another ~20+ MB of duplicate `solid-js@1.x` + `@babel/*` from `node_modules`
-- [Parallelize just ci checks and builds and avoid redundant pre-push reruns](/quest/m2/parallel-ci-and-smart-pre-push.md) - compounds with faster per-package test execution

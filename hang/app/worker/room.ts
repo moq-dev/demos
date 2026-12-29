@@ -19,8 +19,7 @@ export async function route(request: Request, env: Relay): Promise<Response | un
 	if (request.method !== "POST" || name === undefined) return undefined;
 
 	const room = decode(name);
-	if (room === undefined || !Protocol.isValidRoom(room))
-		return new Response(Protocol.ROOM_NAME_ERROR, { status: 400 });
+	if (room === undefined || !Protocol.isValidRoom(room)) return new Response(Protocol.ROOM_NAME_ERROR, { status: 400 });
 
 	// Open to anyone, as joining as a fresh guest is: the identity is new, so it widens no one's grant.
 	if (action === "external") return Response.json(await external(env, room));
