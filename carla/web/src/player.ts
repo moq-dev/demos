@@ -12,6 +12,7 @@
 
 import { Duration } from "@moq/clock";
 import * as Moq from "@moq/net";
+import type { Stage } from "@moq-demos/ui/embed";
 import { chips, partition, type RemoteDriver } from "./drivers.ts";
 import { COLLISION_ALERT_MS, collisionAge, collisionLabel, diverged, divergence } from "./feedback.ts";
 import { drawDivergence, drawDriveHud, drawGuide, drawRemoteGuides } from "./guides.ts";
@@ -60,7 +61,7 @@ export const PREVIEW = import.meta.env.DEV && new URLSearchParams(location.searc
  * A `compact` player is one part of someone else's page: it opens on a truck's camera, and leaves
  * the page's URL, focus, and keys alone until the viewer is inside it.
  */
-export function mount(root: ShadowRoot, connection: Moq.Connection, compact: boolean): () => void {
+export function mount({ root, connection, compact }: Stage): () => void {
 	const content = document.createElement("template");
 	content.innerHTML = template;
 	root.append(content.content);

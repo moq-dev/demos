@@ -9,6 +9,7 @@ import { type Instant as ClockInstant, Instant, now } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { Player } from "@moq/watch";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { Controls } from "./controls.ts";
 import { Latency, type Paint, remember, type Sample } from "./latency.ts";
 import { MARKER_HEIGHT, MARKER_WIDTH, readMarker } from "./marker.ts";
@@ -17,7 +18,7 @@ import { type Timing, TimingSchema } from "./schemas.ts";
 /** Inputs of {@link World}. */
 export interface WorldProps {
 	/** The relay connection, borrowed. */
-	connection: Moq.Connection;
+	connection: BorrowedConnection;
 	/** Path of the world's broadcast. */
 	broadcast: Moq.Signals.Getter<Moq.Path.Valid>;
 	/** The prefix viewers publish their controls beneath. */
@@ -47,7 +48,7 @@ export class World {
 	#latency: Latency;
 	#arrived = new Map<number, ClockInstant>();
 	#decoded = new Map<number, ClockInstant>();
-	#connection: Moq.Connection;
+	#connection: BorrowedConnection;
 	#signals = new Moq.Signals.Effect();
 
 	constructor(props: WorldProps) {

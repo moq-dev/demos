@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import * as Moq from "@moq/net";
+import type { BorrowedConnection } from "./embed.ts";
+import { findShadowedTokens } from "./theme.ts";
 
 GlobalRegistrator.register();
 
@@ -105,18 +107,26 @@ export function tokens(element: Element): Record<string, string> {
 export function shadowed(element: Element): string[] {
 	const css = [...(element.shadowRoot?.querySelectorAll("style") ?? [])].map((style) => style.textContent).join("\n");
 	if (!css.includes("--_bg:")) throw new Error("the element does not style with the shared theme");
-	return [...css.matchAll(/(?:^|[{;\s])(--(?:color|font)-[\w-]+)\s*:/g)].map((match) => match[1]);
+	return findShadowedTokens(css);
 }
 
 /** A page's connection to lend an element: connected, with `origin` standing in for the relay. */
 export function lend(): { connection: Moq.Connection; origin: Moq.Origin.Producer } {
 	const origin = new Moq.Origin.Producer();
-	const connection: Partial<Moq.Connection> = {
+	const forbidden = () => {
+		throw new Error("The player tried to control the page's connection");
+	};
+	const url = new Moq.Signals.Signal<URL | undefined>(new URL("https://relay.example.com/kit"));
+	const connection: BorrowedConnection & Pick<Moq.Connection, "url" | "enabled" | "close"> = {
 		origin: new Moq.Signals.Signal<Moq.Origin.Table | undefined>(origin),
 		status: new Moq.Signals.Signal<Moq.Connection.Status>("connected"),
 		error: new Moq.Signals.Signal<Error | undefined>(undefined),
 		probe: new Moq.Signals.Signal(undefined),
-		url: new Moq.Signals.Signal<URL | undefined>(new URL("https://relay.example.com/kit")),
+		viewers: new Moq.Signals.Signal(undefined),
+		allocator: new Moq.Signals.Signal(undefined),
+		url: Object.assign(url, { set: forbidden }),
+		enabled: Object.assign(new Moq.Signals.Signal(true), { set: forbidden }),
+		close: forbidden,
 		announced: (prefix, options) => origin.announced(prefix, options),
 	};
 	return { connection: connection as Moq.Connection, origin };
