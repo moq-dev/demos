@@ -34,8 +34,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-            carla/bridge/target
-            fleet/bridge/target
+            shared/gpu-bridge/target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml') }}
       - name: Check and build
         env:

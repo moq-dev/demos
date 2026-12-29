@@ -1,6 +1,6 @@
 # Build artifacts
 /target
-carla/bridge/target
+shared/gpu-bridge/target
 dist
 .astro
 .wrangler
@@ -21,3 +21,4 @@ boy/web/rom/
 hang/dev/cert.*
 hang/dev/ca.*
 hang/dev/key.*
+hang/dev/root.jwk

@@ -81,8 +81,14 @@ function stubDom(navigator: object = {}) {
 		Node: FakeNode,
 		DocumentFragment: class {},
 		IntersectionObserver: class {
-			observe() {}
-			disconnect() {}
+			frame = 0;
+			constructor(readonly notify: (entries: { isIntersecting: boolean }[]) => void) {}
+			observe() {
+				this.frame = requestAnimationFrame(() => this.notify([{ isIntersecting: true }]));
+			}
+			disconnect() {
+				cancelAnimationFrame(this.frame);
+			}
 		},
 		window: new EventTarget(),
 		navigator,
@@ -104,6 +110,55 @@ function stubDom(navigator: object = {}) {
 	};
 	return { frame, [Symbol.dispose]: () => dom[Symbol.dispose]() };
 }
+
+test("only visible games download video, with four times the pixel budget when expanded", async () => {
+	onTestFinished(new Manual().install().close);
+	using dom = stubDom();
+	const connection = new Moq.Connection({ enabled: false });
+	const origin = new Moq.Origin.Producer();
+	const expanded = new Signal<string | undefined>(undefined);
+	const game = new Game({ sessionId: "gb", connection, origin, expanded, gamePrefix: "game", viewerPrefix: "viewer" });
+	try {
+		game.canvas.set(document.createElement("canvas"));
+		await settle();
+		dom.frame();
+		game.dimensions.set({ width: 160, height: 144 });
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(true);
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(160 * 144);
+
+		// Expanding and collapsing the same tile must keep video running between frames.
+		const transitions: boolean[] = [];
+		const stop = game.videoDecoder.in.enabled.subscribe((enabled) => transitions.push(enabled));
+		expanded.set(game.sessionId);
+		await settle();
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(4 * 160 * 144);
+		expanded.set(undefined);
+		await settle();
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(160 * 144);
+		stop();
+		expect(transitions).toEqual([]);
+
+		expanded.set("other");
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(false);
+
+		expanded.set(game.sessionId);
+		await settle();
+		dom.frame();
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(true);
+
+		Object.assign(document, { hidden: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+		await settle();
+		expect(game.videoDecoder.in.enabled.peek()).toBe(false);
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
 
 test("a card keeps its nodes while other games come and go, and releases its buttons on close", async () => {
 	const clock = new Manual().install();

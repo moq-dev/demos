@@ -28,7 +28,7 @@ Implementation guidance:
   - Follow `shared/ui/EMBED.md` verbatim: `<moq-stage>` custom element (`url`, `broadcast`, `compact`, `paused`, borrowed `connection`, idle when off-screen/hidden/paused, inherited semantic CSS tokens via `--_*` aliases with Midnight Tide defaults, never declaring `--color-*`/`--font-*` on `:host`).
   - Include a compact live bitrate HUD comparing live incoming scene kbps (state + active media tracks) and cached one-time asset MB against equivalent 1080p30 H.264 video bitrate so the reduced-bitrate advantage is legible in five seconds.
 - **Workspace wiring & tests:**
-  - Add `stage/web` (`@moq/demo-stage`) to root `package.json` (`workspaces` and `scripts.build`), root `justfile` (`check-js`, `build`, `just stage-web`, plus a separate `just stage-smoke` Playwright recipe kept out of `just ci` per [`quest/m2/browser-tests-fresh-checkout.md`](/quest/m2/browser-tests-fresh-checkout.md)), and the exports table in `shared/ui/EMBED.md`.
+  - Add `stage/web` (`@moq/demo-stage`) to root `package.json` (`workspaces` and `scripts.build`), root `justfile` (`check-js`, `build`, `just stage-web`, plus a separate `just stage-smoke` Playwright recipe kept out of `just ci`), and the exports table in `shared/ui/EMBED.md`.
   - Add offline unit tests (`bun test`) covering wire encode/decode round-trips against `stage/fixtures/`, hostile-input/SHA-256/size rejection, coarse->fine LOD swap, out-of-order keyframe/manifest buffering, camera policy lock/unlock + director cut snapping, and `shared/ui/EMBED.md` idle/lending/theme contracts, plus a standalone local fixture mode exercised by `just stage-smoke` in headless Chromium without needing MuJoCo or Godot installed.
 
 ## Required

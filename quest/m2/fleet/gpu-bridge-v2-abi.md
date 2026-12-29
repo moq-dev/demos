@@ -8,11 +8,11 @@ Add a fail-closed, misuse-unrepresentable v2 C ABI header (`shared/gpu-bridge/in
 
 Decided 2026-12-29 (afk, `/quest-afk`):
 - ✅ Introduce a clean breaking v2 C ABI (`gpu_bridge.h`) in `shared/gpu-bridge/` before `bridge-gate.md` writes the Godot 4 C++ module, while preserving a thin `carla_bridge_*` v1 compatibility shim inside `shared/gpu-bridge/` that inherits the internal safety fixes without touching `carla/include/carla_bridge.h` or `MoqBridgeCamera.cpp` (rejected: breaking `carla_bridge.h` and rebuilding CARLA's 60 GB UE4.26 Shipping image, which violates `VISION.md`'s "No CARLA / UE4.26 over-hardening" anti-goal; forcing Godot Fleet onto CARLA's v1 C ABI warts and leaking global singleton). Why: Godot Fleet already needs explicit backend and `Admission` capacity configuration on the C ABI, and landing v2 now eliminates entire classes of Vulkan FFI UB before any Godot C++ code exists, while leaving CARLA untouched in appliance mode until retirement.
-- ✅ Split this v2 C ABI design into its own offline `[S]` quest after `shared-gpu-bridge.md` and before `bridge-gate.md` rather than folding it into `shared-gpu-bridge.md` (rejected: expanding `shared-gpu-bridge.md` into an `[L]` PR mixing bullseye container builds, dual-GPU RADV/NVENC bring-up, and a full C ABI redesign). Why: keeps `shared-gpu-bridge.md` low-risk on GPU/bullseye bring-up and lets this quest run purely offline on any Linux host with C11 `_Static_assert` + FFI unit tests.
+- ✅ Split this v2 C ABI design into its own offline `[S]` quest before `bridge-gate.md` rather than folding it into `shared-gpu-bridge.md` (rejected: expanding `shared-gpu-bridge.md` into an `[L]` PR mixing bullseye container builds, dual-GPU RADV/NVENC bring-up, and a full C ABI redesign). Why: keeps `shared-gpu-bridge.md` low-risk on GPU/bullseye bring-up and lets this quest run purely offline on any Linux host with C11 `_Static_assert` + FFI unit tests.
 
 Implementation guidance:
 - **Explicit bridge handle & mandatory ABI/struct versioning (`shared/gpu-bridge/include/gpu_bridge.h`):**
-  - Replace the leaking process-global `BRIDGE` singleton (`carla/bridge/src/ffi.rs:22,150-156`) and optional prose-only `abi_version()` check (`carla/include/carla_bridge.h:58-65`) with an explicit `GpuBridge *gpu_bridge_open(uint32_t abi_version, const GpuBridgeConfig *config)` + `void gpu_bridge_close(GpuBridge *bridge)`.
+  - Replace the leaking process-global `BRIDGE` singleton (`shared/gpu-bridge/src/ffi.rs`) and optional prose-only `abi_version()` check (`carla/include/carla_bridge.h:58-65`) with an explicit `GpuBridge *gpu_bridge_open(uint32_t abi_version, const GpuBridgeConfig *config)` + `void gpu_bridge_close(GpuBridge *bridge)`.
   - `GpuBridgeConfig` carries `uint32_t struct_size`, `const char *socket`, backend selector (`GPU_BRIDGE_BACKEND_AUTO | NVENC | VULKAN`), and optional explicit `Admission` capacity limits (defaulting to unbounded when zeroed/unset), with a `GPU_BRIDGE_CONFIG_INIT` macro so version/size mismatches fail closed on the first call.
 - **Atomic source creation & FD ownership safety:**
   - Replace two-phase `source_open` + N×`source_import` (which currently attaches to `Stream` before any slots are imported, letting 0-imported or half-imported sources silently drop 100% of frames as "busy" in `source.rs:146-225`) with one atomic `GpuBridgeSource *gpu_bridge_source_open(GpuBridge *bridge, const GpuBridgeSourceConfig *config, GpuBridgeSlotImport *slots, uint32_t slot_count)`.
@@ -36,11 +36,7 @@ Implementation guidance:
 
 - linux - `shared/gpu-bridge` is Linux-only (`#![cfg(target_os = "linux")]`), though all tests here are offline and require no GPU hardware
 
-## Required
-
-- [Unify CARLA and Fleet Vulkan bridges into one shared GPU bridge crate](/quest/m2/fleet/shared-gpu-bridge.md) - establishes the `shared/gpu-bridge/` workspace and core backend/admission types this v2 C ABI exposes
-
 ## Related
 
 - [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - links Godot's thin C++ engine module directly against `shared/gpu-bridge/include/gpu_bridge.h`
-- [Bump carla/bridge and fleet/bridge to moq-video 0.23 and audit unsafe Vulkan slots](/quest/m2/bump-moq-video-023.md) - audits the underlying `moq-video` 0.23 unsafe Vulkan slot calls inside `shared/gpu-bridge`
+- [Bump shared/gpu-bridge to moq-video 0.23 and audit unsafe Vulkan slots](/quest/m2/bump-moq-video-023.md) - audits the underlying `moq-video` 0.23 unsafe Vulkan slot calls inside `shared/gpu-bridge`

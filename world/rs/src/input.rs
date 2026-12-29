@@ -4,12 +4,12 @@
 //! holds its latest [`Control`]. Readers coalesce into [`Inputs`], which the render loop drains
 //! once per frame.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use kio::clock::{self, Instant};
+use moq_demos_common::{Departure, Viewer as Publisher, ViewerFollower, ViewerHandler};
 use serde::Deserialize;
-use tokio::task::JoinHandle;
 
 /// Viewers read at once. Each costs a task and a subscription, so the rest wait for a slot.
 pub const MAX_VIEWERS: usize = 16;
@@ -169,85 +169,24 @@ fn viewer_id(path: &moq_net::Path) -> Option<&str> {
 
 /// Read the controls of the viewers announced in `viewers`, at most [`MAX_VIEWERS`] at a time.
 pub async fn follow_viewers(viewers: &moq_net::origin::Consumer, inputs: &Inputs) -> anyhow::Result<()> {
-	let mut announced = viewers.announced();
-	let mut readers: HashMap<String, JoinHandle<()>> = HashMap::new();
-	// Present but without a slot.
-	let mut waiting: BTreeSet<String> = BTreeSet::new();
-	while let Some(event) = announced.next().await {
-		let (path, present) = match &event {
-			moq_net::announce::Event::Present(announce) => (&announce.prefix, true),
-			moq_net::announce::Event::Absent(announce) => (&announce.prefix, false),
-			_ => continue,
-		};
-		let Some(viewer) = viewer_id(path) else { continue };
-		let spawn = |viewer: &str| -> anyhow::Result<JoinHandle<()>> {
-			let path = moq_net::Path::new(viewer)?;
-			Ok(tokio::spawn(follow_viewer(viewers.clone(), path, inputs.clone())))
-		};
-
-		if let Some(old) = readers.remove(viewer) {
-			stop(old).await;
-			inputs.leave(viewer);
-			if present {
-				// Replaced in place, so it keeps its slot.
-				readers.insert(viewer.to_string(), spawn(viewer)?);
-			} else {
-				tracing::info!(%viewer, "viewer went offline");
-			}
-		} else if present {
-			waiting.insert(viewer.to_string());
-		} else {
-			waiting.remove(viewer);
-		}
-
-		while readers.len() < MAX_VIEWERS
-			&& let Some(viewer) = waiting.pop_first()
-		{
-			let reader = spawn(&viewer)?;
-			readers.insert(viewer, reader);
-		}
+	ViewerFollower {
+		max_viewers: Some(MAX_VIEWERS),
 	}
-	anyhow::bail!("viewer origin closed")
+	.run(viewers, inputs.clone())
+	.await
 }
 
-/// Stop a reader and wait until it has: an aborted task may still be running on another worker, and
-/// must not restore a viewer that left.
-async fn stop(reader: JoinHandle<()>) {
-	reader.abort();
-	let _ = reader.await;
-}
+impl ViewerHandler for Inputs {
+	fn accepts(&self, path: &moq_net::Path) -> bool {
+		viewer_id(path).is_some()
+	}
 
-/// Read each broadcast a viewer publishes at `path`, switching to the new one when it restarts.
-async fn follow_viewer(origin: moq_net::origin::Consumer, path: moq_net::Path, inputs: Inputs) {
-	let viewer = path.as_str();
-	let Ok(mut following) = origin.follow(&path, None) else {
-		return;
-	};
-	let mut reading = None;
-	loop {
-		tokio::select! {
-			change = following.available() => match change {
-				Ok(Some(broadcast)) => {
-					// A restart can take over before the old broadcast ends. Its drags start afresh.
-					inputs.leave(viewer);
-					tracing::info!(%viewer, "viewer connected");
-					reading = Some(Box::pin(read_controls(viewer, broadcast, &inputs)));
-				}
-				Ok(None) => {}
-				// The follower's documented end, once the origin closes.
-				Err(moq_net::Error::Closed) => return,
-				// The next call retries once the serving route changes.
-				Err(err) => tracing::debug!(%viewer, %err, "viewer not resolved; waiting for a route change"),
-			},
-			read = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
-				reading = None;
-				if let Err(err) = read {
-					tracing::warn!(%viewer, %err, "viewer control error");
-				}
-				tracing::info!(%viewer, "viewer disconnected");
-				inputs.leave(viewer);
-			}
-		}
+	async fn left(&self, viewer: Publisher, _: Departure) {
+		self.leave(&viewer.id);
+	}
+
+	async fn read(&self, viewer: &Publisher, broadcast: moq_net::broadcast::Consumer) -> anyhow::Result<()> {
+		read_controls(&viewer.id, broadcast, self).await
 	}
 }
 
