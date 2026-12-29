@@ -19,6 +19,9 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 - ✅ **Contract-first parallel split for `stage/`** — Narrow the shared prerequisite for `@moq/demo-stage`, MuJoCo, and stock Godot 4 to the [Stage v1 contract](/stage/README.md) and golden fixtures, split the 6-subsystem viewer monolith into core [`viewer.md`](/quest/m3/stage/viewer.md) (`[M]`) plus parallel [`video-textures.md`](/quest/m3/stage/video-textures.md) (`[S]`) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) (`[S]`), and converge cross-component live browser verification, screenshots, measured bitrate savings, and root `README.md` linking into [`acceptance.md`](/quest/m3/stage/acceptance.md) (`[S]`) (rejected: keeping `viewer.md` as a monolithic `[M]` blocking both producers; extracting `contract.md` without splitting `viewer.md`).
 
+Decided 2026-12-29 (agent, `/quest-plan` autonomous long-term direction — refining PR #70):
+- ✅ **Run `contract-hardening.md` (`[XS]`) additively in parallel with `viewer.md` (`#69`), `mujoco.md` (`#71`), and `godot.md` (`#68`)** — Keep `state-overflow-*.bin` intact so in-flight PRs stay unblocked and cross-language fixture readers stay zero-boilerplate; add `sentUs` to `@moq-demos/ui/control`'s `ControlPublisher`, append inline-hex record-level hostile vectors to `stage/fixtures/state-vectors.json` + `verify.test.ts`, and typecheck `verify.test.ts`, gating only [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) and [`acceptance.md`](/quest/m3/stage/acceptance.md) (rejected: retroactively blocking the 3 active Stage PRs; deleting the 133 KiB overflow blobs to invent a 3-language template-synthesis format).
+
 ### Shared Stage v1 Wire Contract
 
 Use the [Stage v1 contract](/stage/README.md) and its golden fixtures for all producers and viewers.
