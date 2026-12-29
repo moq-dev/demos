@@ -1,5 +1,6 @@
 import * as MoqAuth from "@moq/auth";
 import { wall } from "@moq/clock";
+import * as Moq from "@moq/net";
 import * as Protocol from "../src/protocol";
 
 // Seconds a room token admits its holder; the app renews it on the live session at half of that. Short, so a leaked
@@ -21,16 +22,36 @@ export async function route(request: Request, env: Relay): Promise<Response | un
 	const room = decode(name);
 	if (room === undefined || !Protocol.isValidRoom(room)) return new Response(Protocol.ROOM_NAME_ERROR, { status: 400 });
 
-	// Open to anyone, as joining as a fresh guest is: the identity is new, so it widens no one's grant.
-	if (action === "external") return Response.json(await external(env, room));
+	let path: string | undefined;
+	if (action === "join") {
+		// Ignore unknown fields so older and newer tabs can share a Worker during a deploy.
+		const body: unknown = await request.json().catch(() => undefined);
+		if (typeof body !== "object" || body === null || Array.isArray(body))
+			return new Response("Expected a JSON object", { status: 400 });
+		const secret = "secret" in body ? body.secret : undefined;
+		if (secret !== undefined && !Protocol.isSecret(secret))
+			return new Response("Expected a secret of 32 base64url bytes", { status: 400 });
+		path = secret === undefined ? `guest/${crypto.randomUUID()}` : await guest(secret, room);
+	}
 
-	// Unknown fields are ignored, so a later build may send more to this one while a deploy spreads.
-	const body: unknown = await request.json().catch(() => undefined);
-	if (typeof body !== "object" || body === null) return new Response("Expected a JSON object", { status: 400 });
-	const { secret } = body as { secret?: unknown };
-	if (secret === undefined) return Response.json(await join(env, room, `guest/${crypto.randomUUID()}`));
-	if (!Protocol.isSecret(secret)) return new Response("Expected a secret of 32 base64url bytes", { status: 400 });
-	return Response.json(await join(env, room, await guest(secret, room)));
+	// Read the lazy dev key outside the signer so Vite can explain how to create a missing file.
+	const { RELAY_URL, RELAY_PREFIX, RELAY_SECRET } = env;
+	const bindings = { RELAY_URL, RELAY_PREFIX, RELAY_SECRET };
+	try {
+		const tokens = path === undefined ? await external(bindings, room) : await join(bindings, room, path);
+		return Response.json(tokens, { headers: { "Cache-Control": "no-store" } });
+	} catch (error) {
+		// Log only the binding name, never key material or raw signer errors.
+		console.error(
+			error instanceof InvalidBinding
+				? `Invalid ${error.message}`
+				: "Relay signing failed. Check RELAY_SECRET and its scope.",
+		);
+		return new Response("Relay signing is unavailable", {
+			status: 503,
+			headers: { "Content-Type": "text/plain; charset=utf-8" },
+		});
+	}
 }
 
 // The path segment as text, unless its escapes are malformed.
@@ -50,38 +71,58 @@ export async function guest(secret: string, room: string): Promise<string> {
 	return `guest/${Protocol.base64url(new Uint8Array(digest))}`;
 }
 
+class InvalidBinding extends Error {}
+
+// RELAY_URL may include a deployment base path. Only the prefix and room form the MoQ grant root.
+function parseRelayEnv(env: Relay, room: Protocol.RoomName) {
+	let binding: keyof Relay = "RELAY_URL";
+	try {
+		const url = new URL(Protocol.relayUrl.parse(env.RELAY_URL));
+		binding = "RELAY_PREFIX";
+		const prefix = Moq.Path.from(env.RELAY_PREFIX);
+		if (
+			!prefix ||
+			!Moq.Path.parts(prefix).every((part) => part !== "." && part !== ".." && /^[A-Za-z0-9._~-]+$/.test(part))
+		) {
+			throw new Error("Invalid relay prefix");
+		}
+		const root = Moq.Path.from(prefix, room);
+		url.pathname = `${url.pathname.replace(/\/+$/, "")}/${root}`;
+		binding = "RELAY_SECRET";
+		const key = MoqAuth.Key.parse(env.RELAY_SECRET);
+		return { relay: url.href, root, key };
+	} catch {
+		throw new InvalidBinding(binding);
+	}
+}
+
 // Grants watching the whole room and publishing only beneath `path`.
 export async function join(env: Relay, room: string, path: string): Promise<Protocol.Grant> {
-	// Each grant is a prefix covering its path and everything beneath; "" is the whole room.
-	const token = await sign(env, room, { subscribe: [""], publish: [path] }, LIFETIME);
-	return { relay: relay(env, room), path, token, lifetime: LIFETIME };
+	if (!Protocol.isParticipantPath(path)) throw new Error("Invalid participant path");
+	const target = parseRelayEnv(env, Protocol.parseRoomName(room));
+	const token = await sign(target, { subscribe: [""], publish: [path] }, LIFETIME);
+	return { relay: target.relay, path, token, lifetime: LIFETIME };
 }
 
 // Mints an identity no participant holds, so the publish token can never stream as anyone else.
 // Uncapped like a participant's: the released relay refuses a grant with a `rate` over WebSocket, OBS's fallback.
-async function external(env: Relay, room: string): Promise<Protocol.External> {
+async function external(env: Relay, room: Protocol.RoomName): Promise<Protocol.External> {
+	const target = parseRelayEnv(env, room);
 	const path = `external/${crypto.randomUUID()}`;
 	return {
-		relay: relay(env, room),
+		relay: target.relay,
 		path,
-		publish: await sign(env, room, { publish: [path] }, EXTERNAL_LIFETIME),
-		subscribe: await sign(env, room, { subscribe: [""] }, EXTERNAL_LIFETIME),
+		publish: await sign(target, { publish: [path] }, EXTERNAL_LIFETIME),
+		subscribe: await sign(target, { subscribe: [""] }, EXTERNAL_LIFETIME),
 		lifetime: EXTERNAL_LIFETIME,
 	};
 }
 
-// The room's URL. The token rides apart from it, so the app can replace the token without redialing.
-function relay(env: Relay, room: string): string {
-	return new URL(`${env.RELAY_PREFIX}/${room}`, env.RELAY_URL).href;
-}
-
 async function sign(
-	env: Relay,
-	room: string,
+	{ root, key }: ReturnType<typeof parseRelayEnv>,
 	grants: Pick<MoqAuth.Claims, "publish" | "subscribe">,
 	lifetime: number,
 ): Promise<string> {
 	const expires = Math.floor(wall().asUnixMillis() / 1000) + lifetime;
-	const key = MoqAuth.Key.parse(env.RELAY_SECRET);
-	return await MoqAuth.Key.sign(key, { root: `${env.RELAY_PREFIX}/${room}`, ...grants, expires });
+	return await MoqAuth.Key.sign(key, { root, ...grants, expires });
 }
