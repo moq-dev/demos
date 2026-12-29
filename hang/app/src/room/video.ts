@@ -121,9 +121,7 @@ export class Video {
 			effect.event(image, "load", () => {
 				this.#avatar = url.href;
 				this.#avatarImage.set(image);
-				this.avatarSize.set(
-					Vector.create(image.naturalWidth || image.width, image.naturalHeight || image.height),
-				);
+				this.avatarSize.set(Vector.create(image.naturalWidth || image.width, image.naturalHeight || image.height));
 			});
 			if (failed) effect.event(image, "error", failed, { once: true });
 			image.src = url.href;

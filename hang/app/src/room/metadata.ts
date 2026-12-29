@@ -617,8 +617,7 @@ function subscribeMessages(
 						const pushed: { index: number; value: string }[] = [];
 						for (let event = decoder.next(); event; event = decoder.next()) {
 							if ("push" in event) {
-								if (typeof event.push.value !== "string")
-									throw new Error("chat record must be a string");
+								if (typeof event.push.value !== "string") throw new Error("chat record must be a string");
 								pushed.push({ index: event.push.index, value: event.push.value });
 							} else if ("pop" in event) {
 								while (pushed[0] && pushed[0].index < event.pop.end) pushed.shift();

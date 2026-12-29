@@ -53,12 +53,18 @@
         in
         {
           shell = {
-            inherit PLAYWRIGHT_BROWSERS_PATH;
             packages = with pkgs; [
               nodejs_24
               pkg-config
               cmake
               clang
+            ];
+          };
+          devShells.web = pkgs.mkShellNoCC {
+            packages = with pkgs; [
+              bun
+              just
+              wrangler
             ];
           };
           devShells.smoke = pkgs.mkShell {
