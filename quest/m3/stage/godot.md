@@ -24,6 +24,10 @@ Implementation guidance:
   - Wire `moq-stage-godot` into root `Cargo.toml` and `just check-rs` (formatting, `clippy -D warnings`, offline unit tests covering Stage v1 binary encoding against `stage/fixtures/` golden vectors, SHA-256 asset track publication, demand park/wake, and exclusive teleop lease enforcement—requiring no Godot binary in `just ci`).
   - Add `just stage-godot` dev/smoke recipe launching `moq-stage-godot` + stock `godot --headless` (via pinned nixpkgs `godot` or `PATH`) against a local `moq-relay`, verifying live `manifest`, exported `.glb` `assets/{sha256}`, 30 Hz `state`, `status`, demand park/wake, and rover teleop lease tracks cleanly (real browser `<moq-stage>` rendering and measured bitrate documentation run in [`acceptance.md`](/quest/m3/stage/acceptance.md)).
 
+## Required
+
+- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - provides the complete record-level hostile vectors and compact overflow fixture format before Godot's Rust publisher codec is written
+
 ## Related
 
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer targeting the same Stage v1 contract

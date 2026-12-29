@@ -19,6 +19,9 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 - ✅ **Contract-first parallel split for `stage/`** — Narrow the shared prerequisite for `@moq/demo-stage`, MuJoCo, and stock Godot 4 to the [Stage v1 contract](/stage/README.md) and golden fixtures, split the 6-subsystem viewer monolith into core [`viewer.md`](/quest/m3/stage/viewer.md) (`[M]`) plus parallel [`video-textures.md`](/quest/m3/stage/video-textures.md) (`[S]`) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) (`[S]`), and converge cross-component live browser verification, screenshots, measured bitrate savings, and root `README.md` linking into [`acceptance.md`](/quest/m3/stage/acceptance.md) (`[S]`) (rejected: keeping `viewer.md` as a monolithic `[M]` blocking both producers; extracting `contract.md` without splitting `viewer.md`).
 
+Decided 2026-12-29 (maintainer, `/quest-plan` audit of PR #40 and PR #57):
+- ✅ **Gate fan-out on [`contract-hardening.md`](/quest/m3/stage/contract-hardening.md) (`[XS]`)** — Before `viewer.md`, `mujoco.md`, and `godot.md` start, add `sentUs` to `@moq-demos/ui/control`'s `ControlPublisher` (matching `stage/README.md`'s microsecond `timestamps[].ts`), add record-level hostile vectors to `stage/fixtures/state-vectors.json` + `verify.test.ts`, replace the 133 KiB binary overflow `.bin` blobs with compact valid-record synthesized vectors, and typecheck `verify.test.ts` (rejected: running cleanup in parallel while implementations diverge; leaving extra hostile vectors to each implementation).
+
 ### Shared Stage v1 Wire Contract
 
 Use the [Stage v1 contract](/stage/README.md) and its golden fixtures for all producers and viewers.
