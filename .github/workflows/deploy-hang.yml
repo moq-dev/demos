@@ -1,0 +1,55 @@
+name: Deploy Hang
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "hang/**"
+      - "shared/ui/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/deploy-hang.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hang-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-hang:
+    name: Deploy hang.live
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: live
+      url: https://hang.live
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # main
+        with:
+          determinate: false
+          extra-conf: |
+            accept-flake-config = true
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - name: Build
+        run: |
+          nix develop .#web --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            just hang-build
+          '
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          nix develop .#web --command bash -euo pipefail -c '
+            cd hang/app
+            wrangler deploy --env live
+          '

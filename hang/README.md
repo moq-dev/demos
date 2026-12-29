@@ -49,7 +49,9 @@ just -f hang/dev/justfile auth       # moq auth verifier on 127.0.0.1:4440
 | `just hang-smoke` | Two guests join a local room using a temporary signing key and private services |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |
 
-Any push to `main` matching the paths in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys `hang.live` (live) and `moq.pub` / `moq.watch` (staging).
+The local Playwright recipes enter `nix develop .#smoke` automatically. Use that shell for a direct `bun` smoke against a deployed origin.
+
+[Deploy Hang](../.github/workflows/deploy-hang.yml) publishes `hang.live` on pushes to `main` that change Hang, shared UI, root package files, or the workflow itself.
 
 ## License
 

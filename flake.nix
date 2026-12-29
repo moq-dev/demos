@@ -61,26 +61,26 @@
         in
         {
           shell = {
-            inherit PLAYWRIGHT_BROWSERS_PATH;
-            packages =
-              with pkgs;
-              moqTools
-              ++ [
-                nodejs_24
-                pkg-config
-                cmake
-                clang
-              ];
+            packages = moqTools ++ [
+              pkgs.nodejs_24
+              pkgs.pkg-config
+              pkgs.cmake
+              pkgs.clang
+            ];
+          };
+          devShells.web = pkgs.mkShellNoCC {
+            packages = with pkgs; [
+              bun
+              just
+              wrangler
+            ];
           };
           devShells.smoke = pkgs.mkShell {
             inherit PLAYWRIGHT_BROWSERS_PATH;
-            nativeBuildInputs =
-              with pkgs;
-              moqTools
-              ++ [
-                bun
-                just
-              ];
+            nativeBuildInputs = moqTools ++ [
+              pkgs.bun
+              pkgs.just
+            ];
           };
         };
     };
