@@ -1,136 +1,305 @@
+//! ViewerFollower orders inputs per publication. Only the engine loop mutates
+//! leases, so input, departures, expiry and status echoes stay ordered.
 use anyhow::{Result, ensure};
-use moq_demos_common::LeaseCommand;
-use serde_json::Value;
+use kio::clock::Instant;
+use moq_demos_common::{Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
 
-use crate::protocol::{CommandKind, Timestamp};
+const SAFE: u64 = (1 << 53) - 1;
+pub const HEARTBEAT: Duration = Duration::from_millis(250);
 
-const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum SanitizedCommand {
-	IkTarget { x: f64, y: f64, z: f64, gripper: f64 },
-	Drive { linear: f64, angular: f64 },
-	Estop,
-	ResetEstop,
-	Respawn,
+#[derive(Debug, Deserialize, PartialEq, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Control {
+	Drive,
+	IkTarget { bounds: Bounds },
 }
 
-impl SanitizedCommand {
-	pub fn lease_key(&self) -> LeaseCommand<String> {
-		match self {
-			Self::IkTarget { .. } | Self::Drive { .. } => LeaseCommand::Motion(format!("{self:?}")),
-			Self::Estop => LeaseCommand::Estop,
-			Self::ResetEstop => LeaseCommand::ResetEstop,
-			Self::Respawn => LeaseCommand::Respawn,
+#[derive(Debug, Deserialize, PartialEq, Clone)]
+pub struct Bounds {
+	min: [f64; 3],
+	max: [f64; 3],
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Stamp {
+	label: String,
+	ts: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct Input {
+	sequence: u64,
+	timestamps: [Stamp; 1],
+	#[serde(flatten)]
+	command: Command,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+	Drive { linear: f64, angular: f64 },
+	IkTarget { x: f64, y: f64, z: f64, gripper: f64 },
+	Estop {},
+	ResetEstop {},
+	Respawn {},
+}
+
+#[derive(Debug)]
+pub struct Action {
+	sequence: u64,
+	timestamps: [Stamp; 1],
+	kind: &'static str,
+	values: Value,
+	clamped: bool,
+}
+
+impl Control {
+	fn parse(&self, value: Value, previous: &mut u64) -> Option<Action> {
+		let Input {
+			sequence,
+			timestamps,
+			command,
+		} = serde_json::from_value(value).ok()?;
+		if sequence <= *previous || sequence > SAFE || timestamps[0].label != "sent" || timestamps[0].ts > SAFE {
+			return None;
+		}
+		let mut clamped = false;
+		let (kind, values) = match (self, command) {
+			(Self::Drive, Command::Drive { linear, angular }) => (
+				"drive",
+				json!({"linear":linear.clamp(-1.,1.),"angular":angular.clamp(-1.,1.)}),
+			),
+			(Self::IkTarget { bounds }, Command::IkTarget { x, y, z, gripper }) => {
+				let mut xyz = [x, y, z];
+				for (i, v) in xyz.iter_mut().enumerate() {
+					*v = v.clamp(bounds.min[i], bounds.max[i]);
+				}
+				clamped = xyz != [x, y, z];
+				(
+					"ik_target",
+					json!({"x":xyz[0],"y":xyz[1],"z":xyz[2],"gripper":gripper.clamp(0.,1.)}),
+				)
+			}
+			(_, Command::Estop {}) => ("estop", json!({})),
+			(_, Command::ResetEstop {}) => ("reset_estop", json!({})),
+			(_, Command::Respawn {}) => ("respawn", json!({})),
+			_ => return None,
+		};
+		*previous = sequence;
+		Some(Action {
+			sequence,
+			timestamps,
+			kind,
+			values,
+			clamped,
+		})
+	}
+}
+
+pub type Controls = HashMap<String, Control>;
+
+pub fn controls(entities: &[Value]) -> Result<Controls> {
+	let mut controls = Controls::new();
+	for spec in entities.iter().filter_map(|e| e.get("controllable")) {
+		let id = spec["agentId"].as_str().unwrap_or_default();
+		ensure!(moq_net::Path::new(id)?.parts().count() == 1, "invalid agent ID");
+		let control: Control = serde_json::from_value(spec.clone())?;
+		if let Control::IkTarget { bounds } = &control {
+			ensure!((0..3).all(|i| bounds.min[i] <= bounds.max[i]), "invalid IK bounds");
+		}
+		if let Some(existing) = controls.insert(id.into(), control.clone()) {
+			ensure!(control == existing, "inconsistent control for {id}");
+		}
+	}
+	Ok(controls)
+}
+
+pub enum Event {
+	Command(Viewer, Action),
+	Left(Viewer, Departure),
+}
+
+#[derive(Clone)]
+pub struct Followers {
+	pub controls: Arc<Controls>,
+	pub events: mpsc::Sender<Event>,
+}
+
+impl ViewerHandler for Followers {
+	fn accepts(&self, path: &moq_net::Path) -> bool {
+		path.as_str().split_once('/').is_some_and(|(agent, pilot)| {
+			self.controls.contains_key(agent) && !pilot.is_empty() && !pilot.contains('/')
+		})
+	}
+
+	async fn left(&self, viewer: Viewer, reason: Departure) {
+		let _ = self.events.send(Event::Left(viewer, reason)).await;
+	}
+
+	async fn read(&self, viewer: &Viewer, broadcast: moq_net::broadcast::Consumer) -> Result<()> {
+		let (agent, _) = viewer.id.split_once('/').expect("filtered viewer path");
+		let control = &self.controls[agent];
+		let mut config = moq_json::snapshot::consumer::Config::default();
+		// Even a full target with four binary64 numbers and two safe integers
+		// fits in a single KiB. Keep one-shot inputs ahead of later heartbeats.
+		config.max_size = Some(1024);
+		config.delay = HEARTBEAT;
+		let mut snapshots = moq_json::snapshot::Consumer::<Value>::new(broadcast.track("control")?, config);
+		let mut previous = 0;
+		while let Some(snapshot) = snapshots.next().await? {
+			if let Some(action) = control.parse(snapshot.value, &mut previous) {
+				self.events.send(Event::Command(viewer.clone(), action)).await?;
+			}
+		}
+		Ok(())
+	}
+}
+
+#[derive(Default)]
+pub struct Agent {
+	lease: ExclusiveLease<Value>,
+	echo: Option<Action>,
+}
+
+impl Agent {
+	pub fn status(&self) -> Value {
+		let (Some(owner), Some(action)) = (self.lease.pilot(), &self.echo) else {
+			return json!({"mode":"autonomous"});
+		};
+		let (_, pilot) = owner.id.split_once('/').expect("filtered viewer path");
+		let mut value =
+			json!({"mode":"piloted","pilotId":pilot,"sequence":action.sequence,"timestamps":action.timestamps});
+		if action.clamped {
+			value["workspaceClamped"] = true.into();
+		}
+		if self.lease.estopped() {
+			value["estopped"] = true.into();
+		}
+		value
+	}
+
+	pub fn expire(&mut self, now: Instant) -> bool {
+		if !self.lease.expire(now) {
+			return false;
+		}
+		self.echo = None;
+		true
+	}
+
+	pub fn apply(&mut self, agent: &str, event: Event, now: Instant) -> Option<Value> {
+		match event {
+			Event::Left(viewer, reason) => {
+				if !self.lease.left(&viewer, reason) {
+					return None;
+				}
+				self.echo = None;
+				Some(release(agent))
+			}
+			Event::Command(viewer, action) => {
+				let key = match action.kind {
+					"estop" => LeaseCommand::Estop,
+					"reset_estop" => LeaseCommand::ResetEstop,
+					"respawn" => LeaseCommand::Respawn,
+					_ => LeaseCommand::Motion(action.values.clone()),
+				};
+				if !self.lease.accept(&viewer, key, now) {
+					return None;
+				}
+				let message = json!({"type":"teleopCommand","agentId":agent,"kind":action.kind,"values":action.values});
+				self.echo = Some(action);
+				Some(message)
+			}
 		}
 	}
 }
 
-pub fn sanitize(
-	kind: CommandKind,
-	values: &Value,
-	sequence: u64,
-	timestamps: &[Timestamp],
-) -> Result<SanitizedCommand> {
-	ensure!(sequence > 0 && sequence <= MAX_SEQUENCE, "invalid command sequence");
-	ensure!(
-		timestamps.len() == 1 && timestamps[0].label == "sent",
-		"exactly one sent timestamp is required"
-	);
-	let number = |name: &str| -> Result<f64> {
-		let value = values
-			.get(name)
-			.and_then(Value::as_f64)
-			.ok_or_else(|| anyhow::anyhow!("{name} must be numeric"))?;
-		ensure!(value.is_finite(), "{name} must be finite");
-		Ok(value)
-	};
-	let object = values
-		.as_object()
-		.ok_or_else(|| anyhow::anyhow!("command values must be an object"))?;
-	let allowed = match kind {
-		CommandKind::IkTarget => ["x", "y", "z", "gripper"].as_slice(),
-		CommandKind::Drive => ["linear", "angular"].as_slice(),
-		CommandKind::Estop | CommandKind::ResetEstop | CommandKind::Respawn => [].as_slice(),
-	};
-	ensure!(
-		object.keys().all(|key| allowed.contains(&key.as_str())),
-		"unknown command field"
-	);
-	Ok(match kind {
-		CommandKind::IkTarget => SanitizedCommand::IkTarget {
-			x: number("x")?,
-			y: number("y")?,
-			z: number("z")?,
-			gripper: number("gripper")?.clamp(0.0, 1.0),
-		},
-		CommandKind::Drive => SanitizedCommand::Drive {
-			linear: number("linear")?.clamp(-1.0, 1.0),
-			angular: number("angular")?.clamp(-1.0, 1.0),
-		},
-		CommandKind::Estop => {
-			ensure!(
-				values.as_object().is_some_and(|v| v.is_empty()),
-				"estop values must be empty"
-			);
-			SanitizedCommand::Estop
-		}
-		CommandKind::ResetEstop => {
-			ensure!(
-				values.as_object().is_some_and(|v| v.is_empty()),
-				"reset_estop values must be empty"
-			);
-			SanitizedCommand::ResetEstop
-		}
-		CommandKind::Respawn => {
-			ensure!(
-				values.as_object().is_some_and(|v| v.is_empty()),
-				"respawn values must be empty"
-			);
-			SanitizedCommand::Respawn
-		}
-	})
+pub fn release(agent: &str) -> Value {
+	json!({"type":"release","agentId":agent})
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
 	use super::*;
-
-	fn sent() -> Vec<Timestamp> {
-		vec![Timestamp {
-			label: "sent".into(),
-			ts: 1,
-		}]
+	fn viewer(identity: &str) -> Viewer {
+		Viewer {
+			id: "rover/bob".into(),
+			identity: identity.parse().unwrap(),
+		}
+	}
+	fn commands() -> Vec<Value> {
+		serde_json::from_str(include_str!("../../../fixtures/control.json")).unwrap()
 	}
 
 	#[test]
-	fn drive_axes_are_clamped() {
-		assert_eq!(
-			sanitize(
-				CommandKind::Drive,
-				&serde_json::json!({"linear":4,"angular":-3}),
-				1,
-				&sent()
-			)
-			.unwrap(),
-			SanitizedCommand::Drive {
-				linear: 1.0,
-				angular: -1.0
-			}
-		);
-	}
+	fn fixture_commands_and_status() {
+		let manifest: Value = serde_json::from_str(include_str!("../../../fixtures/manifest.json")).unwrap();
+		let expect: Value = serde_json::from_str(include_str!("../../../fixtures/status.json")).unwrap();
+		let controls = controls(manifest["entities"].as_array().unwrap()).unwrap();
+		let mut arm = Agent::default();
+		let mut rover = Agent::default();
+		let now = Instant::ZERO;
+		let mut sequence = 0;
+		let [ik, drive, stop, reset, respawn]: [Value; 5] = commands().try_into().unwrap();
+		assert!(controls["rover"].parse(ik.clone(), &mut sequence).is_none());
+		let alice = Viewer {
+			id: "arm/alice".into(),
+			..viewer("one")
+		};
+		let target = controls["arm"].parse(ik, &mut 0).unwrap();
+		let message = arm.apply("arm", Event::Command(alice, target), now).unwrap();
+		assert_eq!(message["values"]["x"], 2.);
+		assert_eq!(arm.status(), expect["agents"]["arm"]);
 
-	#[test]
-	fn timestamps_and_sequence_are_required() {
+		let mut parse = |value| controls["rover"].parse(value, &mut sequence).unwrap();
+		let mut send =
+			|rover: &mut Agent, value| rover.apply("rover", Event::Command(viewer("one"), parse(value)), now);
+		send(&mut rover, drive.clone()).unwrap();
+		send(&mut rover, stop).unwrap();
+		assert_eq!(rover.status(), expect["agents"]["rover"]);
+		let impostor = Event::Command(viewer("two"), Control::Drive.parse(reset.clone(), &mut 0).unwrap());
+		assert!(rover.apply("rover", impostor, now).is_none());
 		assert!(
-			sanitize(
-				CommandKind::Drive,
-				&serde_json::json!({"linear":0,"angular":0}),
-				0,
-				&sent()
-			)
-			.is_err()
+			rover
+				.apply("rover", Event::Left(viewer("two"), Departure::Disconnected), now)
+				.is_none()
 		);
-		assert!(sanitize(CommandKind::Drive, &serde_json::json!({"linear":0,"angular":0}), 1, &[]).is_err());
+		assert_eq!(rover.status()["estopped"], true);
+		send(&mut rover, reset).unwrap();
+		send(&mut rover, respawn).unwrap();
+		assert!(rover.status()["estopped"].is_null());
+		assert!(rover.expire(now.saturating_add(Duration::from_secs(1))));
+		assert_eq!(rover.status(), json!({"mode":"autonomous"}));
+		assert!(Control::Drive.parse(drive, &mut sequence).is_none());
+	}
+
+	#[test]
+	fn malformed_and_idle_commands_do_not_control_the_rover() {
+		let mut drive = commands()[1].clone();
+		let mut bad = drive.clone();
+		bad["extra"] = true.into();
+		assert!(Control::Drive.parse(bad, &mut 0).is_none());
+		let mut bad = drive.clone();
+		bad["timestamps"][0]["ts"] = (SAFE + 1).into();
+		assert!(Control::Drive.parse(bad, &mut 0).is_none());
+		drive["linear"] = 4.into();
+		let mut rover = Agent::default();
+		for tick in 0..=121 {
+			drive["sequence"] = (tick + 1).into();
+			let action = Control::Drive.parse(drive.clone(), &mut 0).unwrap();
+			assert_eq!(action.values["linear"], 1.);
+			let now = Instant::ZERO.saturating_add(HEARTBEAT * tick);
+			rover.expire(now);
+			assert_eq!(
+				rover
+					.apply("rover", Event::Command(viewer("one"), action), now)
+					.is_some(),
+				tick < 120
+			);
+		}
 	}
 }

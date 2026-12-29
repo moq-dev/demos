@@ -1,24 +1,21 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use kio::clock::{self, Instant};
-use moq_demos_common::{DemandGate, Departure, ExclusiveLease, Viewer, ViewerFollower, ViewerHandler};
+use moq_demos_common::{DemandGate, ViewerFollower};
 use moq_net::{Timescale, Timestamp, frame, track};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::BufReader;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-use moq_stage_godot::protocol::{
-	AssetKind, CommandKind, EngineMessage, Lod, MAX_FRAME, Timestamp as CommandTimestamp, decode_asset, read_message,
-	write_message,
-};
-use moq_stage_godot::teleop::sanitize;
-use moq_stage_godot::wire::{StateEncoder, StateFrame};
+use moq_stage_godot::protocol::{AssetKind, EngineMessage, Lod, Telemetry, decode_asset, read_message, write_message};
+use moq_stage_godot::teleop::{self, Agent, Event, Followers};
+use moq_stage_godot::wire::{MAX_CAMERAS, MAX_ENTITIES, StateEncoder, StateFrame};
 
 #[derive(usage_rs::Cli, Clone)]
 #[usage(unknown_flags = "error", args_override_self = false)]
@@ -31,9 +28,6 @@ struct Config {
 	/// Local engine-ingest TCP address. Godot connects to this address.
 	#[usage(long, default = "127.0.0.1:4777")]
 	socket: SocketAddr,
-	/// MoQ broadcast path.
-	#[usage(long, default = "stage/bay")]
-	broadcast: String,
 	#[usage(flatten)]
 	client: moq_tokio::connect::Peer,
 	#[usage(flatten)]
@@ -53,386 +47,405 @@ impl Config {
 		Self::parse_from(&argv)
 			.unwrap_or_else(|err| moq_tokio::cli::answer(Self::spec(), Self::command(), &argv, err).exit())
 	}
-}
 
-#[derive(Clone)]
-struct TeleopHub {
-	leases: Arc<Mutex<HashMap<String, ExclusiveLease<String>>>>,
-	commands: mpsc::Sender<EngineMessage>,
-}
-
-impl ViewerHandler for TeleopHub {
-	fn accepts(&self, path: &moq_net::Path) -> bool {
-		let parts: Vec<_> = path.as_str().split('/').collect();
-		parts.len() == 5 && parts[0] == "viewer" && parts[1] == "stage"
+	fn check_deprecated(&self) -> Result<()> {
+		let mut deprecated = self.client.deprecated();
+		deprecated.extend(self.quic.deprecated());
+		ensure!(deprecated.is_empty(), "{deprecated}");
+		Ok(())
 	}
+}
 
-	async fn left(&self, viewer: Viewer, reason: Departure) {
-		if let Some(agent) = viewer.id.split('/').nth(3)
-			&& let Ok(mut leases) = self.leases.lock()
-			&& let Some(lease) = leases.get_mut(agent)
-		{
-			lease.left(&viewer, reason);
+// The catalog is private until the engine commits the complete scene. Keep
+// producers alive so late joiners can retrieve the same immutable groups.
+#[derive(Default)]
+struct Catalog {
+	assets: serde_json::Map<String, Value>,
+	tracks: HashMap<String, track::Producer>,
+}
+
+impl Catalog {
+	fn register(
+		&mut self,
+		broadcast: &moq_net::broadcast::Producer,
+		id: String,
+		kind: AssetKind,
+		lod: Lod,
+		data: &str,
+	) -> Result<()> {
+		ensure!(!id.is_empty() && id.len() <= 1024, "invalid asset id");
+		ensure!(
+			self.assets.len() < 256 || self.assets.contains_key(&id),
+			"too many assets"
+		);
+		let asset = self.assets.entry(id).or_insert_with(|| json!({"kind":kind,"lods":{}}));
+		let level = match lod {
+			Lod::Fine => "fine",
+			Lod::Coarse => "coarse",
+		};
+		ensure!(
+			asset["kind"] == json!(kind) && asset["lods"].get(level).is_none(),
+			"conflicting asset registration"
+		);
+		let bytes = decode_asset(data, lod)?;
+		let digest = format!("{:x}", Sha256::digest(&bytes));
+		let name = format!("assets/{digest}");
+		if !self.tracks.contains_key(&name) {
+			let info = track::Info::default()
+				.with_timescale(Timescale::MICRO)
+				.with_max_age(None);
+			let mut track = broadcast.create_track(&name, info)?;
+			let mut frames = bytes
+				.chunks(65_536)
+				.map(|chunk| frame::Frame::new(Timestamp::from_micros(0).unwrap(), chunk.to_vec()));
+			let mut group = track.append_group(frames.next().context("empty asset")?)?;
+			for frame in frames {
+				group.write_frame(frame)?;
+			}
+			group.finish()?;
+			self.tracks.insert(name.clone(), track);
 		}
+		asset["lods"][level] = json!({"track":name,"sha256":digest,"bytes":bytes.len()});
+		Ok(())
 	}
+}
 
-	async fn read(&self, viewer: &Viewer, broadcast: moq_net::broadcast::Consumer) -> Result<()> {
-		let agent = viewer
-			.id
-			.split('/')
-			.nth(3)
-			.context("control path lacks agent")?
-			.to_string();
-		let mut config = moq_json::snapshot::consumer::Config::default();
-		config.max_size = Some(1024);
-		let mut controls = moq_json::snapshot::Consumer::<Value>::new(broadcast.track("control")?, config);
-		while let Some(snapshot) = controls.latest().await? {
-			let value = snapshot.value;
-			let kind: CommandKind =
-				serde_json::from_value(value.get("kind").cloned().context("missing command kind")?)?;
-			let values = value.get("values").cloned().unwrap_or_else(|| serde_json::json!({}));
-			let sequence = value
-				.get("sequence")
-				.and_then(Value::as_u64)
-				.context("missing command sequence")?;
-			let timestamps: Vec<CommandTimestamp> =
-				serde_json::from_value(value.get("timestamps").cloned().context("missing timestamps")?)?;
-			let command = sanitize(kind, &values, sequence, &timestamps)?;
-			let accepted = self
-				.leases
-				.lock()
-				.expect("lease mutex poisoned")
-				.entry(agent.clone())
-				.or_default()
-				.accept(viewer, command.lease_key(), clock::now());
-			if accepted {
-				self.commands
-					.send(EngineMessage::TeleopCommand {
-						agent_id: agent.clone(),
-						kind,
-						values,
-						sequence,
-						timestamps,
-					})
-					.await
-					.map_err(|_| anyhow::anyhow!("engine command channel closed"))?;
+struct Scene {
+	revision: u32,
+	dynamic: HashSet<u32>,
+	cameras: usize,
+	controls: Arc<teleop::Controls>,
+}
+
+impl Scene {
+	fn parse(manifest: &Value, catalog: &Catalog) -> Result<Self> {
+		ensure!(
+			manifest["version"] == 1 && manifest["environment"].is_object() && manifest["targetHz"] == 30,
+			"expected a Stage v1 scene at 30 Hz"
+		);
+		ensure!(
+			catalog.assets.values().all(|a| a["lods"]["fine"].is_object()),
+			"missing fine LOD"
+		);
+		if let Some(id) = manifest["environment"].get("splatAssetId") {
+			ensure!(
+				catalog
+					.assets
+					.get(id.as_str().context("invalid SPZ id")?)
+					.is_some_and(|a| a["kind"] == "spz"),
+				"unregistered SPZ"
+			);
+		}
+		let entities = manifest["entities"].as_array().context("missing entities")?;
+		let cameras = manifest["cameras"].as_array().context("missing cameras")?;
+		ensure!(
+			entities.len() <= MAX_ENTITIES && (1..=MAX_CAMERAS).contains(&cameras.len()),
+			"invalid scene counts"
+		);
+		let mut ids = HashSet::new();
+		let mut dynamic = HashSet::new();
+		for entity in entities {
+			let id = u32::try_from(entity["id"].as_u64().context("missing entity id")?)?;
+			ensure!(ids.insert(id), "duplicate entity ID");
+			if matches!(entity["kind"].as_str(), Some("dynamic" | "robot")) {
+				dynamic.insert(id);
+			}
+			if let Some(name) = entity.get("assetId") {
+				ensure!(
+					catalog
+						.assets
+						.get(name.as_str().context("invalid asset id")?)
+						.is_some_and(|a| a["kind"] == "glb"),
+					"unregistered GLB"
+				);
 			}
 		}
-		Ok(())
+		let mut views = HashSet::new();
+		for camera in cameras {
+			ensure!(
+				views.insert(camera["id"].as_str().context("missing camera id")?),
+				"duplicate camera ID"
+			);
+		}
+		ensure!(
+			views.contains(
+				manifest["cameraPolicy"]["defaultCamera"]
+					.as_str()
+					.context("missing default camera")?
+			),
+			"unknown camera"
+		);
+		Ok(Self {
+			revision: 1,
+			dynamic,
+			cameras: cameras.len(),
+			controls: Arc::new(teleop::controls(entities)?),
+		})
 	}
 }
 
 struct Tracks {
-	broadcast: moq_net::broadcast::Producer,
-	manifest: moq_json::snapshot::Producer<Value>,
-	manifest_value: Value,
+	_manifest: moq_json::snapshot::Producer<Value>,
+	_catalog: Catalog,
 	status: moq_json::snapshot::Producer<Value>,
 	state: track::Producer,
-	state_group: Option<moq_net::group::Producer>,
-	assets: HashMap<String, track::Producer>,
+	group: Option<moq_net::group::Producer>,
 	encoder: StateEncoder,
-	state_demand: moq_net::track::Demand,
-	status_demand: moq_net::track::Demand,
-	demand_gate: DemandGate,
-	started: Instant,
-	revision: u32,
+	state_demand: track::Demand,
+	status_demand: track::Demand,
+	gate: DemandGate,
+	start: Instant,
+	last_status: u64,
+	scene: Scene,
 }
 
 impl Tracks {
-	fn new(broadcast: &moq_net::broadcast::Producer) -> Result<Self> {
+	fn new(broadcast: &moq_net::broadcast::Producer, mut catalog: Catalog, mut value: Value) -> Result<Self> {
+		let scene = Scene::parse(&value, &catalog)?;
+		value["revision"] = scene.revision.into();
+		value["assets"] = Value::Object(std::mem::take(&mut catalog.assets));
 		let info = track::Info::default().with_timescale(Timescale::MICRO);
-		let manifest_track = broadcast
-			.create_track("manifest", info.clone().with_compression(track::Compression::Deflate))
-			.context("manifest track")?;
-		let status_track = broadcast
-			.create_track("status", info.clone().with_compression(track::Compression::Deflate))
-			.context("status track")?;
-		let state = broadcast
-			.create_track("state", info.clone().with_max_age(Duration::from_secs(1)))
-			.context("state track")?;
-		let status_demand = status_track.demand();
+		let json_track =
+			|name: &str| broadcast.create_track(name, info.clone().with_compression(track::Compression::Deflate));
 		let config = moq_json::snapshot::Config::default().with_deltas(false);
-		let mut manifest = moq_json::snapshot::Producer::new(manifest_track, config.clone());
-		let mut status = moq_json::snapshot::Producer::new(status_track, config);
-		let started = clock::now();
-		let timestamp = Timestamp::from_micros(0)?;
-		let manifest_value = default_manifest();
-		manifest.update(&manifest_value, timestamp)?;
-		status.update(&default_status(), timestamp)?;
+		let mut manifest = moq_json::snapshot::Producer::new(json_track("manifest")?, config.clone());
+		manifest.update(&value, Timestamp::from_micros(0)?)?;
+		let status = json_track("status")?;
+		let status_demand = status.demand();
+		let status = moq_json::snapshot::Producer::new(status, config);
+		let state = broadcast.create_track("state", info.with_max_age(Duration::from_secs(1)))?;
 		let state_demand = state.demand();
-		let demand_gate = DemandGate::new([state_demand.clone(), status_demand.clone()]);
+		let gate = DemandGate::new([state_demand.clone(), status_demand.clone()]);
 		Ok(Self {
-			broadcast: broadcast.clone(),
-			state_demand,
-			status_demand,
-			demand_gate,
-			started,
-			revision: 1,
-			manifest,
-			manifest_value,
+			_manifest: manifest,
+			_catalog: catalog,
 			status,
 			state,
-			state_group: None,
-			assets: HashMap::new(),
+			group: None,
 			encoder: StateEncoder::default(),
+			state_demand,
+			status_demand,
+			gate,
+			start: clock::now(),
+			last_status: 0,
+			scene,
 		})
-	}
-
-	fn write_state(&mut self, frame: &StateFrame) -> Result<()> {
-		let bytes = self.encoder.encode(frame)?;
-		ensure!(bytes.len() <= MAX_FRAME, "state frame exceeds 4 MiB");
-		let timestamp = Timestamp::from_micros(frame.timestamp_us)?;
-		let keyframe = bytes.get(1).is_some_and(|flags| flags & 1 != 0);
-		if keyframe {
-			if let Some(group) = self.state_group.take() {
-				group.finish()?;
-			}
-			self.state_group = Some(self.state.append_group(frame::Frame::new(timestamp, bytes))?);
-		} else {
-			let group = self.state_group.as_mut().context("delta arrived before a keyframe")?;
-			group.write_frame(frame::Frame::new(timestamp, bytes))?;
-		}
-		Ok(())
-	}
-
-	fn set_manifest(&mut self, mut value: Value) -> Result<()> {
-		if let (Some(target), Some(registered)) = (
-			value["assets"].as_object_mut(),
-			self.manifest_value["assets"].as_object(),
-		) {
-			for (id, asset) in registered {
-				target.entry(id.clone()).or_insert_with(|| asset.clone());
-			}
-		}
-		self.revision = self.revision.saturating_add(1);
-		value["revision"] = self.revision.into();
-		self.manifest_value = value;
-		self.manifest.update(&self.manifest_value, self.timestamp()?)?;
-		Ok(())
-	}
-
-	fn update_status(&mut self, mut status: Value) -> Result<()> {
-		if !status["agents"].is_object() {
-			status["agents"] = serde_json::json!({});
-		}
-		if !status["tickHz"].is_number() {
-			status["tickHz"] = 0.into();
-		}
-		if !status["equivalentVideoKbps"].is_number() {
-			status["equivalentVideoKbps"] = 0.into();
-		}
-		status["demand"] = self.wanted().into();
-		status["parked"] = (!self.wanted()).into();
-		self.status.update(&status, self.timestamp()?)?;
-		Ok(())
 	}
 
 	fn wanted(&self) -> bool {
 		self.state_demand.wanted() || self.status_demand.wanted()
 	}
 
-	fn timestamp(&self) -> Result<Timestamp> {
-		let micros = clock::now().saturating_duration_since(self.started).as_micros();
-		Timestamp::from_micros(u64::try_from(micros).unwrap_or(u64::MAX)).map_err(Into::into)
-	}
-
-	fn register_asset(&mut self, id: &str, kind: AssetKind, lod: Lod, bytes: Vec<u8>) -> Result<String> {
-		let byte_count = bytes.len();
-		let mut hash = Sha256::new();
-		hash.update(&bytes);
-		let digest = format!("{:x}", hash.finalize());
-		let track_name = format!("assets/{digest}");
-		let new_track = !self.assets.contains_key(&track_name);
-		if new_track {
-			let info = track::Info::default()
-				.with_timescale(Timescale::MICRO)
-				.with_max_age(None);
-			let track = self.state_track_create(&track_name, info)?;
-			self.assets.insert(track_name.clone(), track);
-		}
-		let timestamp = self.timestamp()?;
-		let track = self.assets.get_mut(&track_name).expect("asset inserted");
-		if new_track {
-			let mut chunks = bytes.chunks(65_536);
-			let first = chunks.next().context("asset is empty")?;
-			let mut group = track.append_group(frame::Frame::new(timestamp, first.to_vec()))?;
-			for chunk in chunks {
-				group.write_frame(frame::Frame::new(timestamp, chunk.to_vec()))?;
+	async fn changed(&mut self, active: bool) -> Result<()> {
+		if !active {
+			self.gate.wait().await?;
+		} else {
+			tokio::select! {
+				result=self.state_demand.wanted_changed()=>{result?;},
+				result=self.status_demand.wanted_changed()=>{result?;}
 			}
-			group.finish()?;
 		}
-		let kind = match kind {
-			AssetKind::Glb => "glb",
-			AssetKind::Spz => "spz",
-		};
-		let asset = self.manifest_value["assets"]
-			.as_object_mut()
-			.context("manifest assets must be an object")?
-			.entry(id.to_string())
-			.or_insert_with(|| serde_json::json!({"kind": kind, "lods": {}}));
-		let lod_name = match lod {
-			Lod::Coarse => "coarse",
-			Lod::Fine => "fine",
-		};
-		asset["lods"][lod_name] = serde_json::json!({"track":track_name,"sha256":digest,"bytes":byte_count});
-		self.revision = self.revision.saturating_add(1);
-		self.manifest_value["revision"] = self.revision.into();
-		self.manifest.update(&self.manifest_value, self.timestamp()?)?;
-		tracing::debug!(asset_id = id, ?lod, %track_name, "published immutable asset");
-		Ok(track_name)
+		Ok(())
 	}
 
-	fn state_track_create(&self, name: &str, info: track::Info) -> Result<track::Producer> {
-		self.broadcast
-			.create_track(name, info)
-			.with_context(|| format!("asset track {name}"))
+	fn status(&mut self, active: bool, telemetry: &Telemetry, agents: &HashMap<String, Agent>) -> Result<()> {
+		let agents: serde_json::Map<_, _> = agents.iter().map(|(name, a)| (name.clone(), a.status())).collect();
+		let status = json!({"agents":agents,"demand":active,"parked":!active,"tickHz":if active {telemetry.tick_hz}else{0.},"equivalentVideoKbps":telemetry.equivalent_video_kbps});
+		let elapsed = u64::try_from(clock::now().saturating_duration_since(self.start).as_micros())?;
+		self.last_status = elapsed.max(self.last_status + 1);
+		self.status.update(&status, Timestamp::from_micros(self.last_status)?)?;
+		Ok(())
+	}
+
+	fn pose(&mut self, frame: StateFrame) -> Result<()> {
+		ensure!(
+			frame.entities.len() == self.scene.dynamic.len()
+				&& frame.entities.iter().all(|e| self.scene.dynamic.contains(&e.id)),
+			"pose must cover the dynamic actors"
+		);
+		ensure!(
+			frame.cameras.len() == self.scene.cameras
+				&& frame.cameras.iter().all(|c| usize::from(c.index) < self.scene.cameras),
+			"pose must cover all cameras"
+		);
+		let bytes = self.encoder.encode(&frame)?;
+		let keyframe = bytes[1] & 1 != 0;
+		let frame = frame::Frame::new(Timestamp::from_micros(frame.timestamp_us)?, bytes);
+		if keyframe {
+			if let Some(group) = self.group.take() {
+				group.finish()?;
+			}
+			self.group = Some(self.state.append_group(frame)?);
+		} else {
+			self.group
+				.as_mut()
+				.context("delta before keyframe")?
+				.write_frame(frame)?;
+		}
+		Ok(())
 	}
 }
 
-fn default_manifest() -> Value {
-	serde_json::json!({"version":1,"revision":1,"bounds":{"min":[-5,0,-5],"max":[5,5,5]},"targetHz":30,"cameraPolicy":{"defaultCamera":"director","allowFreeCam":true},"assets":{},"entities":[],"cameras":[{"id":"director","label":"Director","fovDeg":60,"near":0.125,"far":100}],"videoTextures":[]})
+async fn stream(
+	mut tracks: Tracks,
+	mut reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
+	mut writer: tokio::net::tcp::OwnedWriteHalf,
+	mut input: mpsc::Receiver<Event>,
+) -> Result<()> {
+	let mut agents: HashMap<_, _> = tracks
+		.scene
+		.controls
+		.keys()
+		.map(|id| (id.clone(), Agent::default()))
+		.collect();
+	let mut active = false;
+	let mut telemetry = Telemetry::default();
+	let mut deadline = clock::now().saturating_add(teleop::HEARTBEAT);
+	tracks.status(active, &telemetry, &agents)?;
+	write_message(&mut writer, &json!({"type":"demand","active":false})).await?;
+	loop {
+		// Keep the partially consumed JSON line when a control or demand change wins.
+		let message = read_message(&mut reader);
+		tokio::pin!(message);
+		let message = loop {
+			let mut event = None;
+			tokio::select! {
+				incoming=&mut message=>break incoming?,
+				changed=tracks.changed(active)=>changed?,
+				Some(next)=input.recv()=>event=Some(next),
+				_=clock::sleep_until(deadline)=>{deadline=clock::now().saturating_add(teleop::HEARTBEAT);}
+			}
+			let mut dirty = false;
+			let now = clock::now();
+			for (name, agent) in &mut agents {
+				if agent.expire(now) {
+					write_message(&mut writer, &teleop::release(name)).await?;
+					dirty = true;
+				}
+			}
+			if let Some(event) = event {
+				let viewer = match &event {
+					Event::Left(v, _) | Event::Command(v, _) => v,
+				};
+				let id = viewer.id.split_once('/').context("missing agent")?.0.to_owned();
+				let agent = agents.get_mut(&id).context("unknown agent")?;
+				if let Some(command) = agent.apply(&id, event, now) {
+					write_message(&mut writer, &command).await?;
+					dirty = true;
+				}
+			}
+			if tracks.wanted() != active {
+				active = !active;
+				telemetry.tick_hz = 0.;
+				if !active && let Some(group) = tracks.group.take() {
+					group.finish()?;
+				}
+				write_message(&mut writer, &json!({"type":"demand","active":active})).await?;
+				dirty = true;
+			}
+			if dirty {
+				tracks.status(active, &telemetry, &agents)?;
+			}
+		};
+		match message {
+			EngineMessage::PoseFrame {
+				timestamp_us,
+				keyframe,
+				entities,
+				cameras,
+			} => {
+				if active {
+					tracks.pose(StateFrame {
+						revision: tracks.scene.revision,
+						timestamp_us,
+						keyframe: keyframe || tracks.group.is_none(),
+						entities,
+						cameras,
+					})?;
+				}
+			}
+			EngineMessage::Telemetry(value) => {
+				ensure!(
+					value.tick_hz >= 0. && value.equivalent_video_kbps >= 0.,
+					"invalid telemetry"
+				);
+				telemetry = value;
+				tracks.status(active, &telemetry, &agents)?;
+			}
+			_ => anyhow::bail!("catalog already committed"),
+		}
+	}
 }
 
-fn default_status() -> Value {
-	serde_json::json!({"tickHz":0,"demand":false,"parked":true,"equivalentVideoKbps":0,"agents":{}})
+async fn publish(socket: TcpStream, route: &moq_net::origin::Route, viewers: &moq_net::origin::Consumer) -> Result<()> {
+	socket.set_nodelay(true)?;
+	let (reader, writer) = socket.into_split();
+	let mut reader = BufReader::new(reader);
+	let mut catalog = Catalog::default();
+	let tracks = loop {
+		match read_message(&mut reader).await? {
+			EngineMessage::RegisterAsset {
+				asset_id,
+				kind,
+				lod,
+				bytes,
+			} => catalog.register(route.broadcast(), asset_id, kind, lod, &bytes)?,
+			EngineMessage::SetManifest { manifest } => break Tracks::new(route.broadcast(), catalog, manifest)?,
+			_ => anyhow::bail!("expected asset or manifest"),
+		}
+	};
+	let (events, input) = mpsc::channel(1);
+	let followers = Followers {
+		controls: tracks.scene.controls.clone(),
+		events,
+	};
+	let follower = ViewerFollower::default();
+	route.announce()?;
+	tokio::select! {
+		result=stream(tracks,reader,writer,input)=>result,
+		result=follower.run(viewers,followers)=>result,
+	}
 }
 
 async fn run(config: Config) -> Result<()> {
+	ensure!(config.socket.ip().is_loopback(), "the engine socket must be loopback");
+	ensure!(
+		moq_net::Path::new(&config.stage)?.parts().count() == 1,
+		"invalid stage name"
+	);
+	let listener = TcpListener::bind(config.socket).await?;
+	println!("Engine socket {}", listener.local_addr()?);
 	let url = config.client.target.url.clone().context("--connect is required")?;
-	let listener = TcpListener::bind(config.socket).await.context("bind engine socket")?;
-	let broadcast_name = if config.broadcast == "stage/bay" {
-		format!("stage/{}", config.stage)
-	} else {
-		config.broadcast
-	};
-	let broadcast = moq_net::Path::new(&broadcast_name).context("invalid --broadcast")?;
 	let client = config.client.init(config.quic)?;
 	let origin = moq_tokio::origin::spawn();
-	let viewers = moq_tokio::origin::spawn();
-	let route = origin
-		.route(&broadcast, moq_net::origin::RouteOptions::hidden())
-		.context("create broadcast")?;
-	// Tracks are created before announcing, so a relay never exposes a partial Stage catalog.
-	let tracks = Tracks::new(route.broadcast())?;
-	route.announce().context("announce broadcast")?;
+	let incoming = moq_tokio::origin::spawn();
+	let viewers = incoming
+		.consume()
+		.scope(format!("viewer/stage/{}", config.stage), &moq_net::Prefixes::all())?;
+	let route = origin.route(
+		format!("stage/{}", config.stage),
+		moq_net::origin::RouteOptions::hidden(),
+	)?;
 	let connection = client
 		.with_publisher(&origin)
-		.with_subscriber(viewers.clone())
+		.with_subscriber(incoming)
 		.connect(url)
-		.await
-		.context("connect relay")?;
-	tracing::info!(broadcast = %broadcast, socket = %config.socket, "waiting for stock Godot engine");
-	let (socket, peer) = listener.accept().await.context("accept engine")?;
-	tracing::info!(%peer, "Godot engine connected");
-	let (commands, mut receiver) = mpsc::channel(32);
-	let hub = TeleopHub {
-		leases: Arc::new(Mutex::new(HashMap::new())),
-		commands,
-	};
-	let follower = ViewerFollower::default();
-	let viewer_origin = viewers.consume();
+		.await?;
 	let result = tokio::select! {
-		result = serve_engine(socket, tracks, route.broadcast().clone(), &mut receiver) => result,
-		result = follower.run(&viewer_origin, hub) => result,
-		result = connection.closed() => result.map_err(Into::into),
+		result=async{let (socket,_)=listener.accept().await?; publish(socket,&route,&viewers).await}=>result,
+		result=connection.closed()=>{result?;anyhow::bail!("relay disconnected")},
 	};
 	route.broadcast().close();
 	result
-}
-
-async fn serve_engine(
-	socket: TcpStream,
-	mut tracks: Tracks,
-	_broadcast: moq_net::broadcast::Producer,
-	commands: &mut mpsc::Receiver<EngineMessage>,
-) -> Result<()> {
-	let (reader, mut writer) = socket.into_split();
-	let (messages, mut incoming) = tokio::sync::mpsc::channel(8);
-	tokio::spawn(async move {
-		let mut reader = BufReader::new(reader);
-		while let Ok(Some(message)) = read_message(&mut reader).await {
-			if messages.send(message).await.is_err() {
-				break;
-			}
-		}
-	});
-	let mut demand_tick = tokio::time::interval(Duration::from_millis(250));
-	let mut last_demand = None;
-	loop {
-		if !tracks.wanted() {
-			tokio::select! {
-				result = tracks.demand_gate.wait() => result?,
-				_ = demand_tick.tick() => {
-					if last_demand != Some(false) {
-						write_message(&mut writer, &serde_json::json!({"type":"Demand","active":false})).await?;
-						tracks.update_status(default_status())?;
-						last_demand = Some(false);
-					}
-				},
-				Some(command) = commands.recv() => { write_message(&mut writer, &command).await?; continue; },
-				message = incoming.recv() => {
-					let Some(message) = message else { break };
-					match message {
-						EngineMessage::SetManifest { manifest } => tracks.set_manifest(manifest)?,
-						EngineMessage::RegisterAsset { asset_id, kind, lod, bytes } => { tracks.register_asset(&asset_id, kind, lod, decode_asset(&bytes, lod)?)?; },
-						EngineMessage::Telemetry(telemetry) => tracks.update_status(serde_json::to_value(telemetry)?)?,
-						_ => {},
-					}
-					continue;
-				}
-			}
-		}
-		tokio::select! {
-			Some(command) = commands.recv() => write_message(&mut writer, &command).await?,
-			message = incoming.recv() => {
-				let Some(message) = message else { break };
-				match message {
-					EngineMessage::SetManifest { manifest } => tracks.set_manifest(manifest)?,
-					EngineMessage::PoseFrame { timestamp_us, keyframe, entities, cameras } => tracks.write_state(&StateFrame { revision: tracks.revision, timestamp_us, keyframe, entities, cameras })?,
-					EngineMessage::Telemetry(telemetry) => tracks.update_status(serde_json::to_value(telemetry)?)?,
-					EngineMessage::RegisterAsset { asset_id, kind, lod, bytes } => {
-						let decoded = decode_asset(&bytes, lod)?;
-						let track_name = tracks.register_asset(&asset_id, kind, lod, decoded.clone())?;
-						let digest = track_name.strip_prefix("assets/").unwrap_or_default();
-						let response = serde_json::json!({"type":"AssetRegistered","assetId":asset_id,"sha256":digest,"bytes":decoded.len()});
-						write_message(&mut writer, &response).await?;
-					},
-					EngineMessage::Demand { .. } => {},
-					EngineMessage::TeleopCommand { agent_id, kind, values, sequence, timestamps } => {
-						let command = sanitize(kind, &values, sequence, &timestamps)?;
-						write_message(&mut writer, &serde_json::json!({"type":"teleopCommand","agentId":agent_id,"kind":kind,"values":values,"sequence":sequence,"timestamps":timestamps,"sanitized":format!("{command:?}")})).await?;
-					},
-				}
-			},
-			_ = demand_tick.tick() => {
-				let active = tracks.wanted();
-				if last_demand != Some(active) {
-					write_message(&mut writer, &serde_json::json!({"type":"Demand","active":active})).await?;
-					tracks.update_status(default_status())?;
-					last_demand = Some(active);
-				}
-			}
-		}
-	}
-	Ok(())
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
 	let config = Config::parse_args();
 	config.log.init()?;
+	config.check_deprecated()?;
 	tokio::select! {
 		result = run(config) => result,
 		result = tokio::signal::ctrl_c() => result.context("failed to listen for ctrl-c"),
-	}
-}
-
-#[cfg(test)]
-mod test {
-	use super::*;
-
-	#[test]
-	fn default_manifest_has_a_director_camera() {
-		assert_eq!(default_manifest()["cameras"][0]["id"], "director");
 	}
 }
