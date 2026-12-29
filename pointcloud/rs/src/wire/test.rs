@@ -1,3 +1,7 @@
+use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
+use serde::Deserialize;
+
 use super::*;
 
 const TILE: Aabb = Aabb {
@@ -65,4 +69,135 @@ fn a_frame_matches_the_documented_bytes() {
 #[test]
 fn an_empty_frame_is_only_a_header() {
 	assert_eq!(frame(0, &[]), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+/// `pointcloud/fixtures/tiles.json`, which the viewer decodes too.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Golden {
+	name: String,
+	tile: Bounds,
+	max_points: usize,
+	timestamp_us: String,
+	points: Vec<GoldenPoint>,
+	hex: String,
+}
+
+#[derive(Deserialize)]
+struct Bounds {
+	min: Vec3,
+	max: Vec3,
+}
+
+#[derive(Deserialize)]
+struct GoldenPoint {
+	position: Vec3,
+	rgb: [u8; 3],
+	intensity: u8,
+}
+
+#[test]
+fn golden_frames_encode_byte_for_byte() {
+	let mut fixtures: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/tiles.json")).unwrap();
+	let golden: Vec<Golden> = serde_json::from_value(fixtures["valid"].take()).unwrap();
+	assert!(!golden.is_empty());
+	for Golden {
+		name,
+		tile,
+		max_points,
+		timestamp_us,
+		points,
+		hex,
+	} in golden
+	{
+		let tile = Aabb {
+			min: tile.min,
+			max: tile.max,
+		};
+		assert!(points.len() <= max_points, "{name}");
+		let records: Vec<_> = points
+			.iter()
+			.map(
+				|&GoldenPoint {
+				     position,
+				     rgb,
+				     intensity,
+				 }| {
+					record(
+						&Point {
+							position,
+							rgb,
+							intensity,
+						},
+						&tile,
+					)
+				},
+			)
+			.collect();
+		let bytes = frame(timestamp_us.parse().unwrap(), &[&records]);
+		let bytes: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+		assert_eq!(bytes, hex, "{name}");
+	}
+}
+
+/// A fixed seed keeps `just ci` repeatable. PROPTEST_CASES and PROPTEST_RNG_SEED widen it.
+fn config() -> ProptestConfig {
+	ProptestConfig {
+		failure_persistence: None,
+		rng_seed: match ProptestConfig::default().rng_seed {
+			RngSeed::Random => RngSeed::Fixed(1),
+			chosen => chosen,
+		},
+		..ProptestConfig::default()
+	}
+}
+
+/// Any tile of the reference grid.
+fn tiles() -> impl Strategy<Value = Aabb> {
+	(0..crate::grid::TILES).prop_map(crate::grid::tile)
+}
+
+proptest! {
+	#![proptest_config(config())]
+
+	#[test]
+	fn a_frame_is_its_header_then_every_record(
+		timestamp in any::<u64>(),
+		parts in prop::collection::vec(prop::collection::vec(any::<Record>(), 0..20), 0..5),
+	) {
+		let slices: Vec<&[Record]> = parts.iter().map(Vec::as_slice).collect();
+		let bytes = frame(timestamp, &slices);
+		let records = parts.concat();
+		prop_assert_eq!(bytes.len(), HEADER_LEN + records.len() * RECORD_LEN);
+		prop_assert_eq!(&bytes[..4], &[VERSION, 0, 0, 0]);
+		prop_assert_eq!(&bytes[4..8], &(records.len() as u32).to_le_bytes());
+		prop_assert_eq!(&bytes[8..16], &timestamp.to_le_bytes());
+		prop_assert_eq!(&bytes[16..], records.as_flattened());
+	}
+
+	#[test]
+	fn a_position_decodes_within_half_a_step_of_its_clamp(
+		tile in tiles(),
+		position in [-30f32..30.0, -5f32..17.0, -30f32..30.0],
+		rgb in any::<[u8; 3]>(),
+		intensity in any::<u8>(),
+	) {
+		let record = record(&Point { position, rgb, intensity }, &tile);
+		prop_assert_eq!(&record[6..], &[rgb[0], rgb[1], rgb[2], intensity]);
+		let decoded = dequantize(&record, &tile);
+		for axis in 0..3 {
+			let wanted = position[axis].clamp(tile.min[axis], tile.max[axis]);
+			prop_assert!((decoded[axis] - wanted).abs() <= 12.0 / 65535.0 / 2.0 + 1e-5);
+		}
+	}
+
+	#[test]
+	fn quantization_is_monotonic_and_clamps_any_value(tile in tiles(), a in any::<f32>(), b in any::<f32>()) {
+		prop_assume!(!a.is_nan() && !b.is_nan());
+		let (min, max) = (tile.min[0], tile.max[0]);
+		let (low, high) = (quantize(a.min(b), min, max), quantize(a.max(b), min, max));
+		prop_assert!(low <= high);
+		prop_assert!(a.min(b) > min || low == 0);
+		prop_assert!(a.max(b) < max || high == u16::MAX);
+	}
 }

@@ -1,0 +1,183 @@
+{
+	"poses": {
+		"valid": [
+			{
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7},{\"id\":\"robot-1\",\"kind\":\"robot\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":null},{\"id\":\"drone-1\",\"kind\":\"drone\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":18446744073709551615}]}",
+				"timestamp_us": 133332,
+				"parked": false,
+				"agents": [
+					{
+						"id": "car-1",
+						"kind": "car",
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3,
+						"cmd_seq": 7
+					},
+					{
+						"id": "robot-1",
+						"kind": "robot",
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3,
+						"cmd_seq": null
+					},
+					{
+						"id": "drone-1",
+						"kind": "drone",
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3,
+						"cmd_seq": 18446744073709551615
+					}
+				]
+			},
+			{
+				"line": "{\"type\":\"pose\",\"timestamp_us\":0,\"parked\":true,\"agents\":[]}",
+				"timestamp_us": 0,
+				"parked": true,
+				"agents": []
+			},
+			{
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false}]}",
+				"timestamp_us": 133332,
+				"parked": false,
+				"agents": [
+					{
+						"id": "car-1",
+						"kind": "car",
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3,
+						"cmd_seq": null
+					}
+				]
+			}
+		],
+		"hostile": [
+			{
+				"reason": "empty line",
+				"line": ""
+			},
+			{
+				"reason": "not JSON",
+				"line": "pose"
+			},
+			{
+				"reason": "truncated object",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]"
+			},
+			{
+				"reason": "trailing garbage",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}}"
+			},
+			{
+				"reason": "an array instead of an object",
+				"line": "[]"
+			},
+			{
+				"reason": "missing type",
+				"line": "{\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "unknown type",
+				"line": "{\"type\":\"control\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "missing agents",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":1,\"parked\":false}"
+			},
+			{
+				"reason": "missing parked",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "negative timestamp",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":-1,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "fractional timestamp",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":0.5,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "timestamp beyond u64",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":18446744073709551616,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "NaN position",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":NaN,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "infinite position",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":Infinity,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "position beyond binary64",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1e999,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "null position",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":null,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "string position",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":\"1.5\",\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "missing speed",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "unknown kind",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"boat\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "capitalized kind",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"Car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "numeric id",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":1,\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7}]}"
+			},
+			{
+				"reason": "negative cmd_seq",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":-1}]}"
+			},
+			{
+				"reason": "fractional cmd_seq",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":7.5}]}"
+			},
+			{
+				"reason": "cmd_seq beyond u64",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"estopped\":false,\"cmd_seq\":18446744073709551616}]}"
+			}
+		]
+	},
+	"commands": [
+		"{\"type\":\"control\",\"agent\":\"car-1\",\"cmd_seq\":1,\"kind\":\"car\",\"throttle\":1.0,\"steer\":-0.5,\"brake\":0.0}",
+		"{\"type\":\"control\",\"agent\":\"robot-1\",\"cmd_seq\":2,\"kind\":\"robot\",\"linear\":0.1,\"angular\":-1.0}",
+		"{\"type\":\"control\",\"agent\":\"drone-1\",\"cmd_seq\":18446744073709551615,\"kind\":\"drone\",\"vx\":1.0,\"vy\":-1.0,\"vz\":0.5,\"yaw_rate\":0.0}",
+		"{\"type\":\"release\",\"agent\":\"car-1\"}",
+		"{\"type\":\"estop\",\"agent\":\"car-1\",\"active\":true}",
+		"{\"type\":\"estop\",\"agent\":\"car-1\",\"active\":false}",
+		"{\"type\":\"respawn\",\"agent\":\"car-1\"}",
+		"{\"type\":\"park\",\"active\":true}",
+		"{\"type\":\"park\",\"active\":false}"
+	]
+}

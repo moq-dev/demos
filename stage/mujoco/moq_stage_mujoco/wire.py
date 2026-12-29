@@ -46,78 +46,49 @@ def _round_away(value: float) -> int:
     return math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5)
 
 
-def encode_quat(quat: Iterable[float]) -> tuple[int, int, int, int]:
-    normalized = normalize_quat(quat)
-    values = tuple(_round_away(value * 32767.0) for value in normalized)
-    return values  # type: ignore[return-value]
+def _pack_quat(quat: Quat) -> tuple[int, ...]:
+    """Pack a Transform's quaternion. It is already normalized, and a second pass can cross a tie."""
+    return tuple(_round_away(value * 32767.0) for value in quat)
 
 
 def decode_quat(values: Iterable[int]) -> Quat:
     packed = tuple(int(value) for value in values)
     if len(packed) != 4 or any(value == -32768 or value < -32767 or value > 32767 for value in packed):
         raise ValueError("invalid packed quaternion")
-    return normalize_quat(value / 32767.0 for value in packed)
+    return normalize_quat(packed)
 
 
 def _finite(values: Iterable[float]) -> bool:
-    return all(math.isfinite(float(value)) for value in values)
+    return all(math.isfinite(value) for value in values)
 
 
 def encode_state(frame: StateFrame) -> bytes:
-    entities = tuple(frame.entities)
-    cameras = tuple(frame.cameras)
-    if len(entities) > MAX_ENTITIES or len(cameras) > MAX_CAMERAS:
-        raise ValueError("state record count overflow")
-    if frame.manifest_revision < 1 or frame.manifest_revision > 0xFFFFFFFF:
-        raise ValueError("manifest revision out of range")
-    if frame.timestamp_us < 0 or frame.timestamp_us > 0xFFFFFFFFFFFFFFFF:
-        raise ValueError("timestamp out of range")
-    if sum(camera.director_active for camera in cameras) > 1:
-        raise ValueError("multiple directors")
-    out = bytearray(
-        HEADER.pack(
-            1, 1 if frame.keyframe else 0, 0, frame.manifest_revision, frame.timestamp_us, len(entities), len(cameras)
+    """Encode one complete frame, raising ValueError for any that a viewer would reject."""
+    out = bytearray()
+    try:
+        out += HEADER.pack(
+            1, frame.keyframe, 0, frame.manifest_revision, frame.timestamp_us, len(frame.entities), len(frame.cameras)
         )
-    )
-    entity_ids: set[int] = set()
-    for record in entities:
-        if record.entity_id in entity_ids or record.entity_id < 0 or record.entity_id > 0xFFFFFFFF:
-            raise ValueError("duplicate or invalid entity id")
-        entity_ids.add(record.entity_id)
-        if not _finite((*record.transform.pos, record.transform.uniform_scale)) or record.transform.uniform_scale <= 0:
-            raise ValueError("invalid entity transform")
-        out.extend(
-            ENTITY.pack(
-                record.entity_id,
-                *record.transform.pos,
-                *encode_quat(record.transform.quat),
-                record.transform.uniform_scale,
-                int(record.visible),
+        for entity in frame.entities:
+            pose = entity.transform
+            out += ENTITY.pack(entity.entity_id, *pose.pos, *_pack_quat(pose.quat), pose.uniform_scale, entity.visible)
+        for camera in frame.cameras:
+            pose = camera.transform
+            out += CAMERA.pack(
+                camera.camera_index,
+                camera.director_active,
+                *pose.pos,
+                *_pack_quat(pose.quat),
+                camera.fov_deg,
+                camera.near,
+                camera.far,
             )
-        )
-    camera_indices: set[int] = set()
-    for record in cameras:
-        if record.camera_index in camera_indices or record.camera_index < 0 or record.camera_index > 0xFFFF:
-            raise ValueError("duplicate or invalid camera index")
-        camera_indices.add(record.camera_index)
-        if not _finite(
-            (*record.transform.pos, record.transform.uniform_scale, record.fov_deg, record.near, record.far)
-        ):
-            raise ValueError("invalid camera values")
-        if not 0 < record.fov_deg < 180 or not 0 < record.near < record.far:
-            raise ValueError("invalid camera projection")
-        out.extend(
-            CAMERA.pack(
-                record.camera_index,
-                int(record.director_active),
-                *record.transform.pos,
-                *encode_quat(record.transform.quat),
-                record.fov_deg,
-                record.near,
-                record.far,
-            )
-        )
-    return bytes(out)
+    except (OverflowError, struct.error) as error:
+        raise ValueError("state value out of range") from error
+    data = bytes(out)
+    # Check what a viewer reads: narrowing to binary32 can flush a scale to zero or close the clip range.
+    decode_state(data)
+    return data
 
 
 def decode_state(data: bytes, manifest: Mapping[str, Any] | None = None) -> StateFrame:

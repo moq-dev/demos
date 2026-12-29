@@ -2,21 +2,8 @@
 //! This drives a stand-in scene and asserts it never keeps motion or a stop its pilot lost.
 
 use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
 
 use super::*;
-
-/// A fixed seed keeps CI deterministic. Stress with `PROPTEST_CASES` and `PROPTEST_RNG_SEED`.
-fn config() -> Config {
-	let mut config = Config {
-		failure_persistence: None,
-		..Config::default()
-	};
-	if config.rng_seed == RngSeed::Random {
-		config.rng_seed = RngSeed::Fixed(1);
-	}
-	config
-}
 
 #[derive(Clone, Debug)]
 enum Op {
@@ -153,7 +140,7 @@ impl Harness {
 }
 
 proptest! {
-	#![proptest_config(config())]
+	#![proptest_config(crate::wire::tests::config())]
 
 	#[test]
 	fn the_scene_never_outlives_its_pilot(ops in prop::collection::vec(op(), 1..60)) {

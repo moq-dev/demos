@@ -160,6 +160,9 @@ the newest without waiting for anything older. All integers are little-endian.
 | 6 | `u8` × 3 | red, green, and blue |
 | 9 | `u8` | intensity, for shading and highlights |
 
+[`fixtures/tiles.json`](fixtures/tiles.json) holds frames the producer must encode exactly and a
+viewer must decode, and malformed ones a viewer must drop.
+
 - Points come in no useful order, and one has no identity from frame to frame.
 - The reference producer timestamps frames with Unix time, and frames from one tick share a
   timestamp across tiles.

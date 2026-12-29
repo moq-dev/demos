@@ -235,6 +235,15 @@ and Bob's drive and stop, before his reset and respawn.
   a triangle and a quad. Padded JSON places the fine GLB's vertex bytes in the
   second frame. The SPZs contain one and two synthetic splats.
 
+`just stage-differential`, also part of `just ci`, generates valid and hostile
+frames and requires the Rust, Python and TypeScript codecs to write the same bytes,
+read the same poses and reject the same messages. It also requires both producers
+to send the same deltas. Search further with `just fuzz-wire 20000 7`, giving the
+cases per property and the seed.
+
+To match to the last bit, normalize once in float64 as `q / sqrt(x*x + y*y + z*z + w*w)`,
+adding left to right. Library helpers such as `Math.hypot` round differently.
+
 ## Run it
 
 Each producer runs on a CPU, without a GPU or display. Run every command from

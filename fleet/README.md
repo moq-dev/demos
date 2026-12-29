@@ -147,3 +147,18 @@ translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent
 granted, not its limits.
 
 `cargo test -p moq-fleet-worker` runs the worker against mock sockets, without a GPU.
+
+### Conformance
+
+[`fixtures/`](fixtures/) pins each JSON boundary with golden and hostile messages. Each side
+tests only what it really encodes or decodes:
+
+| Fixture | Encoded by | Decoded by |
+| --- | --- | --- |
+| [`ipc.json`](fixtures/ipc.json) `poses` | simulator | worker |
+| [`ipc.json`](fixtures/ipc.json) `commands` | worker | simulator |
+| [`control.json`](fixtures/control.json) | viewer | worker, which turns each input into the listed commands |
+| [`status.json`](fixtures/status.json) | worker | viewer |
+
+Lines are strings so they pin exact bytes and can hold invalid JSON. Property tests around
+them run in `just ci` with fixed seeds. `just fuzz-wire` searches further.

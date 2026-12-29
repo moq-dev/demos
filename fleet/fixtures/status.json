@@ -1,0 +1,216 @@
+{
+	"valid": [
+		{
+			"version": 1,
+			"seq": 4,
+			"timestamp_us": 133332,
+			"parked": false,
+			"capacity": {
+				"hd_active": 1,
+				"hd_max": null,
+				"sd_active": 2,
+				"sd_max": 16,
+				"degraded": true
+			},
+			"agents": [
+				{
+					"id": "car-1",
+					"kind": "car",
+					"cameras": [
+						{
+							"id": "front",
+							"video_state": "ok"
+						},
+						{
+							"id": "rear",
+							"video_state": "sd_fallback"
+						}
+					],
+					"pose": {
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3
+					},
+					"lease": {
+						"mode": "piloted",
+						"driver_id": "ann",
+						"estopped": true,
+						"cmd_seq": 9007199254740991,
+						"cmd_sent_ms": 1000
+					}
+				},
+				{
+					"id": "robot-1",
+					"kind": "robot",
+					"cameras": [
+						{
+							"id": "front",
+							"video_state": "unavailable"
+						}
+					],
+					"pose": {
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3
+					},
+					"lease": {
+						"mode": "piloted",
+						"driver_id": "bob",
+						"estopped": false,
+						"cmd_seq": null,
+						"cmd_sent_ms": null
+					}
+				},
+				{
+					"id": "drone-1",
+					"kind": "drone",
+					"cameras": [],
+					"pose": {
+						"x": 1.5,
+						"y": 0,
+						"z": -2.25,
+						"yaw": 0.5,
+						"pitch": 0,
+						"roll": -0.125,
+						"speed": 3
+					},
+					"lease": {
+						"mode": "autonomous",
+						"driver_id": null,
+						"estopped": false,
+						"cmd_seq": null,
+						"cmd_sent_ms": null
+					}
+				}
+			]
+		},
+		{
+			"version": 1,
+			"seq": 5,
+			"timestamp_us": 133332,
+			"parked": true,
+			"capacity": {
+				"hd_active": 0,
+				"hd_max": null,
+				"sd_active": 0,
+				"sd_max": null,
+				"degraded": false
+			},
+			"agents": []
+		}
+	],
+	"hostile": [
+		{
+			"reason": "another version",
+			"path": ["version"],
+			"value": 2
+		},
+		{
+			"reason": "missing version",
+			"path": ["version"]
+		},
+		{
+			"reason": "negative seq",
+			"path": ["seq"],
+			"value": -1
+		},
+		{
+			"reason": "fractional seq",
+			"path": ["seq"],
+			"value": 0.5
+		},
+		{
+			"reason": "seq beyond 2^53 - 1",
+			"path": ["seq"],
+			"value": 9007199254740992
+		},
+		{
+			"reason": "string timestamp",
+			"path": ["timestamp_us"],
+			"value": "133332"
+		},
+		{
+			"reason": "missing parked",
+			"path": ["parked"]
+		},
+		{
+			"reason": "negative session count",
+			"path": ["capacity", "hd_active"],
+			"value": -1
+		},
+		{
+			"reason": "omitted unknown maximum",
+			"path": ["capacity", "hd_max"]
+		},
+		{
+			"reason": "agents by id",
+			"path": ["agents"],
+			"value": {}
+		},
+		{
+			"reason": "empty id",
+			"path": ["agents", 0, "id"],
+			"value": ""
+		},
+		{
+			"reason": "unknown kind",
+			"path": ["agents", 0, "kind"],
+			"value": "boat"
+		},
+		{
+			"reason": "unknown video state",
+			"path": ["agents", 0, "cameras", 0, "video_state"],
+			"value": "hd"
+		},
+		{
+			"reason": "null pose, as JSON writes NaN",
+			"path": ["agents", 0, "pose", "x"],
+			"value": null
+		},
+		{
+			"reason": "missing speed",
+			"path": ["agents", 0, "pose", "speed"]
+		},
+		{
+			"reason": "unknown mode",
+			"path": ["agents", 0, "lease", "mode"],
+			"value": "spectator"
+		},
+		{
+			"reason": "missing driver",
+			"path": ["agents", 0, "lease", "driver_id"]
+		},
+		{
+			"reason": "numeric driver",
+			"path": ["agents", 0, "lease", "driver_id"],
+			"value": 1
+		},
+		{
+			"reason": "negative cmd_seq",
+			"path": ["agents", 0, "lease", "cmd_seq"],
+			"value": -1
+		},
+		{
+			"reason": "fractional cmd_seq",
+			"path": ["agents", 0, "lease", "cmd_seq"],
+			"value": 1.5
+		},
+		{
+			"reason": "negative cmd_sent_ms",
+			"path": ["agents", 0, "lease", "cmd_sent_ms"],
+			"value": -1
+		},
+		{
+			"reason": "missing lease",
+			"path": ["agents", 0, "lease"]
+		}
+	]
+}
