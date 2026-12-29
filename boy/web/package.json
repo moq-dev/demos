@@ -9,6 +9,9 @@
 		"./element": "./src/element.ts",
 		"./embed": "./src/embed.ts"
 	},
+	"sideEffects": [
+		"./src/element.ts"
+	],
 	"scripts": {
 		"dev": "vite --open",
 		"build": "vite build",

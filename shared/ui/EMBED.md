@@ -101,8 +101,58 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 ## Host build
 
-- The packages ship TypeScript source and use Vite's `?inline`, `?raw`, and `?no-inline` imports, so bundle them with Vite.
-- `@moq/watch` and `@moq/publish` load their worklets from `blob:` URLs. Under a CSP that forbids those, host the files and call each package's `assets("/assets/")` once.
+### Use a git submodule
+
+Hosts such as moq.dev, moq.pro, and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
+
+```sh
+git submodule add https://github.com/moq-dev/demos.git demos
+# On a fresh checkout, including CI
+git submodule update --init demos
+```
+
+Add `shared/ui` and the demos you use to the host's workspace. For example, merge these fields into the host's `package.json` for MoQ Boy with Bun.
+
+```json
+{
+  "workspaces": ["demos/shared/ui", "demos/boy/web"],
+  "dependencies": {
+    "@moq-demos/ui": "workspace:*",
+    "@moq/demo-boy": "workspace:*"
+  }
+}
+```
+
+Run `bun install` once at the host root and commit the host lockfile with the submodule pin. A separate install inside `demos/` can give the elements a second copy of `@moq/net`. A lent `Moq.Connection` must come from the same module instance the element uses.
+
+If the host also pins `moq/` as a submodule, include its JS packages in that same workspace (for example, `moq/js/net` and `moq/js/signals`). Use `workspace:*` for the host's direct dependencies and align the submodule revisions so the local versions satisfy the demos' `@moq/*` ranges. Check the lockfile for duplicate resolutions after each update. In particular, `@moq/net` must resolve to the same file from the host, `demos/shared/ui`, and the demo.
+
+### Host media under a strict CSP
+
+For a page that disallows `blob:` worklets, add the media packages the page uses as direct dependencies of the Vite app. Use their published packages or, for a local `moq/` checkout, register their built `moq/js/watch/dist` and `moq/js/publish/dist` packages as workspaces in place of the source packages. The plugin resolves each package from Vite's `root` and needs an `assets/` directory beside its entry point.
+
+```ts
+// vite.config.ts
+import { media } from "@moq-demos/ui/vite-plugin-moq-assets";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [media("@moq/watch", "@moq/publish")],
+});
+```
+
+In the browser, configure each package once before registering elements that might start media. Omit unused packages from both snippets.
+
+```ts
+import { assets as publishAssets } from "@moq/publish";
+import { assets as watchAssets } from "@moq/watch";
+
+watchAssets("/assets/");
+publishAssets("/assets/");
+await import("@moq/demo-boy/element");
+```
+
+The plugin serves `/assets/` in development and emits the same files under `dist/assets/` on build. Identical files are shared. Conflicting filenames or missing assets stop startup or build. Deploy that directory at the origin's `/assets/` on every upgrade. Allow same-origin scripts, workers, and fetches in the CSP and serve `.js` and `.mjs` as JavaScript and `.wasm` as `application/wasm`. The libav fallback also needs permission to compile WebAssembly (`'wasm-unsafe-eval'` in `script-src`).
 
 ### Voice
 
@@ -123,7 +173,7 @@ unsubscribe();
 session.close();
 ```
 
-`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
+`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, `log`, and `freezeRemaining` are also readable signals. The session exposes `freeze(durationMs = 3000)` for the network-freeze demo control. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call. Supplying `replyOrigin` disables the built-in freeze forwarding pump, so `freeze()` returns `false`.
 
 ## Adding a demo
 
