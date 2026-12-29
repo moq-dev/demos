@@ -1,0 +1,195 @@
+{
+	"valid": [
+		{
+			"name": "quantization corners",
+			"lod": "fine",
+			"tile": {
+				"min": [-24, 0, -24],
+				"max": [-12, 12, -12]
+			},
+			"maxPoints": 4096,
+			"timestampUs": "18446744073709551615",
+			"points": [
+				{
+					"position": [-24, 0, -24],
+					"quantized": [0, 0, 0],
+					"rgb": [0, 0, 0],
+					"intensity": 0
+				},
+				{
+					"position": [-12, 12, -12],
+					"quantized": [65535, 65535, 65535],
+					"rgb": [255, 255, 255],
+					"intensity": 255
+				},
+				{
+					"position": [-24, 12, -24],
+					"quantized": [0, 65535, 0],
+					"rgb": [255, 0, 0],
+					"intensity": 1
+				},
+				{
+					"position": [-12, 0, -12],
+					"quantized": [65535, 0, 65535],
+					"rgb": [0, 255, 0],
+					"intensity": 254
+				}
+			],
+			"hex": "0100000004000000ffffffffffffffff00000000000000000000ffffffffffffffffffff0000ffff0000ff000001ffff0000ffff00ff00fe"
+		},
+		{
+			"name": "interior points",
+			"lod": "coarse",
+			"tile": {
+				"min": [12, 0, -12],
+				"max": [24, 12, 0]
+			},
+			"maxPoints": 768,
+			"timestampUs": "1735430400000000",
+			"points": [
+				{
+					"position": [18, 6, -6],
+					"quantized": [32768, 32768, 32768],
+					"rgb": [10, 20, 30],
+					"intensity": 40
+				},
+				{
+					"position": [15, 3, -9],
+					"quantized": [16384, 16384, 16384],
+					"rgb": [1, 2, 3],
+					"intensity": 4
+				}
+			],
+			"hex": "0100000002000000004086605d2a06000080008000800a141e2800400040004001020304"
+		},
+		{
+			"name": "positions outside the tile",
+			"lod": "fine",
+			"tile": {
+				"min": [-24, 0, -24],
+				"max": [-12, 12, -12]
+			},
+			"maxPoints": 2,
+			"timestampUs": "1",
+			"points": [
+				{
+					"position": [-1000, -1, -24.5],
+					"quantized": [0, 0, 0],
+					"rgb": [9, 8, 7],
+					"intensity": 6
+				},
+				{
+					"position": [1000, 12.5, 0],
+					"quantized": [65535, 65535, 65535],
+					"rgb": [6, 7, 8],
+					"intensity": 9
+				}
+			],
+			"hex": "0100000002000000010000000000000000000000000009080706ffffffffffff06070809"
+		},
+		{
+			"name": "no points",
+			"lod": "coarse",
+			"tile": {
+				"min": [12, 0, -12],
+				"max": [24, 12, 0]
+			},
+			"maxPoints": 768,
+			"timestampUs": "0",
+			"points": [],
+			"hex": "01000000000000000000000000000000"
+		}
+	],
+	"hostile": [
+		{
+			"reason": "empty message",
+			"maxPoints": 2,
+			"hex": ""
+		},
+		{
+			"reason": "header cut short",
+			"maxPoints": 2,
+			"hex": "010000000200000008070605040302"
+		},
+		{
+			"reason": "header without its records",
+			"maxPoints": 2,
+			"hex": "01000000020000000807060504030201"
+		},
+		{
+			"reason": "record cut short",
+			"maxPoints": 2,
+			"hex": "0100000002000000080706050403020100000000000001020304ffffffffffff050607"
+		},
+		{
+			"reason": "one record missing",
+			"maxPoints": 2,
+			"hex": "0100000002000000080706050403020100000000000001020304"
+		},
+		{
+			"reason": "trailing byte",
+			"maxPoints": 2,
+			"hex": "0100000002000000080706050403020100000000000001020304ffffffffffff0506070800"
+		},
+		{
+			"reason": "trailing record",
+			"maxPoints": 3,
+			"hex": "0100000002000000080706050403020100000000000001020304ffffffffffff0506070800000000000000000000"
+		},
+		{
+			"reason": "version 0",
+			"maxPoints": 2,
+			"hex": "0000000002000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "version 2",
+			"maxPoints": 2,
+			"hex": "0200000002000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "nonzero flags",
+			"maxPoints": 2,
+			"hex": "0101000002000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "nonzero reserved low byte",
+			"maxPoints": 2,
+			"hex": "0100010002000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "nonzero reserved high byte",
+			"maxPoints": 2,
+			"hex": "0100008002000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "more points than the manifest allows",
+			"maxPoints": 1,
+			"hex": "0100000002000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "fewer points than bytes",
+			"maxPoints": 2,
+			"hex": "0100000001000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "more points than bytes",
+			"maxPoints": 3,
+			"hex": "0100000003000000080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "maximum point count",
+			"maxPoints": 4294967295,
+			"hex": "01000000ffffffff080706050403020100000000000001020304ffffffffffff05060708"
+		},
+		{
+			"reason": "point count whose byte length wraps to zero in 32 bits",
+			"maxPoints": 4294967295,
+			"hex": "01000000000000800807060504030201"
+		},
+		{
+			"reason": "big-endian point count",
+			"maxPoints": 4294967295,
+			"hex": "0100000000000002080706050403020100000000000001020304ffffffffffff05060708"
+		}
+	]
+}

@@ -23,8 +23,10 @@ def normalize_quat(quat: Iterable[float]) -> Quat:
     values = tuple(float(value) for value in quat)
     if len(values) != 4 or not _finite(values):
         raise ValueError("quaternion must contain four finite values")
-    length = sqrt(sum(value * value for value in values))
-    if length <= 1e-15:
+    # Stage encoders must agree to the last bit, and sum() compensates for rounding where they do not.
+    x, y, z, w = values
+    length = sqrt(x * x + y * y + z * z + w * w)
+    if length == 0:
         raise ValueError("quaternion must be non-zero")
     return tuple(value / length for value in values)  # type: ignore[return-value]
 
