@@ -26,7 +26,7 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq: moq-video 0.23 (with [moq-dev/moq#14744](https://github.com/moq-dev/moq/pull/14744)) is published on crates.io. Check: cargo info moq-video reports >= 0.23.0.
+- moq-dev/moq: `moq-video` `0.23` is published on crates.io (the unsafe Vulkan `Slot::new` / `Slot::publish` change is merged on `main`, max published is `0.22.11`). Check: `cargo info moq-video` reports `>= 0.23.0`.
 
 ## Closes
 

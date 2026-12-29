@@ -16,6 +16,9 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 - ✅ **Flexible live video texture binding** — Viewer binds any referenced `.hang` MoQ broadcast to a named 3D surface/frustum; MuJoCo proves this via an optional low-res software-encoded robot POV `.hang` track (`--camera-video`, rendered strictly on demand) OR binding any live external MoQ broadcast (`--video-broadcast`, keeping zero-GL CPU hosts working) (rejected: external test broadcast only).
 - ✅ **Keep `moq-dev/studio` integration out of this repo** — This epic ends after proving MuJoCo + stock Godot 4 in `moq-dev/demos`, with a cross-repo follow-up issue filed on `moq-dev/studio` referencing the shared `stage` v1 wire contract (rejected: adding a third Three.js studio-exporter quest inside this epic).
 
+Decided 2026-12-28 (maintainer, `/quest-plan` interview):
+- ✅ **Contract-first parallel split for `stage/`** — Narrow the shared prerequisite for `@moq/demo-stage`, MuJoCo, and stock Godot 4 to one small `[S]` wire-contract and golden-fixtures quest ([`contract.md`](/quest/m3/stage/contract.md)), split the 6-subsystem viewer monolith into core [`viewer.md`](/quest/m3/stage/viewer.md) (`[M]`) plus parallel [`video-textures.md`](/quest/m3/stage/video-textures.md) (`[S]`) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) (`[S]`), and converge cross-component live browser verification, screenshots, measured bitrate savings, and root `README.md` linking into [`acceptance.md`](/quest/m3/stage/acceptance.md) (`[S]`) (rejected: keeping `viewer.md` as a monolithic `[M]` blocking both producers; extracting `contract.md` without splitting `viewer.md`).
+
 ### Shared Stage v1 Wire Contract
 
 All producers (MuJoCo, Godot 4, and future `moq-dev/studio` 3D shows) publish to a broadcast `stage/{name}` using right-handed Y-up metres (glTF 2.0 native; Z-up engines convert on export/publish) and `Timescale::MICRO`:

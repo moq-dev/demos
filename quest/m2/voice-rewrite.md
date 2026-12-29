@@ -13,7 +13,7 @@ Implementation guidance:
 - **Headless `VoiceSession` (`voice/src/session.ts`, exported from `voice/src/embed.ts`):**
   - Move the call state machine (`idle` | `checking` | `challenge` | `minting` | `dialing` | `live`), Turnstile token minting (`POST /voice/token`), status-broadcast monitoring (`Json.Snapshot.Consumer`), RTVI `transcript.json.z` stream pub/sub, `voice.json` `Timeline` ingestion, and `CallLog` wiring into a pure TypeScript class driven by `@moq/signals`.
   - Replace the three hidden `<moq-watch class="hidden">` / `<moq-publish class="hidden">` elements in `voice-demo.tsx:749-786` with direct `Watch.Broadcast` / `Watch.Player` (with `lookahead: 30s`, `delay: 100ms`) and `Publish.Broadcast` + `Publish.Source.Microphone`, so `stop()` / `close()` reliably flushes `session-ending` before tearing down connections—deleting the `compact.hangup` workaround.
-  - Keep a clean seam for pausing incoming `@moq/watch` reads so [`voice-network-freeze.md`](/quest/m2/voice-network-freeze.md) plugs straight into `VoiceSession`.
+  - Keep `Watch.Player`'s `origin` input cleanly injectable in `VoiceSession` so [`voice-network-freeze.md`](/quest/m2/voice-network-freeze.md) can insert its local `Moq.Origin.Producer` / `Moq.Broadcast.Producer` forwarding pump without restructuring `VoiceSession`.
 - **Plain-DOM UI (`voice/src/element.ts`, `voice/src/stage.ts`, `voice/src/cat.ts`, `voice/src/transcript.ts`):**
   - Implement `<moq-voice>` on `EmbedElement` + `@moq-demos/ui/dom` + `@moq/signals`, keeping all existing attributes (`url`, `token-url`, `site-key`, `compact`, `paused`), Turnstile light-DOM `challenge` slot, lent `connection`, and `@moq/demo-voice/worker` contract intact.
   - Support both full (cat + buffer lead + transcript with packet underlines + legend) and compact (16:9 stage) layouts from one stylesheet built strictly on `--_*` aliases from `@moq-demos/ui/embed.css` (no hardcoded Tailwind `bg-slate-950` / `bg-green-500` classes, no inline `BufferLead` styles). **Preserve backwards-compatible default embedding**: either keep `<moq-voice>` defaulting to `compact` unless opted into full layout (e.g., `full` attribute or `layout="full"`, used by `voice/src/index.ts` for `moq.dev/voice`), or explicitly document any default change in `shared/ui/EMBED.md`'s Voice section so existing `<moq-voice url=...>` embeds in small cards do not silently expand into a full transcript.
@@ -30,5 +30,5 @@ Implementation guidance:
 
 ## Related
 
-- [Add simulated 3s network drop test to Voice AI](/quest/m2/voice-network-freeze.md) - wires its read-pause control into the rewritten `VoiceSession`
+- [Add simulated 3s network drop test to Voice AI](/quest/m2/voice-network-freeze.md) - plugs its local broadcast forwarding pump and 3s freeze control into the rewritten `VoiceSession`
 - [Harden shared/ui EmbedElement and document submodule embed consumption](/quest/m2/shared-ui-embed-hardening.md) - shared `EmbedElement` contract and `EMBED.md` updates

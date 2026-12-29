@@ -1,0 +1,32 @@
+# [S] Build Rust fleet teleop relay worker
+
+## Goal
+
+A Rust MoQ fleet worker (`fleet/worker`, added to root `Cargo.toml`) bridges `shared/gpu-bridge`'s on-demand compressed H.264 Unix socket and `fleet/sim`'s NDJSON IPC socket onto a MoQ relay—publishing per-agent `fleet/{agentId}/{cam}.hang` streams driven by `track::Demand`, publishing the `fleet/status` JSON snapshot, enforcing identity-bound exclusive control leases per agent over `viewer/fleet/{agentId}/{driverId}`, and passing offline unit and mock-socket integration tests in `just ci`.
+
+## Plan
+
+Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`web.md`](/quest/m2/fleet/web.md) once [`bridge-gate.md`](/quest/m2/fleet/bridge-gate.md) passes; end-to-end live integration against the real Godot simulator and `@moq/demo-fleet` runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
+
+Implementation guidance:
+- **Crate & dependencies (`fleet/worker`, added to root `Cargo.toml` and `just check-rs`):**
+  - Consumes published `moq-net`, `moq-mux`, `moq-json`, `moq-tokio`, and `kio` (plus `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate` if [`shared-teleop-primitives.md`](/quest/m2/shared-teleop-primitives.md) has landed; no private `moq` shims, no direct wall-clock reads outside `kio::clock`).
+- **GPU bridge & sim IPC wiring:**
+  - Connect to `shared/gpu-bridge`'s Unix socket to toggle `sd` (426×240) and `hd` (1280×720) camera demand strictly from `moq_net::track::Demand` and republish Annex-B H.264 packets onto `fleet/{agentId}/{cam}.hang` (reporting encoder-capacity `Admission` downgrades/refusals into `fleet/status` `capacity` and per-agent `video_state`).
+  - Connect to `fleet/sim`'s Unix-socket NDJSON IPC per the pinned contract in [`quest/m2/fleet/README.md`](/quest/m2/fleet/README.md) (`FLEET_SIM_SOCKET` / `--sim-socket`), sending `park` when zero viewers watch `fleet/status` or any camera track and waking immediately on subscriber demand.
+- **Status & exclusive teleop lease arbitration:**
+  - Publish `fleet/status` (`moq-json` snapshot, `with_deltas(false)`, deflate) matching the pinned schema in [`quest/m2/fleet/README.md`](/quest/m2/fleet/README.md), echoing accepted `cmd_seq` and `cmd_sent_ms` for control RTT without exposing spoofable lease secrets or raw publisher identities.
+  - Follow anonymous viewer control broadcasts under `viewer/fleet/{agentId}/{driverId}` (`control` track), enforcing **exclusive control leases keyed by `(driverId, publisher/broadcast identity)`** (matching `carla/sim/moq_carla_sim/drive.py` so a spectator reading `fleet/status` cannot hijack an active lease by publishing at the same `{driverId}` path; 250 ms heartbeats, 1 s watchdog expiry returning the agent smoothly to autonomy via `release`, clamped controls per `car`/`robot`/`drone`, lease-scoped `estop` auto-clearing on release/expiry/respawn).
+- **Offline verification:**
+  - Verify against mock GPU-bridge and mock NDJSON IPC Unix-socket servers in `cargo test` (`just check-rs` / `just ci`) covering lease arbitration, spoofing rejection, 1 s watchdog expiry, spectator downgrade, `estop` auto-clear, `cmd_seq`/`cmd_sent_ms` RTT echo, demand park/wake, and capacity degradation reporting.
+
+## Required
+
+- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - gates promotion of the Godot 4 fleet architecture and delivers the shared GPU bridge video socket contract
+
+## Related
+
+- [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
+- [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - parallel simulator implementation speaking the same NDJSON IPC contract from `quest/m2/fleet/README.md`
+- [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - parallel browser player speaking the same `fleet/status` and `viewer/fleet` MoQ contract
+- [Extract shared demo teleop lease, viewer-follower, and demand primitives](/quest/m2/shared-teleop-primitives.md) - provides the shared `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate` helpers

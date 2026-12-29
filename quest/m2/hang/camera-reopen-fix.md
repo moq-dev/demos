@@ -2,7 +2,7 @@
 
 ## Goal
 
-Turning the camera off and on in `hang.live` reliably restores the picture on the browsers upstream supports: bump `@moq/publish` to the published npm version fixing [moq-dev/moq#14628](https://github.com/moq-dev/moq/issues/14628) (covering pre-160 Chromium if upstream ships a workaround, or verifying on pinned Chromium 160+ and dropping this quest if upstream closes the issue as Chrome-160-fixed) and prove it with repeated on/off cycles.
+Turning the camera off and on in `hang.live` reliably restores the picture on supported browsers including pre-160 Chromium: bump `@moq/publish` to the published npm version carrying the camera-read drain fix from [moq-dev/moq#14690](https://github.com/moq-dev/moq/pull/14690) (closing [moq-dev/moq#14628](https://github.com/moq-dev/moq/issues/14628)) and prove it with repeated on/off cycles.
 
 ## Plan
 
@@ -10,16 +10,16 @@ Migrated from `moq-dev/hang.live/quest/m2/camera-reopen-no-frame-diagnosis.md` (
 
 Proven root cause (do not re-diagnose):
 - Chromium before 160 drops a `VideoFrame` without closing it when a camera track stops or its reader cancels while a frame is being delivered ([crbug 586747255](https://crbug.com/586747255)); once a few pile up, it withholds frames until GC while the track stays `live`. Chrome 160.0.8195.19 does not exhibit this.
-- `@moq/publish` triggers it by stopping the track with a read outstanding; `hang/app/src/` is not involved.
+- `@moq/publish` triggered it by stopping the track with a read outstanding; `hang/app/src/` is not involved. Upstream fixed it on `main` in [moq-dev/moq#14690](https://github.com/moq-dev/moq/pull/14690) (`fix(publish): drain camera reads before stopping native capture`), which is not yet published in `@moq/publish` `0.22.1`.
 
 Implementation guidance:
-1. Bump `@moq/publish` in `hang/app/package.json` once published (or record relying on Chromium 160 if upstream declines a workaround). Add no retry, timeout, or reload hack in Hang.
-2. Verify 100 camera on/off cycles in `hang/app/test/room.html` with two peers (on pre-160 Chromium if proving the upstream workaround, or pinned Chromium 160+ if upstream closes as Chrome-fixed).
+1. Bump `@moq/publish` in `hang/app/package.json` once a version carrying the camera-read drain fix (`> 0.22.1`) publishes on npm. Add no retry, timeout, or reload hack in Hang.
+2. Verify 100 camera on/off cycles in `hang/app/test/room.html` with two peers on pre-160 Chromium.
 3. Run `just ci`, then delete this quest.
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#14628](https://github.com/moq-dev/moq/issues/14628) is closed and any `@moq/publish` fix is published to npm (or upstream decides to rely on Chromium 160). Check: `gh issue view 14628 --repo moq-dev/moq`.
+- moq-dev/moq: `@moq/publish` `> 0.22.1` (carrying the camera-read drain fix merged on `main`) is published on npm. Check: `npm view @moq/publish version` reports `> 0.22.1`.
 
 ## Related
 
