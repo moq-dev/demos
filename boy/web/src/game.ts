@@ -10,6 +10,7 @@ import { Duration } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import type { GameStatus } from "./schemas.ts";
 import { GameStatusSchema } from "./schemas.ts";
 
@@ -18,7 +19,7 @@ export interface GameConfig {
 	/** Unique session identifier (e.g. the ROM name). */
 	sessionId: string;
 	/** MoQ connection to the relay. */
-	connection: Moq.Connection;
+	connection: BorrowedConnection;
 	/** The origin viewer broadcasts are published into and the game broadcast arrives in. */
 	origin: Moq.Origin.Table;
 	/** Shared signal tracking which game is currently expanded. */
@@ -162,7 +163,7 @@ export class Game {
 	// The newest command, which the command broadcast publishes once it is open.
 	#command = new Moq.Signals.Signal<Command | undefined>(undefined);
 	#seq = 0;
-	readonly #connection: Moq.Connection;
+	readonly #connection: BorrowedConnection;
 	#feedbackActive = new Moq.Signals.Signal(false);
 
 	constructor(config: GameConfig) {
@@ -338,7 +339,7 @@ export class Game {
 		effect.timer(() => this.#feedbackActive.set(false), FEEDBACK_IDLE);
 	}
 
-	#runCommands(connection: Moq.Connection, origin: Moq.Origin.Table, effect: Moq.Signals.Effect) {
+	#runCommands(connection: BorrowedConnection, origin: Moq.Origin.Table, effect: Moq.Signals.Effect) {
 		// Publishing goes through the origin, but gate on a live connection anyway: a command broadcast
 		// for a game nobody is connected to is feedback into the void. Losing it or deactivating drops
 		// pending input, which would otherwise replay on the next broadcast.

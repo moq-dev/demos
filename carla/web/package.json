@@ -16,7 +16,7 @@
 		"dev": "vite --open",
 		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --isolate --only-failures"
+		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},
 	"dependencies": {
 		"@moq-demos/ui": "workspace:*",

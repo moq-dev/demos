@@ -12,6 +12,7 @@ import { Duration } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { normalize } from "./drivers.ts";
 import { changed, REST, takeoverState } from "./input.ts";
 import { driverId, driverPath, parseCamera } from "./paths.ts";
@@ -23,7 +24,7 @@ export interface TruckConfig {
 	/** Broadcast path as announced by the relay, e.g. "carla/truck1/front.hang". */
 	broadcastId: Moq.Path.Valid;
 	/** MoQ connection to the relay. */
-	connection: Moq.Connection;
+	connection: BorrowedConnection;
 	/** Shared signal tracking which truck is currently being driven. */
 	driving: Moq.Signals.Signal<string | undefined>;
 	/** Shared signal tracking which truck is currently focused. */
@@ -407,7 +408,7 @@ export class Truck {
 		});
 	}
 
-	#runControl(connection: Moq.Connection, effect: Moq.Signals.Effect) {
+	#runControl(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
 		const origin = effect.get(connection.origin);
 		if (!origin || !effect.get(this.active)) return;
 
@@ -436,7 +437,7 @@ export class Truck {
 		this.#heartbeat();
 	}
 
-	#runSafetyControl(connection: Moq.Connection, effect: Moq.Signals.Effect) {
+	#runSafetyControl(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
 		const command = effect.get(this.#safetyCommand);
 		if (!command) return;
 		// A publish never fails where the player can see it, so the truck's silence is the failure.

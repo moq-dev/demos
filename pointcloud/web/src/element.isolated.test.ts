@@ -47,6 +47,12 @@ test("invalid attributes suspend an attached element until repaired", () => {
 	const el = new PointCloudElement();
 	document.body.append(el);
 	expect(el.connection.enabled.peek()).toBe(true);
+	expect(() => {
+		el.broadcast = "/bad";
+	}).toThrow();
+	expect(el.connection.enabled.peek()).toBe(false);
+	el.broadcast = "valid";
+	expect(el.connection.enabled.peek()).toBe(true);
 	for (const [name, value] of [
 		["broadcast", "/bad"],
 		["url", "invalid"],

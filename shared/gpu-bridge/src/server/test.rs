@@ -56,7 +56,7 @@ fn a_live_worker_gets_hello_before_sending_the_next_request() {
 	let dir = tempfile::tempdir().unwrap();
 	let bridge = crate::Bridge::listen(dir.path().join("bridge.sock")).unwrap();
 	let mut peer = UnixStream::connect(bridge.path()).unwrap();
-	let hello = Request::Hello { version: VERSION }.encode();
+	let hello = Request::Hello { version: VERSION }.encode().unwrap();
 	peer.write_all(&hello).unwrap();
 	let (kind, body) = protocol::read(&mut peer).unwrap().unwrap();
 	assert_eq!(Event::decode(kind, body).unwrap(), Event::Hello { version: VERSION });

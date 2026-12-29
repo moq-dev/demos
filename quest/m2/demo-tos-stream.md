@@ -9,7 +9,7 @@ Switch the live public demo stream references in `moq.watch` (`sites/watch/src/m
 Settled triage decisions (2026-12-28):
 - Include both `moq.watch` (`sites/watch/src/main.ts`) and `hang.live` (`hang/app/src/room/demo.ts`), since both hardcode `bbb.hang` against `cdn.moq.dev/demo`.
 - Wait for the `moq-dev/moq.pro` cutover rather than switching early while `https://cdn.moq.dev/fetch/demo/tos.hang/catalog.json` returns HTTP 404.
-- Leave synthetic unit-test fixtures untouched (`sites/lib/{route,try,share,worker}.test.ts`, `hang/app/src/components/stream.test.ts`); `hang/app/src/room/demo.test.ts` already imports `Demo.NAME` and `Demo.PATH` dynamically.
+- Leave synthetic unit-test fixtures untouched (`sites/lib/{route,share,worker}.test.ts and sites/lib/try.isolated.test.ts`, `hang/app/src/components/stream.dom.test.ts`); `hang/app/src/room/demo.dom.test.ts` already imports `Demo.NAME` and `Demo.PATH` dynamically.
 
 Files to update once unblocked:
 - `sites/watch/src/main.ts:1` — update header comment `/demo/bbb.hang` → `/demo/tos.hang`
@@ -19,7 +19,7 @@ Files to update once unblocked:
 - `hang/app/src/room/demo.ts:13` — `export const PATH = Moq.Path.from("tos.hang");` (dials `https://cdn.moq.dev/demo` at line 21)
 
 Non-goals:
-- Do not churn synthetic unit-test fixtures (`sites/lib/{route,try,share,worker}.test.ts`, `hang/app/src/components/stream.test.ts`).
+- Do not churn synthetic unit-test fixtures (`sites/lib/{route,share,worker}.test.ts and sites/lib/try.isolated.test.ts`, `hang/app/src/components/stream.dom.test.ts`).
 
 Verification when executing:
 - Confirm `curl -fsS https://cdn.moq.dev/fetch/demo/tos.hang/catalog.json` returns HTTP 200 with both video and audio tracks.
