@@ -32,8 +32,9 @@ mod stream;
 
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileTypeExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,6 +57,9 @@ use stream::Stream;
 pub struct Bridge {
 	shared: Arc<Shared>,
 	listener: Option<JoinHandle<()>>,
+	/// The listening descriptor stays here so shutdown still wakes `accept` if
+	/// the socket path is removed while the bridge is live.
+	socket: UnixListener,
 	/// Held for the bridge's life: whoever holds it owns the socket path, so a
 	/// second process refuses the path instead of unlinking a live listener.
 	_lock: File,
@@ -129,6 +133,7 @@ impl Bridge {
 			streams: Mutex::default(),
 			closing: AtomicBool::new(false),
 		});
+		let socket = listener.try_clone().context("clone the bridge listener")?;
 		let listener = std::thread::Builder::new()
 			.name("gpu-bridge:listen".into())
 			.spawn({
@@ -139,6 +144,7 @@ impl Bridge {
 		Ok(Self {
 			shared,
 			listener: Some(listener),
+			socket,
 			_lock: lock,
 		})
 	}
@@ -161,9 +167,11 @@ impl Drop for Bridge {
 	fn drop(&mut self) {
 		self.shared.closing.store(true, Ordering::Release);
 		if let Some(listener) = self.listener.take() {
-			// Wake either an accept error backoff or a blocking accept.
+			// Wake either an accept error backoff or a blocking accept. The path may
+			// have been unlinked already, so connecting to it is not sufficient.
 			listener.thread().unpark();
-			let _ = UnixStream::connect(&self.shared.path);
+			// SAFETY: `self.socket` owns the listening descriptor through this call.
+			unsafe { libc::shutdown(self.socket.as_raw_fd(), libc::SHUT_RDWR) };
 			let _ = listener.join();
 		}
 		self.shared.output.shutdown();
@@ -194,6 +202,7 @@ impl Shared {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::os::unix::net::UnixStream;
 
 	#[test]
 	fn a_live_bridge_keeps_its_socket() {
@@ -215,6 +224,16 @@ mod tests {
 		drop(UnixListener::bind(&path).unwrap());
 		let bridge = Bridge::listen(&path).unwrap();
 		UnixStream::connect(&path).expect("the new bridge listens");
+		drop(bridge);
+	}
+
+	#[test]
+	fn shutdown_after_unlink() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("bridge.sock");
+		let bridge = Bridge::listen(&path).unwrap();
+		UnixStream::connect(&path).expect("the bridge listens");
+		std::fs::remove_file(&path).unwrap();
 		drop(bridge);
 	}
 }

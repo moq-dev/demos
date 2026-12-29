@@ -30,6 +30,7 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow = "1"
 bytes = "1"
+libc = "0.2"
 moq-mux = "0.22.11"
 moq-net = "0.22.6"
 moq-video = { version = "0.22.11", default-features = false }
