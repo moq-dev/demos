@@ -31,6 +31,7 @@ Implementation guidance:
 
 ## Related
 
+- [Design fail-closed v2 gpu_bridge.h C ABI for Godot Fleet while keeping CARLA v1 compat](/quest/m2/fleet/gpu-bridge-v2-abi.md) - introduces the misuse-resistant v2 C ABI on top of this shared crate before `bridge-gate.md` links Godot C++
 - [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - consumes this shared GPU bridge C ABI from Godot's thin C++ module
 - [Bump carla/bridge and fleet/bridge to moq-video 0.23 and audit unsafe Vulkan slots](/quest/m2/bump-moq-video-023.md) - halves to a single shared bridge workspace once this lands
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
