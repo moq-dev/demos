@@ -2,7 +2,7 @@
 
 ## Goal
 
-Prove the Stage v1 wire contract is genuinely engine-agnostic by shipping a stock Godot 4 headless scene exporter (`stage/godot/`, zero C++ engine patches and zero Vulkan video bridge) paired with a thin Rust MoQ publisher (`stage/godot/rs/`, `moq-stage-godot`, using published `moq-net` and `moq-json`) that streams a live Godot 4 robotics/warehouse scene—`.glb` assets exported via Godot's built-in `GLTFDocument`, optional `.spz` backdrop, 30 Hz node/camera transforms, and interactive teleop—straight into the unmodified `@moq/demo-stage` viewer.
+Prove the Stage v1 wire contract is genuinely engine-agnostic by shipping a stock Godot 4 headless scene exporter (`stage/godot/`, zero C++ engine patches and zero Vulkan video bridge) paired with a thin Rust MoQ publisher (`stage/godot/rs/`, `moq-stage-godot`, using published `moq-net` and `moq-json`) that streams a live Godot 4 robotics/warehouse scene—`.glb` assets exported via Godot's built-in `GLTFDocument`, optional `.spz` backdrop, 30 Hz node/camera transforms, and interactive teleop—validated offline against `stage/fixtures/` golden vectors in `just ci` and via a local `moq-relay` track-level smoke test (`just stage-godot`).
 
 ## Plan
 

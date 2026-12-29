@@ -19,7 +19,7 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq: `@moq/publish` `> 0.22.1` (carrying the camera-read drain fix merged on `main`) is published on npm. Check: `npm view @moq/publish version` reports `> 0.22.1`.
+- moq-dev/moq: `@moq/publish` `> 0.22.1` carrying the camera-read drain fix merged on `main` is published on npm. Check: `npm view @moq/publish version` reports `> 0.22.1` and the published package's changelog/source includes the camera-read drain fix before stopping native capture.
 
 ## Related
 

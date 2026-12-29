@@ -15,7 +15,7 @@ Implementation guidance:
 - **Interaction & input arbitration:**
   - **`ik_target`:** click-to-select a controllable robot and drag a 3D viewport target gizmo (clamped to `controllable.bounds` in right-handed Y-up metres) plus gripper open/close control.
   - **`drive`:** WASD / Arrow keys and Gamepad API linear/angular velocity control; engage `camera.ts`'s keyboard-ownership hook while holding an active `drive` lease so WASD drives the robot instead of flying the free camera while mouse-drag still orbits if `cameraPolicy.allowFreeCam` is true.
-  - **Safety controls:** expose `E-Stop` / `Resume` (`reset_estop`), `Respawn`, and `Release` controls, releasing cleanly on idle, unmount, or `<moq-stage>` pause/hide.
+  - **Safety controls:** expose `E-Stop` / `Resume` (`reset_estop`), `Respawn`, and `Release` controls—where `Release` closes/withdraws the viewer's control broadcast (ending the exclusive lease immediately without adding a separate `release` wire message type, matching `stage/README.md` and `stage/fixtures/control.json`) and triggers automatically on idle, unmount, or `<moq-stage>` pause/hide.
 - **Offline tests:**
   - Add unit tests in `stage/web/src/teleop.test.ts` covering `control.json` wire conformance, 250 ms heartbeats, lease/spectator state transitions, RTT calculation, `ik_target` bounds clamping, WASD drive-vs-free-cam arbitration, and `estop`/`reset_estop`/teardown cleanup. Verify `just ci` passes.
 

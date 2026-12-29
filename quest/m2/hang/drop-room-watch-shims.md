@@ -22,7 +22,7 @@ Implementation guidance:
 ## Waiting
 
 - moq-dev/moq: [moq-dev/moq#14880](https://github.com/moq-dev/moq/issues/14880) lands and is published in `@moq/room` and `@moq/watch` on npm (`Player.retry()` / `Member.retry()`, `Room`/`Remote` default video/audio forwarding, screen `user` metadata, latest-only `Chat.Consumer`; `connection` forwarding and `Member` video options are already on `main` for `0.23.0`). Check: `gh issue view 14880 --repo moq-dev/moq` is closed and published npm declarations expose those APIs.
-- moq-dev/moq: `@moq/net` `> 0.22.3` (carrying the `DatagramFront` broadcast route-upgrade fix merged on `main`) is published on npm. Check: `npm view @moq/net version` reports `> 0.22.3`.
+- moq-dev/moq: `@moq/net` `> 0.22.3` carrying the `DatagramFront` broadcast route-upgrade fix merged on `main` is published on npm. Check: `npm view @moq/net version` reports `> 0.22.3` and the published package's `DatagramFront` implementation/changelog includes route-replacement re-attachment.
 
 ## Related
 
