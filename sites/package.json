@@ -11,6 +11,7 @@
 		"build": "bun run build:staging",
 		"build:staging": "bash build.sh staging",
 		"build:live": "bash build.sh live",
+		"smoke": "bun smoke.ts",
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},
@@ -23,6 +24,7 @@
 	"devDependencies": {
 		"@types/bun": "^1.5.0",
 		"jsqr": "1.4.0",
+		"playwright": "1.65.2",
 		"typescript": "7.1.2",
 		"vite": "^8.4.6"
 	}
