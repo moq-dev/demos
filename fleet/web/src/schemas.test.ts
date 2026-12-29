@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { controlFromHeld, mapKeyboard } from "./controls.ts";
-import { controlRtt, leaseState, parseFleetStatus, type FleetStatus } from "./schemas.ts";
+import { controlRtt, type FleetStatus, leaseState, parseFleetStatus } from "./schemas.ts";
 
 const status = {
 	version: 1,
