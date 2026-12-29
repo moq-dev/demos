@@ -45,6 +45,24 @@
         "vite": "^8.4.6",
       },
     },
+    "fleet/web": {
+      "name": "@moq/demo-fleet",
+      "version": "0.1.0",
+      "dependencies": {
+        "@moq-demos/ui": "workspace:*",
+        "@moq/clock": "^0.22.1",
+        "@moq/json": "^0.22.2",
+        "@moq/net": "^0.22.3",
+        "@moq/signals": "^0.22.1",
+        "@moq/watch": "^0.22.1",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+        "typescript": "7.1.2",
+        "vite": "^8.4.6",
+      },
+    },
     "hang/app": {
       "name": "@hang/live",
       "version": "0.1.0",
@@ -137,12 +155,14 @@
         "@moq/clock": "^0.22.1",
         "@moq/json": "^0.22.2",
         "@moq/net": "^0.22.3",
+        "@moq/watch": "^0.22.1",
         "@noble/hashes": "^2.5.1",
         "@sparkjsdev/spark": "^2.5.0",
         "three": "^0.188.0",
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@moq/publish": "^0.22.1",
         "@types/bun": "^1.5.0",
         "@types/three": "^0.188.0",
         "playwright": "1.65.2",
@@ -265,6 +285,8 @@
     "@moq/demo-boy": ["@moq/demo-boy@workspace:boy/web"],
 
     "@moq/demo-carla": ["@moq/demo-carla@workspace:carla/web"],
+
+    "@moq/demo-fleet": ["@moq/demo-fleet@workspace:fleet/web"],
 
     "@moq/demo-pointcloud": ["@moq/demo-pointcloud@workspace:pointcloud/web"],
 

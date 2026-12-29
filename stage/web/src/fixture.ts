@@ -1,5 +1,6 @@
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import * as Publish from "@moq/publish";
 import chunks from "../../fixtures/chunks.json";
 import manifest from "../../fixtures/manifest.json";
 import status from "../../fixtures/status.json";
@@ -15,6 +16,43 @@ async function read(name: string) {
 	const response = await fetch(url);
 	if (!response.ok) throw new Error(`Missing fixture ${name}`);
 	return new Uint8Array(await response.arrayBuffer());
+}
+
+/** The wrist camera: a moving pattern whose left half stays red, encoded for real. */
+function wrist(origin: Moq.Origin.Producer) {
+	const canvas = new OffscreenCanvas(320, 240);
+	const context = canvas.getContext("2d");
+	if (!context) throw new Error("Canvas2D unavailable");
+	let timer: number | undefined;
+	const frames = new ReadableStream<VideoFrame>({
+		start(controller) {
+			let tick = 0;
+			timer = window.setInterval(() => {
+				context.fillStyle = "#e01020";
+				context.fillRect(0, 0, 160, 240);
+				context.fillStyle = "#1030e0";
+				context.fillRect(160, 0, 160, 240);
+				context.fillStyle = "#fff";
+				context.fillRect(160 + ((tick++ * 4) % 140), 100, 20, 40);
+				const timestamp = Publish.MediaClock.now().asMicros();
+				controller.enqueue(new VideoFrame(canvas, { timestamp }));
+			}, 1000 / 15);
+		},
+		cancel: () => window.clearInterval(timer),
+	});
+	const capture = new Publish.Video.Capture({ source: { frames, frameRate: 15 } });
+	const broadcast = new Publish.Broadcast({
+		origin: new Moq.Signals.Signal<Moq.Origin.Table | undefined>(origin),
+		name: Moq.Path.from("stage/bay/cam/wrist.hang"),
+		onDemand: "all",
+	});
+	const encoder = new Publish.Video.Encoder("main", { broadcast, capture, config: { maxBitrate: 400_000 } });
+	return () => {
+		encoder.close();
+		broadcast.close();
+		capture.close();
+		window.clearInterval(timer);
+	};
 }
 
 /** Standalone local producer. Exercise the same track readers as a lent relay session. */
@@ -67,6 +105,7 @@ export async function fixture() {
 		} else group.writeFrame(frame);
 	};
 	step();
+	const stopWrist = wrist(origin);
 	const timer = window.setInterval(step, 1000 / manifest.targetHz);
 	const connection = Object.assign(new Moq.Connection({ enabled: false }), {
 		origin: new Moq.Signals.Signal<Moq.Origin.Table | undefined>(origin),
@@ -77,6 +116,7 @@ export async function fixture() {
 		connection,
 		close() {
 			window.clearInterval(timer);
+			stopWrist();
 			group?.finish();
 			state.close();
 			manifests.close();

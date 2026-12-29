@@ -1,0 +1,35 @@
+{
+	"name": "@moq/demo-fleet",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "MoQ Fleet teleoperation demo",
+	"license": "(MIT OR Apache-2.0)",
+	"exports": {
+		"./element": "./src/element.ts",
+		"./embed": "./src/embed.ts"
+	},
+	"sideEffects": [
+		"./src/element.ts"
+	],
+	"scripts": {
+		"dev": "vite --open",
+		"build": "vite build",
+		"check": "tsc --noEmit",
+		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
+	},
+	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
+		"@moq/clock": "^0.22.1",
+		"@moq/json": "^0.22.2",
+		"@moq/net": "^0.22.3",
+		"@moq/signals": "^0.22.1",
+		"@moq/watch": "^0.22.1",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.5.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6"
+	}
+}
