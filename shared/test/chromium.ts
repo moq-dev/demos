@@ -8,6 +8,21 @@ function socketPathTooLong(platform: NodeJS.Platform, tmpdir: string | undefined
 	return Buffer.byteLength(`${directory}/org.chromium.Chromium.XXXXXX/SingletonSocket`) >= 108;
 }
 
+/** Options for Playwright's `chromium.launch`, whose owner closes the browser on a signal. */
+export function chromiumOptions(...args: string[]) {
+	const executablePath = Process.env.CHROME_PATH;
+	return {
+		headless: true,
+		env: chromiumEnvironment(),
+		// Playwright would otherwise exit the process before the relay and producers are stopped.
+		handleSIGINT: false,
+		handleSIGTERM: false,
+		handleSIGHUP: false,
+		args,
+		...(executablePath ? { executablePath } : { channel: "chromium" }),
+	};
+}
+
 export function chromiumEnvironment(
 	environment: NodeJS.ProcessEnv = Process.env,
 	platform: NodeJS.Platform = Process.platform,

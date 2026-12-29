@@ -23,7 +23,8 @@
 		"dev": "vite --open",
 		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --only-failures --conditions=browser --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --conditions=browser --isolate .isolated.test."
+		"test": "bun test --only-failures --conditions=browser --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --conditions=browser --isolate .isolated.test.",
+		"smoke": "bun run smoke.ts"
 	},
 	"dependencies": {
 		"@moq-demos/ui": "workspace:*",
@@ -38,6 +39,7 @@
 	"devDependencies": {
 		"@moq/libav": "^0.22.0",
 		"@types/bun": "^1.5.0",
+		"playwright": "1.65.2",
 		"typescript": "7.1.2",
 		"vite": "^8.4.6"
 	}
