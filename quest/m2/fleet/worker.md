@@ -6,7 +6,7 @@ A Rust MoQ fleet worker (`fleet/worker`, added to root `Cargo.toml`) bridges `sh
 
 ## Plan
 
-Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`web.md`](/quest/m2/fleet/web.md) once [`bridge-gate.md`](/quest/m2/fleet/bridge-gate.md) passes; end-to-end live integration against the real Godot simulator and `@moq/demo-fleet` runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
+Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`web.md`](/quest/m2/fleet/web.md) once `bridge-gate.md` passes; end-to-end live integration against the real Godot simulator and `@moq/demo-fleet` runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
 
 Implementation guidance:
 - **Crate & dependencies (`fleet/worker`, added to root `Cargo.toml` and `just check-rs`):**
@@ -21,10 +21,6 @@ Implementation guidance:
   - Follow anonymous viewer control broadcasts under `viewer/fleet/{agentId}/{driverId}` (`control` track), enforcing **exclusive control leases keyed by `(driverId, publisher/broadcast identity)`** (matching `carla/sim/moq_carla_sim/drive.py` so a spectator reading `fleet/status` cannot hijack an active lease by publishing at the same `{driverId}` path; 250 ms heartbeats, 1 s missing-heartbeat watchdog, and 30 s unchanged-command idle timeout returning the agent smoothly to autonomy via `release`, clamped controls per `car`/`robot`/`drone`, lease-scoped `estop` auto-clearing on release/expiry/respawn).
 - **Offline verification:**
   - Verify against mock GPU-bridge and mock NDJSON IPC Unix-socket servers in `cargo test` (`just check-rs` / `just ci`) covering lease arbitration, spoofing rejection, 1 s watchdog expiry, 30 s unchanged-command idle handback, spectator downgrade, `estop` auto-clear, `cmd_seq`/`cmd_sent_ms` RTT echo, demand park/wake (including snapshot quiescence while parked), and per-camera capacity degradation reporting. Have the mock bridge refuse or downgrade a new camera while the previous encoder drains, then grant the same demand after release. Verify recovery without another subscriber change, fair progress across pending cameras, and no renewals after admission, unsubscribe or park.
-
-## Required
-
-- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - gates promotion of the Godot 4 fleet architecture and delivers the shared GPU bridge video socket contract
 
 ## Related
 

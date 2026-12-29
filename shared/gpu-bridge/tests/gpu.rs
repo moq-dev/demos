@@ -325,6 +325,7 @@ fn limited_demand(gpu: &Gpu) {
 		Options {
 			hardware,
 			capacity: Some(gpu_bridge::EncoderCapacity { hd: 0, sd: 1 }),
+			probe_capacity: false,
 		},
 	)
 	.unwrap();
@@ -379,6 +380,7 @@ fn gpu_video_reaches_the_worker() {
 		Options {
 			hardware: standin::hardware(),
 			capacity: None,
+			probe_capacity: false,
 		},
 	)
 	.expect("listen");

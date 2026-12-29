@@ -6,7 +6,7 @@ A browser package `@moq/demo-fleet` (`fleet/web`, wired into root `package.json`
 
 ## Plan
 
-Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`worker.md`](/quest/m2/fleet/worker.md) once [`bridge-gate.md`](/quest/m2/fleet/bridge-gate.md) passes; live integration against the real simulator and worker runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
+Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`worker.md`](/quest/m2/fleet/worker.md) once `bridge-gate.md` passes; live integration against the real simulator and worker runs in [`packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md).
 
 Implementation guidance:
 - **Embeddable surface (`fleet/web`, `@moq/demo-fleet`):**
@@ -20,10 +20,6 @@ Implementation guidance:
 - **Workspace wiring & offline tests:**
   - Wire `check`/`test`/`build` into root `justfile` and `package.json` and update `shared/ui/EMBED.md`'s exports table.
   - Add offline unit tests against mock MoQ broadcasts covering `fleet/status` parsing, lease/spectator state transitions, RTT calculation, control mapping per agent kind (`car`, `robot`, `drone`), and `shared/ui/EMBED.md` idle/lending/theme compliance. Run `just ci`.
-
-## Required
-
-- [Prove Godot 4 SubViewport zero-copy handoff to published moq-video](/quest/m2/fleet/bridge-gate.md) - gates promotion of the Godot 4 fleet architecture before investing in the dedicated fleet web player
 
 ## Related
 
