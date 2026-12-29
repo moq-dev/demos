@@ -26,5 +26,4 @@ Implementation guidance:
 
 ## Related
 
-- [Remove Playwright Chromium from default nix develop and slim and cache GitHub Actions](/quest/m2/slim-nix-shell-and-ci-workflows.md) - pairs with faster local `just ci` to speed up post-merge CI
 - [Drop workspace wrangler bloat and scope bun test isolation to DOM and mock tests](/quest/m2/slim-node-modules-and-test-isolation.md) - further accelerates `check-js` test execution
