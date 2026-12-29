@@ -8,6 +8,7 @@
 		"carla/web",
 		"world/web",
 		"pointcloud/web",
+		"fleet/web",
 		"hang/app",
 		"sites",
 		"voice"

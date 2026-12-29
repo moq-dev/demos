@@ -17,6 +17,7 @@ Every interactive demo is a custom element another page can mount on a small sta
 | `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
 | `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
+| `@moq/demo-fleet` | `<moq-fleet>` | `FleetController`, `FleetControl`, `mapKeyboard`, `mapGamepad` |
 
 - `./element` registers the element and default-exports its class. Import it in the browser only: it needs `HTMLElement`.
 - `./embed` is the demo without its UI, for a page that draws its own controls. It registers nothing and touches no DOM.
