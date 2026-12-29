@@ -301,6 +301,10 @@ test("compact-default reflects its default and supports full layout before and a
 	document.body.append(full);
 	expect(dialing(full)).toBe(true);
 	expect(full.hasAttribute("compact")).toBe(false);
+	full.removeAttribute("compact");
+	full.setAttribute("compact", "");
+	expect(full.compact).toBe(true);
+	expect(full.hasAttribute("full")).toBe(false);
 });
 
 test("the page's tokens replace Midnight Tide inside the shadow root", () => {

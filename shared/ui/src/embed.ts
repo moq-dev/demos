@@ -182,7 +182,12 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		} else if (name === "compact") {
 			// On upgrade, an explicitly selected full layout wins regardless of source
 			// attribute order when both compact and full are present.
-			if (this.#props.layout === "compact-default" && newValue !== null && this.hasAttribute("full")) {
+			if (
+				!this.#attached &&
+				this.#props.layout === "compact-default" &&
+				newValue !== null &&
+				this.hasAttribute("full")
+			) {
 				this.#compact = false;
 				this.#update();
 			} else {
@@ -254,7 +259,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	}
 
 	set url(value: string | URL | undefined) {
-		this.#validate("url", () => this.#own.url.set(value === undefined || value === "" ? undefined : new URL(value)));
+		this.#validate("url", () => this.#own.url.set(value === undefined ? undefined : new URL(value)));
 	}
 
 	/** Whether the element fills a small stage, mirrored by the `compact` attribute. */

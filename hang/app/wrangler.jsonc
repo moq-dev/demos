@@ -1,6 +1,6 @@
 {
 	// Check the configuration file schema, the main reason why we're not using TOML.
-	"$schema": "./node_modules/wrangler/config-schema.json",
+	"$schema": "https://unpkg.com/wrangler@4.173.1/config-schema.json",
 
 	// The built app, behind the Worker that signs its room tokens.
 	"name": "hang-dev",
@@ -25,7 +25,8 @@
 	},
 
 	// Vars and secrets do not inherit, so each environment repeats them. A new version takes its secrets from the last
-	// one uploaded, and without a required one the upload fails; set it with: bun wrangler versions secret put RELAY_SECRET --env live
+	// one uploaded, and without a required one the upload fails. From the repo root run
+	// nix develop .#web --command wrangler versions secret put RELAY_SECRET --cwd hang/app --env live
 	"vars": {
 		"RELAY_URL": "http://localhost:4443",
 		"RELAY_PREFIX": "demo"
@@ -36,7 +37,7 @@
 
 	"env": {
 		// Production, deployed from every merge to main. `just ship` uploads only versions, so apply a change to the route
-		// or `preview_urls` with: bun wrangler triggers deploy --env live
+		// or `preview_urls` with `nix develop .#web --command wrangler triggers deploy --cwd hang/app --env live`.
 		"live": {
 			"name": "hang-live",
 			"account_id": "dd618f5dbd5da77b8296f1613c301f5c",
