@@ -44,19 +44,18 @@ ci:
 fix:
     bunx biome check --write .
     cargo fmt
-    cd carla/bridge && cargo fmt
+    cd shared/gpu-bridge && cargo fmt
 
 # Build all web apps and components.
 build:
     bun run build
 
-# Rust workspace + CARLA bridge checks.
+# Rust workspace + shared GPU bridge checks.
 check-rs:
     cargo fmt --check
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
-    just carla-bridge-check
-    if [[ "$(uname -s)" == Linux ]]; then just fleet-bridge-check; fi
+    just gpu-bridge-check
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
@@ -92,14 +91,14 @@ carla-build-check:
     ./patches.test.sh
     ./plugin.test.sh
 
-[working-directory("carla/bridge")]
-carla-bridge-check:
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-check:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
 
-[working-directory("carla/bridge")]
-carla-bridge-gpu:
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-gpu:
     ./gpu.sh cargo test --locked --test gpu -- --ignored
 
 [working-directory("carla/sim")]
@@ -109,7 +108,7 @@ carla-sim-check:
     ./python.test.sh
     ./server.test.sh
     ./systemd/install-user-service.test.sh
-    ../bridge/gpu.test.sh
+    ../../shared/gpu-bridge/gpu.test.sh
 
 [working-directory("carla/sim")]
 carla-venv:
@@ -181,9 +180,8 @@ boy-web url='http://localhost:4443':
 boy-start rom url='http://localhost:4443' *args:
     cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost {{ args }}
 
-[working-directory("boy/web")]
 boy-deploy:
-    bun wrangler deploy
+    nix develop .#web --command wrangler deploy --cwd boy/web
 
 # Run browser tests in the Chromium shell when the build shell omits it.
 _smoke directory script:
@@ -232,10 +230,8 @@ hang-dev:
 hang-build:
     bun run build
 
-[working-directory("hang/app")]
-hang-deploy:
-    bun run build
-    bun wrangler deploy --env live
+hang-deploy: hang-build
+    nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
 # --- moq.pub & moq.watch ---
 
@@ -251,19 +247,12 @@ watch-dev:
 sites-build mode="staging":
     bun run "build:{{ mode }}"
 
-[working-directory("sites")]
-sites-deploy mode="staging":
-    bun run "build:{{ mode }}"
-    bun wrangler deploy --config pub/wrangler.jsonc --env "{{ mode }}"
-    bun wrangler deploy --config watch/wrangler.jsonc --env "{{ mode }}"
+sites-deploy mode="staging": (sites-build mode)
+    nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
+    nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
-# --- Fleet bridge gate ---
-
-[working-directory("fleet/bridge")]
-fleet-bridge-check:
-    if [[ "$(uname -s)" == Linux ]]; then cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test; else echo 'fleet bridge checks require Linux'; fi
-
-[working-directory("fleet/bridge")]
+# Godot Forward+ handle and synchronization probe.
+[working-directory("shared/gpu-bridge")]
 fleet-bridge-gpu:
-    if [[ "$(uname -s)" == Linux ]]; then cargo test -- --ignored; else echo 'fleet bridge GPU checks require Linux'; fi
+    cargo test --locked --test godot -- --ignored

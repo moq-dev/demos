@@ -32,7 +32,7 @@ if (($# != 0)); then
 fi
 
 # carla/build/ holds the patches, plugin, and build scripts; carla/ also holds
-# include/carla_bridge.h (single source of truth) and bridge/ (Cargo workspace).
+# the frozen include/carla_bridge.h. Mount the standalone Rust workspace separately.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 carla_root="$(cd "$here/.." && pwd)"
 work="${CARLA_BUILD:-$HOME/.cache/moq-carla-build}"
@@ -56,7 +56,7 @@ read -r memory ninja_jobs ue_jobs <<<"$limits"
 work="$(realpath -m "$work")"
 mkdir -p "$work/logs" "$work/home" "$work/bridge/cargo" "$work/out" "$work/stamps"
 container="moq-carla-build-$(sha256sum <<<"$work" | cut -c1-12)"
-# Cargo sees every checkout at /carla. Its mtime checks cannot distinguish
+# Cargo sees every checkout at /bridge. Its mtime checks cannot distinguish
 # an older edit in another worktree from the sources it already compiled.
 checkout="$(sha256sum <<<"$carla_root" | cut -c1-12)"
 target="$work/bridge/$checkout/full"
@@ -126,9 +126,9 @@ podman run --rm --replace --name "$bridge_container" \
     --userns=keep-id --security-opt label=disable --memory="$memory" \
     -e CARGO_HOME=/work/bridge/cargo -e CARGO_TARGET_DIR=/target \
     -e RUSTUP_TOOLCHAIN=1.98.0 -e CARGO_BUILD_JOBS="$ninja_jobs" \
-    -v "$work/bridge/cargo:/work/bridge/cargo" -v "$target:/target" -v "$carla_root:/carla:ro" -w /carla \
-    "$rust" nice -n 19 ionice -c3 cargo build --locked --release --manifest-path bridge/Cargo.toml 7>&- 9>&- 2>&1 | tee "$log" >&2
-cp "$target/release/libcarla_bridge.so" "$out/"
+    -v "$work/bridge/cargo:/work/bridge/cargo" -v "$target:/target" -v "$carla_root/../shared/gpu-bridge:/bridge:ro" -w /bridge \
+    "$rust" nice -n 19 ionice -c3 cargo build --locked --release --lib --no-default-features --features nvidia 7>&- 9>&- 2>&1 | tee "$log" >&2
+cp "$target/release/libgpu_bridge.so" "$out/libcarla_bridge.so"
 exec 7>&-
 
 if [[ -z "$compile_carla" ]]; then

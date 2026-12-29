@@ -7,15 +7,16 @@
  */
 
 import * as Moq from "@moq/net";
-import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import { Attr, type BorrowedConnection, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { Game } from "./game.ts";
 import { mount } from "./ui/element.ts";
 import css from "./ui/styles/index.css?inline";
 
-/** The attributes the element observes. */
-const OBSERVED = [...EMBED_ATTRIBUTES, "prefix", "prefix-game", "prefix-viewer"] as const;
-
-const DEFAULT_PREFIX = Moq.Path.from("boy");
+const attributes = {
+	prefix: Attr.path("boy"),
+	"prefix-game": Attr.path(),
+	"prefix-viewer": Attr.path(),
+};
 
 /**
  * `<moq-boy>` web component - discovers and manages Game Boy and NES streaming sessions,
@@ -28,9 +29,9 @@ const DEFAULT_PREFIX = Moq.Path.from("boy");
  *
  * While a viewer gives input to a game, it publishes a command broadcast at `{prefix-viewer}/{game}/{id}`.
  */
-export default class MoqBoy extends EmbedElement {
+export default class MoqBoy extends EmbedElement<typeof attributes> {
 	/** The attributes the browser reports changes to. */
-	static observedAttributes: typeof OBSERVED = OBSERVED;
+	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
 
 	/** The session currently expanded, or undefined for the grid. */
 	readonly expanded = new Moq.Signals.Signal<string | undefined>(undefined);
@@ -38,82 +39,52 @@ export default class MoqBoy extends EmbedElement {
 	/** Reactive map of active game sessions, read by the overlay. Emits on add/remove. @internal */
 	readonly games = new Moq.Signals.Signal<ReadonlyMap<string, Game>>(new Map());
 
-	readonly #prefix = new Moq.Signals.Signal<Moq.Path.Valid>(DEFAULT_PREFIX);
-	readonly #gamePrefixOverride = new Moq.Signals.Signal<Moq.Path.Valid | undefined>(undefined);
-	readonly #viewerPrefixOverride = new Moq.Signals.Signal<Moq.Path.Valid | undefined>(undefined);
-
 	constructor() {
 		super({
 			name: "MoQ Boy",
 			css,
+			attributes,
 			connect: (enabled) => new Moq.Connection({ enabled, share: false }),
 			play: ({ root, connection, compact }) => {
 				const effect = new Moq.Signals.Effect();
 				effect.run((inner) => this.#runDiscovery(connection, inner));
-				effect.cleanup(mount(this, root, compact));
+				effect.cleanup(mount({ games: this.games, expanded: this.expanded, connection }, root, compact));
 				return () => effect.close();
 			},
 		});
 	}
 
-	/** Called by the browser when an observed attribute changes. */
-	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null) {
-		super.attributeChangedCallback(name, oldValue, newValue);
-		if (name !== "prefix" && name !== "prefix-game" && name !== "prefix-viewer") return;
-
-		// An invalid path leaves the element idle until fixed, with the error rethrown.
-		let path: Moq.Path.Valid | undefined;
-		try {
-			path = newValue === null ? undefined : Moq.Path.from(newValue);
-		} catch (error) {
-			this.refuse(name, true);
-			throw error;
-		}
-
-		if (name === "prefix") {
-			this.#prefix.set(path ?? DEFAULT_PREFIX);
-		} else if (name === "prefix-game") {
-			this.#gamePrefixOverride.set(path);
-		} else {
-			this.#viewerPrefixOverride.set(path);
-		}
-		this.refuse(name, false);
-	}
-
 	/** The base path prefix, mirrored by the `prefix` attribute. */
 	get prefixPath(): string {
-		return this.#prefix.peek();
+		return this.values.prefix.peek();
 	}
 
-	set prefixPath(value: string) {
-		this.#prefix.set(Moq.Path.from(value));
-		this.refuse("prefix", false);
+	set prefixPath(value: string | undefined) {
+		this.setValue("prefix", value);
 	}
 
 	/** The path prefix for game broadcasts, mirrored by the `prefix-game` attribute. */
 	get prefixGame(): string {
-		return this.#gamePrefixOverride.peek() ?? Moq.Path.from(this.#prefix.peek(), "game");
+		return this.values["prefix-game"].peek() ?? Moq.Path.from(this.prefixPath, "game");
 	}
 
-	set prefixGame(value: string) {
-		this.#gamePrefixOverride.set(Moq.Path.from(value));
-		this.refuse("prefix-game", false);
+	set prefixGame(value: string | undefined) {
+		this.setValue("prefix-game", value);
 	}
 
 	/** The path prefix for viewer broadcasts, mirrored by the `prefix-viewer` attribute. */
 	get prefixViewer(): string {
-		return this.#viewerPrefixOverride.peek() ?? Moq.Path.from(this.#prefix.peek(), "viewer");
+		return this.values["prefix-viewer"].peek() ?? Moq.Path.from(this.prefixPath, "viewer");
 	}
 
-	set prefixViewer(value: string) {
-		this.#viewerPrefixOverride.set(Moq.Path.from(value));
-		this.refuse("prefix-viewer", false);
+	set prefixViewer(value: string | undefined) {
+		this.setValue("prefix-viewer", value);
 	}
 
-	#runDiscovery(connection: Moq.Connection, effect: Moq.Signals.Effect) {
-		const base = effect.get(this.#prefix);
-		const gamePrefix = effect.get(this.#gamePrefixOverride) ?? Moq.Path.from(base, "game");
-		const viewerPrefix = effect.get(this.#viewerPrefixOverride) ?? Moq.Path.from(base, "viewer");
+	#runDiscovery(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
+		const base = effect.get(this.values.prefix);
+		const gamePrefix = effect.get(this.values["prefix-game"]) ?? Moq.Path.from(base, "game");
+		const viewerPrefix = effect.get(this.values["prefix-viewer"]) ?? Moq.Path.from(base, "viewer");
 		// Viewer broadcasts go into the connection's origin and the relay's games arrive in it.
 		const origin = effect.get(connection.origin);
 		if (!origin) return;

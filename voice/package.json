@@ -7,9 +7,9 @@
 	"license": "(MIT OR Apache-2.0)",
 	"exports": {
 		".": "./src/index.ts",
-		"./element": "./src/element.tsx",
+		"./element": "./src/element.ts",
 		"./embed": "./src/embed.ts",
-		"./cat": "./src/cat.tsx",
+		"./cat": "./src/cat.ts",
 		"./lib": "./src/lib.ts",
 		"./worker": "./worker/voice.ts"
 	},
@@ -17,7 +17,7 @@
 		"dev": "vite --open",
 		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --isolate --conditions=browser --only-failures"
+		"test": "bun test --only-failures --conditions=browser --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --conditions=browser --isolate .isolated.test."
 	},
 	"dependencies": {
 		"@moq-demos/ui": "workspace:*",
@@ -25,17 +25,13 @@
 		"@moq/clock": "^0.22.1",
 		"@moq/json": "^0.22.2",
 		"@moq/publish": "^0.22.1",
-		"@moq/watch": "^0.22.1",
-		"solid-js": "^1.9.21"
+		"@moq/signals": "^0.22.1",
+		"@moq/watch": "^0.22.1"
 	},
 	"devDependencies": {
-		"@babel/core": "^7.28.0",
 		"@moq/libav": "^0.22.0",
-		"@types/babel__core": "^7.20.5",
 		"@types/bun": "^1.5.0",
-		"babel-preset-solid": "^1.9.19",
 		"typescript": "7.1.2",
-		"vite": "^8.4.6",
-		"vite-plugin-solid": "^2.11.17"
+		"vite": "^8.4.6"
 	}
 }

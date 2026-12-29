@@ -1,11 +1,10 @@
 import { Effect } from "@moq/signals";
 import * as DOM from "@moq-demos/ui/dom";
-import type MoqBoy from "../element.ts";
-import { grid } from "./components/grid.ts";
+import { type GridSource, grid } from "./components/grid.ts";
 import { tuner } from "./components/tuner.ts";
 
 /** Render the UI for `boy` into `root`, returning the function that removes it. */
-export function mount(boy: MoqBoy, root: ShadowRoot, compact: boolean): () => void {
+export function mount(boy: GridSource, root: ShadowRoot, compact: boolean): () => void {
 	const effect = new Effect();
 	const stage = grid(effect, boy, compact);
 	DOM.render(effect, root, stage);

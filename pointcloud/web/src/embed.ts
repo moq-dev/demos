@@ -1,5 +1,6 @@
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { Camera } from "./camera.ts";
 import { Tiles } from "./tiles.ts";
 import { manifestSchema } from "./wire.ts";
@@ -19,7 +20,7 @@ export class PointCloud {
 	#message = "Connecting…";
 	#last?: number;
 
-	constructor(connection: Moq.Connection, broadcast = DEFAULT_BROADCAST) {
+	constructor(connection: BorrowedConnection, broadcast = DEFAULT_BROADCAST) {
 		this.broadcast = new Moq.Signals.Signal(Moq.Path.from(broadcast));
 		// A publisher restart replaces every subscription, but the same world keeps its pose.
 		let camera: Camera | undefined;

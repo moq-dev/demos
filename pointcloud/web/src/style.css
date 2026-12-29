@@ -1,5 +1,3 @@
-@import "@moq-demos/ui/embed.css";
-
 :host(:not([compact], [hidden])) {
 	display: block;
 	max-width: 74rem;
