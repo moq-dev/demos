@@ -2,7 +2,7 @@
 
 ## Goal
 
-Fix the cross-contract mismatches and fixture gaps left by [PR #40](https://github.com/moq-dev/demos/pull/40) and [PR #57](https://github.com/moq-dev/demos/pull/57) **before** the parallel `stage/` viewer and producer quests fan out: expose microsecond timestamps on `@moq-demos/ui/control`'s `ControlPublisher` (so `stage/web` can reuse it directly against `stage/README.md`), expand `stage/fixtures/state-vectors.json` and `verify.test.ts` to cover record-level hostile inputs mandated by `stage/README.md`, remove the 133 KiB zero-padded binary overflow blobs from git in favor of synthesized vectors, and typecheck `stage/fixtures/verify.test.ts` in `just check-js`.
+Fix the cross-contract mismatches and fixture gaps left by [PR #40](https://github.com/moq-dev/demos/pull/40) and [PR #57](https://github.com/moq-dev/demos/pull/57) **before** the parallel `stage/` viewer and producer quests fan out: expose microsecond timestamps on `@moq-demos/ui/control`'s `ControlPublisher` (so `stage/web` can reuse it directly against `stage/README.md`), expand `stage/fixtures/state-vectors.json` and `verify.test.ts` to cover record-level hostile inputs mandated by `stage/README.md`, replace the 133 KiB binary overflow blobs in git with compact valid-record generator metadata, and typecheck `stage/fixtures/verify.test.ts` in `just check-js`.
 
 ## Plan
 
@@ -22,9 +22,9 @@ Implementation guidance:
     - duplicate `entityId` and duplicate `cameraIndex`,
     - invalid camera projection (`fovDeg <= 0`, `fovDeg >= 180`, `near <= 0`, `near >= far`).
   - Expand `stage/fixtures/verify.test.ts` so its validator checks both headers and decoded entity/camera records against every positive and hostile vector (instead of stopping at `header(b)`).
-- **Drop the 133 KiB zero-padded binary blobs from git:**
-  - Delete `stage/fixtures/state-overflow-entities.bin` (131,124 bytes) and `stage/fixtures/state-overflow-cameras.bin` (2,360 bytes).
-  - Represent those two full-length overflow cases in `stage/fixtures/state-vectors.json` using the 20-byte header `hex` plus an explicit `padZeroBytes` count (e.g., `131104` and `2340`) so TS, Python, and Rust tests materialize the exact declared-length overflow buffer in memory without storing 133 KiB of zeros in git. Update the short note in `stage/README.md` under `Offline conformance` to match.
+- **Replace the 133 KiB binary overflow blobs with compact valid-record synthesis:**
+  - Delete `stage/fixtures/state-overflow-entities.bin` (131,124 bytes, 4,097 valid entity records) and `stage/fixtures/state-overflow-cameras.bin` (2,360 bytes, 65 valid camera records).
+  - Represent those two full-length overflow cases in `stage/fixtures/state-vectors.json` as the 20-byte header `hex` plus one valid record template (identity position, unit quaternion `[0, 0, 0, 32767]`, valid scale/flags or camera projection), record count (`4097` / `65`), and incrementing sequential ID (`entityId` `0..4096` / `cameraIndex` `0..64`). Materializing valid sequential records reproduces the exact byte-for-byte overflow payloads in TS, Python, and Rust tests so they can **only** fail the count limit (never masked by zero-quaternion, zero-scale/FOV, or duplicate-ID validation), without storing 133 KiB of repetitive binary records in git. Update the short note in `stage/README.md` under `Offline conformance` to match.
 - **Typecheck `stage/fixtures/verify.test.ts`:**
   - Wire `stage/fixtures/verify.test.ts` into TypeScript checking in `just check-js` (e.g., via a minimal `stage/fixtures/tsconfig.json` or root check command) so edits to `verify.test.ts` are typechecked alongside `bun test`.
 - Run `just ci` and verify all existing `shared/ui` and `stage/fixtures` tests pass.
