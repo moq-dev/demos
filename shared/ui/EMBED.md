@@ -15,6 +15,7 @@ Every interactive demo is a custom element another page can mount on a small sta
 | `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP`, `Gamepads` |
 | `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
 | `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
+| `@moq/demo-stage` | `<moq-stage>` | `Stage`, `decodeState`, `Manifest` |
 | `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
 

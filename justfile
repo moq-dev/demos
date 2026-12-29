@@ -64,7 +64,7 @@ check-js:
     source shared/jobs.sh
     run_job biome bunx biome check .
     run_job stage bun test stage/fixtures/verify.test.ts
-    for pkg in shared/ui boy/web carla/web world/web pointcloud/web hang/app sites voice; do
+    for pkg in shared/ui boy/web carla/web world/web pointcloud/web stage/web hang/app sites voice; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test
     done
@@ -213,6 +213,14 @@ pointcloud-producer url='http://localhost:4443' *args:
 
 [working-directory("pointcloud/web")]
 pointcloud-web url='http://localhost:4443':
+    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
+
+# Headless Chromium smoke against the local Stage fixture shell.
+stage-smoke:
+    just _smoke stage/web smoke
+
+[working-directory("stage/web")]
+stage-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- hang.live ---
