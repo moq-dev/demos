@@ -6,7 +6,7 @@ Let streamers paste or drag a `moq.watch` broadcast URL with `?obs` into a stock
 
 ## Plan
 
-Imported from [moq-dev/demos#39](https://github.com/moq-dev/demos/issues/39) (`moq-dev/obs#211` proved stock OBS Studio 32.2.2 CEF 127 achieves ~155 ms 1080p60 hardware-decoded playback over `cdn.moq.dev` with zero plugin install).
+Imported from [moq-dev/demos#39](https://github.com/moq-dev/demos/issues/39) (`moq-dev/obs#211` proved stock OBS Studio 32.2.2 CEF 127 achieves ~155 ms 1080p60 hardware-decoded playback over the previous production relay with zero plugin install).
 
 Decided 2026-12-29 (agent, `/quest-plan` autonomous long-term direction):
 - ✅ Implement OBS Browser Source mode as a `?obs` query flag on `moq.watch`'s canonical `/<project>/<name>` URLs (`sites/watch/` + `sites/lib/`) rather than a `/obs/<project>/<name>` path prefix or hosting in `moq-studio` (rejected: `/obs/...` path prefix, which collides with a tenant project named `obs` in `Broadcast.parse` and duplicates routing; hosting in `moq-studio`, which splits `moq.pub` → `moq.watch` links across domains). Why: matches `sites/lib/broadcast.ts`'s rule ("everything that isn't part of the broadcast's identity stays in the query"), lets any `moq.pub` `/try/<id>.hang` share link become an instant OBS Browser Source by appending `?obs`, and coexists naturally with OBS drag-and-drop query hints (`layer-name`, `layer-width`, `layer-height`).
