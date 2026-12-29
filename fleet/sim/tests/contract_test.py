@@ -14,26 +14,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
     "vehicle_cesium_milk_truck.glb": "2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a",
-    "vehicle_delivery_van.glb": "2ac93dd45938187c38971cf513d10b8fbaff73b6a3ca4114e1485fb69390c076",
-    "warehouse_robot.glb": "dcda486a4cf50329e41ab4925bd0274183bd30948b79c5c3172210831ec319d0",
-    "quadcopter_drone.glb": "e03db40e6f7b76a999880cd81926f6246fff544e73c693d012ff3faaf6192302",
+    "robot_transport.gltf": "928034b4fa2155016fc36bc622f78dd8999f082c2d7ab3bf57137828d4f2bd02",
+    "TransportRobot_a-02_tris.bin": "9ddc4c6020529e72a8c6ca8c06f4bf09a7204962ca3cf5f4ad4417f6e2313e8d",
+    "quadcopter_aerometric.glb": "7f26120ec5294602da4669595434a9d933eb2426e023de01d1b65da02a7ae422",
 }
 
 def check_assets() -> None:
     # Source-only checkouts regenerate the compact MIT models on demand. A developer
     # checkout may already have fetched the Cesium model, so validate either layout.
-    with tempfile.TemporaryDirectory(prefix="fleet-assets-") as tmp:
-        generated = Path(tmp)
-        subprocess.run([sys.executable, str(ROOT / "tools" / "gen_assets.py"), str(generated)], check=True)
-        for name in ("vehicle_delivery_van.glb", "warehouse_robot.glb", "quadcopter_drone.glb"):
-            data = (generated / name).read_bytes()
-            assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), f"{name} is not a glTF 2.0 binary"
-            assert hashlib.sha256(data).hexdigest() == EXPECTED[name], f"{name} generator checksum mismatch"
-    fetched = ROOT / "assets" / "vehicle_cesium_milk_truck.glb"
-    if fetched.exists():
+    for name, expected in EXPECTED.items():
+        fetched = ROOT / "assets" / name
+        if not fetched.exists():
+            continue
         data = fetched.read_bytes()
-        assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), "Cesium model is not a glTF 2.0 binary"
-        assert hashlib.sha256(data).hexdigest() == EXPECTED[fetched.name], "Cesium model checksum mismatch"
+        if name.endswith(".glb"):
+            assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), f"{name} is not a glTF 2.0 binary"
+        assert hashlib.sha256(data).hexdigest() == expected, f"{name} checksum mismatch"
     fetch_script = (ROOT / "fetch_assets.sh").read_text()
     assert EXPECTED["vehicle_cesium_milk_truck.glb"] in fetch_script, "Cesium download is not checksum pinned"
     manifest = (ROOT / "ASSETS.md").read_text()

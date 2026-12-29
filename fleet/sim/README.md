@@ -1,14 +1,14 @@
 # Godot fleet simulator
 
 `fleet/sim` is the Godot 4 Forward+ producer for the fleet epic. It creates a lit urban warehouse
-yard with 16 agents, imported PBR glTF vehicle models, generated PBR warehouse robots and drones,
+yard with 16 agents, imported PBR glTF vehicle, warehouse robot, and drone models,
 and deterministic patrol routes. Godot's physics clock is pinned to 30 Hz. Autonomous agents use
 fixed waypoint paths, local separation, bounds clamping, and a 2.5 second unstuck respawn.
 
 ## Run
 
 Fetch the pinned glTF inventory before the first run. The checkout is source-only and the
-script verifies the upstream checksum before generating the compact MIT models.
+script verifies every upstream checksum before launch.
 
 ```sh
 ./fetch_assets.sh

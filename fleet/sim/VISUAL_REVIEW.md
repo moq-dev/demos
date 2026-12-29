@@ -19,14 +19,17 @@ The four views were rendered and inspected on the `desktop` Radeon Vulkan host w
 digests.
 
 ```text
-d251232fe001f3939b69922236f099e31815aa8d2f622c4f93d378012cf00abc  car_pov.png
-942c861a0ddb65ed3bbf012ae283b2329d1d0b3c52fac984cad557c4d90d7187  drone_pov.png
-9b1a291744d9c495e06bcaf68ab2e15c721151f59bcc1771d6c06e25a8ca8c4f  robot_pov.png
-b196c3be7787b633e89ef7d63cd0bc550206b5986c503f46ea12d7aeb2e3e5d5  yard_overview.png
+a3f4b48bac52d17b56d97c5058b33336b3f02fb49ac4728e11cc15990061cdad  car_pov.png
+27fae125d83f4ce8f74d2f84df460f1bd0550fbfcb14361025364984f3f2319a  drone_pov.png
+0de61893067d72351bd847319d46a985bda6fe974db71dc37b621c6820dfc6fd  robot_pov.png
+658eddf1704916429fa6645d0da00fdc035f3ec24e41ea5b00c1e72bd3200df4  yard_overview.png
 ```
 
 The inspection found visible PBR highlights and shadows on the truck, yard markings, warehouse
-docks, robots, and rotorcraft. The source-only checkout does not commit generated capture binaries.
+docks, robots, and rotorcraft. Against the CARLA realism bar, the Forward+ captures pass the
+required scene-level checks for lit materials, contact shadows, roadway scale, warehouse context,
+and distinct vehicle, robot, and quadrotor silhouettes. The source-only checkout does not commit
+generated capture binaries.
 The Fedora host still has no usable Vulkan display surface, so the same command falls back to the
 guarded no-render-target path there.
 

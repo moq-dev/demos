@@ -228,14 +228,14 @@ func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 
         push_error("Could not instantiate PBR glTF %s" % path)
         return _fallback_visual(parent, path)
     visual.scale = Vector3.ONE * scale
-    var grounded_offset := -0.45 if path.ends_with("warehouse_robot.glb") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
+    var grounded_offset := 0.38 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
     visual.position = Vector3(0, grounded_offset, 0)
     visual.rotation.y = yaw_correction
     parent.add_child(visual)
     return visual
 
 func _fallback_visual(parent: Node3D, path: String) -> Node3D:
-    # This is only a missing-asset recovery path. Normal builds use the fetched/generated glTF PBR files.
+    # This is only a missing-asset recovery path. Normal builds use the fetched glTF PBR files.
     var fallback := Node3D.new()
     fallback.name = "missing asset fallback " + path.get_file()
     parent.add_child(fallback)
@@ -260,7 +260,7 @@ func _build_agents() -> void:
         _route([Vector3(29, 0.55, -4), Vector3(29, 0.55, 4), Vector3(-29, 0.55, 4), Vector3(-29, 0.55, -4)])
     ]
     for index in car_routes.size():
-        _spawn_agent("car-%02d" % (index + 1), "car", car_routes[index][0] + Vector3(0, 0.0, float(index) * 0.4), car_routes[index], "res://assets/vehicle_cesium_milk_truck.glb" if index % 2 == 0 else "res://assets/vehicle_delivery_van.glb", 0.42 if index % 2 == 0 else 1.0, PI if index % 2 == 0 else 0.0)
+        _spawn_agent("car-%02d" % (index + 1), "car", car_routes[index][0] + Vector3(0, 0.0, float(index) * 0.4), car_routes[index], "res://assets/vehicle_cesium_milk_truck.glb", 0.42, PI)
 
     var robot_routes := [
         _route([Vector3(-15, 0.46, -18), Vector3(-15, 0.46, 15), Vector3(-9, 0.46, 15), Vector3(-9, 0.46, -18)]),
@@ -270,7 +270,7 @@ func _build_agents() -> void:
         _route([Vector3(-4, 0.46, 15), Vector3(28, 0.46, 15), Vector3(28, 0.46, 20), Vector3(-4, 0.46, 20)])
     ]
     for index in robot_routes.size():
-        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/warehouse_robot.glb", 1.0)
+        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_transport.gltf", 0.18)
 
     var drone_routes := [
         _route([Vector3(-24, 6.0, -13), Vector3(24, 7.0, -13), Vector3(24, 8.0, 13), Vector3(-24, 7.0, 13)]),
@@ -280,7 +280,7 @@ func _build_agents() -> void:
         _route([Vector3(0, 7.0, 0), Vector3(0, 13.0, -20), Vector3(25, 9.0, 0), Vector3(0, 13.0, 20)])
     ]
     for index in drone_routes.size():
-        _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_drone.glb", 1.0)
+        _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_aerometric.glb", 3.0)
 
 func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], asset: String, visual_scale: float, yaw_correction := 0.0) -> void:
     var body := CharacterBody3D.new()
