@@ -29,4 +29,4 @@ Implementation guidance:
 ## Related
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - removes `carla/web` from the embed matrix once CARLA retires
-- [Add simulated 3s network drop test to Voice AI](/quest/m2/voice-network-freeze.md) - also moves Voice freeze timing onto `@moq/clock`
+- [Add simulated 3s network drop test to Voice AI](https://github.com/moq-dev/demos/pull/81) - also moves Voice freeze timing onto `@moq/clock`
