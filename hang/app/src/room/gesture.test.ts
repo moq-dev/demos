@@ -33,7 +33,7 @@ function tile<S extends Tile["source"]>(source: S, x: number, y: number, positio
 
 const place = (x: number, y: number, s = 1): Required<Position> => ({ x, y, s });
 
-// A peer's tile at `x, y` that accepts moves at `handle` and echoes their IDs.
+// A peer's tile at `x, y` that accepts moves at `handle`.
 function remote(handle: string, x: number, y: number, position?: Required<Position>): Tile & { source: Remote } {
 	const window = {
 		position: new Signal<Position | undefined>(undefined),
