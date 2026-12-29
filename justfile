@@ -56,6 +56,7 @@ check-rs:
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
     just gpu-bridge-check
+    just fleet-bridge-check
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
@@ -251,6 +252,11 @@ sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
+
+# Offline Godot bridge module and patch preflight. This deliberately has no
+# Godot or GPU dependency, so it remains part of just ci on every host.
+fleet-bridge-check:
+    ./fleet/build/preflight.test.sh
 
 # Godot Forward+ handle and synchronization probe.
 [working-directory("shared/gpu-bridge")]

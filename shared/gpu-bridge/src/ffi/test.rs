@@ -5,6 +5,8 @@ use std::process::{Command, Stdio};
 use super::carla::*;
 use super::*;
 
+const V2_CAPACITY_PROBE: u32 = 2;
+
 /// The plugin compares the header's version with the library's, so the two must agree.
 #[test]
 fn abi_constants_match_header() {
@@ -238,8 +240,14 @@ fn version_size_backend_capacity_and_shutdown() {
 		cfg.backend = 999;
 		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null());
 		cfg.backend = V2_BACKEND_AUTO;
-		cfg.capacity_enabled = 2;
+		cfg.capacity_enabled = V2_CAPACITY_PROBE;
+		cfg.hd = 1;
 		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null());
+		cfg.hd = 0;
+		let ptr = gpu_bridge_open(V2_ABI, &cfg);
+		assert!(!ptr.is_null(), "{}", error());
+		assert!((&*ptr).shared.admission.limited());
+		gpu_bridge_close(ptr);
 		assert!(!socket.exists());
 		for enabled in [0, 1] {
 			cfg.capacity_enabled = enabled;

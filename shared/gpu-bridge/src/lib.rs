@@ -74,6 +74,9 @@ pub struct Options {
 	/// Set only for workers that understand Fleet's Status event. Limited
 	/// streams use track names "hd" and "sd" and demand before waiting for config.
 	pub capacity: Option<EncoderCapacity>,
+	/// Probe real hardware session capacity when the first source registers.
+	/// This is disabled for the legacy CARLA path and enabled by the Fleet ABI.
+	pub probe_capacity: bool,
 }
 
 pub(crate) struct Shared {
@@ -128,7 +131,7 @@ impl Bridge {
 		let listener = UnixListener::bind(&path).with_context(|| format!("listen on {}", path.display()))?;
 		let shared = Arc::new(Shared {
 			hardware: options.hardware,
-			admission: Admission::new(options.capacity),
+			admission: Admission::with_probe(options.capacity, options.probe_capacity),
 			path,
 			output: Arc::default(),
 			streams: Mutex::default(),

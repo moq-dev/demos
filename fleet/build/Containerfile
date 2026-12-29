@@ -1,0 +1,14 @@
+# Reproducible build environment for the patched Godot 4.7.2 bridge module.
+# The source tarball is supplied by the caller so the exact source commit can
+# be reviewed and hashed without cloning during a container build.
+FROM debian:bookworm-20261201-slim
+ARG GODOT_VERSION=4.7.2
+ARG GODOT_SOURCE_SHA256
+RUN apt-get update && apt-get install --no-install-recommends -y \
+    ca-certificates clang lld git make ninja-build pkg-config python3 \
+    libvulkan-dev vulkan-headers && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . /src/demos
+RUN test -n "$GODOT_SOURCE_SHA256"
+RUN /src/demos/fleet/build/build.sh --check-only --godot-version "$GODOT_VERSION" \
+    --source-sha256 "$GODOT_SOURCE_SHA256"
