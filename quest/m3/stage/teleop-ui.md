@@ -6,7 +6,7 @@ Enable anonymous visitors in `@moq/demo-stage` (`stage/web/src/teleop.ts`) to cl
 
 ## Plan
 
-Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) (and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) / [`godot.md`](/quest/m3/stage/godot.md)) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
+Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) (and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) / [`godot.md`](/quest/m3/stage/godot.md)) once core `viewer.md` lands.
 
 Implementation guidance:
 - **Teleop controller (`stage/web/src/teleop.ts`):**
@@ -18,10 +18,6 @@ Implementation guidance:
   - **Safety controls:** expose `E-Stop` / `Resume` (`reset_estop`), `Respawn`, and `Release` controls—where `Release` closes/withdraws the viewer's control broadcast (ending the exclusive lease immediately without adding a separate `release` wire message type, matching `stage/README.md` and `stage/fixtures/control.json`) and triggers automatically on idle, unmount, or `<moq-stage>` pause/hide.
 - **Offline tests:**
   - Add unit tests in `stage/web/src/teleop.test.ts` covering `control.json` wire conformance, 250 ms heartbeats, lease/spectator state transitions, RTT calculation, `ik_target` bounds clamping, WASD drive-vs-free-cam arbitration, and `estop`/`reset_estop`/teardown cleanup. Verify `just ci` passes.
-
-## Required
-
-- [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - provides the `@moq/demo-stage` package, Three.js scene picking hooks, and camera WASD-arbitration seam
 
 ## Related
 

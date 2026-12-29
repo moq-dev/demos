@@ -6,7 +6,7 @@ Bind `manifest.videoTextures` entries in `@moq/demo-stage` (`stage/web/src/video
 
 ## Plan
 
-Runs in parallel with [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) (and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) / [`godot.md`](/quest/m3/stage/godot.md)) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
+Runs in parallel with [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) (and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) / [`godot.md`](/quest/m3/stage/godot.md)) once core `viewer.md` lands.
 
 Implementation guidance:
 - **Video texture manager (`stage/web/src/video.ts`):**
@@ -17,10 +17,6 @@ Implementation guidance:
   - Report active video-texture receive kbps into `@moq/demo-stage`'s live bitrate HUD so the combined `state + video textures` readout stays honest when `--camera-video` or `--video-broadcast` is active.
 - **Offline tests:**
   - Add unit tests in `stage/web/src/video.test.ts` covering the 4-decoder cap, manifest add/update/remove reconciliation, guaranteed `VideoFrame.close()` on upload/drop/teardown, and idle/hidden/paused unsubscribe behavior, and verify `just ci` passes.
-
-## Required
-
-- [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - provides the `@moq/demo-stage` package, Three.js scene/entity registry, and bitrate HUD
 
 ## Related
 
