@@ -7,8 +7,7 @@ ARG GODOT_SOURCE_SHA256=a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee
 RUN apt-get update && apt-get install --no-install-recommends -y \
     ca-certificates clang lld git make ninja-build pkg-config python3 scons \
     libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev \
-    libvulkan-dev vulkan-headers libvulkan1 mesa-vulkan-drivers weston ffmpeg \
-    just && rm -rf /var/lib/apt/lists/*
+    libvulkan-dev libvulkan1 mesa-vulkan-drivers weston ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . /src/demos
 RUN test "$GODOT_SOURCE_SHA256" = a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481

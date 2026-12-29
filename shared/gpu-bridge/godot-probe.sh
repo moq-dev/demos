@@ -19,9 +19,13 @@ trap cleanup EXIT
 export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=wayland-fleet FLEET_RUNTIME="$runtime"
 export FLEET_SOCKET="$runtime/bridge" FLEET_DONE="$runtime/done"
 if [[ $GPU_BRIDGE_BACKEND == vulkan ]]; then
-    export VK_DRIVER_FILES="$FLEET_RADV"
+    if [[ -n ${FLEET_RADV:-} ]]; then
+        export VK_DRIVER_FILES="$FLEET_RADV"
+    fi
 fi
-export __EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL"
+if [[ -n ${FLEET_EGL:-} ]]; then
+    export __EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL"
+fi
 # Headless Pixman lacks the dma-buf support the Vulkan Wayland surface needs.
 weston --backend=headless --renderer=gl --socket="$WAYLAND_DISPLAY" --no-config --idle-time=0 >"$runtime/weston.log" 2>&1 &
 pids+=("$!")
