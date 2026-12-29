@@ -151,7 +151,10 @@ await smoke(async (t) => {
 	const hangup = async (index: number) => {
 		await button("Stop").click();
 		await button("Start talking").waitFor();
-		assert.equal(await lead(), 0);
+		await page.waitForFunction(() => {
+			const value = document.querySelector("moq-voice")?.shadowRoot?.querySelector(".buffer-lead__value");
+			return Number.parseFloat(value?.textContent ?? "") === 0;
+		});
 		await agent.waitForFunction((index) => window.voiceCalls[index].gone, index);
 		const { error, messages } = (await calls())[index];
 		assert.equal(error, undefined);

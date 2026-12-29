@@ -1,5 +1,4 @@
 // Explores a real point cloud from headless Chromium through a private relay. Run it with `just pointcloud-smoke`.
-import { strict as assert } from "node:assert";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { chromiumOptions } from "../../shared/test/chromium.ts";
@@ -62,6 +61,6 @@ await smoke(async (t) => {
 
 	await t.step("pausing releases the scene", async () => {
 		await viewer.evaluate((element) => element.setAttribute("paused", ""));
-		assert.equal(await viewer.locator("canvas").count(), 0);
+		await viewer.locator("canvas").waitFor({ state: "detached" });
 	});
 });
