@@ -181,8 +181,14 @@ p {
 	cursor: not-allowed;
 }
 
-.voice__freeze {
-	padding-inline: 1rem;
+/* Keep Stop, Freeze, and the clock on one row of a phone-sized stage, so the caption has room. */
+:host([compact]) .voice__actions {
+	gap: 0.5rem;
+}
+
+:host([compact]) .voice button.voice__freeze {
+	padding-inline: 0.5rem;
+	font-size: 0.8rem;
 }
 
 .voice__clock {

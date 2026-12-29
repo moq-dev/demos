@@ -85,7 +85,7 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 	const said = create("p", { className: "voice__said", hidden: true });
 	const caption = create("div", { className: "voice__caption" }, status, said);
 	const button = create("button", { type: "button" });
-	const freeze = create("button", { type: "button", className: "voice__freeze" }, "Freeze network 3s");
+	const freeze = create("button", { type: "button", className: "voice__freeze" });
 	const timer = create("span", {
 		className: "voice__clock",
 		hidden: true,
@@ -118,10 +118,10 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 			!session.freezeAvailable.peek() ||
 			!freezeEnabled(log.isReplying, lead, log.replyFinished) ||
 			session.freezeRemaining.peek() !== undefined;
-		freeze.textContent =
-			session.freezeRemaining.peek() === undefined
-				? "Freeze network 3s"
-				: `Network frozen ${session.freezeRemaining.peek()}s`;
+		// The compact stage has one row for the controls.
+		const remaining = session.freezeRemaining.peek();
+		if (remaining === undefined) freeze.textContent = compact ? "Freeze 3s" : "Freeze network 3s";
+		else freeze.textContent = `${compact ? "Frozen" : "Network frozen"} ${remaining}s`;
 	};
 
 	const controls = () => {

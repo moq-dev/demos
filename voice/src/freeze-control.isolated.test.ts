@@ -219,7 +219,7 @@ test("the freeze button shows on a live call and waits for enough buffered reply
 	const { button, log, reply } = await element();
 	expect(button.hidden).toBe(false);
 	expect(button.disabled).toBe(true);
-	expect(button.textContent).toBe("Freeze network 3s");
+	expect(button.textContent).toBe("Freeze 3s");
 	await reply(2.9);
 	expect(button.disabled).toBe(true);
 	await reply(3);
@@ -236,16 +236,16 @@ test("clicking freeze counts down on the button, then offers it again", async ()
 	const { button, session, reply } = await element();
 	await reply(10);
 	button.click();
-	await until(() => button.textContent === "Network frozen 3s");
+	await until(() => button.textContent === "Frozen 3s");
 	expect(session.freezeRemaining.peek()).toBe(3);
 	expect(button.disabled).toBe(true);
 	for (const left of [2, 1]) {
 		await manual.advance(Duration.secs(1));
-		expect(button.textContent).toBe(`Network frozen ${left}s`);
+		expect(button.textContent).toBe(`Frozen ${left}s`);
 		expect(button.disabled).toBe(true);
 	}
 	await manual.advance(Duration.secs(1));
-	expect(button.textContent).toBe("Freeze network 3s");
+	expect(button.textContent).toBe("Freeze 3s");
 	expect(button.disabled).toBe(false);
 });
 
@@ -253,18 +253,18 @@ test("hanging up mid-freeze hides and resets the button", async () => {
 	const { find, button, reply } = await element();
 	await reply(10);
 	button.click();
-	await until(() => button.textContent === "Network frozen 3s");
+	await until(() => button.textContent === "Frozen 3s");
 	find(".voice__stop")?.click();
 	await until(() => button.hidden);
 	expect(button.disabled).toBe(true);
-	expect(button.textContent).toBe("Freeze network 3s");
+	expect(button.textContent).toBe("Freeze 3s");
 });
 
 test("unmounting mid-freeze ends the call and leaves the old button inert", async () => {
 	const { el, find, button, session, reply } = await element();
 	await reply(10);
 	button.click();
-	await until(() => button.textContent === "Network frozen 3s");
+	await until(() => button.textContent === "Frozen 3s");
 	scroll(el, false);
 	expect(find(".voice__freeze")).toBeNull();
 	expect(session.state.peek()).toBe("idle");

@@ -176,6 +176,8 @@ session.close();
 
 `session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
 
+`session.freeze(durationMs)` pauses incoming reply media while buffered audio keeps playing, and `freezeRemaining` counts down the seconds. It works only while `freezeAvailable` is true, which it never is with a custom `replyOrigin`.
+
 ## Adding a demo
 
 1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. Use the stage's borrowed connection. If mounting throws, the base disables its own connection before rethrowing.

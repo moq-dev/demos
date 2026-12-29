@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import { Net } from "@moq/publish";
@@ -295,4 +295,104 @@ test("does not drop the first media group when barge-in finds an idle loop", asy
 	forwarder.close();
 	effect.close();
 	fixture.origin.close();
+});
+
+/** Let host work settle until `read` is truthy, without moving a manual clock. */
+async function until<T>(read: () => T | undefined | null | false): Promise<T> {
+	for (let i = 0; i < 200; i++) {
+		const value = read();
+		if (value) return value;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	}
+	throw new Error("never happened");
+}
+
+test("a missing control track delays the mirror briefly instead of hiding it", async () => {
+	const manual = new Manual();
+	const installed = manual.install();
+	const fixture = source();
+	fixture.route.broadcast.removeTrack("voice.json");
+	const effect = new Effect();
+	try {
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const following = forwarder.origin.follow(fixture.path);
+		effect.cleanup(() => following.close());
+		for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(following.active.peek()).toBeUndefined();
+		await manual.advance(Duration.secs(1));
+		await until(() => following.active.peek());
+	} finally {
+		effect.close();
+		fixture.origin.close();
+		installed.close();
+	}
+});
+
+test("a control track that appears late is retried without a listing", async () => {
+	const manual = new Manual();
+	const installed = manual.install();
+	const fixture = source();
+	fixture.route.broadcast.removeTrack("voice.json");
+	const remote = await fixture.origin.request(fixture.path).broadcast();
+	const listing = spyOn(Object.getPrototypeOf(remote), "tracks").mockImplementation(() => {
+		throw new Error("listing unavailable");
+	});
+	const effect = new Effect();
+	try {
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const following = forwarder.origin.follow(fixture.path);
+		effect.cleanup(() => following.close());
+		for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(following.active.peek()).toBeUndefined();
+		fixture.route.broadcast.createTrack("voice.json", { maxAge: Duration.millis(9000) });
+		await manual.advance(Duration.millis(500));
+		const active = await until(() => following.active.peek());
+		expect((await active.track("voice.json").info()).maxAge?.asMillis()).toBe(9000);
+	} finally {
+		listing.mockRestore();
+		effect.close();
+		fixture.origin.close();
+		installed.close();
+	}
+});
+
+test("only the newest reply track ending finishes the reply", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	try {
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+		await waitForInfo(mirrored, "audio");
+		const newer = fixture.route.broadcast.createTrack("audio-2", { maxAge: Duration.millis(9000) });
+		await waitForInfo(mirrored, "audio-2");
+		fixture.media.finish();
+		for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(forwarder.finished.peek()).toBe(false);
+		newer?.finish();
+		await until(() => forwarder.finished.peek());
+	} finally {
+		effect.close();
+		fixture.origin.close();
+	}
+});
+
+test("follows a replacement broadcast while the old one stays open", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	try {
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const following = forwarder.origin.follow(fixture.path);
+		effect.cleanup(() => following.close());
+		const first = await until(() => following.active.peek());
+		// The old broadcast's tracks are never finished, as when its worker crashed.
+		const replacement = fixture.origin.route(fixture.path);
+		for (const name of ["catalog.json", "transcript.json.z", "voice.json"]) replacement.broadcast.createTrack(name);
+		await until(() => {
+			const active = following.active.peek();
+			return active && active !== first;
+		});
+	} finally {
+		effect.close();
+		fixture.origin.close();
+	}
 });
