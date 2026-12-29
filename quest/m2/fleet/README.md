@@ -22,7 +22,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 - **Process boundary (sharing one GPU bridge crate with `carla/`):**
   - `shared/gpu-bridge` (loaded inside our patched Godot 4 build via a thin C++ engine module sharing its C ABI header) owns GPU render-target copy, hardware H.264 encode via published `moq-video` (`vulkan` / `nvenc`), encoder session-budget gating, and a local Unix-socket server carrying camera demand toggles and compressed H.264 packets (`bridge-gate.md` proves this end-to-end with a standalone MoQ test publisher).
   - `fleet/sim` (Godot 4 scene, `scene.md`) owns the 30 Hz physics/autonomy world and exposes a local Unix-socket JSON control/pose channel (pose snapshots out, per-agent drive/twist/drone/estop/respawn commands and world park/wake in).
-  - `fleet/worker` (Rust, `teleop.md`) owns the MoQ relay connection: it consumes compressed video packets from `fleet/bridge`, exchanges poses/commands with `fleet/sim`, publishes all MoQ broadcasts, and enforces exclusive control leases.
+  - `fleet/worker` (Rust, `teleop.md`) owns the MoQ relay connection: it consumes compressed video packets from `shared/gpu-bridge`, exchanges poses/commands with `fleet/sim`, publishes all MoQ broadcasts, and enforces exclusive control leases.
 - **MoQ Broadcasts:**
   - `fleet/{agentId}/{camera}.hang` — H.264 renditions `sd` (426×240, map previews) and `hd` (1280×720, focused POV), encoded strictly on demand (0 frames rendered/encoded while unwatched).
   - `fleet/status` — JSON snapshot (`moq-json`) carrying agent IDs, kind (`car` | `robot` | `drone`), pose (`x`, `y`, `z`, `yaw`, `pitch`, `roll`, `speed`), autonomy/lease state (without leaking spoofable lease secrets), and encoder capacity/fallback state.

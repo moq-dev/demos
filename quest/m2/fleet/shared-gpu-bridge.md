@@ -11,14 +11,23 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 
 Implementation guidance:
 - **Crate layout & CARLA bullseye compatibility (`shared/gpu-bridge/`):**
-  - Move/generalize `carla/bridge/`'s tested `ffi.rs`, `protocol.rs`, `server.rs`, `source.rs`, and `stream.rs` into a standalone Cargo workspace at `shared/gpu-bridge/` (listed in root `Cargo.toml`'s `exclude` alongside `carla/bridge` removal, or keep a thin wrapper if `carla/build/` scripts expect the path—updating `carla/build/compile.sh`, `carla/build/sources.sh`, `carla/build/tests/plugin/`, `carla/bridge/gpu.sh`, and `justfile` cleanly).
-  - Keep `carla/include/carla_bridge.h` working for CARLA's UE4.26 plugin (either sharing one canonical C header `shared/gpu-bridge/include/moq_gpu_bridge.h` with a thin compat header at `carla/include/carla_bridge.h`, or generalizing the single C ABI cleanly so `carla/build/plugin.test.sh` continues to pass without UE4.26 over-hardening).
-- **Fold Fleet's backend selection & capacity admission into the shared bridge:**
+  - Move/generalize `carla/bridge/`'s tested `ffi.rs`, `protocol.rs`, `server.rs`, `source.rs`, and `stream.rs` into a standalone Cargo workspace at `shared/gpu-bridge/` (updating root `Cargo.toml`'s `exclude`, `AGENTS.md:5-6`, and `.github/dependabot.yml:12`).
+  - Update all CARLA build and test scripts that reference `carla/bridge` or `carla_bridge.h`: `carla/build/build.sh` (which currently mounts only `carla/` into the Debian bullseye container, builds `bridge/Cargo.toml`, and copies `libcarla_bridge.so`), `carla/build/compile.sh`, `carla/build/sources.sh`, `carla/build/tests/plugin/`, `carla/bridge/gpu.sh`, and `justfile`.
+  - Keep the C ABI header **self-contained in one file** (never a thin `#include` wrapper, since `carla/build/compile.sh:80` copies only a single header file into the UE4 `MoqBridge/Private/` module)—either keep `carla/include/carla_bridge.h` copied/synced from `shared/gpu-bridge/include/` with a check or point `compile.sh` and `carla/build/tests/plugin/` directly at the single canonical header so `carla/build/plugin.test.sh` and the bullseye container build keep passing without UE4.26 over-hardening.
+- **Fold Fleet's backend selection & capacity admission without breaking CARLA:**
   - Replace the hardcoded `Backend::Named("nvenc")` in `stream.rs:642` with selectable hardware backend (`nvenc` via `nvidia` feature, `vulkan` via `vulkan-video` feature, auto-detected or configured per device/process).
-  - Port `fleet/bridge/src/capacity.rs` (`EncoderCapacity`, `Admission`, deterministic HD→SD downgrade/refusal, and `Event::Status` reporting) and `fleet/bridge/src/backend.rs` (`probe`) into the shared bridge, keeping protocol v1 backwards-compatible with `carla/sim/moq_carla_sim/bridge.py` (only emitting status events when negotiated or bumping protocol cleanly with updated Python tests).
-- **Retire `fleet/bridge/` duplication:**
-  - Delete `fleet/bridge/src/protocol.rs`, `socket.rs`, `slots.rs`, `vulkan.rs`, `ffi.rs`, `godot.rs`, `fleet/bridge/include/fleet_bridge.h`, and `fleet/bridge/Cargo.toml`, preserving `fleet/bridge/godot-probe/` and `fleet/bridge/godot-probe.sh` (moved under `fleet/probe/` or `fleet/`).
-  - Wire `just gpu-bridge-check` (and keep `just carla-build-check` + `just carla-sim-check` green) into `just ci`, with offline unit tests covering protocol round-trips, slot lifecycle, backend selection, and negative-capacity admission.
+  - **Fix `vulkan` SPS/PPS probing (`stream.rs:566,651`):** CARLA's current `probe()` feeds a synthetic CPU `Surface::I420` gray frame to extract Annex-B SPS/PPS, which `moq-video` 0.22.11's `vulkan` (RADV) backend rejects (`"this encoder requires an external Vulkan image"`). Replace or adapt that probe for the `vulkan` backend (e.g., extracting SPS/PPS from an external Vulkan probe image or deferring `Event::Config` to the first real external-Vulkan IDR) and verify live on an AMD RADV host (`desktop`).
+  - **Keep CARLA ungated by default:** Port `fleet/bridge/src/capacity.rs` (`EncoderCapacity`, `Admission`, deterministic HD→SD downgrade/refusal, and `Event::Status`) and `fleet/bridge/src/backend.rs` (`probe`) into the shared bridge, but default `Admission` to **unbounded/ungated** when no explicit capacity or startup probe is configured (never `0 HD / 0 SD`, which would silently refuse every CARLA stream before `bridge-gate.md` wires Fleet's startup probe). Keep protocol v1 backwards-compatible with `carla/sim/moq_carla_sim/bridge.py`.
+- **Retire `fleet/bridge/` duplication & update all dependents:**
+  - Delete `fleet/bridge/src/protocol.rs`, `socket.rs`, `slots.rs`, `vulkan.rs`, `ffi.rs`, `godot.rs`, `fleet/bridge/include/fleet_bridge.h`, and `fleet/bridge/Cargo.toml`, moving/retaining `fleet/bridge/godot-probe/`, `fleet/bridge/godot-probe.sh`, `fleet/bridge/tests/gpu.rs`, and `fleet/bridge/examples/smoke.rs` under `fleet/probe/` or `shared/gpu-bridge/` cleanly.
+  - Update `justfile` (`carla-bridge-check`, `carla-bridge-gpu`, `fleet-bridge-check`, `fleet-bridge-gpu` → unified `gpu-bridge-check` / `gpu-bridge-gpu`, keeping `fleet-bridge-gpu` wired to the probe or updating `bridge-gate.md` in sync) so `just ci`, `just carla-build-check`, and `just carla-sim-check` stay green.
+- **Live GPU & bullseye validation:**
+  - Run offline unit tests (`just ci`) covering protocol round-trips, slot lifecycle, backend selection, and admission.
+  - Verify live on Linux GPU hosts: `just carla-bridge-gpu` (or `gpu-bridge-gpu`) on NVIDIA NVENC, the `vulkan` external-image probe + encode path on AMD RADV (`desktop`), and the Debian bullseye bridge build (`carla/build/build.sh` bridge stage).
+
+## Hosts
+
+- linux - requires Linux GPU hosts (NVIDIA NVENC + AMD RADV) to verify live bridge GPU tests, `vulkan` SPS/PPS probing, and the Debian bullseye bridge container build
 
 ## Related
 

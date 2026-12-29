@@ -21,7 +21,7 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#14880](https://github.com/moq-dev/moq/issues/14880) lands and is published in `@moq/room` and `@moq/watch` on npm (headless `Member` `visible`/`target`, `retry()`, screen `user` metadata, latest-only `Chat.Consumer`). Check: `gh issue view 14880 --repo moq-dev/moq` is closed and published npm declarations expose those APIs.
+- moq-dev/moq: [moq-dev/moq#14880](https://github.com/moq-dev/moq/issues/14880) lands and is published in `@moq/room` and `@moq/watch` on npm (headless `Member` `visible`/`target`, `connection` pass-through to `member.player`, `retry()`, screen `user` metadata, latest-only `Chat.Consumer`). Check: `gh issue view 14880 --repo moq-dev/moq` is closed and published npm declarations expose those APIs.
 - moq-dev/moq: [moq-dev/moq#14881](https://github.com/moq-dev/moq/issues/14881) lands and is published in `@moq/net` on npm (datagram consumers follow broadcast route upgrades). Check: `gh issue view 14881 --repo moq-dev/moq` is closed and published `@moq/net` includes the fix.
 
 ## Related

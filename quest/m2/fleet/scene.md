@@ -2,7 +2,7 @@
 
 ## Goal
 
-A headless-capable Godot 4 Forward+ project (`fleet/sim`) runs 16+ simultaneously simulated mixed autonomous agents (cars, wheeled ground robots, and quadcopter drones) at a fixed 30 Hz physics/autonomy step inside a realistic, openly licensed PBR urban/warehouse yard with proper lighting and shadows, activating each agent's `sd`/`hd` `SubViewport` cameras strictly on demand via `fleet/bridge`, with an asset license manifest and recorded visual review screenshots against the CARLA realism bar.
+A headless-capable Godot 4 Forward+ project (`fleet/sim`) runs 16+ simultaneously simulated mixed autonomous agents (cars, wheeled ground robots, and quadcopter drones) at a fixed 30 Hz physics/autonomy step inside a realistic, openly licensed PBR urban/warehouse yard with proper lighting and shadows, activating each agent's `sd`/`hd` `SubViewport` cameras strictly on demand via `shared/gpu-bridge`, with an asset license manifest and recorded visual review screenshots against the CARLA realism bar.
 
 ## Plan
 
@@ -17,7 +17,7 @@ Implementation guidance:
   - Fixed 30 Hz step with deterministic autonomous patrol/waypoint routes (road lanes for cars, yard/warehouse lanes for wheeled robots, 3D altitude corridors for drones) plus simple obstacle/collision avoidance and automatic unstuck/respawn.
   - Accept external teleop commands per agent (`drive` for cars, differential `twist` for ground robots, 6-DoF/velocity+yaw for drones, plus `estop`/`respawn` and world park/wake) and emit 30 Hz pose/telemetry snapshots over a documented local Unix-socket JSON IPC protocol (`fleet/sim` ↔ `fleet/worker`, documented in `fleet/README.md`), returning cleanly to autonomy when released.
   - Park physics/rendering cleanly when zero viewers or status subscribers are connected (mirroring `carla/sim`, `boy/rs`, and `pointcloud/rs`).
-- **On-demand cameras:** Each agent exposes a front/gimbal camera (and optional overview/chase cam) whose `SubViewport` renders 0 frames until demanded by `fleet/bridge`.
+- **On-demand cameras:** Each agent exposes a front/gimbal camera (and optional overview/chase cam) whose `SubViewport` renders 0 frames until demanded by `shared/gpu-bridge`.
 - Render and inspect real screenshots from multiple agents (car POV, drone aerial POV, robot POV, yard overview) to verify visual realism, and add automated scene/autonomy sanity checks runnable without a GUI.
 
 ## Required

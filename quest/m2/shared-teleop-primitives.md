@@ -2,7 +2,7 @@
 
 ## Goal
 
-Provide one small demo-local Rust crate (`shared/rs`, member of root `Cargo.toml`) for viewer announcement following, identity-bound exclusive teleop leases, and multi-track demand parking—plus a matching `ControlPublisher` / `LeaseClient` helper in `@moq-demos/ui`—and migrate `world/rs`, `boy/rs`, and `pointcloud/rs` onto it so `fleet/worker` and `stage/` inherit one tested implementation instead of copying a fourth and fifth variant.
+Provide one small demo-local Rust crate (`shared/rs`, member of root `Cargo.toml`) for viewer announcement following, identity-bound exclusive teleop leases, and multi-track demand parking—plus a matching `ControlPublisher` / `LeaseClient` helper in `@moq-demos/ui`—and migrate `world/rs`, `boy/rs`, and `pointcloud/rs` onto it so `fleet/worker` and `stage/godot/rs` (plus `fleet/web` and `stage/web` in TypeScript) inherit one tested implementation instead of copying a fourth and fifth variant.
 
 ## Plan
 
@@ -11,7 +11,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 
 Implementation guidance:
 - **Rust crate (`shared/rs/`, package `moq-demos-common`, added to root `Cargo.toml`):**
-  - `ViewerFollower`: bounded `MAX_VIEWERS` announcement follower over `moq_net::origin::Consumer` with race-free task abort (`stop()` awaits task exit before emitting `Left`) and publisher-identity tracking, replacing the duplicated `follow_viewers` / `follow_viewer` loops in `world/rs/src/input.rs` (271 LoC) and `boy/rs/src/input.rs` (491 LoC).
+  - `ViewerFollower`: announcement follower over `moq_net::origin::Consumer` with an optional per-demo concurrency limit (`max_viewers: Option<usize>` — `Some(16)` for `world/rs`, `None` for `boy/rs` so crowd-controlled games keep following every announced viewer without silently dropping the 17th player), race-free task abort (`stop()` awaits task exit before emitting `Left`), and publisher-identity tracking, replacing the duplicated `follow_viewers` / `follow_viewer` loops in `world/rs/src/input.rs` (271 LoC) and `boy/rs/src/input.rs` (491 LoC).
   - `ExclusiveLease<Id>`: exclusive per-agent lease keyed by `(pilotId, publisher_identity)` with configurable heartbeat watchdog (default 1 s), idle unchanged-command handback (default 30 s), and lease-scoped `estop` (clears on `reset_estop`, `respawn`, or lease expiry)—matching the wire contract shared by [`quest/m2/fleet/teleop.md`](/quest/m2/fleet/teleop.md) and [`quest/m3/stage/README.md`](/quest/m3/stage/README.md).
   - `DemandGate`: async wait helper over N `moq_net::track::Demand` handles (generalizing `pointcloud/rs/src/stream.rs:107-128`'s `kio::wait` loop) so multi-track producers park at zero CPU when unwatched.
   - Keep `shared/rs` strictly thin, demo-focused, and built exclusively on published `moq-net` / `moq-json` / `kio` crates (zero private protocol shims).
@@ -25,4 +25,5 @@ Implementation guidance:
 
 - [Build fleet teleop relay worker and embeddable web player](/quest/m2/fleet/teleop.md) - consumes `shared/rs` (`ViewerFollower`, `ExclusiveLease`, `DemandGate`) and `@moq-demos/ui/control`
 - [Build @moq/demo-stage wire contract and WebGL2 3DGS/glTF/video viewer](/quest/m3/stage/viewer.md) - consumes `@moq-demos/ui/control` for robot teleop leases
+- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - consumes `shared/rs` (`ViewerFollower`, `ExclusiveLease`, `DemandGate`) in `stage/godot/rs`
 - [Migrate MoQ Boy web session onto Watch.Player](/quest/m2/boy-watch-player.md) - companion cleanup simplifying `boy/web/src/game.ts`
