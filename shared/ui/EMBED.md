@@ -173,7 +173,7 @@ unsubscribe();
 session.close();
 ```
 
-`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
+`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, `log`, and `freezeRemaining` are also readable signals. The session exposes `freeze(durationMs = 3000)` for the network-freeze demo control. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call. Supplying `replyOrigin` disables the built-in freeze forwarding pump, so `freeze()` returns `false`.
 
 ## Adding a demo
 
