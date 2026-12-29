@@ -2,7 +2,7 @@
 
 ## Goal
 
-A thin Godot 4 C++ engine module + minimal reproducible engine patch (mirroring `carla/build/plugin/MoqBridge` and linking the shared GPU bridge C ABI from [`shared-gpu-bridge.md`](/quest/m2/fleet/shared-gpu-bridge.md)) allocates exportable Vulkan slots on Godot's device, copies a headless Godot 4 Forward+ `SubViewport` Vulkan render target on Godot's rendering queue into the bridge's published `moq-video` `frame::vulkan::Slot` with **zero CPU pixel readback**, encodes H.264 (`sd` 426×240 and `hd` 1280×720) through published `moq-video`, probes hardware encoder capacity at startup, proves real frames decode over a local `moq-relay`, and records pinned versions plus capture-to-MoQ latency in `fleet/README.md`.
+A thin Godot 4 C++ engine module + minimal reproducible engine patch (mirroring `carla/build/plugin/MoqBridge` and linking the fail-closed v2 `gpu_bridge.h` C ABI from [`gpu-bridge-v2-abi.md`](/quest/m2/fleet/gpu-bridge-v2-abi.md)) allocates exportable Vulkan slots on Godot's device, copies a headless Godot 4 Forward+ `SubViewport` Vulkan render target on Godot's rendering queue into the bridge's published `moq-video` `frame::vulkan::Slot` with **zero CPU pixel readback**, encodes H.264 (`sd` 426×240 and `hd` 1280×720) through published `moq-video`, probes hardware encoder capacity at startup, proves real frames decode over a local `moq-relay`, and records pinned versions plus capture-to-MoQ latency in `fleet/README.md`.
 
 ## Plan
 
@@ -16,7 +16,7 @@ Already landed on `main` (PR #23):
 
 Remaining work to close this gate:
 - **Thin Godot 4 C++ module + reproducible build (`fleet/build/`):**
-  - Link directly against the unified `shared/gpu-bridge` C ABI (`open`, `import`, `wanted`, `acquire`, `submit`, `close`) from [`shared-gpu-bridge.md`](/quest/m2/fleet/shared-gpu-bridge.md)—do not re-introduce a separate `fleet_bridge.h` or duplicate FFI/socket layer.
+  - Link directly against the unified `shared/gpu-bridge` v2 C ABI (`gpu_bridge_open`, `gpu_bridge_source_open` with atomic slot imports, tri-state `gpu_bridge_source_wanted`, linear-lease `gpu_bridge_source_acquire`/`submit`/`cancel`, `gpu_bridge_source_close`, `gpu_bridge_close`) from [`gpu-bridge-v2-abi.md`](/quest/m2/fleet/gpu-bridge-v2-abi.md)—do not re-introduce a separate `fleet_bridge.h`, link legacy `carla_bridge_*` v1 symbols, or duplicate the FFI/socket layer.
   - Keep the patch/module minimal and auditable against pinned Godot 4.7.2 source (reproducible via Nix derivation or Containerfile, far smaller and faster than UE4.26 CARLA).
   - Verify whether pinned Godot enables `VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`, and `timelineSemaphore` during Vulkan device creation, and patch device creation if any are missing.
   - Allocate the dedicated single-mip UNORM exportable images (`TRANSFER_DST | SAMPLED | STORAGE`) and timeline semaphores inside the Godot C++ module on Godot's Vulkan device and export them to `shared/gpu-bridge`.
@@ -34,8 +34,9 @@ Remaining work to close this gate:
 
 ## Required
 
-- [Unify CARLA and Fleet Vulkan bridges into one shared GPU bridge crate](/quest/m2/fleet/shared-gpu-bridge.md) - provides the shared C ABI, selectable `nvenc`/`vulkan` backend, and `Admission` layer that Godot's C++ module links against
+- [Design fail-closed v2 gpu_bridge.h C ABI for Godot Fleet while keeping CARLA v1 compat](/quest/m2/fleet/gpu-bridge-v2-abi.md) - provides the explicit `GpuBridge*` handle, atomic slot-import open, and linear-lease v2 C ABI (on top of `shared-gpu-bridge.md`) that Godot's C++ module links against
 
 ## Related
 
+- [Unify CARLA and Fleet Vulkan bridges into one shared GPU bridge crate](/quest/m2/fleet/shared-gpu-bridge.md) - underlying shared GPU bridge crate, selectable `nvenc`/`vulkan` backend, and `Admission` layer
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan

@@ -1,25 +1,27 @@
-# [S] Harden shared/ui EmbedElement, consolidate Vite plugins, and document submodule embed consumption
+# [S] Consolidate @moq-demos/ui CSP asset Vite plugin, package metadata, and submodule embed docs
 
 ## Goal
 
-Fix `EmbedElement` so invalid `url` attributes idle via `refuse("url", true)` before rethrowing (matching every other invalid attribute across embeds), add a shared `pathAttribute` helper removing repeated `Path.from` refusal boilerplate across demo elements, add missing `sideEffects` to `boy/web/package.json`, fold `sites/lib/media.ts`'s `libav-dev` middleware into `@moq-demos/ui/vite-plugin-libav` resolving `@moq/libav` from Vite's `config.root`, and document git-submodule consumption (including single-workspace `@moq/*` pinning and CSP `/assets/` hosting) in `shared/ui/EMBED.md`—closing `#27`.
+Promote `sites/lib/media.ts`'s `media(...packages)` prebuilt asset hoster into `@moq-demos/ui` (retiring the unused build-only `vite-plugin-libav.ts` and `vite-plugin-worklet.ts` undercut by PR #35), add missing `sideEffects` to `boy/web/package.json`, and document git-submodule consumption (including single-workspace `@moq/*` pinning and CSP `/assets/` hosting) in `shared/ui/EMBED.md`—closing `#27`.
 
 ## Plan
 
 Decided 2026-12-28 (maintainer, `/quest-plan` interview):
-- ✅ Keep git-submodule TypeScript consumption for external host apps (matching `moq-dev/moq.pro`'s decision on `#27`) and focus this quest on hardening `EmbedElement`, unifying Vite/libav dev+build plugins in `@moq-demos/ui`, and documenting the submodule contract in `shared/ui/EMBED.md` (rejected: adding a `rolldown` pre-bundled ESM + `.d.ts` publishing pipeline now). Why: avoids publishing/release ceremony while fixing real cross-embed bugs and eliminating per-package Vite/attribute duplication.
+- ✅ Keep git-submodule TypeScript consumption for external host apps (matching `moq-dev/moq.pro`'s decision on `#27`) and focus this quest on unifying Vite asset hosting in `@moq-demos/ui`, fixing package metadata, and documenting the submodule contract in `shared/ui/EMBED.md` (rejected: adding a `rolldown` pre-bundled ESM + `.d.ts` publishing pipeline now). Why: avoids publishing/release ceremony while fixing real cross-embed host friction.
+
+Decided 2026-12-29 (afk, `/quest-afk`):
+- ✅ Replace the obsolete `libav-dev` consolidation step (undercut when PR #35 `9c35b34` deleted `libav-dev` and switched `sites/lib/media.ts` to `media(...packages)` serving prebuilt `@moq/watch`/`@moq/publish` `assets/*` in both dev and build) with promoting `media(...packages)` into `@moq-demos/ui/vite-plugin-moq-assets` and retiring the dead `vite-plugin-libav.ts` + `vite-plugin-worklet.ts` exports; hand off `EmbedElement` `url` refusal and shared attribute parsing to the parallel breaking-contract quest [`embed-fail-closed-contract.md`](/quest/m2/embed-fail-closed-contract.md) (rejected: keeping dead `vite-plugin-libav.ts` alongside `sites/lib/media.ts`; implementing `pathAttribute` here only for `embed-fail-closed-contract.md` to immediately delete it). Why: eliminates conflicting/build-only asset plugins, closes PR #35's flagged `plan_override`, and avoids double-churning `shared/ui/src/embed.ts` and the five demo elements.
 
 Implementation guidance:
-- **`shared/ui/src/embed.ts`:**
-  - In `attributeChangedCallback` / `set url`, wrap `new URL(value)` in `try { ... } finally { this.refuse("url", !valid); }` so invalid URLs both **idle the element (`refuse("url", true)`) and rethrow** (matching the existing `boy`, `world`, and `pointcloud` behavior asserted by `pointcloud/web/src/element.test.ts:46`), clearing refusal when repaired or unset.
-  - Add a protected `pathAttribute(name, signal, fallback)` helper on `EmbedElement` with the same refuse-and-rethrow semantics so `boy/web/src/element.ts`, `world/web/src/element.ts`, and `pointcloud/web/src/element.ts` drop their duplicated `try { Moq.Path.from(...) } finally { this.refuse(...) }` wrappers.
-  - Add unit tests in `shared/ui/src/embed.test.ts` verifying invalid `url` attributes throw, idle the element, and recover when fixed.
-- **Package & Vite plugin consolidation:**
+- **Vite prebuilt-asset plugin consolidation (`shared/ui/`, `sites/`):**
+  - Move `sites/lib/media.ts` (`media(...packages)` and `prebuilt(root, packages)`) and its unit tests (`sites/lib/media.test.ts`) into `@moq-demos/ui` (`shared/ui/src/vite-plugin-moq-assets.ts`, exported as `@moq-demos/ui/vite-plugin-moq-assets`), preserving `createRequire(join(root, "package.json")).resolve(pkg)` resolution from Vite's `config.root` and identical collision detection across packages.
+  - Delete the unreferenced `shared/ui/src/vite-plugin-libav.ts` (build-only, broken in `vite dev`) and `shared/ui/src/vite-plugin-worklet.ts` plus their `shared/ui/package.json` exports (and `rolldown` devDependency in `shared/ui/package.json` if nothing else in `shared/ui` imports it).
+  - Update `sites/pub/vite.config.ts` and `sites/watch/vite.config.ts` to import `media` from `@moq-demos/ui/vite-plugin-moq-assets` and delete `sites/lib/media.ts` / `sites/lib/media.test.ts`.
+- **Package metadata:**
   - Add `"sideEffects": ["./src/element.ts"]` to `boy/web/package.json` (matching `carla/web`, `world/web`, and `pointcloud/web`).
-  - Move `sites/lib/media.ts`'s `libav-dev` Vite dev-server middleware into `shared/ui/src/vite-plugin-libav.ts` (so `@moq-demos/ui/vite-plugin-libav` handles both `serve` and `build`), resolving `@moq/libav` from Vite's `config.root` via `createRequire(join(root, "package.json")).resolve("@moq/libav")` (matching `buildStart()`—never `import.meta.resolve` from `shared/ui`, which does not depend on `@moq/libav`). Only attach the `libav()` plugin in packages that declare `@moq/libav` (`sites/`, `hang/app/`, `voice/`, or any demo opting into hosted `/assets/`), and smoke-test `just pub-dev` / `just watch-dev` so isolated workspace resolution is verified in dev mode too.
 - **Documentation (`shared/ui/EMBED.md`):**
-  - Explicitly document submodule consumption for external host repos (`moq.dev`, `moq.pro`, `kixel.ai`), including how a host with its own `moq` git submodule pins `@moq/*` to a single workspace copy so lent `Moq.Connection` instances never cross package boundaries, and how to host `/assets/` under strict CSP.
-- Verify `just ci` passes across all workspace packages.
+  - Explicitly document submodule consumption for external host repos (`moq.dev`, `moq.pro`, `kixel.ai`), including how a host with its own `moq` git submodule pins `@moq/*` to a single workspace copy so lent `Moq.Connection` instances never cross package boundaries, and how to wire `@moq-demos/ui/vite-plugin-moq-assets` + `assets("/assets/")` under a strict CSP (without `blob:` worklets).
+- Verify `just ci` passes across all workspace packages and smoke-check `just pub-dev` / `just watch-dev` `/assets/` serving.
 
 ## Closes
 
@@ -27,4 +29,5 @@ Implementation guidance:
 
 ## Related
 
+- [Make @moq-demos/ui EmbedElement fail-closed on lent connections, theme tokens, and attributes](/quest/m2/embed-fail-closed-contract.md) - parallel companion quest hardening `EmbedElement`'s runtime/type contract without file overlap
 - [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - removes the remaining Solid JSX host-build caveat from `shared/ui/EMBED.md`
