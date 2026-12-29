@@ -15,6 +15,7 @@ type ConnectionProps = NonNullable<ConstructorParameters<typeof Watch.Net.Connec
 type PlayerProps = NonNullable<ConstructorParameters<typeof Watch.Player>[0]>;
 
 class StubConnection {
+	readonly props: ConnectionProps;
 	readonly enabled: Signal<boolean>;
 	readonly error = new Watch.Signals.Signal<Error | undefined>(undefined);
 	readonly failure = new Watch.Signals.Signal<Error | undefined>(undefined);
@@ -26,6 +27,7 @@ class StubConnection {
 	closed = 0;
 
 	constructor(props: ConnectionProps = {}) {
+		this.props = props;
 		this.enabled = Watch.Signals.Signal.from(props.enabled ?? true) as Signal<boolean>;
 		this.url = Watch.Signals.Signal.from(props.url) as Signal<URL | undefined>;
 		this.tokens = Watch.Signals.Signal.from(
@@ -149,10 +151,14 @@ test("transient first dial retries while terminal static credentials stop", asyn
 	const clock = manual.install();
 	const state = setup(page("#jwt=static-token"));
 	const teardown = await state.mount();
+	expect(state.connections[0].props.backoff?.max).toEqual(Watch.Clock.Duration.secs(5));
+	const errors: string[] = [];
+	const originalError = console.error;
+	console.error = (...args: unknown[]) => errors.push(args.join(" "));
 	state.connections[0].error.set(new Error("relay temporarily unreachable https://relay.test/?jwt=secret"));
 	await settle();
 	expect(state.connections[0].enabled.peek()).toBe(false);
-	await manual.advance(Duration.millis(200));
+	window.dispatchEvent(new Event("online"));
 	expect(state.connections[0].enabled.peek()).toBe(true);
 	state.connections[0].transport.set({});
 	state.connections[0].error.set(undefined);
@@ -166,6 +172,10 @@ test("transient first dial retries while terminal static credentials stop", asyn
 	expect(state.connections[0].enabled.peek()).toBe(false);
 	expect((document.querySelector("#message") as HTMLElement).textContent).toContain("expired");
 	expect((document.querySelector("#message") as HTMLElement).textContent).not.toContain("static-token");
+	state.connections[0].failure.set(new Error("diagnostic https://relay.test/?jwt=secret"));
+	await settle();
+	console.error = originalError;
+	expect(errors.join(" ")).not.toContain("secret");
 	teardown();
 	clock.close();
 });

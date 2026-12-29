@@ -35,7 +35,13 @@ async function request(
 	if (response.status === 429 || response.status >= 500)
 		throw new Unavailable(`Try credentials refused (${response.status}).`);
 	if (!response.ok) throw new Error(`Try credentials refused (${response.status}).`);
-	const token = await response.json();
+	let parsed: unknown;
+	try {
+		parsed = await response.json();
+	} catch {
+		throw new Unavailable("Try service returned invalid credentials.");
+	}
+	const token = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
 	const expiresAt = typeof token?.expiresAt === "string" ? Date.parse(token.expiresAt) : Number.NaN;
 	if (
 		token?.project !== "try" ||
@@ -49,7 +55,7 @@ async function request(
 		(route === "token" && (typeof token.publishToken !== "string" || !token.publishToken))
 	)
 		throw new Error("Invalid try credentials.");
-	return { ...token, expiresAt: new Date(expiresAt) };
+	return { ...token, expiresAt: new Date(expiresAt) } as TryToken | TryWatch;
 }
 
 export async function publish(api: string): Promise<TryToken> {

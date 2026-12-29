@@ -166,6 +166,7 @@ export async function mount(
 	let lastFailure: unknown;
 	let lastAudioError: unknown;
 	let renewing = false;
+	let renewalRetries = 0;
 	let renewAbort: AbortController | undefined;
 	const renew = async (restart = false) => {
 		if (closed || renewing || !config.needsTryToken) return;
@@ -182,13 +183,24 @@ export async function mount(
 			if (closed) return;
 			tokens.set([minted.watchToken]);
 			expiry.set(minted.expiresAt.getTime());
+			renewalRetries = 0;
 			if (restart) enabled.set(true);
 			operatorError.set(undefined);
 		} catch (error) {
 			if (closed) return;
-			if (!isRetryable(error)) {
+			if (!isRetryable(error) && restart) {
 				terminalError.set("The try relay refused its watch credentials.");
 				enabled.set(false);
+			} else if (!isRetryable(error)) {
+				log(error);
+				const delay = connectionRetryDelay(renewalRetries++);
+				void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay)).then(
+					() => {
+						const at = expiry.peek();
+						if (!closed && at !== undefined && at > Date.now()) void renew();
+					},
+					() => {},
+				);
 			} else log(error);
 		} finally {
 			if (renewAbort === controller) renewAbort = undefined;
