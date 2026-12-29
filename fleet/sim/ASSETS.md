@@ -15,6 +15,11 @@ The two generated models are compact glTF 2.0 PBR meshes authored by the generat
 repository. Their materials use the metallic-roughness workflow and are deliberately free of
 external texture paths. The scene adds spinning rotor nodes and a gimbal mount at runtime.
 
+The generated van, warehouse robot, and quadcopter are the source-authored MIT assets for this
+demo. They are intentionally deterministic and self-contained so a clean checkout can reproduce
+the exact glTF bytes. Their PBR materials, wheel hubs, sensor mast, gimbal camera, motors, and
+rotors are part of the model inventory. The Cesium truck is the external CC-BY reference vehicle.
+
 The yard itself is generated from Godot `MeshInstance3D` PBR materials. It contains asphalt,
 painted lane markings, loading docks, warehouse cladding, safety bollards, pallets, signs, and
 area lights. No downloaded environment bundle or opaque binary shader is required.
