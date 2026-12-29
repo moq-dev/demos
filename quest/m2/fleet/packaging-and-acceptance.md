@@ -22,7 +22,8 @@ Implementation guidance:
 ## Required
 
 - [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - provides the realistic 16-agent PBR scene and asset manifest
-- [Build fleet teleop relay worker and embeddable web player](/quest/m2/fleet/teleop.md) - provides the MoQ relay worker and web player exercised in acceptance
+- [Build Rust fleet teleop relay worker](/quest/m2/fleet/worker.md) - provides the MoQ relay worker exercised in acceptance
+- [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - provides the `@moq/demo-fleet` browser player exercised in acceptance
 
 ## Closes
 

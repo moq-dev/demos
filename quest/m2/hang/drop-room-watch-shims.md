@@ -15,14 +15,14 @@ Implementation guidance:
 - **`hang/app/src/room/local.ts`:**
   - Remove the manual `Metadata.serve(this.core.screen.broadcast, ...)` (`local.ts:98`) once `@moq/room` `Local` serves screen-share user metadata directly.
 - **`hang/app/src/room/metadata.ts` (646 LoC):**
-  - Remove the `origin.request(active.path, { identity: active.identity })` datagram resubscribe workaround (`metadata.ts:426`) once `@moq/net` datagram consumers follow WebSocket→WebTransport route upgrades automatically.
+  - Remove the `origin.request(active.path, { identity: active.identity })` datagram resubscribe workaround (`metadata.ts:426`) once `@moq/net` publishes the `DatagramFront` route-replacement fix ([moq-dev/moq#14549](https://github.com/moq-dev/moq/pull/14549), closing `#14881` as a duplicate of `#14468`; merged on `main` 2026-12-27, not yet in published `0.22.3`).
   - Replace the 65-line manual `Json.Window.Decoder` loop (`metadata.ts:594-646`) with `@moq/room` `Chat.Consumer`'s latest-only reader.
 - Keep `hang/app/src/room/` on `@moq/clock` rather than wall-clock globals (`AGENTS.md`), update unit tests (`watch.test.ts`, `local.test.ts`, `metadata.test.ts`), and verify `just ci`.
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#14880](https://github.com/moq-dev/moq/issues/14880) lands and is published in `@moq/room` and `@moq/watch` on npm (headless `Member` `visible`/`target`, `connection` pass-through to `member.player`, `retry()`, screen `user` metadata, latest-only `Chat.Consumer`). Check: `gh issue view 14880 --repo moq-dev/moq` is closed and published npm declarations expose those APIs.
-- moq-dev/moq: [moq-dev/moq#14881](https://github.com/moq-dev/moq/issues/14881) lands and is published in `@moq/net` on npm (datagram consumers follow broadcast route upgrades). Check: `gh issue view 14881 --repo moq-dev/moq` is closed and published `@moq/net` includes the fix.
+- moq-dev/moq: [moq-dev/moq#14880](https://github.com/moq-dev/moq/issues/14880) lands and is published in `@moq/room` and `@moq/watch` on npm (`Player.retry()` / `Member.retry()`, `Room`/`Remote` default video/audio forwarding, screen `user` metadata, latest-only `Chat.Consumer`; `connection` forwarding and `Member` video options are already on `main` for `0.23.0`). Check: `gh issue view 14880 --repo moq-dev/moq` is closed and published npm declarations expose those APIs.
+- moq-dev/moq: `@moq/net` `> 0.22.3` carrying the `DatagramFront` broadcast route-upgrade fix merged on `main` is published on npm. Check: `npm view @moq/net version` reports `> 0.22.3` and the published package's `DatagramFront` implementation/changelog includes route-replacement re-attachment.
 
 ## Related
 

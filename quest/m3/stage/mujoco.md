@@ -2,9 +2,11 @@
 
 ## Goal
 
-Ship a headless CPU MuJoCo robotics producer (`stage/mujoco/`, `moq-stage-mujoco`) publishing a live multi-robot bay over the Stage v1 MoQ wire contract—complete with openly licensed articulated robot `.glb` meshes, coarse/fine `.spz` 3D Gaussian Splat bay environment, 30 Hz binary pose/camera streams, interactive anonymous teleop with exclusive per-robot leases, and live MoQ `.hang` video texture support (`--camera-video` on-demand wrist cam or `--video-broadcast` external stream)—verified end-to-end in `<moq-stage>` against a local `moq-relay` with measured bitrate savings recorded in `stage/README.md` and `stage/` linked from root `README.md`.
+Ship a headless CPU MuJoCo robotics producer (`stage/mujoco/`, `moq-stage-mujoco`) publishing a live multi-robot bay over the Stage v1 MoQ wire contract—complete with openly licensed articulated robot `.glb` meshes, coarse/fine `.spz` 3D Gaussian Splat bay environment, 30 Hz binary pose/camera streams, interactive anonymous teleop with exclusive per-robot leases, and live MoQ `.hang` video texture support (`--camera-video` on-demand wrist cam or `--video-broadcast` external stream)—validated offline against `stage/fixtures/` golden vectors in `just ci` and via a local `moq-relay` track-level smoke test (`just stage-mujoco`).
 
 ## Plan
+
+Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`godot.md`](/quest/m3/stage/godot.md) once [`contract.md`](/quest/m3/stage/contract.md) lands; live browser verification against `<moq-stage>`, review screenshots, measured bitrate tables, and root `README.md` linking run in [`acceptance.md`](/quest/m3/stage/acceptance.md).
 
 Implementation guidance:
 - **Package & runtime (`stage/mujoco/`):**
@@ -28,14 +30,16 @@ Implementation guidance:
 - **Live MoQ video texture feeds (both modes):**
   - `--video-broadcast <path>`: declare an existing live `.hang` broadcast (e.g. a webcam via `moq.pub` or synthetic test stream) in `manifest.videoTextures` bound to the bay's 3D monitor mesh—requires zero OpenGL/EGL or video encoder inside MuJoCo.
   - `--camera-video`: render the robot's wrist/front camera offscreen at 320×240 @ 15 fps strictly while watched (`track.demand()`), encode Annex-B H.264 in software (`av` / libx264 zerolatency), publish via `moq.media.TrackProducer.video` on `stage/{name}/cam/wrist.hang`, and bind it in `manifest.videoTextures` onto the bay monitor and wrist frustum.
-- **Checks, dev recipes & end-to-end verification:**
-  - Wire offline Python checks (`ruff`, `pyright`, `pytest` covering bidirectional coordinate conversion, binary `state` compatibility with `viewer.md` golden fixtures, lease arbitration/hijack prevention/idle timeout/estop-clear/watchdog handback, and demand parking including camera video demand) into `justfile` (`just check-stage`, called from `just check`, plus `just stage-mujoco`). Follow `carla/sim/tests/conftest.py` by stubbing `moq` and `mujoco` in unit tests so `just ci` runs offline without the MuJoCo/MoQ venv.
-  - Exercise end-to-end against a local `moq-relay` + `<moq-stage>` in a real browser: verify `.spz` + `.glb` depth compositing, coarse->fine LOD upgrade, camera switching + free-cam unlock, live video texture playback, and interactive IK/drive teleop; capture review screenshots and record measured steady-state `state` kbps + one-time asset MB vs equivalent 1080p30 H.264 in `stage/README.md`, and add `stage/` to the root `README.md` demos table.
+- **Checks, dev recipes & relay smoke verification:**
+  - Wire offline Python checks (`ruff`, `pyright`, `pytest` covering bidirectional coordinate conversion, binary `state` and JSON compatibility with `stage/fixtures/` golden vectors from [`contract.md`](/quest/m3/stage/contract.md), lease arbitration/hijack prevention/idle timeout/estop-clear/watchdog handback, and demand parking including camera video demand) into `justfile` (`just check-stage`, called from `just check`, plus `just stage-mujoco`). Follow `carla/sim/tests/conftest.py` by stubbing `moq` and `mujoco` in unit tests so `just ci` runs offline without the MuJoCo/MoQ venv.
+  - Exercise `moq-stage-mujoco` against a local `moq-relay` verifying live `manifest`, SHA-256 `assets/{sha256}`, 30 Hz binary `state` keyframes/deltas, `status`, demand park/wake, exclusive teleop lease round-trips, and both `--video-broadcast` and `--camera-video` tracks cleanly (real browser `<moq-stage>` visual verification, screenshots, and `stage/README.md` bitrate benchmarks run in [`acceptance.md`](/quest/m3/stage/acceptance.md)).
 
 ## Required
 
-- [Build @moq/demo-stage wire contract and WebGL2 3DGS/glTF/video viewer](/quest/m3/stage/viewer.md) - defines the Stage v1 wire contract, golden vectors, and `<moq-stage>` browser viewer verified end-to-end here
+- [Define Stage v1 wire specification and golden binary/JSON test vectors](/quest/m3/stage/contract.md) - defines the Stage v1 wire contract and `stage/fixtures/` golden vectors targeted here
 
 ## Related
 
-- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel second engine adapter proving the same wire contract and viewer
+- [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer implementing the same Stage v1 contract
+- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel second engine adapter proving the same wire contract
+- [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - integrates and benchmarks MuJoCo + `<moq-stage>` in a real browser
