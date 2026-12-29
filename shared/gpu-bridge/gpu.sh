@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Select a hardware test by PCI display controller. Stale driver libraries
-# alone do not count. CARLA_GPU_ROOT prefixes probed paths in the offline test.
+# alone do not count. A host without a GPU skips the test, or fails it when
+# GPU_BRIDGE_REQUIRED is set. GPU_BRIDGE_LOADER names a directory with a Vulkan
+# loader to use before the host's. CARLA_GPU_ROOT prefixes probed paths in the offline test.
 set -euo pipefail
 
 root="${CARLA_GPU_ROOT:-}"
@@ -17,6 +19,10 @@ done
 shopt -u nullglob
 
 if [[ -z "$gpu" && -z "$amd" ]]; then
+    if [[ -n "${GPU_BRIDGE_REQUIRED:-}" ]]; then
+        echo "bridge-gpu: no NVIDIA or AMD GPU on this host" >&2
+        exit 1
+    fi
     echo "bridge-gpu: skipped, no NVIDIA or AMD GPU on this host" >&2
     exit 0
 fi
@@ -51,7 +57,7 @@ else
 fi
 
 vulkan=
-for candidate in "$driver" "$root/run/opengl-driver/lib" "$root/run/current-system/sw/lib" "$root/usr/lib64" "$root/usr/lib/x86_64-linux-gnu" "$root/usr/lib"; do
+for candidate in "${GPU_BRIDGE_LOADER:-}" "$driver" "$root/run/opengl-driver/lib" "$root/run/current-system/sw/lib" "$root/usr/lib64" "$root/usr/lib/x86_64-linux-gnu" "$root/usr/lib"; do
     if [[ -n "$candidate" && -e "$candidate/libvulkan.so.1" ]]; then
         vulkan="$candidate"
         break

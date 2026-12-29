@@ -1908,6 +1908,7 @@ dependencies = [
  "hang",
  "hex",
  "kio",
+ "libc",
  "moq-demos-common",
  "moq-json",
  "moq-mux",

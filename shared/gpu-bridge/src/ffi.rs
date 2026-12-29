@@ -18,7 +18,7 @@ use moq_video::frame::vulkan::Handles;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
-use crate::{Bridge, Device, Format, Hardware, Options, Previous, Size, Source};
+use crate::{Bridge, Capacity, Device, Format, Hardware, Options, Previous, Size, Source};
 
 thread_local! {
 	static ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
@@ -228,26 +228,21 @@ pub unsafe extern "C" fn gpu_bridge_open(abi_version: u32, cfg: *const GpuBridge
 			bail!("empty socket path");
 		}
 		let hardware = v2_backend(config.backend)?;
-		let (capacity, probe_capacity) = match config.capacity_mode {
-			0 if config.hd == 0 && config.sd == 0 => (None, false),
-			1 => (
-				Some(crate::EncoderCapacity {
-					hd: config.hd as usize,
-					sd: config.sd as usize,
-				}),
-				false,
-			),
-			2 if config.hd == 0 && config.sd == 0 => (None, true),
+		let counts = crate::EncoderCapacity {
+			hd: config.hd as usize,
+			sd: config.sd as usize,
+		};
+		let none = counts == Default::default();
+		let capacity = match config.capacity_mode {
+			0 if none => Capacity::Unlimited,
+			1 => Capacity::Limited(counts),
+			2 if !none => Capacity::Probe(counts),
 			_ => bail!("invalid capacity configuration"),
 		};
 		init_log();
 		Ok(Box::into_raw(Box::new(Bridge::start(
 			socket,
-			Options {
-				hardware,
-				capacity,
-				probe_capacity,
-			},
+			Options { hardware, capacity },
 		)?)))
 	})
 }

@@ -1,7 +1,0 @@
-set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
-
-check:
-    ./check.sh
-
-run *args:
-    godot --path . -- {{ args }}

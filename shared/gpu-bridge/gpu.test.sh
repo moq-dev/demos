@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline regression for gpu.sh's GPU detection against a fake host root.
 set -euo pipefail
-unset GPU_BRIDGE_BACKEND
+unset GPU_BRIDGE_BACKEND GPU_BRIDGE_REQUIRED GPU_BRIDGE_LOADER
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"
@@ -43,6 +43,7 @@ expect_error() {
 # No /sys at all, like a Mac.
 mkdir -p "$tmp/root"
 expect_skip "no sysfs"
+GPU_BRIDGE_REQUIRED=1 expect_error "required GPU" "no NVIDIA or AMD GPU"
 
 # Leftover NVIDIA libraries with only an Intel GPU, plus an NVIDIA
 # non-display function (an audio controller), must still skip.
@@ -77,6 +78,14 @@ expect_error "no driver libraries" "no driver libraries"
 touch "$tmp/root/usr/lib/x86_64-linux-gnu/"{libcuda.so.1,libnvidia-encode.so.1}
 rm "$tmp/root/usr/lib/x86_64-linux-gnu/libvulkan.so.1"
 expect_error "no Vulkan loader" "no Vulkan loader"
+
+# A packaged loader stands in for the host's, and wins over it.
+mkdir "$tmp/loader"
+touch "$tmp/loader/libvulkan.so.1"
+GPU_BRIDGE_LOADER="$tmp/loader" run
+grep -Fxq "ran nvenc $tmp/root/usr/lib/x86_64-linux-gnu:$tmp/loader" "$tmp/out"
+GPU_BRIDGE_LOADER="$tmp/loader" GPU_BRIDGE_BACKEND=vulkan run
+grep -Fxq "ran vulkan " "$tmp/out"
 
 # NixOS: the driver and loader live in separate directories.
 mkdir -p "$tmp/root/run/opengl-driver/lib" "$tmp/root/run/current-system/sw/lib"

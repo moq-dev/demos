@@ -328,10 +328,67 @@ fleet-bridge-check:
     ./fleet/build/preflight.test.sh
 
 fleet-sim-check:
-    ./fleet/sim/check.sh
+    python3 fleet/sim/tests/contract_test.py
+    ruff check fleet/run
+    ruff format --check fleet/run
+    shellcheck -x fleet/systemd/*.sh
+    fleet/systemd/install-user-service.test.sh
 
-# Godot Forward+ handle and synchronization probe.
+# Godot Forward+ handle and synchronization probe, on the packaged engine.
 [working-directory("shared/gpu-bridge")]
 fleet-bridge-gpu:
-    ./gpu.sh ./godot-probe.sh
+    if [[ -z "${GODOT_BIN:-}" ]]; then \
+        exec nix develop --accept-flake-config ../..#fleet --command just fleet-bridge-gpu; \
+    fi; \
+    ./gpu.sh ./godot-probe.sh; \
     ./gpu.sh cargo test --locked --test gpu -- --ignored
+
+fleet action="default" *args:
+    @just "fleet-{{ action }}" {{ args }}
+
+_fleet *args:
+    nix run --accept-flake-config .#fleet -- {{ args }}
+
+# Build the pinned engine and check the scene in the Nix sandbox, without a GPU or display.
+fleet-headless:
+    nix build --accept-flake-config --no-link --print-build-logs .#fleet-headless
+
+# Run the fleet against a relay on http://127.0.0.1:4453. Watch it with `just fleet web`.
+fleet-dev:
+    @just _fleet --local
+
+# Run the fleet, publishing to $MOQ_URL.
+fleet-worker:
+    @just _fleet
+
+[working-directory("fleet/web")]
+fleet-web url='http://127.0.0.1:4453':
+    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
+
+# Pilot each kind of agent from headless Chromium, on a Linux GPU host.
+fleet-smoke:
+    just _fleet --local -- just _smoke fleet/web smoke
+
+# Measure 16 agents and 32 cameras, with a browser watching, on a Linux GPU host.
+fleet-acceptance *args:
+    FLEET_SCRIPT=acceptance just _fleet {{ args }} -- just _smoke fleet/web latency.ts
+
+# Load the appliance into Podman, then check the scene in it with no network, GPU or display.
+fleet-image:
+    $(nix build --accept-flake-config --no-link --print-out-paths .#fleet-image) | podman load
+    podman run --rm --network none --entrypoint fleet-sanity localhost/moq-fleet:latest
+
+fleet-service-install:
+    ./fleet/systemd/install-user-service.sh
+
+fleet-service-enable:
+    systemctl --user enable --now fleet-worker.service
+
+fleet-service-disable:
+    systemctl --user disable --now fleet-worker.service
+
+fleet-service-status:
+    systemctl --user status fleet-worker.service
+
+fleet-service-logs:
+    journalctl --user -u fleet-worker.service -f
