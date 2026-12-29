@@ -127,8 +127,9 @@ export class ReplyForwarder {
 				if (!producer) return;
 				producers.set(name, producer);
 				if (CONTROL_TRACKS.has(name)) fixed.add(name);
-					announced = true;
-				}
+				if (!CONTROL_TRACKS.has(name)) this.#finished.set(false);
+				forward(name, producer);
+				announceIfReady();
 			} catch {
 				// A missing fixed/on-demand track is retried by the listing or catalog watcher.
 			} finally {
@@ -212,7 +213,11 @@ export class ReplyForwarder {
 						if (!CONTROL_TRACKS.has(name)) {
 							await this.#waitIfPaused(scope);
 							if (generation !== this.#generation) {
-								try { output?.abort(); } catch { /* already closed */ }
+								try {
+									output?.abort();
+								} catch {
+									/* already closed */
+								}
 								break;
 							}
 							if (scope.abort.aborted || this.#closed) return;
