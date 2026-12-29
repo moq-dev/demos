@@ -9,6 +9,8 @@
 
 use std::time::Duration;
 
+use moq_demos_common::{Departure, Viewer as Publisher, ViewerFollower, ViewerHandler};
+
 use crate::emulator::Button;
 
 /// A single timestamp entry from the viewer.
@@ -88,85 +90,19 @@ pub async fn handle_viewers(
 	viewers: &moq_net::origin::Consumer,
 	cmd_tx: &tokio::sync::mpsc::Sender<Command>,
 ) -> anyhow::Result<()> {
-	let mut announced = viewers.announced();
-	// The follower per viewer, which reads each broadcast a restarted viewer replaces the old with.
-	let mut readers: std::collections::HashMap<ViewerId, tokio::task::JoinHandle<()>> = Default::default();
-	while let Some(event) = announced.next().await {
-		match event {
-			moq_net::announce::Event::Present(announce) => {
-				let viewer = announce.prefix.to_string();
-				let reader = tokio::spawn(follow_viewer(viewers.clone(), announce.prefix, cmd_tx.clone()));
-				if let Some(old) = readers.insert(viewer.clone(), reader) {
-					// The new follower may never restate what the old one held, so release it.
-					stop(old).await;
-					let _ = cmd_tx.send(Command::Left { viewer }).await;
-				}
-			}
-			moq_net::announce::Event::Absent(announce) => {
-				let viewer = announce.prefix.to_string();
-				// Dropping a join handle leaves its task running, so stop it here.
-				if let Some(old) = readers.remove(&viewer) {
-					stop(old).await;
-				}
-				tracing::info!(%viewer, "viewer went offline");
-				let _ = cmd_tx.send(Command::Left { viewer }).await;
-			}
-			_ => {}
-		}
+	ViewerFollower::default().run(viewers, Commands(cmd_tx.clone())).await
+}
+
+#[derive(Clone)]
+struct Commands(tokio::sync::mpsc::Sender<Command>);
+
+impl ViewerHandler for Commands {
+	async fn left(&self, viewer: Publisher, _: Departure) {
+		let _ = self.0.send(Command::Left { viewer: viewer.id }).await;
 	}
-	anyhow::bail!("viewer origin closed")
-}
 
-/// Stop a viewer's follower and wait until it has, so no command it was partway through sending
-/// lands after the `Left` that follows: on the multi-thread runtime, an aborted task may still be
-/// running on another worker.
-async fn stop(follower: tokio::task::JoinHandle<()>) {
-	follower.abort();
-	let _ = follower.await;
-}
-
-/// Read the commands of each broadcast a viewer publishes at `path`, switching to the new one
-/// when the viewer restarts. A refused resolution waits for the serving route to change, since
-/// the listing reports nothing new while the path stays present.
-async fn follow_viewer(
-	origin: moq_net::origin::Consumer,
-	path: moq_net::Path,
-	cmd_tx: tokio::sync::mpsc::Sender<Command>,
-) {
-	let viewer = path.to_string();
-	let Ok(mut following) = origin.follow(&path, None) else {
-		return;
-	};
-	let mut reading = None;
-	loop {
-		tokio::select! {
-			change = following.available() => match change {
-				Ok(Some(broadcast)) => {
-					// A restarted viewer can replace its broadcast before the old one ends: release the
-					// old one's buttons and latency, since the new one may never restate them.
-					if reading.take().is_some() {
-						tracing::info!(%viewer, "viewer replaced");
-						let _ = cmd_tx.send(Command::Left { viewer: viewer.clone() }).await;
-					}
-					tracing::info!(%viewer, "viewer connected");
-					reading = Some(Box::pin(read_commands(&viewer, broadcast, &cmd_tx)));
-				}
-				Ok(None) => {}
-				// The follower's documented end: it returns Closed on every call once the origin
-				// closes, so waiting on it again would spin.
-				Err(moq_net::Error::Closed) => return,
-				// A refused resolution, which the next call retries once the serving route changes.
-				Err(err) => tracing::debug!(%viewer, %err, "viewer not resolved; waiting for a route change"),
-			},
-			read = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
-				reading = None;
-				if let Err(err) = read {
-					tracing::warn!(%viewer, %err, "viewer command error");
-				}
-				tracing::info!(%viewer, "viewer disconnected");
-				let _ = cmd_tx.send(Command::Left { viewer: viewer.clone() }).await;
-			}
-		}
+	async fn read(&self, viewer: &Publisher, broadcast: moq_net::broadcast::Consumer) -> anyhow::Result<()> {
+		read_commands(&viewer.id, broadcast, &self.0).await
 	}
 }
 
@@ -417,6 +353,19 @@ mod tests {
 		};
 		assert_eq!(from, "alice");
 		assert_eq!(buttons, vec![Button::A]);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn a_seventeenth_player_also_controls_the_game() {
+		let (origin, mut rx) = setup();
+		let mut players = Vec::new();
+		for index in 0..17 {
+			let id = format!("player{index}");
+			let mut player = Viewer::new(&origin, &id);
+			player.send(r#"{"type":"reset"}"#);
+			assert!(matches!(recv(&mut rx).await, Command::Reset { viewer } if viewer == id));
+			players.push(player);
+		}
 	}
 
 	/// Each broadcast is its own viewer, and withdrawing one leaves only that one.

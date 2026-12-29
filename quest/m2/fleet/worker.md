@@ -10,7 +10,7 @@ Runs in parallel with [`scene.md`](/quest/m2/fleet/scene.md) and [`web.md`](/que
 
 Implementation guidance:
 - **Crate & dependencies (`fleet/worker`, added to root `Cargo.toml` and `just check-rs`):**
-  - Consumes published `moq-net`, `moq-mux`, `moq-json`, `moq-tokio`, and `kio` (plus `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate` if [`shared-teleop-primitives.md`](/quest/m2/shared-teleop-primitives.md) has landed; no private `moq` shims, no direct wall-clock reads outside `kio::clock`).
+  - Consumes published `moq-net`, `moq-mux`, `moq-json`, `moq-tokio`, and `kio` (plus `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate`; no private `moq` shims, no direct wall-clock reads outside `kio::clock`).
 - **GPU bridge & sim IPC wiring:**
   - Connect to `shared/gpu-bridge`'s Unix socket to toggle `sd` (426×240) and `hd` (1280×720) camera demand strictly from `moq_net::track::Demand` and republish Annex-B H.264 packets onto `fleet/{agentId}/{cam}.hang` (reporting encoder-capacity `Admission` downgrades/refusals into `fleet/status` `capacity` and per-camera `cameras[].video_state`).
   - Connect to `fleet/sim`'s Unix-socket NDJSON IPC per the pinned contract in [`quest/m2/fleet/README.md`](/quest/m2/fleet/README.md) (`FLEET_SIM_SOCKET` / `--sim-socket`), sending `park` when zero viewers watch `fleet/status` or any camera track and waking immediately on subscriber demand.
@@ -29,4 +29,3 @@ Implementation guidance:
 - [moq-dev/demos#21](https://github.com/moq-dev/demos/issues/21) - fleet simulator implementation plan
 - [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - parallel simulator implementation speaking the same NDJSON IPC contract from `quest/m2/fleet/README.md`
 - [Build embeddable @moq/demo-fleet web player](/quest/m2/fleet/web.md) - parallel browser player speaking the same `fleet/status` and `viewer/fleet` MoQ contract
-- [Extract shared demo teleop lease, viewer-follower, and demand primitives](/quest/m2/shared-teleop-primitives.md) - provides the shared `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate` helpers
