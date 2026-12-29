@@ -69,6 +69,13 @@ canvas {
 	color: var(--_ink);
 	font-size: 0.75rem;
 }
+.fleet-actions {
+	position: absolute;
+	inset: 0.5rem auto auto 0.5rem;
+	display: flex;
+	gap: 0.25rem;
+	flex-wrap: wrap;
+}
 .fleet-switcher {
 	display: flex;
 	gap: 0.4rem;

@@ -62,6 +62,9 @@ export class FleetController {
 	setCanvas(canvas: HTMLCanvasElement | undefined): void {
 		this.#canvas.set(canvas);
 	}
+	focusCanvas(): void {
+		this.#canvas.peek()?.focus();
+	}
 	setFocused(id: string | undefined): void {
 		this.focused.set(id);
 		this.#activeAgent = this.status.peek()?.agents.find((agent) => agent.id === id);

@@ -127,16 +127,15 @@ export class FleetControl {
 		this.publisher.start();
 	}
 	setKey(code: string, pressed: boolean): boolean {
+		if (this.#spectator) return false;
 		if (this.#props.kind.peek() !== "drone" && ["KeyQ", "KeyE", "ShiftLeft", "ShiftRight"].includes(code)) return false;
 		if (!keys.has(code)) return false;
 		const next = new Set(this.held.peek());
 		if (!pressed && !next.has(code)) return true;
 		pressed ? next.add(code) : next.delete(code);
 		this.held.set(next);
-		if (pressed) {
-			this.publisher.start();
-			this.publisher.send({ held: next.size > 0 });
-		}
+		if (pressed) this.publisher.start();
+		this.publisher.send({ held: next.size > 0 });
 		return true;
 	}
 	clear(): void {
@@ -145,12 +144,16 @@ export class FleetControl {
 		if (this.publisher.viewer.peek()) this.publisher.send({ held: false });
 	}
 	setGamepad(pad: Gamepad): void {
+		if (this.#spectator) return;
 		this.#pad = pad;
-		this.publisher.start();
-		this.publisher.send({ held: !this.isNeutral() });
+		if (!this.isNeutral()) {
+			this.publisher.start();
+			this.publisher.send({ held: true });
+		}
 	}
 	estop(active: boolean): void {
-		this.#estop = active;
+		if (this.#spectator) return;
+		this.#estop = active ? true : undefined;
 		this.publisher.start();
 		this.publisher.send({
 			held: true,
@@ -158,9 +161,11 @@ export class FleetControl {
 		});
 	}
 	respawn(): void {
+		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "respawn", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 	}
 	release(): void {
+		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "release", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 		this.publisher.stop();
 	}

@@ -78,7 +78,16 @@ export class PovView {
 				agent !== undefined && agent.lease.driver_id === viewer && agent.lease.cmd_sent_ms != null
 					? `${(controller.control.peek()?.rtt(agent.lease.cmd_seq ?? 0, agent.lease.cmd_sent_ms) ?? 0).toFixed(0)} ms`
 					: "—";
-			hud.textContent = `${inner.get(controller.message)} · ${inner.get(controller.rendition).toUpperCase()} · control RTT ${rtt}`;
+			const capacity = status?.capacity.degraded ? " · encoder capacity degraded" : "";
+			const camera = agent?.cameras[0];
+			const cameraNotice =
+				camera?.video_state === "unavailable"
+					? " · camera unavailable"
+					: camera?.video_state === "sd_fallback"
+						? " · SD fallback"
+						: "";
+			const spectator = agent && leaseState(agent, viewer) === "spectator" ? " · spectator" : "";
+			hud.textContent = `${inner.get(controller.message)} · ${inner.get(controller.rendition).toUpperCase()} · control RTT ${rtt}${capacity}${cameraNotice}${spectator}`;
 		});
 		effect.event(canvas, "click", () => {
 			if (!controller.focused.peek())
@@ -110,9 +119,11 @@ export class CompactSwitcher {
 		const next = create("button", { type: "button", textContent: "›" });
 		previous.onclick = () => {
 			controller.quickSwitch(-1);
+			controller.focusCanvas();
 		};
 		next.onclick = () => {
 			controller.quickSwitch();
+			controller.focusCanvas();
 		};
 		this.element.append(previous, next);
 	}
