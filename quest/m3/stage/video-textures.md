@@ -6,7 +6,7 @@ Bind `manifest.videoTextures` entries in `@moq/demo-stage` (`stage/web/src/video
 
 ## Plan
 
-Runs in parallel with [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) (and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) / [`godot.md`](/quest/m3/stage/godot.md)) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
+Runs in parallel with [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
 
 Implementation guidance:
 - **Video texture manager (`stage/web/src/video.ts`):**

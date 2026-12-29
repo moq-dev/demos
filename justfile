@@ -215,6 +215,20 @@ world-web url='http://localhost:4443':
 pointcloud-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
 
+# --- Stage Godot ---
+
+# Smoke-test a local relay, or pass --serve to leave the scene running.
+[positional-arguments]
+stage-godot *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p moq-stage-godot --bin moq-stage-godot --example stage_probe
+    if [[ -z "${GODOT_BIN:-}" ]] && ! command -v godot >/dev/null; then
+        export GODOT_BIN
+        GODOT_BIN=$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230#godot^out')/bin/godot
+    fi
+    exec python3 stage/godot/run.py "$@"
+
 [working-directory("pointcloud/web")]
 pointcloud-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
