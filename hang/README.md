@@ -53,7 +53,6 @@ export RELAY_SECRET
 | `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` with the Nix-pinned Wrangler |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
 | `bun run --cwd hang/app test` | Worker, dev middleware, and app tests, including Happy DOM component tests |
-| `bun run --cwd hang/app test:media` | Playwright Chromium end-to-end media tests (requires `moq-relay` on `PATH`) |
 | `just hang-test-media` | Playwright Chromium end-to-end media tests |
 | `just hang-smoke` | Two guests join a local room using a temporary signing key and private services |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |

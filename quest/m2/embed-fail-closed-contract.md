@@ -30,7 +30,7 @@ Implementation guidance:
 - **`DOM.create` anti-footgun (`shared/ui/src/dom.ts`):**
   - Merge `className` and `classList` instead of letting `Object.assign(element, props)` at `dom.ts:64` silently wipe classes added via `classList`, and throw if a caller passes both children and `textContent`/`innerHTML` in `options`.
 - **Tests & docs:**
-  - Expand `shared/ui/src/embed.test.ts` (and add `shared/ui/src/dom.test.ts`) covering: `BorrowedConnection` runtime rejection of `close`/`enabled`/`url.set`, `#enabled` rollback when `play()` throws, constructor rejection of `--color-*`/`--font-*` declarations (while allowing comments), missing `observedAttributes` constructor failure, invalid `url` and declarative attribute/property refuse-and-recover, `"compact-only"` and `"compact-default"` layouts, and `DOM.create` class/children safety.
+  - Expand `shared/ui/src/embed.isolated.test.ts` (and add `shared/ui/src/dom.test.ts`) covering: `BorrowedConnection` runtime rejection of `close`/`enabled`/`url.set`, `#enabled` rollback when `play()` throws, constructor rejection of `--color-*`/`--font-*` declarations (while allowing comments), missing `observedAttributes` constructor failure, invalid `url` and declarative attribute/property refuse-and-recover, `"compact-only"` and `"compact-default"` layouts, and `DOM.create` class/children safety.
   - Migrate `boy/web/src/element.ts`, `carla/web/src/element.ts`, `pointcloud/web/src/element.ts`, `world/web/src/element.ts`, and `voice/src/element.ts` and update `shared/ui/EMBED.md` to reflect the enforced contract. Run `just ci`.
 
 ## Related
