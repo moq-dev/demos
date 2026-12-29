@@ -1,0 +1,41 @@
+{
+	"name": "@moq/demo-stage",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "A 3D Stage v1 viewer over MoQ",
+	"license": "(MIT OR Apache-2.0)",
+	"exports": {
+		"./element": "./src/element.ts",
+		"./embed": "./src/embed.ts"
+	},
+	"sideEffects": [
+		"./src/element.ts"
+	],
+	"scripts": {
+		"dev": "vite --open",
+		"build": "vite build",
+		"check": "tsc --noEmit",
+		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test.",
+		"smoke": "bun run smoke.ts"
+	},
+	"dependencies": {
+		"@moq-demos/ui": "workspace:*",
+		"@moq/clock": "^0.22.1",
+		"@moq/json": "^0.22.2",
+		"@moq/net": "^0.22.3",
+		"@moq/watch": "^0.22.1",
+		"@noble/hashes": "^2.5.1",
+		"@sparkjsdev/spark": "^2.5.0",
+		"three": "^0.188.0",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@moq/publish": "^0.22.1",
+		"@types/bun": "^1.5.0",
+		"@types/three": "^0.188.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6",
+		"playwright": "1.65.2"
+	}
+}

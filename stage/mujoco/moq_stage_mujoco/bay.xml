@@ -1,0 +1,137 @@
+<mujoco model="Switchyard">
+  <compiler angle="radian"/>
+  <option timestep=".002" integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <default>
+    <geom type="box" rgba=".09 .15 .21 1" contype="0" conaffinity="0" density="200"/>
+    <joint armature=".03"/>
+    <position kp="1100" dampratio="1"/>
+    <default class="gold"><geom rgba="1 .59 .06 1"/></default>
+    <default class="ice"><geom rgba=".77 .88 .94 1"/></default>
+    <default class="mint"><geom rgba=".04 .85 .78 1"/></default>
+    <default class="contact">
+      <geom contype="1" conaffinity="1" friction="1.5 .01 .001" solref=".006 1"/>
+    </default>
+    <default class="axle">
+      <geom type="cylinder" quat="1 1 0 0"/>
+    </default>
+  </default>
+  <worldbody>
+    <geom class="contact" pos="0 0 -.05" size="4 4 .05"/>
+    <camera name="overview" pos="2.8 -3.25 3.45" xyaxes=".76 .65 0 -.35 .41 .84" fovy="54"/>
+    <body name="bench" pos="0 0 .73">
+      <geom class="contact" size=".88 .61 .05" rgba=".36 .47 .55 1"/>
+      <geom pos="0 0 -.09" size=".84 .58 .04"/>
+      <geom class="mint" pos="0 -.58 -.08" size=".77 .008 .008"/>
+      <geom pos="-.76 -.48 -.43" size=".055 .055 .30"/>
+      <geom pos="-.76 .48 -.43" size=".055 .055 .30"/>
+      <geom pos=".76 -.48 -.43" size=".055 .055 .30"/>
+      <geom pos=".76 .48 -.43" size=".055 .055 .30"/>
+      <geom pos="0 -.265 .05" size=".115 .115 .001"/>
+      <geom pos="0 .265 .05" size=".115 .115 .001"/>
+      <geom class="gold" pos=".145 -.265 .05" size=".01 .115 .001"/>
+      <geom class="mint" pos=".145 .265 .05" size=".01 .115 .001"/>
+    </body>
+    <body name="display" pos="0 3.34 1.9">
+      <geom size="1.32 .06 1.01"/>
+      <geom class="mint" pos="0 -.06 -1" size="1.24 .01 .01"/>
+    </body>
+    <body name="screen" pos="0 3.27 1.9">
+      <geom size="1.24 .005 .93" rgba=".04 .24 .32 1"/>
+    </body>
+    <body name="arm" pos="-.58 0 .78" gravcomp="1">
+      <joint name="turret" axis="0 0 1"/>
+      <geom type="cylinder" pos="0 0 .07" size=".15 .07"/>
+      <geom type="cylinder" class="mint" pos="0 0 .14" size=".142 .01"/>
+      <geom class="gold" pos="0 0 .205" size=".078 .075 .062"/>
+      <body name="upper" pos="0 0 .26" gravcomp="1">
+        <joint name="shoulder" axis="0 -1 0"/>
+        <geom class="axle" size=".093 .093"/>
+        <geom class="gold" pos=".25 0 0" size=".25 .062 .066"/>
+        <geom class="ice" pos=".23 -.063 0" size=".12 .003 .016"/>
+        <body name="forearm" pos=".5 0 0" gravcomp="1">
+          <joint name="elbow" axis="0 -1 0"/>
+          <geom class="axle" size=".077 .084"/>
+          <geom class="gold" pos=".24 0 0" size=".24 .05 .054"/>
+          <geom pos=".24 0 .056" size=".17 .025 .009"/>
+          <body name="wrist" pos=".5 0 0" gravcomp="1">
+            <joint name="pitch" axis="0 -1 0"/>
+            <geom class="axle" size=".063 .063"/>
+            <body name="roll" gravcomp="1">
+              <joint name="roll" axis="1 0 0"/>
+              <geom class="ice" type="cylinder" pos="0 0 -.05" size=".057 .027"/>
+              <body name="tool" gravcomp="1">
+                <joint name="twist" axis="0 0 1"/>
+                <geom pos="0 0 -.095" size=".035 .098 .02"/>
+                <geom class="mint" pos=".073 0 -.064" size=".026 .032 .02"/>
+                <camera name="wrist" pos=".085 0 -.087" xyaxes="0 1 0 -.76 0 .65" fovy="76"/>
+                <body name="left" pos="0 .089 -.16" gravcomp="1">
+                  <joint name="left" type="slide" axis="0 -1 0"/>
+                  <geom class="contact" size=".029 .01 .044" rgba=".81 .87 .93 1"/>
+                </body>
+                <body name="right" pos="0 -.089 -.16" gravcomp="1">
+                  <joint name="right" type="slide" axis="0 1 0"/>
+                  <geom class="contact" size=".029 .01 .044" rgba=".81 .87 .93 1"/>
+                </body>
+                <!-- The IK tool centre, last so viewers start their target here. -->
+                <body name="grip" pos="0 0 -.16"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="parcel" pos="0 -.265 .826">
+      <freejoint/>
+      <geom class="contact" size=".045 .045 .045" mass=".08" rgba="1 .19 .12 1"/>
+      <geom class="ice" size=".012 .044 .001" pos="0 0 .045"/>
+    </body>
+    <body name="spare" pos=".19 0 .826">
+      <freejoint/>
+      <geom class="contact" size=".045 .045 .045" mass=".08" rgba=".12 .92 .72 1"/>
+      <geom class="ice" size=".012 .044 .001" pos="0 0 .045"/>
+    </body>
+    <body name="rover" pos="0 0 .18">
+      <joint name="x" type="slide" axis="1 0 0"/>
+      <joint name="y" type="slide" axis="0 1 0"/>
+      <joint name="yaw" axis="0 0 1"/>
+      <geom size=".31 .205 .09"/>
+      <geom class="mint" pos="0 0 .101" size=".29 .198 .042"/>
+      <geom class="ice" pos=".31 .13 .06" size=".01 .045 .019"/>
+      <geom class="ice" pos=".31 -.13 .06" size=".01 .045 .019"/>
+      <geom type="cylinder" pos="-.06 0 .205" size=".09 .065"/>
+      <geom class="gold" type="cylinder" pos="-.06 0 .254" size=".092 .009"/>
+      <geom pos=".19 0 .201" size=".04 .09 .06"/>
+      <camera name="front" pos=".235 0 .23" xyaxes="0 -1 0 .13 0 1" fovy="73"/>
+      <body name="fl" pos=".189 .254 -.055">
+        <joint axis="0 1 0"/>
+        <geom class="axle" size=".125 .05"/>
+        <geom class="ice" pos="0 .05 0" size=".075 .006 .026"/>
+      </body>
+      <body name="fr" pos=".189 -.254 -.055">
+        <joint axis="0 1 0"/>
+        <geom class="axle" size=".125 .05"/>
+        <geom class="ice" pos="0 -.05 0" size=".075 .006 .026"/>
+      </body>
+      <body name="bl" pos="-.189 .254 -.055">
+        <joint axis="0 1 0"/>
+        <geom class="axle" size=".125 .05"/>
+        <geom class="ice" pos="0 .05 0" size=".075 .006 .026"/>
+      </body>
+      <body name="br" pos="-.189 -.254 -.055">
+        <joint axis="0 1 0"/>
+        <geom class="axle" size=".125 .05"/>
+        <geom class="ice" pos="0 -.05 0" size=".075 .006 .026"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position joint="turret"/>
+    <position joint="shoulder"/>
+    <position joint="elbow"/>
+    <position joint="pitch"/>
+    <position joint="roll"/>
+    <position joint="twist"/>
+    <position joint="left" kp="1800"/>
+    <position joint="right" kp="1800"/>
+  </actuator>
+</mujoco>

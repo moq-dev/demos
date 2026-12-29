@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const VERSION: u8 = 1;
 pub const MAX_ENTITIES: usize = 4096;
@@ -76,7 +76,7 @@ fn quantize(value: f64) -> i16 {
 
 fn put_pose(out: &mut Vec<u8>, pose: &Pose) -> Result<()> {
 	ensure!(
-		finite(&pose.pos) && pose.uniform_scale.is_finite() && pose.uniform_scale > 0.0,
+		finite(&pose.pos) && pose.uniform_scale.is_finite() && pose.uniform_scale > 0.0 && pose.flags & !1 == 0,
 		"invalid entity pose"
 	);
 	out.extend(pose.pos.into_iter().flat_map(f32::to_le_bytes));
@@ -94,22 +94,17 @@ fn put_pose(out: &mut Vec<u8>, pose: &Pose) -> Result<()> {
 pub fn encode_state(frame: &StateFrame) -> Result<Vec<u8>> {
 	ensure!(frame.entities.len() <= MAX_ENTITIES, "too many entities");
 	ensure!(frame.cameras.len() <= MAX_CAMERAS, "too many cameras");
+	ensure!(frame.revision > 0, "invalid manifest revision");
 	ensure!(
-		frame
-			.entities
-			.iter()
-			.map(|e| e.id)
-			.collect::<std::collections::HashSet<_>>()
-			.len() == frame.entities.len(),
+		frame.cameras.iter().filter(|c| c.flags != 0).count() <= 1,
+		"multiple directors"
+	);
+	ensure!(
+		frame.entities.iter().map(|e| e.id).collect::<HashSet<_>>().len() == frame.entities.len(),
 		"duplicate entity id"
 	);
 	ensure!(
-		frame
-			.cameras
-			.iter()
-			.map(|c| c.index)
-			.collect::<std::collections::HashSet<_>>()
-			.len() == frame.cameras.len(),
+		frame.cameras.iter().map(|c| c.index).collect::<HashSet<_>>().len() == frame.cameras.len(),
 		"duplicate camera index"
 	);
 	let mut out =
@@ -159,14 +154,53 @@ pub fn encode_state(frame: &StateFrame) -> Result<Vec<u8>> {
 	Ok(out)
 }
 
-/// Decode and validate a state frame. This is also used by the fixture test to ensure the encoder
-/// does not accidentally accept a trailing byte or an out-of-range count.
-pub fn validate_state(bytes: &[u8]) -> Result<()> {
+/// Reads little-endian fields from a message whose length is already checked.
+struct Fields<'a>(&'a [u8]);
+
+impl Fields<'_> {
+	fn take<const N: usize>(&mut self) -> [u8; N] {
+		let (head, tail) = self.0.split_first_chunk().expect("state length is checked");
+		self.0 = tail;
+		*head
+	}
+
+	fn u16(&mut self) -> u16 {
+		u16::from_le_bytes(self.take())
+	}
+
+	fn u32(&mut self) -> u32 {
+		u32::from_le_bytes(self.take())
+	}
+
+	fn f32(&mut self) -> Result<f32> {
+		let value = f32::from_le_bytes(self.take());
+		ensure!(value.is_finite(), "non-finite state value");
+		Ok(value)
+	}
+
+	fn pos(&mut self) -> Result<[f32; 3]> {
+		Ok([self.f32()?, self.f32()?, self.f32()?])
+	}
+
+	fn quat(&mut self) -> Result<[f32; 4]> {
+		let packed = [(); 4].map(|()| i16::from_le_bytes(self.take()));
+		ensure!(!packed.contains(&i16::MIN), "invalid packed quaternion");
+		Ok(quaternion(packed.map(f32::from))?.map(|v| v as f32))
+	}
+}
+
+/// Decode one complete Stage v1 state message against its manifest's entity IDs and camera count.
+pub fn decode_state(bytes: &[u8], known: &HashSet<u32>, camera_count: usize) -> Result<StateFrame> {
 	ensure!(bytes.len() >= HEADER_BYTES, "state frame is truncated");
-	ensure!(bytes[0] == VERSION, "unsupported state version");
-	ensure!(bytes[1] & !1 == 0 && bytes[2..4] == [0, 0], "invalid state flags");
-	let entities = u16::from_le_bytes(bytes[16..18].try_into().unwrap()) as usize;
-	let cameras = u16::from_le_bytes(bytes[18..20].try_into().unwrap()) as usize;
+	let mut fields = Fields(bytes);
+	let [version, flags] = fields.take();
+	ensure!(version == VERSION, "unsupported state version");
+	ensure!(flags & !1 == 0 && fields.u16() == 0, "invalid state flags");
+	let revision = fields.u32();
+	ensure!(revision > 0, "invalid manifest revision");
+	let timestamp_us = u64::from_le_bytes(fields.take());
+	let entities = usize::from(fields.u16());
+	let cameras = usize::from(fields.u16());
 	ensure!(
 		entities <= MAX_ENTITIES && cameras <= MAX_CAMERAS,
 		"state count exceeds limit"
@@ -175,7 +209,56 @@ pub fn validate_state(bytes: &[u8]) -> Result<()> {
 		bytes.len() == HEADER_BYTES + entities * ENTITY_BYTES + cameras * CAMERA_BYTES,
 		"invalid state length"
 	);
-	Ok(())
+	let mut frame = StateFrame {
+		revision,
+		timestamp_us,
+		keyframe: flags & 1 != 0,
+		entities: Vec::with_capacity(entities),
+		cameras: Vec::with_capacity(cameras),
+	};
+	let mut ids = HashSet::new();
+	for _ in 0..entities {
+		let id = fields.u32();
+		ensure!(known.contains(&id), "unknown entity id");
+		ensure!(ids.insert(id), "duplicate entity id");
+		let pose = Pose {
+			pos: fields.pos()?,
+			quat: fields.quat()?,
+			uniform_scale: fields.f32()?,
+			flags: fields.u32(),
+		};
+		ensure!(
+			pose.uniform_scale > 0.0 && pose.flags & !1 == 0,
+			"invalid entity record"
+		);
+		frame.entities.push(EntityPose { id, pose });
+	}
+	let mut indices = HashSet::new();
+	for _ in 0..cameras {
+		let index = fields.u16();
+		ensure!(usize::from(index) < camera_count, "unknown camera index");
+		ensure!(indices.insert(index), "duplicate camera index");
+		let camera = CameraPose {
+			index,
+			flags: fields.u16(),
+			pos: fields.pos()?,
+			quat: fields.quat()?,
+			fov_deg: fields.f32()?,
+			near: fields.f32()?,
+			far: fields.f32()?,
+		};
+		ensure!(camera.flags & !1 == 0, "invalid camera flags");
+		ensure!(
+			camera.fov_deg > 0.0 && camera.fov_deg < 180.0 && camera.near > 0.0 && camera.near < camera.far,
+			"invalid camera projection"
+		);
+		frame.cameras.push(camera);
+	}
+	ensure!(
+		frame.cameras.iter().filter(|c| c.flags != 0).count() <= 1,
+		"multiple directors"
+	);
+	Ok(frame)
 }
 
 /// Stateful delta filter for a 30 Hz producer. The comparison is against the last value sent,
@@ -284,11 +367,64 @@ fn rotation_degrees(first: [f32; 4], second: [f32; 4]) -> f64 {
 mod test {
 	use super::*;
 
+	fn fixture(file: &str) -> Vec<u8> {
+		let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/");
+		std::fs::read(format!("{root}{file}")).unwrap()
+	}
+
+	fn json(file: &str) -> serde_json::Value {
+		serde_json::from_slice(&fixture(file)).unwrap()
+	}
+
+	fn decode(bytes: &[u8]) -> Result<StateFrame> {
+		let manifest = json("manifest.json");
+		let ids = manifest["entities"].as_array().unwrap().iter();
+		let ids = ids.map(|e| e["id"].as_u64().unwrap() as u32).collect();
+		decode_state(bytes, &ids, manifest["cameras"].as_array().unwrap().len())
+	}
+
 	#[test]
-	fn fixture_keyframe_has_the_documented_shape() {
-		let bytes = include_bytes!("../../../../stage/fixtures/state-keyframe.bin");
-		validate_state(bytes).unwrap();
-		assert_eq!(bytes.len(), HEADER_BYTES + 4 * ENTITY_BYTES + 2 * CAMERA_BYTES);
+	fn decodes_every_valid_fixture() {
+		let vectors = json("state-vectors.json");
+		for name in ["keyframe", "delta"] {
+			let vector = &vectors[name];
+			let bytes = fixture(vector["file"].as_str().unwrap());
+			let frame = decode(&bytes).unwrap();
+			assert_eq!(frame.revision, vector["header"]["manifestRevision"]);
+			assert_eq!(frame.timestamp_us, vector["header"]["timestampUs"]);
+			assert_eq!(u64::from(frame.keyframe), vector["header"]["flags"]);
+			// The vectors name their fields as serde does, plus the packed quatI16.
+			let entities: Vec<EntityPose> = serde_json::from_value(vector["entities"].clone()).unwrap();
+			let cameras: Vec<CameraPose> = serde_json::from_value(vector["cameras"].clone()).unwrap();
+			assert_eq!(frame.entities, entities);
+			assert_eq!(frame.cameras, cameras);
+			assert_eq!(encode_state(&frame).unwrap(), bytes);
+		}
+	}
+
+	#[test]
+	fn rejects_multiple_directors() {
+		let mut frame = decode(&fixture("state-keyframe.bin")).unwrap();
+		let mut bytes = encode_state(&frame).unwrap();
+		let second = HEADER_BYTES + frame.entities.len() * ENTITY_BYTES + CAMERA_BYTES;
+		bytes[second + 2] = 1;
+		assert!(decode(&bytes).is_err());
+		frame.cameras[1].flags = 1;
+		assert!(encode_state(&frame).is_err());
+	}
+
+	#[test]
+	fn rejects_every_hostile_fixture() {
+		let vectors = json("state-vectors.json");
+		let rows = vectors["invalid"].as_array().unwrap();
+		assert!(!rows.is_empty());
+		for (index, row) in rows.iter().enumerate() {
+			let bytes = match row["file"].as_str() {
+				Some(file) => fixture(file),
+				None => hex::decode(row["hex"].as_str().unwrap()).unwrap(),
+			};
+			assert!(decode(&bytes).is_err(), "accepted row {index}: {}", row["reason"]);
+		}
 	}
 
 	#[test]
@@ -424,13 +560,6 @@ mod test {
 			encoder.encode(&delta).unwrap(),
 			include_bytes!("../../../../stage/fixtures/state-delta.bin")
 		);
-	}
-
-	#[test]
-	fn rejects_trailing_bytes() {
-		let mut bytes = include_bytes!("../../../../stage/fixtures/state-keyframe.bin").to_vec();
-		bytes.push(0);
-		assert!(validate_state(&bytes).is_err());
 	}
 
 	#[test]

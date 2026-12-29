@@ -1,0 +1,16 @@
+import "./element.ts";
+
+const element = document.querySelector("moq-stage");
+if (element) {
+	const params = new URLSearchParams(location.search);
+	if (params.has("fixture")) {
+		const { fixture } = await import("./fixture.ts");
+		const local = await fixture();
+		element.connection = local.connection;
+		Object.assign(window, { fixtureCommands: local.commands });
+		window.addEventListener("pagehide", () => local.close(), { once: true });
+	} else {
+		element.broadcast = params.get("broadcast") ?? undefined;
+		element.url = params.get("url") ?? import.meta.env.VITE_RELAY_URL;
+	}
+}

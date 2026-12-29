@@ -22,7 +22,7 @@ Hang started with product ambitions and burned them down on purpose. There is **
 
 ## Anti-Goals
 
-- **Product sprawl:** No accounts, OAuth, D1/R2, favorites, native/Tauri apps, self-hosted relays, E2EE, local AI speech (Whisper/TTS), memes, markdown chat, chimes, or staging/release ceremony.
+- **SaaS product sprawl:** No accounts, OAuth, D1/R2, favorites, native/Tauri apps, self-hosted relays, E2EE, local in-browser AI speech (Whisper/TTS), memes, markdown chat, or chimes. (Automated zero-human preview-URL smoke deploys and instant rollback are encouraged; manual release ceremony is not.)
 - **Public rooms on `/`:** Keep `/` a clean start/join page—never drop strangers into an unmoderated live room.
 - **Local `@moq/*` shims:** Never copy what belongs in `moq-dev/moq` or depend on unexported internals; shrink Hang by upstreaming and consuming published `@moq/*` packages.
-- **Over-hardening and speculative moonshots:** Prefer deleting 30–50% of code over clever state machines. Without demand from live calls, skip `?watch` town-hall modes, latency dials, DVR rewind, relay-cache clips, JSON diagnostic dumps, wall-clock latency guesswork, manual rendition pickers, and unprofiled GPU/ABR knobs.
+- **Defensive UI clutter and clever state machines:** Prefer deleting code (upstreaming to `@moq/*`) over manual knob clutter (latency dials, rendition pickers, JSON diagnostic dumps, wall-clock latency guesswork, unprofiled GPU/ABR toggles). Bold MoQ-native capabilities that showcase what WebRTC cannot do—such as massive read-only `?watch` town-hall fan-out on the same room prefix or on-demand `kixel.ai` captions/translation—are fair game when built cleanly on published `@moq/*` primitives.
