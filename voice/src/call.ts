@@ -90,14 +90,14 @@ function insert<T>(list: T[], item: T, key: (t: T) => number): number {
 	return i;
 }
 
-// The first index whose key is above `value`, in a list sorted by `key`.
-function above<T>(list: T[], value: number, key: (t: T) => number): number {
+// The first index satisfying a monotone predicate over a sorted list.
+function first<T>(list: T[], matches: (item: T) => boolean): number {
 	let lo = 0;
 	let hi = list.length;
 	while (lo < hi) {
 		const mid = (lo + hi) >> 1;
-		if (key(list[mid]) <= value) lo = mid + 1;
-		else hi = mid;
+		if (matches(list[mid])) hi = mid;
+		else lo = mid + 1;
 	}
 	return lo;
 }
@@ -196,6 +196,8 @@ export class CallLog {
 	#seen = new Set<string>();
 	// The reply's media time only moves forward, across track changes too.
 	#head?: number;
+	// The first reply frame playback hasn't considered yet, in media order.
+	#playedCursor = 0;
 	// `reset()` marks a barge-in before the player reports its replacement playhead.
 	#leadReset = false;
 
@@ -237,7 +239,7 @@ export class CallLog {
 				const end = ms(record, "end_ticks");
 				if (typeof record.text !== "string" || start === undefined || end === undefined) return;
 				const track = typeof record.track === "string" ? record.track : undefined;
-				const key = `${record.speaker}:${track}:${start}:${record.text}`;
+				const key = `word:${record.speaker}:${track}:${start}:${record.text}`;
 				if (this.#seen.has(key)) return;
 				this.#seen.add(key);
 				const word = { text: record.text, start, end, track };
@@ -267,17 +269,23 @@ export class CallLog {
 				const at = agentMs(record, "at_ns");
 				if (typeof record.track !== "string" || start === undefined || end === undefined || at === undefined) return;
 				// A reconnect restates the window, and a repeated publish would look like an overlapping one.
-				if (this.publishes.some((p) => p.track === record.track && p.start === start && p.at === at)) return;
+				const key = `publish:${record.track}:${start}:${at}`;
+				if (this.#seen.has(key)) return;
+				this.#seen.add(key);
 				const publish = { track: record.track, start, end, at };
 				insert(this.publishes, publish, (p) => p.start);
 				this.#longest = Math.max(this.#longest, end - start);
 				// The audio can beat its own record here, leaving a frame on the retired track's publish
 				// of the same media time; the newest publish sent before it arrived claims it.
-				for (const frame of this.reply) {
-					if (frame.media < start || frame.media >= end) continue;
+				// The first unambiguous match seeds the clock, so preserve media order.
+				for (let i = first(this.reply, (f) => f.media >= start); i < this.reply.length; i++) {
+					const frame = this.reply[i];
+					if (frame.media >= end) break;
 					if (frame.published !== undefined && frame.published >= at) continue;
 					if (!this.#sentBefore(at, frame.arrive)) continue;
-					this.#published(frame, publish);
+					// A replacement can reclaim an already skipped, discarded frame.
+					if (frame.discarded) this.#playedCursor = Math.min(this.#playedCursor, i);
+					this.#published(frame);
 				}
 				return;
 			}
@@ -301,15 +309,24 @@ export class CallLog {
 		return offset === undefined || error === undefined || at - offset - error <= arrive;
 	}
 
-	#published(frame: ReplyFrame, publish: Publish) {
+	#published(frame: ReplyFrame) {
+		// Count all overlapping publishes, even ones too new to have sent this frame.
+		// Only an unambiguous transit can refine the clock estimate.
+		let publish: Publish | undefined;
+		let holders = 0;
+		for (let i = first(this.publishes, (p) => p.start > frame.media) - 1; i >= 0; i--) {
+			const p = this.publishes[i];
+			if (p.start + this.#longest <= frame.media) break;
+			if (frame.media >= p.end) continue;
+			holders++;
+			if ((!publish || p.at > publish.at) && this.#sentBefore(p.at, frame.arrive)) publish = p;
+		}
+		if (!publish) return;
 		// A frame claimed from a retired track is not what that retirement discarded.
 		if (frame.track !== undefined && frame.track !== publish.track) frame.discarded = false;
 		frame.track = publish.track;
 		frame.published = publish.at;
-		// Between overlapping publishes the pick is only as good as the clock, and the wrong one could
-		// undercut the fastest transit, so only a frame one publish alone holds measures it.
 		const down = frame.arrive - publish.at;
-		const holders = this.publishes.filter((p) => frame.media >= p.start && frame.media < p.end).length;
 		if (holders === 1 && (this.minDown === undefined || down < this.minDown)) this.minDown = down;
 		if (this.#retired.has(publish.track)) this.#discard(frame);
 	}
@@ -322,26 +339,9 @@ export class CallLog {
 	/** A reply frame as `@moq/watch` received it. A `late` one still plays if playback stalled short of it. */
 	received(media: number, arrive: number, late: boolean) {
 		const frame: ReplyFrame = { media, arrive, late: late && media < (this.#head ?? Number.POSITIVE_INFINITY) };
-		const publish = this.#holder(media, arrive);
-		if (publish) this.#published(frame, publish);
-		insert(this.reply, frame, (f) => f.media);
-	}
-
-	/**
-	 * Of the publishes holding this media time, the newest one sent before local time `arrive`.
-	 * Without a clock offset yet there has been no barge-in, so there is only one.
-	 */
-	#holder(media: number, arrive: number): Publish | undefined {
-		let best: Publish | undefined;
-		for (let i = this.publishes.length - 1; i >= 0; i--) {
-			const p = this.publishes[i];
-			// Sorted by start, so once even the longest publish ends before this media time, none earlier holds it.
-			if (p.start + this.#longest <= media) break;
-			if (media < p.start || media >= p.end) continue;
-			if (!this.#sentBefore(p.at, arrive)) continue;
-			if (!best || p.at > best.at) best = p;
-		}
-		return best;
+		this.#published(frame);
+		const index = insert(this.reply, frame, (f) => f.media);
+		this.#playedCursor = Math.min(this.#playedCursor, index);
 	}
 
 	/** A stats update can cover several frames, or just a stall with no new frame. */
@@ -378,9 +378,12 @@ export class CallLog {
 		if (media === undefined || (this.#head !== undefined && media < this.#head)) return;
 		this.#head = media;
 		this.#leadReset = false;
-		for (const frame of this.reply) {
+		while (this.#playedCursor < this.reply.length) {
+			const frame = this.reply[this.#playedCursor];
 			// Strictly past its start: the ring's read index sits on the first frame before playing any of it.
-			if (!frame.played && !frame.discarded && frame.media < media) frame.played = true;
+			if (frame.media >= media) break;
+			if (!frame.discarded) frame.played = true;
+			this.#playedCursor++;
 		}
 	}
 
@@ -388,7 +391,7 @@ export class CallLog {
 	sent(word: Word): Packet[] {
 		return slots(word).map((t) => {
 			// The frame whose 20 ms holds this slot's middle.
-			const i = above(this.mic, t - FRAME_MS, (f) => f.capture);
+			const i = first(this.mic, (f) => f.capture > t - FRAME_MS);
 			const frame = this.mic[i];
 			if (!frame || frame.capture > t) return "flight";
 			return frame.reordered ? "reordered" : "delivered";
@@ -420,7 +423,7 @@ export class CallLog {
 	/** The agent's word's frames, one per FRAME_MS, as they reached you. */
 	heard(word: Word): Packet[] {
 		return slots(word).map((t) => {
-			for (let i = above(this.reply, t - FRAME_MS, (f) => f.media); i < this.reply.length; i++) {
+			for (let i = first(this.reply, (f) => f.media > t - FRAME_MS); i < this.reply.length; i++) {
 				const frame = this.reply[i];
 				if (frame.media > t) break;
 				// A frame can beat the record of the track that carries it.

@@ -10,7 +10,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 - ✅ Keep git-submodule TypeScript consumption for external host apps (matching `moq-dev/moq.pro`'s decision on `#27`) and focus this quest on unifying Vite asset hosting in `@moq-demos/ui`, fixing package metadata, and documenting the submodule contract in `shared/ui/EMBED.md` (rejected: adding a `rolldown` pre-bundled ESM + `.d.ts` publishing pipeline now). Why: avoids publishing/release ceremony while fixing real cross-embed host friction.
 
 Decided 2026-12-29 (afk, `/quest-afk`):
-- ✅ Replace the obsolete `libav-dev` consolidation step (undercut when PR #35 `9c35b34` deleted `libav-dev` and switched `sites/lib/media.ts` to `media(...packages)` serving prebuilt `@moq/watch`/`@moq/publish` `assets/*` in both dev and build) with promoting `media(...packages)` into `@moq-demos/ui/vite-plugin-moq-assets` and retiring the dead `vite-plugin-libav.ts` + `vite-plugin-worklet.ts` exports; hand off `EmbedElement` `url` refusal and shared attribute parsing to the parallel breaking-contract quest [PR #50](https://github.com/moq-dev/demos/pull/50) (rejected: keeping dead `vite-plugin-libav.ts` alongside `sites/lib/media.ts`; implementing `pathAttribute` here only for `embed-fail-closed-contract.md` to immediately delete it). Why: eliminates conflicting/build-only asset plugins, closes PR #35's flagged `plan_override`, and avoids double-churning `shared/ui/src/embed.ts` and the five demo elements.
+- ✅ Replace the obsolete `libav-dev` consolidation step (undercut when PR #35 `9c35b34` deleted `libav-dev` and switched `sites/lib/media.ts` to `media(...packages)` serving prebuilt `@moq/watch`/`@moq/publish` `assets/*` in both dev and build) with promoting `media(...packages)` into `@moq-demos/ui/vite-plugin-moq-assets` and retiring the dead `vite-plugin-libav.ts` + `vite-plugin-worklet.ts` exports; hand off `EmbedElement` `url` refusal and shared attribute parsing to the parallel breaking-contract quest `embed-fail-closed-contract.md` (rejected: keeping dead `vite-plugin-libav.ts` alongside `sites/lib/media.ts`; implementing `pathAttribute` here only for `embed-fail-closed-contract.md` to immediately delete it). Why: eliminates conflicting/build-only asset plugins, closes PR #35's flagged `plan_override`, and avoids double-churning `shared/ui/src/embed.ts` and the five demo elements.
 
 Implementation guidance:
 - **Vite prebuilt-asset plugin consolidation (`shared/ui/`, `sites/`):**
@@ -26,7 +26,3 @@ Implementation guidance:
 ## Closes
 
 - [moq-dev/demos#27](https://github.com/moq-dev/demos/issues/27)
-
-## Related
-
-- [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - removes the remaining Solid JSX host-build caveat from `shared/ui/EMBED.md`

@@ -131,8 +131,7 @@ export function needsRefit(view: View | undefined, points: readonly Located[], m
 	const insetX = (view.maxX - view.minX) * margin;
 	const insetY = (view.maxY - view.minY) * margin;
 	return points.some(
-		({ x, y }) =>
-			x < view.minX + insetX || x > view.maxX - insetX || y < view.minY + insetY || y > view.maxY - insetY,
+		({ x, y }) => x < view.minX + insetX || x > view.maxX - insetX || y < view.minY + insetY || y > view.maxY - insetY,
 	);
 }
 

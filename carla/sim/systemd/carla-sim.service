@@ -4,6 +4,8 @@ Documentation=file://@CARLA_REPO@/carla/README.md
 
 [Service]
 Type=simple
+# The service owns this name and reaps orphaned containers on restart.
+Environment=CARLA_REPLACE=1
 Environment=CARLA_REPO=@CARLA_REPO@
 # The launchers read carla.env too; name the directory so they read this one.
 Environment="CARLA_CONFIG_DIR=@ENV_DIR@"

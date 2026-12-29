@@ -10,7 +10,7 @@ Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`mujoco.md`]
 
 Implementation guidance:
 - **Thin Rust MoQ publisher (`stage/godot/rs/`, added to root `Cargo.toml` as `moq-stage-godot`):**
-  - Consumes only published `moq-net`, `moq-json`, `moq-tokio`, and `kio` (plus `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate` if [`shared-teleop-primitives.md`](/quest/m2/shared-teleop-primitives.md) has landed; no private `moq` shims, no direct wall-clock reads outside `kio::clock`).
+  - Consumes only published `moq-net`, `moq-json`, `moq-tokio`, and `kio` (plus `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate`; no private `moq` shims, no direct wall-clock reads outside `kio::clock`).
   - Listens on a local framed loopback TCP or Unix socket speaking a small, documented engine-ingest protocol:
     - Engine sends: `RegisterAsset { asset_id, kind, lod, bytes }` (hashed with SHA-256 and published on `assets/{sha256}`), `SetManifest { ... }`, `PoseFrame { timestamp_us, keyframe, entities, cameras }`, and `Telemetry { ... }`.
     - Publisher sends back: `Demand { active: bool }` (so Godot parks physics when zero viewers watch) and sanitized `TeleopCommand { agent_id, kind, values }` after enforcing **exclusive per-agent leases keyed by `(pilotId, publisher identity)`** with 250 ms heartbeats, 1 s missing-heartbeat watchdog, 30 s unchanged-command idle timeout, and lease-scoped `estop`/`reset_estop` in Rust.
@@ -34,4 +34,3 @@ Implementation guidance:
 - [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - parallel robotics producer proving the same wire contract from Python/MuJoCo
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - integrates and benchmarks stock Godot 4 + `<moq-stage>` in a real browser
 - [Godot 4 multi-robot, drone, and vehicle fleet simulator](/quest/m2/fleet/README.md) - complementary server-rendered H.264 video Godot simulator
-- [Extract shared demo teleop lease, viewer-follower, and demand primitives](/quest/m2/shared-teleop-primitives.md) - provides the reusable `shared/rs` `ViewerFollower`, `ExclusiveLease`, and `DemandGate` crate

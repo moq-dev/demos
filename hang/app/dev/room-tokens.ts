@@ -17,7 +17,7 @@ export function roomTokens(env: Record<string, string | undefined> = process.env
 				vars?: { RELAY_URL?: string; RELAY_PREFIX?: string };
 			};
 			const key = keyPath ?? resolve(root, "../dev/root.jwk");
-			const relayUrl = env.RELAY_URL ?? vars?.RELAY_URL;
+			const relayUrl = env.RELAY_URL ?? (env.RELAY_PORT ? `http://localhost:${env.RELAY_PORT}` : vars?.RELAY_URL);
 			const relayPrefix = env.RELAY_PREFIX ?? vars?.RELAY_PREFIX;
 			if (relayUrl === undefined || relayPrefix === undefined) {
 				throw new Error("wrangler.jsonc must define RELAY_URL and RELAY_PREFIX");
@@ -25,7 +25,7 @@ export function roomTokens(env: Record<string, string | undefined> = process.env
 			const relay: Room.Relay = {
 				RELAY_URL: relayUrl,
 				RELAY_PREFIX: relayPrefix,
-				// Only a valid token request needs a key. Pick up `just dev auth-key` without restarting Vite.
+				// Only a valid token request needs a key. Pick up `just -f hang/dev/justfile auth-key` without restarting Vite.
 				get RELAY_SECRET() {
 					return env.RELAY_SECRET ?? readFileSync(key, "utf8");
 				},
@@ -59,7 +59,7 @@ export function roomTokens(env: Record<string, string | undefined> = process.env
 					.catch((error) => {
 						if (error.code !== "ENOENT" || error.path !== key) return next(error);
 						res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
-						res.end("Missing relay signing key. Run `just dev auth-key`.\n");
+						res.end("Missing relay signing key. Run `just -f hang/dev/justfile auth-key`.\n");
 					});
 			});
 		},

@@ -14,7 +14,7 @@ Implementation guidance:
   - Introduce branded `type SessionId = string & { readonly [brand]: "SessionId" }` with `parseSessionId(value: string): SessionId` (enforcing `SESSION_ID` `/^[a-z0-9]{16}$/`) and `sessionId(): SessionId`. Validate `id` inside `caller(id)` and `agent(id)` (throwing on malformed/wildcard input even from untyped JS callers).
   - Add `normalizeProject(value: string): string` (built on `Moq.Path.from`, rejecting empty, leading/trailing-slash-only, dot-segment, or wildcard project strings while trimming benign trailing slashes) and `parseRelayProject(url: URL): string` (extracting and validating the non-empty project path from a relay URL).
   - Add `parseSameOriginUrl(value: string, origin: string): URL` (rejecting invalid URLs and cross-origin `token-url`s up front, matching `EMBED.md:107`'s no-CORS contract).
-  - Move `parseTicket(raw, expectedProject)`, `parseRefusal(raw)`, `parseAgentStatus(raw)`, `AgentStatus`, `RTVI_TRACK`, `TIMELINE_TRACK`, and `RTVI_VERSION` into `voice/src/lib.ts` (out of `voice-demo.tsx:194-231,337-340`) and export them from `voice/src/embed.ts` alongside `Refusal`.
+  - Move `parseTicket(raw, expectedProject)`, `parseRefusal(raw)`, `parseAgentStatus(raw)`, `AgentStatus`, `RTVI_TRACK`, `TIMELINE_TRACK`, and `RTVI_VERSION` into `voice/src/lib.ts` (out of `voice/src/session.ts`) and export them from `voice/src/embed.ts` alongside `Refusal`.
   - Add `callRelayUrl(relay: URL, ticket: Ticket): URL` that constructs `${relay.origin}/${ticket.project}` with a clean query string containing only `?jwt=${ticket.token}` (stripping any stale query params or hash inherited from a host's lent `connection.url`).
 - **Worker fail-closed hardening (`voice/worker/voice.ts`):**
   - Validate `VOICE_PROJECT` via `normalizeProject`, `VOICE_KEY` via `Auth.Key.parse` (caching or parsing before side effects), `TURNSTILE_SECRET_KEY`, and `typeof env.VOICE_RATE_LIMIT?.limit === "function"` **before** reading IP, consuming `VOICE_RATE_LIMIT`, or calling Turnstile—returning `503 unconfigured` (with a server-side `console.error` naming the missing/invalid binding) instead of burning quota and throwing an unhandled 500.
@@ -22,8 +22,8 @@ Implementation guidance:
   - Fix `address(ip)` (`voice/worker/voice.ts:62-72`): unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d` and hex-form `::ffff:xxxx:xxxx`) to the IPv4 key instead of collapsing every IPv4-mapped caller into `0:0:0:0::/64` alongside `::1`, and reject malformed IPv6 strings (multiple `::`, >8 groups, invalid hex) with an explicit error instead of throwing `RangeError: Invalid array length`.
   - Require Turnstile `siteverify`'s `hostname` field to be a non-empty string matching `new URL(request.url).hostname` (or an explicit `VOICE_TURNSTILE_HOSTNAMES` allowlist in `VoiceEnv` for staging/proxied/test-key deploys), refusing missing or mismatched hostnames with `403 challenge` (updating `voice/worker/voice.test.ts`'s siteverify mock to include `hostname`).
   - Cap the minted caller publish grant bitrate (`publish: [{ path: Voice.caller(id), rate: Voice.PUBLISH_RATE_BPS }]` with `PUBLISH_RATE_BPS = 256_000`, giving >2.5x headroom for Opus voice + deflated RTVI JSON while preventing relay bandwidth abuse now that `cdn.moq.dev` enforces capped grants over both QUIC and WebSocket).
-- **Client wiring (`voice/src/element.tsx` / `voice/src/voice-demo.tsx`, or `element.ts` / `session.ts` if `voice-rewrite.md` landed first):**
-  - Validate `token-url` via `parseSameOriginUrl` (refusing invalid/cross-origin values via `refuse("token-url", true)` before rethrowing) and validate relay URLs have a non-empty project via `parseRelayProject` (failing closed before offering "Start talking" instead of crashing after mic + Turnstile + quota burn).
+  - **Client wiring (`voice/src/element.ts` / `voice/src/session.ts`):**
+  - Validate `token-url` via `parseSameOriginUrl` in an `Attr.string` validator (refusing invalid/cross-origin values before rethrowing) and validate relay URLs have a non-empty project via `parseRelayProject` (failing closed before offering "Start talking" instead of crashing after mic + Turnstile + quota burn).
   - Switch ticket/refusal/status parsing and call URL construction to the shared `voice/src/lib.ts` helpers.
 - **Tests:**
   - Add `voice/src/lib.test.ts` testing `SessionId` validation (`caller`/`agent` rejecting `"**"`, `"../x"`, `""`), `normalizeProject` (trailing slash, leading slash, empty), `parseRelayProject`, `parseSameOriginUrl`, `callRelayUrl` (stripping lent query params), and `parseTicket`/`parseRefusal`.
@@ -31,5 +31,4 @@ Implementation guidance:
 
 ## Related
 
-- [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - parallel companion quest consuming these shared `voice/src/lib.ts` parsers inside headless `VoiceSession`
 - [Cap external publishers' bitrate in hang.live](/quest/m2/hang/external-rate-cap.md) - sibling `@moq/auth` publish bitrate cap on `cdn.moq.dev`

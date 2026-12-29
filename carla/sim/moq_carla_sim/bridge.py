@@ -1,9 +1,9 @@
 """The worker's side of the native CARLA video bridge.
 
-The bridge (`demo/carla/bridge`) runs inside CARLA: it copies each camera's render
+The bridge (`shared/gpu-bridge`) runs inside CARLA: it copies each camera's render
 target on the GPU, converts and scales it with CUDA, and encodes it with NVENC.
 This module speaks its Unix-socket protocol, mirrored from
-`demo/carla/bridge/src/protocol.rs`, and republishes the compressed frames on the
+`shared/gpu-bridge/src/protocol.rs`, and republishes the compressed frames on the
 truck's broadcast. Raw pixels never reach Python.
 
 Each message is `u32 length | u8 kind | body`: little-endian integers, a string

@@ -17,7 +17,7 @@ interface JoinProps {
 		retry?: () => void;
 	};
 	tokens: Signal<readonly string[]>;
-	identity: Signal<Moq.Path.Valid>;
+	identity: Signal<Moq.Path.Valid | undefined>;
 	/** Changes when a renewal may be overdue, see {@link Relay.renew}. */
 	wake?: Getter<number>;
 }
@@ -34,12 +34,10 @@ export function redial(connection: Pick<JoinProps["connection"], "retry" | "enab
 	}
 }
 
-// Published as until a grant names us, only ever with no relay URL set.
-const PENDING = Moq.Path.from("pending");
-
 /** One room session at a time: each {@link start} retires the previous session before awaiting a new grant. */
 export class Join {
 	#props: JoinProps;
+	#attempt?: AbortController;
 	#state = new Signal<State>({ kind: "pending" });
 
 	/** The active attempt's state. A grant outlives a dial that gives up, which {@link retry} repeats. */
@@ -49,22 +47,34 @@ export class Join {
 		this.#props = props;
 	}
 
-	/**
-	 * Leave the current room at once, then join with each grant `sign` returns until `signal` aborts. Abort the
-	 * previous attempt's signal first. A cleared URL means a grant naming the same relay dials it afresh.
-	 */
-	start(sign: () => Promise<Grant>, signal: AbortSignal): void {
+	/** Leave the current room, then join with each grant until aborted, closed, or superseded. */
+	start(sign: (signal: AbortSignal) => Promise<Grant>, signal?: AbortSignal): void {
+		this.close();
+		if (signal?.aborted) return;
+		this.#attempt = new AbortController();
+		const active = signal ? AbortSignal.any([signal, this.#attempt.signal]) : this.#attempt.signal;
+		active.addEventListener("abort", () => this.#clear(), { once: true });
+
+		this.#run(() => sign(active), active).catch((err: unknown) => {
+			if (active.aborted) return;
+			console.error("Failed to join room", err);
+			this.#clear();
+			this.#state.set({ kind: "failed", error: err instanceof Error ? err : new Error(String(err)) });
+		});
+	}
+
+	close(): void {
+		this.#attempt?.abort();
+		this.#attempt = undefined;
+		this.#clear();
+	}
+
+	#clear(): void {
 		const { connection, tokens, identity } = this.#props;
 		connection.url.set(undefined);
 		tokens.set([]);
-		identity.set(PENDING);
+		identity.set(undefined);
 		this.#state.set({ kind: "pending" });
-
-		this.#run(sign, signal).catch((err: unknown) => {
-			if (signal.aborted) return;
-			console.error("Failed to join room", err);
-			this.#state.set({ kind: "failed", error: err instanceof Error ? err : new Error(String(err)) });
-		});
 	}
 
 	/** Dial again with the grant already held, or call `rejoin` to {@link start} afresh when that can't help. */
@@ -80,6 +90,7 @@ export class Join {
 		const { connection, tokens, identity, wake } = this.#props;
 		let granted = false;
 		for await (const grant of Relay.renew(sign, signal, wake)) {
+			if (signal.aborted) return;
 			// The identity before the URL, so the new room never sees us as the previous one. The token
 			// before the URL too, so the dial the URL starts presents it.
 			identity.set(Moq.Path.from(grant.path));
