@@ -100,3 +100,55 @@ test("the homepage cat preloads all mouths and rests with reduced motion", async
 	}
 	expect(cat.shadowRoot?.querySelector("svg")).toBeNull();
 });
+
+test("a player that disconnected its audio graph first leaves the cat at rest", async () => {
+	await import("@moq-demos/ui/test-dom");
+	const { stubGlobals } = await import("@moq-demos/ui/test");
+	const { Signal } = await import("@moq/signals");
+	const { mountCat } = await import("./cat");
+	let frame: FrameRequestCallback | undefined;
+	const connected = Promise.withResolvers<void>();
+	const disconnected = Promise.withResolvers<void>();
+	const voice = new Signal<AudioNode | undefined>({
+		connect() {
+			connected.resolve();
+		},
+		disconnect() {
+			disconnected.resolve();
+			throw new DOMException("already detached", "InvalidAccessError");
+		},
+	} as unknown as AudioNode);
+	using globals = stubGlobals({
+		requestAnimationFrame(next: FrameRequestCallback) {
+			frame = next;
+			return 1;
+		},
+		cancelAnimationFrame() {},
+		AnalyserNode: class {
+			fftSize = 1024;
+			frequencyBinCount = 512;
+			context = { sampleRate: 48_000 };
+			getFloatTimeDomainData(samples: Float32Array) {
+				samples.fill(1);
+			}
+			getFloatFrequencyData(bins: Float32Array) {
+				bins.fill(-40);
+			}
+		},
+	});
+	const container = document.createElement("div");
+	const dispose = mountCat(container, { voice });
+	const mouth = () => container.querySelector("image[visibility=visible]")?.getAttribute("href");
+	try {
+		await connected.promise;
+		const now = performance.now();
+		frame?.(now + 1000);
+		expect(mouth()).toContain("big-d");
+		voice.set(undefined);
+		await disconnected.promise;
+		frame?.(now + 2000);
+		expect(mouth()).toContain("rest");
+	} finally {
+		dispose();
+	}
+});

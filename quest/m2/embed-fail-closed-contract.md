@@ -26,12 +26,12 @@ Implementation guidance:
   - Assert in `EmbedElement`'s constructor that `(this.constructor as typeof EmbedElement).observedAttributes` contains every entry in `EMBED_ATTRIBUTES` plus every declared attribute key—failing loudly if a subclass forgets one.
   - Add `layout?: "full-default" | "compact-only" | "compact-default"` to `EmbedProps` (default `"full-default"` for `boy`, `carla`, `pointcloud`, `world`):
     - `"compact-only"` locks `#compact` to `true` and reflects `compact` on connect (ignoring/rejecting `compact = false`).
-    - `"compact-default"` defaults `#compact` to `true` (reflecting `compact` on connect so existing `<moq-voice url=...>` cards stay 16:9) unless opted into full layout via a `full` attribute or `el.compact = false`—used by `<moq-voice>` once `voice-rewrite.md` has landed so `moq.dev/voice` mounts the full page cleanly while compact embeds stay compact.
+    - `"compact-default"` defaults `#compact` to `true` (reflecting `compact` on connect so existing `<moq-voice url=...>` cards stay 16:9) unless opted into full layout via a `full` attribute or `el.compact = false`—used by `<moq-voice>` so `moq.dev/voice` mounts the full page cleanly while compact embeds stay compact.
 - **`DOM.create` anti-footgun (`shared/ui/src/dom.ts`):**
   - Merge `className` and `classList` instead of letting `Object.assign(element, props)` at `dom.ts:64` silently wipe classes added via `classList`, and throw if a caller passes both children and `textContent`/`innerHTML` in `options`.
 - **Tests & docs:**
   - Expand `shared/ui/src/embed.test.ts` (and add `shared/ui/src/dom.test.ts`) covering: `BorrowedConnection` runtime rejection of `close`/`enabled`/`url.set`, `#enabled` rollback when `play()` throws, constructor rejection of `--color-*`/`--font-*` declarations (while allowing comments), missing `observedAttributes` constructor failure, invalid `url` and declarative attribute/property refuse-and-recover, `"compact-only"` and `"compact-default"` layouts, and `DOM.create` class/children safety.
-  - Migrate `boy/web/src/element.ts`, `carla/web/src/element.ts`, `pointcloud/web/src/element.ts`, `world/web/src/element.ts`, and `voice/src/element.tsx` (or `element.ts` if `voice-rewrite.md` landed first) and update `shared/ui/EMBED.md` to reflect the enforced contract. Run `just ci`.
+  - Migrate `boy/web/src/element.ts`, `carla/web/src/element.ts`, `pointcloud/web/src/element.ts`, `world/web/src/element.ts`, and `voice/src/element.ts` and update `shared/ui/EMBED.md` to reflect the enforced contract. Run `just ci`.
 
 ## Related
 

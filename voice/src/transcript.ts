@@ -99,19 +99,21 @@ export function mountTranscript(effects: Effect, stage: HTMLElement) {
 	});
 
 	let previous: readonly Turn[] | undefined;
+	let pendingLength: number | undefined;
 	let lines = { you: new Line(), ai: new Line(), interim: new Line() };
 	const bar = create("span", { className: "pending", attributes: { "aria-hidden": "true" } }, "\u200b");
 	const opening = row("you", create("p", {}, bar));
 	let tail: HTMLElement | undefined;
 
 	return (turns: readonly Turn[], log: CallLog | undefined, live: boolean) => {
-		if (previous !== turns) {
+		const changed = previous !== turns;
+		if (changed) {
 			// Keep all unchanged rows and replace only the suffix that speech revised.
 			let keep = 0;
 			while (keep < turns.length && previous?.[keep] === turns[keep]) keep++;
 			if (!keep) {
 				lines = { you: new Line(), ai: new Line(), interim: new Line() };
-				following = true;
+				if (!turns.length || !previous?.length) following = true;
 			}
 			opening.remove();
 			bar.remove();
@@ -160,6 +162,7 @@ export function mountTranscript(effects: Effect, stage: HTMLElement) {
 		}
 		const { late, skips, underruns, stalls } = log.audio;
 		stats.textContent = `Reply delivery is estimated. ${late} late frames · ${skips} skips · ${underruns} underruns · ${stalls} stalls`;
-		if (following) list.scrollTop = list.scrollHeight;
+		if (following && (changed || pendingLength !== pending?.length)) list.scrollTop = list.scrollHeight;
+		pendingLength = pending?.length;
 	};
 }

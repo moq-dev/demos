@@ -112,6 +112,11 @@ function supported(): boolean {
 	);
 }
 
+function microphoneError(error?: unknown): Outcome {
+	const name = error instanceof Error || error instanceof DOMException ? error.name : "";
+	return name === "NotFoundError" || name === "OverconstrainedError" ? "no_microphone" : "microphone";
+}
+
 // Ask before the bot check, so a refused prompt costs no token from the caller's rate limit.
 async function probeMicrophone(): Promise<Outcome | undefined> {
 	try {
@@ -119,8 +124,7 @@ async function probeMicrophone(): Promise<Outcome | undefined> {
 		for (const track of stream.getTracks()) track.stop();
 		return undefined;
 	} catch (err) {
-		const name = err instanceof DOMException ? err.name : "";
-		return name === "NotFoundError" || name === "OverconstrainedError" ? "no_microphone" : "microphone";
+		return microphoneError(err);
 	}
 }
 
@@ -313,7 +317,13 @@ export class VoiceSession {
 		this.#log.set(log);
 		const connection = new Net.Connection({ url });
 		call.cleanup(() => connection.close());
-		this.#publish(call, connection, id);
+		const announced = this.#publish(call, connection, id);
+		const cancelPickup = call.run((effect) => {
+			effect.timer(() => {
+				// Without a catalog (e.g. a failed capture worklet), the agent never saw the call.
+				this.#finish(announced.peek() ? (unavailable(this.agent.peek()) ?? "no_pickup") : "unavailable");
+			}, Clock.Duration.millis(PICKUP_TIMEOUT_MS));
+		});
 
 		const name = Net.Path.from(Voice.agent(id));
 		const player = new Watch.Player({
@@ -335,7 +345,7 @@ export class VoiceSession {
 		call.watch(audio.stats, (stats) => {
 			if (stats) log.audioStats(stats);
 		});
-		this.#listen(call, player, log, limit);
+		this.#listen(call, player, log, limit, cancelPickup);
 	}
 
 	#publish(call: Effect, connection: Net.Connection, id: string) {
@@ -355,7 +365,9 @@ export class VoiceSession {
 		const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, bandwidth: connection.allocator });
 		call.cleanup(() => encoder.close());
 		call.run((effect) => {
-			if (effect.get(microphone.out.state).kind === "ended") return this.#finish("microphone");
+			const state = effect.get(microphone.out.state);
+			if (state.kind === "ended")
+				return this.#finish(microphoneError(state.reason === "error" ? state.error : undefined));
 			if (effect.get(encoder.out.error)) return this.#finish("unavailable");
 			if (effect.get(encoder.out.catalog)) announce.set(true);
 		});
@@ -392,15 +404,10 @@ export class VoiceSession {
 			});
 			producer.append(ready, at);
 		});
+		return announce;
 	}
 
-	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number) {
-		const cancelPickup = call.run((effect) => {
-			effect.timer(
-				() => this.#finish(unavailable(this.agent.peek()) ?? "no_pickup"),
-				Clock.Duration.millis(PICKUP_TIMEOUT_MS),
-			);
-		});
+	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number, cancelPickup: () => void) {
 		let liveAt: number | undefined;
 		const hangup = () => {
 			const elapsed = liveAt === undefined ? 0 : (performance.now() - liveAt) / 1000;

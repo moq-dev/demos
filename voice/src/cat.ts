@@ -106,8 +106,13 @@ export function mountCat(
 		};
 		tap = current;
 		effect.cleanup(() => {
-			voice.disconnect(analyser);
 			if (tap === current) tap = undefined;
+			// The player can disconnect all outputs before this signal update runs.
+			try {
+				voice.disconnect(analyser);
+			} catch (error) {
+				if (!(error instanceof DOMException && error.name === "InvalidAccessError")) throw error;
+			}
 		});
 	});
 

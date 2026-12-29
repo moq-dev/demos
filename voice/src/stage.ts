@@ -115,7 +115,8 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		stage.classList.toggle("voice--challenge", state === "challenge");
 		const outcome = session.outcome.peek();
 		status.classList.toggle("voice__failed", !!outcome && outcome !== "time_up");
-		status.textContent = summary(session);
+		const message = summary(session);
+		if (message !== status.textContent) status.textContent = message;
 	};
 	controls();
 	for (const signal of [session.state, session.outcome, session.agent, session.configured, session.connected]) {

@@ -120,6 +120,18 @@ describe("clock", () => {
 		expect(log.offset).toBe(1000);
 	});
 
+	test("a delayed publish seeds the clock in media order before claiming overlapping audio", () => {
+		const log = new CallLog();
+		log.agent(arrival(0, 1010));
+		// An old reply's tail arrived before the new track was sent. Its publish
+		// record is missing. Only the replacement's first frame can place the clock.
+		log.received(20, 10, false);
+		log.received(0, 110, false);
+		log.agent(publish("replacement", 0, 40, 1100));
+		expect(log.offset).toBe(1000);
+		expect(log.reply.map((frame) => frame.track)).toEqual(["replacement", undefined]);
+	});
+
 	test("a replayed publish is not a second, overlapping one", () => {
 		const log = slow();
 		log.agent(publish("bot-audio", 1000, 2000, 1200));

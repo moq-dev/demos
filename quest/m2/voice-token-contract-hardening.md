@@ -22,7 +22,7 @@ Implementation guidance:
   - Fix `address(ip)` (`voice/worker/voice.ts:62-72`): unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d` and hex-form `::ffff:xxxx:xxxx`) to the IPv4 key instead of collapsing every IPv4-mapped caller into `0:0:0:0::/64` alongside `::1`, and reject malformed IPv6 strings (multiple `::`, >8 groups, invalid hex) with an explicit error instead of throwing `RangeError: Invalid array length`.
   - Require Turnstile `siteverify`'s `hostname` field to be a non-empty string matching `new URL(request.url).hostname` (or an explicit `VOICE_TURNSTILE_HOSTNAMES` allowlist in `VoiceEnv` for staging/proxied/test-key deploys), refusing missing or mismatched hostnames with `403 challenge` (updating `voice/worker/voice.test.ts`'s siteverify mock to include `hostname`).
   - Cap the minted caller publish grant bitrate (`publish: [{ path: Voice.caller(id), rate: Voice.PUBLISH_RATE_BPS }]` with `PUBLISH_RATE_BPS = 256_000`, giving >2.5x headroom for Opus voice + deflated RTVI JSON while preventing relay bandwidth abuse now that `cdn.moq.dev` enforces capped grants over both QUIC and WebSocket).
-- **Client wiring (`voice/src/element.tsx` / `voice/src/voice-demo.tsx`, or `element.ts` / `session.ts` if `voice-rewrite.md` landed first):**
+- **Client wiring (`voice/src/element.ts` / `voice/src/session.ts`):**
   - Validate `token-url` via `parseSameOriginUrl` (refusing invalid/cross-origin values via `refuse("token-url", true)` before rethrowing) and validate relay URLs have a non-empty project via `parseRelayProject` (failing closed before offering "Start talking" instead of crashing after mic + Turnstile + quota burn).
   - Switch ticket/refusal/status parsing and call URL construction to the shared `voice/src/lib.ts` helpers.
 - **Tests:**

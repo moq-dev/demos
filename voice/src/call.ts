@@ -90,14 +90,14 @@ function insert<T>(list: T[], item: T, key: (t: T) => number): number {
 	return i;
 }
 
-// The first index whose key is above `value`, in a list sorted by `key`.
-function above<T>(list: T[], value: number, key: (t: T) => number): number {
+// The first index satisfying a monotone predicate over a sorted list.
+function first<T>(list: T[], matches: (item: T) => boolean): number {
 	let lo = 0;
 	let hi = list.length;
 	while (lo < hi) {
 		const mid = (lo + hi) >> 1;
-		if (key(list[mid]) <= value) lo = mid + 1;
-		else hi = mid;
+		if (matches(list[mid])) hi = mid;
+		else lo = mid + 1;
 	}
 	return lo;
 }
@@ -277,10 +277,10 @@ export class CallLog {
 				this.#longest = Math.max(this.#longest, end - start);
 				// The audio can beat its own record here, leaving a frame on the retired track's publish
 				// of the same media time; the newest publish sent before it arrived claims it.
-				for (let i = above(this.reply, end, (f) => f.media) - 1; i >= 0; i--) {
+				// The first unambiguous match seeds the clock, so preserve media order.
+				for (let i = first(this.reply, (f) => f.media >= start); i < this.reply.length; i++) {
 					const frame = this.reply[i];
-					if (frame.media < start) break;
-					if (frame.media >= end) continue;
+					if (frame.media >= end) break;
 					if (frame.published !== undefined && frame.published >= at) continue;
 					if (!this.#sentBefore(at, frame.arrive)) continue;
 					// A replacement can reclaim an already skipped, discarded frame.
@@ -314,7 +314,7 @@ export class CallLog {
 		// Only an unambiguous transit can refine the clock estimate.
 		let publish: Publish | undefined;
 		let holders = 0;
-		for (let i = above(this.publishes, frame.media, (p) => p.start) - 1; i >= 0; i--) {
+		for (let i = first(this.publishes, (p) => p.start > frame.media) - 1; i >= 0; i--) {
 			const p = this.publishes[i];
 			if (p.start + this.#longest <= frame.media) break;
 			if (frame.media >= p.end) continue;
@@ -391,7 +391,7 @@ export class CallLog {
 	sent(word: Word): Packet[] {
 		return slots(word).map((t) => {
 			// The frame whose 20 ms holds this slot's middle.
-			const i = above(this.mic, t - FRAME_MS, (f) => f.capture);
+			const i = first(this.mic, (f) => f.capture > t - FRAME_MS);
 			const frame = this.mic[i];
 			if (!frame || frame.capture > t) return "flight";
 			return frame.reordered ? "reordered" : "delivered";
@@ -423,7 +423,7 @@ export class CallLog {
 	/** The agent's word's frames, one per FRAME_MS, as they reached you. */
 	heard(word: Word): Packet[] {
 		return slots(word).map((t) => {
-			for (let i = above(this.reply, t - FRAME_MS, (f) => f.media); i < this.reply.length; i++) {
+			for (let i = first(this.reply, (f) => f.media > t - FRAME_MS); i < this.reply.length; i++) {
 				const frame = this.reply[i];
 				if (frame.media > t) break;
 				// A frame can beat the record of the track that carries it.
