@@ -73,8 +73,10 @@ test("a window peers may not move hides its handle and echoes from them", async 
 		local.peers.positions.set({ peer: { x: 0.5, id: "m1" } });
 		await flush();
 		expect(extras.location.window.handle.peek()).toBe(local.window.handle.peek());
-		// An empty list still tells peers to wait for the echo.
 		expect(extras.location.window.applied.peek()).toEqual([]);
+		local.window.applied.set(["m2"]);
+		await flush();
+		expect(extras.location.window.applied.peek()).toEqual(["m2"]);
 		expect(extras.location.peers.positions.peek()).toEqual({ peer: { x: 0.5, id: "m1" } });
 
 		local.window.movable.set(false);
@@ -149,25 +151,29 @@ test("windowed chat delivers a repeated message twice", async () => {
 	}
 });
 
-test("a malformed location never reaches the UI", async () => {
-	const net = new Net.Broadcast.Producer();
-	const catalog = new Signal<ExtendedCatalog | undefined>({ hang: { location: { track: "hang/location.json" } } });
-	const track = net.createTrack("hang/location.json", { timescale: Net.Time.Timescale.MILLI });
-	if (!track) throw new Error("hang/location.json already exists");
-	const publisher = new Json.Snapshot.Producer({ track });
-	publisher.update({ window: { position: { x: "left" } } }, Net.Time.Timestamp.now());
-	const extras = consumeExtras({
-		out: { catalog, active: new Signal<Net.Broadcast.Consumer | undefined>(net.consume()) },
-	});
-	try {
-		await flush();
-		expect(extras.location.window.position.peek()).toBeUndefined();
-	} finally {
-		extras.close();
-		publisher.finish();
-		net.close();
-	}
-});
+test.each([{ window: { position: { x: "left" } } }, { peers: { positions: { camera: { x: 0.5 } } } }])(
+	"a malformed location never reaches the UI: %j",
+	async (value) => {
+		const net = new Net.Broadcast.Producer();
+		const catalog = new Signal<ExtendedCatalog | undefined>({ hang: { location: { track: "hang/location.json" } } });
+		const track = net.createTrack("hang/location.json", { timescale: Net.Time.Timescale.MILLI });
+		if (!track) throw new Error("hang/location.json already exists");
+		const publisher = new Json.Snapshot.Producer({ track });
+		publisher.update(value, Net.Time.Timestamp.now());
+		const extras = consumeExtras({
+			out: { catalog, active: new Signal<Net.Broadcast.Consumer | undefined>(net.consume()) },
+		});
+		try {
+			await flush();
+			expect(extras.location.window.position.peek()).toBeUndefined();
+			expect(extras.location.peers.positions.peek()).toBeUndefined();
+		} finally {
+			extras.close();
+			publisher.finish();
+			net.close();
+		}
+	},
+);
 
 test("a peer's stacking order and out-of-range scale never reach the UI", async () => {
 	const net = new Net.Broadcast.Producer();

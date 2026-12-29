@@ -47,8 +47,8 @@ export function clampScale(scale: number): number {
 	return Math.max(Math.min(scale, 4), 0.25);
 }
 
-/** A move asked of a peer, with the ID it echoes back once applied. Older peers send no ID. */
-export type Request = Position & { id?: string };
+/** A move asked of a peer, with the ID it echoes back once applied. */
+export type Request = Position & { id: string };
 
 /** A point in room coordinates, each axis spanning -0.5 to 0.5 across the viewport. */
 export type Point = { x: number; y: number };
@@ -75,7 +75,7 @@ type LocationValue = {
 		position?: Position;
 		/** Where peers address moves; absent while the publisher refuses them. */
 		handle?: string;
-		/** The IDs of the moves applied that peers still ask for. Older peers send none. */
+		/** The IDs of the moves applied that peers still ask for. */
 		applied?: string[];
 	};
 	peers?: {
@@ -97,7 +97,7 @@ const PositionShape = {
 
 const PositionSchema: z.ZodMiniType<Position> = z.object(PositionShape);
 
-const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: z.optional(z.string()) });
+const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: z.string() });
 
 const LocationSchema: z.ZodMiniType<LocationValue> = z.object({
 	window: z.optional(
@@ -238,7 +238,6 @@ export function serveExtras(
 			window: {
 				position: effect.get(location.window.position),
 				handle: movable ? effect.get(location.window.handle) : undefined,
-				// Present even when empty, so peers know to wait for the echo instead of matching positions.
 				applied: movable ? (effect.get(location.window.applied) ?? []) : undefined,
 			},
 			peers: {

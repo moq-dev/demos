@@ -27,5 +27,4 @@ Implementation guidance:
 ## Related
 
 - [Enforce Hang worker/room boundaries in Biome and harden join, token, and CLI command contracts](/quest/m2/hang/worker-and-join-contract.md) - parallel companion quest hardening Hang's worker/join/CLI boundary
-- [Clean up dead Hang scripts, legacy peer compat, and split controls.tsx](/quest/m2/hang/cleanup-and-controls-split.md) - removes legacy non-echoing `id?: string` fallback in `metadata.ts` and `peers.ts`
 - [Drop Hang @moq/room, @moq/watch, and @moq/net workaround shims](/quest/m2/hang/drop-room-watch-shims.md) - upstream-waiting cleanup replacing `subscribeMessages` once `@moq/room` ships latest-only `Chat.Consumer` (preserve chat length bound when migrating)

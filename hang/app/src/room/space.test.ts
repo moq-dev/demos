@@ -293,7 +293,7 @@ test("a wheel over a locked tile zooms it and shows the zoom cursor", async () =
 });
 
 test("dragging a peer's tile streams where it is but not our zoom, and pinching it streams nothing", async () => {
-	const { tile } = await peer();
+	const { tile, source } = await peer();
 	const live = room.local.camera.location.live.peer;
 	const frame = () => canvas.scene.peek()?.(0);
 
@@ -311,11 +311,18 @@ test("dragging a peer's tile streams where it is but not our zoom, and pinching 
 	mouse("mouseup");
 	frame();
 	expect(live.peek()).toBeUndefined();
-	expect(room.local.camera.location.peers.positions.peek()?.alice).toEqual({
-		x: 0.25,
-		y: -0.4,
-		id: expect.any(String),
-	});
+	const moves = room.local.camera.location.peers.positions;
+	const move = moves.peek()?.alice;
+	if (!move) throw new Error("missing move for alice");
+	expect(move).toEqual({ x: 0.25, y: -0.4, id: expect.any(String) });
+
+	// The same position can predate the request. Only the echo confirms it.
+	source.location.window.position.set({ x: move.x, y: move.y });
+	await settle();
+	expect(moves.peek()?.alice).toEqual(move);
+	source.location.window.applied.set([move.id]);
+	await settle();
+	expect(moves.peek()).toBeUndefined();
 });
 
 test("the simulcast target follows the zoom a tile is headed for, not each step of the animation", async () => {

@@ -32,7 +32,7 @@ export type Local = {
 /** A remote peer's broadcast, which we move by asking its peer. */
 export type Remote = {
 	role: "watch";
-	location: { window: Pick<LocationFields["window"], "position" | "handle" | "applied"> };
+	location: { window: Pick<LocationFields["window"], "position" | "handle"> };
 	/** Whether the peer publishes its location; a tile from a tool outside Hang, such as OBS, moves only locally. */
 	located: Getter<boolean>;
 };
@@ -298,10 +298,10 @@ export class Gesture<T extends Tile> {
 		return dragging;
 	}
 
-	/** Stop asking `peer` to move once it confirms the move we asked for. */
-	settle(peer: Peers.Peer) {
+	/** Stop asking for a move once the peer echoes its ID. */
+	settle(handle: string, applied: readonly string[] | undefined) {
 		const carrier = this.#carrier();
-		if (carrier) Peers.settle(carrier, peer);
+		if (carrier) Peers.settle(carrier, handle, applied);
 	}
 
 	// Let go of the held tile, if any, publishing where it landed if it moved, and return it.
@@ -363,8 +363,7 @@ export class Gesture<T extends Tile> {
 			return;
 		}
 
-		const window = source.location.window;
-		const handle = window.handle.peek();
+		const handle = source.location.window.handle.peek();
 		if (!handle) return;
 
 		// Remote Control only decides who may move us, so we ask even with it off.
@@ -373,7 +372,7 @@ export class Gesture<T extends Tile> {
 
 		// Without our zoom, which would resize the tile for everyone.
 		const { x, y } = position;
-		Peers.request(moves, { handle, position: window.position.peek(), applied: window.applied.peek() }, { x, y });
+		Peers.request(moves, handle, { x, y });
 	}
 
 	// The peer moves we ask, all through the earliest-joined local broadcast (the camera), since requests on two
