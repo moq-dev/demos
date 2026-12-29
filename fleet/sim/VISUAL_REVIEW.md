@@ -19,10 +19,10 @@ The four views were rendered and inspected on the `desktop` Radeon Vulkan host w
 digests.
 
 ```text
-a3f4b48bac52d17b56d97c5058b33336b3f02fb49ac4728e11cc15990061cdad  car_pov.png
-27fae125d83f4ce8f74d2f84df460f1bd0550fbfcb14361025364984f3f2319a  drone_pov.png
-0de61893067d72351bd847319d46a985bda6fe974db71dc37b621c6820dfc6fd  robot_pov.png
-658eddf1704916429fa6645d0da00fdc035f3ec24e41ea5b00c1e72bd3200df4  yard_overview.png
+fe84746275f4c402450dfc022221f37c0ca53eb4ca3e9beceed443c89fe724f5  car_pov.png
+673a6915852ad9f26e92f2f898ecb247aa393a70421931254cb912e082bd3f8f  drone_pov.png
+4de2f34aeda104a6dc19db965675cc56b44869d941be5614c7dea9ca86d11fa9  robot_pov.png
+a785574f9c1cd24a9d941960bb0789326bbd9267d7934b20a63ee5969b3b5f66  yard_overview.png
 ```
 
 The inspection found visible PBR highlights and shadows on the truck, yard markings, warehouse

@@ -14,8 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
     "vehicle_cesium_milk_truck.glb": "2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a",
-    "robot_transport.gltf": "928034b4fa2155016fc36bc622f78dd8999f082c2d7ab3bf57137828d4f2bd02",
-    "TransportRobot_a-02_tris.bin": "9ddc4c6020529e72a8c6ca8c06f4bf09a7204962ca3cf5f4ad4417f6e2313e8d",
+    "robot_amr.glb": "0bf5c1698aca2321afa800e0d071eb7a14b616f8a2ed8c8229a43e96396ecf4a",
     "quadcopter_aerometric.glb": "7f26120ec5294602da4669595434a9d933eb2426e023de01d1b65da02a7ae422",
 }
 

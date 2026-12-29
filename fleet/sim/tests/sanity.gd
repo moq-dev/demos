@@ -8,6 +8,9 @@ func _init() -> void:
     var report: Dictionary = simulator.run_sanity_checks()
     assert(report["passed"], "fleet composition failed: %s" % report)
     assert(report["agents"] >= 16, "expected at least 16 agents")
+    for agent in simulator.agents:
+        if agent["kind"] == "drone":
+            assert(agent["rotors"].size() == 4, "drone rotor animation nodes missing")
     simulator._wake_world()
     for _frame in 90:
         simulator._physics_process(1.0 / 30.0)

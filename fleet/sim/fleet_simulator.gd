@@ -228,7 +228,7 @@ func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 
         push_error("Could not instantiate PBR glTF %s" % path)
         return _fallback_visual(parent, path)
     visual.scale = Vector3.ONE * scale
-    var grounded_offset := 0.38 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
+    var grounded_offset := 0.04 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
     visual.position = Vector3(0, grounded_offset, 0)
     visual.rotation.y = yaw_correction
     parent.add_child(visual)
@@ -270,7 +270,7 @@ func _build_agents() -> void:
         _route([Vector3(-4, 0.46, 15), Vector3(28, 0.46, 15), Vector3(28, 0.46, 20), Vector3(-4, 0.46, 20)])
     ]
     for index in robot_routes.size():
-        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_transport.gltf", 0.18)
+        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_amr.glb", 1.0)
 
     var drone_routes := [
         _route([Vector3(-24, 6.0, -13), Vector3(24, 7.0, -13), Vector3(24, 8.0, 13), Vector3(-24, 7.0, 13)]),
@@ -280,7 +280,7 @@ func _build_agents() -> void:
         _route([Vector3(0, 7.0, 0), Vector3(0, 13.0, -20), Vector3(25, 9.0, 0), Vector3(0, 13.0, 20)])
     ]
     for index in drone_routes.size():
-        _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_aerometric.glb", 3.0)
+        _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_aerometric.glb", 3.0, PI)
 
 func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], asset: String, visual_scale: float, yaw_correction := 0.0) -> void:
     var body := CharacterBody3D.new()
@@ -307,7 +307,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], 
     add_child(body)
     var camera := _make_agent_camera(body, id, kind)
     var rotor_nodes: Array[Node] = []
-    for node in visual.find_children("*rotor*", "Node3D", true, false):
+    for node in visual.find_children("ROTOR_*", "Node3D", true, false):
         rotor_nodes.append(node)
     agents.append({
         "id": id, "kind": kind, "body": body, "home": at, "route": route, "route_index": 0,
