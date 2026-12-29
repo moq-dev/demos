@@ -9,7 +9,7 @@ export default defineConfig({
 	// PUBLIC_ prefix rather than Vite's default VITE_.
 	envDir: "..",
 	envPrefix: "PUBLIC_",
-	plugins: [routing(), media()],
+	plugins: [routing(), media("@moq/watch")],
 	build: {
 		target: "esnext",
 		outDir: "dist",
