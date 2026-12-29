@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cargo, check, imports, npm, submodules } from "./published.ts";
+import { cargo, check, git, imports, npm, submodules } from "./published.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -47,6 +47,7 @@ test("package.json may not reach a moq checkout", () => {
 	expect(npm(file, JSON.stringify({ overrides: { "@moq/watch": { "@moq/net": "file:../net" } } }))).toHaveLength(1);
 	for (const workspaces of [["moq/js/*"], ["../../../moq/js/net"], { packages: ["../../moq/js/net"] }])
 		expect(npm(file, JSON.stringify({ workspaces }))).toHaveLength(1);
+	expect(npm(file, JSON.stringify({ name: "@moq/net" }))).toHaveLength(1);
 	const allowed = { "@moq/net": "^0.22.3", "@moq/demo-boy": "workspace:*", "@moq-demos/ui": "file:../../shared/ui" };
 	expect(npm(file, JSON.stringify({ dependencies: allowed, workspaces: ["shared/ui"] }))).toEqual([]);
 });
@@ -91,6 +92,25 @@ test("source may not import a package's unexported files", () => {
 	expect(imports("a.ts", `import "@moq/watch/element";\nimport "@moq/clock/test";\nimport "./src/net";`)).toEqual([]);
 });
 
+test("git stays in the given repository inside a hook, which exports its own", async () => {
+	const [hook, root] = ["hook-", "root-"].map((name) => mkdtempSync(join(tmpdir(), name)));
+	temporary.push(hook, root);
+	await git(hook, "init", "--quiet");
+	const outer = { GIT_DIR: process.env.GIT_DIR, GIT_INDEX_FILE: process.env.GIT_INDEX_FILE };
+	Object.assign(process.env, { GIT_DIR: join(hook, ".git"), GIT_INDEX_FILE: join(hook, ".git/index") });
+	try {
+		await git(root, "init", "--quiet");
+		await git(root, "update-index", "--add", "--cacheinfo", `160000,${"c".repeat(40)},moq`);
+	} finally {
+		for (const [name, value] of Object.entries(outer)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+	}
+	expect(await git(hook, "ls-files", "--stage")).toBe("");
+	expect(await git(root, "ls-files", "--stage")).toContain("moq");
+});
+
 test("the repository passes, and one with each violation reports them all", async () => {
 	expect(await check(join(import.meta.dir, "../.."))).toEqual([]);
 
@@ -105,12 +125,8 @@ test("the repository passes, and one with each violation reports them all", asyn
 		mkdirSync(dirname(join(root, file)), { recursive: true });
 		writeFileSync(join(root, file), text);
 	}
-	const git = (...args: string[]) => {
-		const { exitCode, stderr } = Bun.spawnSync(["git", "-C", root, ...args]);
-		if (exitCode !== 0) throw new Error(stderr.toString());
-	};
-	git("init", "--quiet");
-	git("update-index", "--add", "--cacheinfo", `160000,${"c".repeat(40)},moq`);
+	await git(root, "init", "--quiet");
+	await git(root, "update-index", "--add", "--cacheinfo", `160000,${"c".repeat(40)},moq`);
 	const found = await check(root);
 	for (const file of [".gitmodules", "moq", "web/package.json", "rs/Cargo.toml", "web/index.ts"])
 		expect(found.filter((line) => line.startsWith(`${file}:`))).toHaveLength(1);

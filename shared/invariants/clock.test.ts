@@ -13,6 +13,7 @@ const raw = [
 	"clearInterval(1);",
 	"window.setInterval(() => {}, 1);",
 	"globalThis.performance.now();",
+	"AbortSignal.timeout(1);",
 ];
 const locked = [
 	"boy/web/src/game.ts",

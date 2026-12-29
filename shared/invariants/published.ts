@@ -55,6 +55,8 @@ const NPM_OVERRIDES = ["overrides", "resolutions"];
 export function npm(file: string, text: string): string[] {
 	const manifest = table(JSON.parse(text));
 	const found: string[] = [];
+	if (typeof manifest.name === "string" && /^@moq\/(?!demo-)/.test(manifest.name))
+		found.push(`${file}: "${manifest.name}" is a private copy of a published package`);
 
 	const spec = (where: string, name: string, value: string) => {
 		const local =
@@ -123,17 +125,24 @@ export function imports(file: string, text: string): string[] {
 	return found;
 }
 
-/** Every violation in the repository at `root`, reading tracked and new files as they are on disk. */
-export async function check(root: string): Promise<string[]> {
-	const git = async (...args: string[]) => {
-		const run = Bun.spawn(["git", "-C", root, ...args], { stdout: "pipe", stderr: "inherit" });
-		const output = await new Response(run.stdout).text();
-		if ((await run.exited) !== 0) throw new Error(`git ${args.join(" ")} failed`);
+/** Run git in `root`. A hook exports its own repository's location, which would override `-C`. */
+export async function git(root: string, ...args: string[]): Promise<string> {
+	const run = async (command: string[], env: NodeJS.ProcessEnv) => {
+		const child = Bun.spawn(["git", ...command], { env, stdout: "pipe", stderr: "inherit" });
+		const output = await new Response(child.stdout).text();
+		if ((await child.exited) !== 0) throw new Error(`git ${command.join(" ")} failed`);
 		return output;
 	};
+	const local = new Set((await run(["rev-parse", "--local-env-vars"], process.env)).trim().split("\n"));
+	const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !local.has(name)));
+	return run(["-C", root, ...args], env);
+}
+
+/** Every violation in the repository at `root`, reading tracked and new files as they are on disk. */
+export async function check(root: string): Promise<string[]> {
 	const [staged, listed] = await Promise.all([
-		git("-c", "core.quotePath=false", "ls-files", "--stage"),
-		git("ls-files", "-z", "--cached", "--others", "--exclude-standard"),
+		git(root, "-c", "core.quotePath=false", "ls-files", "--stage"),
+		git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"),
 	]);
 	const modules = Bun.file(join(root, ".gitmodules"));
 	const found = submodules((await modules.exists()) ? await modules.text() : "", staged);
