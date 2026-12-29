@@ -77,9 +77,8 @@ export class Stage {
 					})
 					.ordered();
 				let loader: AssetLoader | undefined;
-				const initial = Promise.withResolvers<void>();
+				let currentGroup: bigint | undefined;
 				session.cleanup(() => {
-					initial.resolve();
 					state.close();
 					statuses.close();
 					manifests.close();
@@ -118,7 +117,7 @@ export class Stage {
 							this.#renderer?.close(false);
 							const camera = new CameraController(manifest);
 							this.#camera = camera;
-							initial.resolve();
+							currentGroup = undefined;
 							this.#message = "Waiting for keyframe…";
 							this.#assetWarning = "";
 							const renderer = options.canvas ? new StageRenderer(camera, options.canvas) : undefined;
@@ -150,42 +149,39 @@ export class Stage {
 						}
 					} finally {
 						manifests.close();
-						initial.resolve();
 					}
 				});
 				session.spawn(async () => {
-					await initial.promise;
-					if (session.abort.aborted) return;
-					let current: bigint | undefined;
 					try {
 						for (;;) {
 							const frame = await state.readFrame();
 							if (session.abort.aborted) return;
-							if (!frame) {
-								this.#message = "State offline";
-								return;
-							}
+							if (!frame) break;
 							this.stats.stateBytes += frame.payload.byteLength;
 							this.sample();
 							const camera = this.#camera;
 							if (!camera) continue;
 							// Skip a group that beats its manifest. Only frame zero can restart playback.
-							if (frame.frame !== 0 && current !== frame.group) continue;
+							if (frame.frame !== 0 && currentGroup !== frame.group) continue;
 							try {
 								const decoded = decodeState(frame.payload);
 								if (decoded.keyframe !== (frame.frame === 0) || !camera.apply(decoded))
 									throw new Error("Missing matching keyframe");
-								current = frame.group;
+								currentGroup = frame.group;
 								this.#message = "";
 							} catch {
 								camera.invalidateGroup();
-								current = undefined;
+								currentGroup = undefined;
 								this.#message = "Waiting for keyframe…";
 							}
 						}
-					} catch {
-						if (!session.abort.aborted) this.#message = "State offline";
+					} catch (error) {
+						if (!session.abort.aborted) console.warn("Stage state unavailable", error);
 					} finally {
+						if (!session.abort.aborted) {
+							this.#camera?.invalidateGroup();
+							if (this.#camera) this.#message = "State offline";
+						}
 						state.close();
 					}
 				});

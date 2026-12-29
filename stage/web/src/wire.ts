@@ -300,7 +300,7 @@ function decodeQuat(
 }
 
 /** Decode one complete Stage v1 state frame, rejecting malformed lengths and records. */
-export function decodeState(input: ArrayBuffer | Uint8Array): StateFrame {
+export function decodeState(input: ArrayBuffer | Uint8Array, manifest?: Manifest): StateFrame {
 	const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
 	if (bytes.byteLength < 20) throw new Error("truncated");
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -320,10 +320,12 @@ export function decodeState(input: ArrayBuffer | Uint8Array): StateFrame {
 	if (bytes.byteLength > expected) throw new Error("trailing bytes");
 
 	const entities: StateEntity[] = [];
+	const known = manifest && new Set(manifest.entities.map((e) => e.id));
 	const entityIds = new Set<number>();
 	let offset = 20;
 	for (let index = 0; index < entityCount; index++) {
 		const entityId = view.getUint32(offset, true);
+		if (known && !known.has(entityId)) throw new Error("unknown entity");
 		if (entityIds.has(entityId)) throw new Error("duplicate entity id");
 		entityIds.add(entityId);
 		const pos = [
@@ -345,7 +347,7 @@ export function decodeState(input: ArrayBuffer | Uint8Array): StateFrame {
 	const cameraIndices = new Set<number>();
 	for (let index = 0; index < cameraCount; index++) {
 		const cameraIndex = view.getUint16(offset, true);
-		if (cameraIndex >= MAX_CAMERAS || cameraIndices.has(cameraIndex))
+		if (cameraIndex >= (manifest?.cameras.length ?? MAX_CAMERAS) || cameraIndices.has(cameraIndex))
 			throw new Error("duplicate or invalid camera index");
 		cameraIndices.add(cameraIndex);
 		const flags = view.getUint16(offset + 2, true);

@@ -41,3 +41,41 @@ test("rejects parent cycles and wrong-revision deltas", () => {
 	frame.manifestRevision++;
 	expect(controller.apply(frame)).toBe(false);
 });
+
+test("director cuts snap only the newly selected camera and retain targets omitted by later deltas", () => {
+	const c = new CameraController(manifestSchema.parse(manifest));
+	const key = keyframe();
+	c.apply(key, 0);
+	const cut = delta();
+	cut.cameras[0].flags = 1;
+	cut.cameras.push({ ...key.cameras[0], flags: 0 });
+	c.apply(cut, 50);
+	expect(c.activeCamera).toBe("rover/front");
+	expect(c.update(50).pos).toEqual(cut.cameras[0].pos);
+	expect(c.worldTransform(4).pos[2]).toBe(1);
+	c.update(60);
+	expect(c.worldTransform(4).pos[2]).toBeCloseTo(0.9625);
+	c.apply({ ...cut, timestampUs: cut.timestampUs + 1n, cameras: [], entities: [] }, 61);
+	c.update(110);
+	expect(c.worldTransform(4).pos[2]).toBe(0.875);
+	c.setFreeCam(true);
+	c.moveFreeCam([100, -100, -100]);
+	expect(c.view.pos).toEqual([5, 0, -5]);
+	c.selectCamera();
+	expect(c.followingDirector).toBe(true);
+});
+
+test("a new keyframe removes stale records and broken groups cannot contribute deltas", () => {
+	const c = new CameraController(manifestSchema.parse(manifest));
+	const key = keyframe();
+	key.entities.push({ ...key.entities[0], entityId: 1, flags: 0 });
+	c.apply(key, 10);
+	expect(c.visibility.get(1)).toBe(false);
+	c.apply({ ...keyframe(), timestampUs: key.timestampUs + 1n, cameras: [] }, 20);
+	expect(c.visibility.has(1)).toBe(false);
+	expect(c.worldTransform(1).pos).toEqual([1, 0, 0]);
+	expect(c.cameraView("rover/front").pos).toEqual([-2, 0.5, 0.75]);
+	expect(() => c.apply(delta(), 30)).toThrow("camera");
+	expect(c.ready).toBe(false);
+	expect(c.apply({ ...delta(), cameras: [] }, 40)).toBe(false);
+});
