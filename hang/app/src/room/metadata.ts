@@ -55,8 +55,8 @@ export function clampScale(scale: number): number {
 	return Math.max(Math.min(scale, 4), 0.25);
 }
 
-/** A move asked of a peer, with the ID it echoes back once applied. Older peers send no ID. */
-export type Request = Position & { id?: string };
+/** A move asked of a peer, with the ID it echoes back once applied. */
+export type Request = Position & { id: string };
 
 /** A point in room coordinates, each axis spanning -0.5 to 0.5 across the viewport. */
 export type Point = { x: number; y: number };
@@ -83,7 +83,7 @@ type LocationValue = {
 		position?: Position;
 		/** Where peers address moves; absent while the publisher refuses them. */
 		handle?: string;
-		/** The IDs of the moves applied that peers still ask for. Older peers send none. */
+		/** The IDs of the moves applied that peers still ask for. */
 		applied?: string[];
 	};
 	peers?: {
@@ -115,7 +115,7 @@ const PositionSchema: z.ZodMiniType<Position> = z.object(PositionShape);
 const MAX_ID_LENGTH = 64;
 const MAX_MOVES = 128;
 const IdSchema = z.string().check(z.maxLength(MAX_ID_LENGTH));
-const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: z.optional(IdSchema) });
+const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: IdSchema });
 
 // Reject oversized collections before Zod parses each entry and allocates a copy or an error per item.
 const MoveLimit = z.custom((value) => {
@@ -265,7 +265,6 @@ export function serveExtras(
 			window: {
 				position: effect.get(location.window.position),
 				handle: movable ? effect.get(location.window.handle) : undefined,
-				// Present even when empty, so peers know to wait for the echo instead of matching positions.
 				applied: movable ? (effect.get(location.window.applied) ?? []) : undefined,
 			},
 			peers: {
