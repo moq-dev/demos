@@ -212,8 +212,6 @@ async def supervise(fleet, url, bridge=None, restart=True):
                 "worker",
                 *(
                     os.environ["FLEET_WORKER"],
-                    "--connect",
-                    url,
                     "--encoder",
                     fleet.backend,
                 ),
@@ -229,7 +227,8 @@ async def supervise(fleet, url, bridge=None, restart=True):
                     "--bridge-socket",
                     bridge or fleet.bridge,
                 ),
-                env=fleet.env,
+                # Its token does not belong in the process list.
+                env={**fleet.env, "MOQ_CONNECT": url},
             ) as worker:
                 fleet.processes["worker"] = worker
                 pid.write_text(str(worker.pid))

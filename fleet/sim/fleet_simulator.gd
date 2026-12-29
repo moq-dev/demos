@@ -60,6 +60,11 @@ func _ready() -> void:
     call_deferred("_start")
 
 func _start() -> void:
+    # The directory is private to the user, so nobody else can reach the sockets in it.
+    var directory := socket_path.get_base_dir()
+    if not DirAccess.dir_exists_absolute(directory):
+        DirAccess.make_dir_recursive_absolute(directory)
+        FileAccess.set_unix_permissions(directory, 0x1C0) # 0700
     await _open_gpu_bridge()
     # A worker probes the encoder too, which must not overlap the bridge measuring its budget.
     if not _listen():
@@ -375,14 +380,9 @@ func _build_overview_camera() -> void:
     overview_camera.current = true
 
 func _listen() -> bool:
-    # The directory is private to the user, so nobody else can reach the socket.
-    var directory := socket_path.get_base_dir()
-    if not DirAccess.dir_exists_absolute(directory):
-        DirAccess.make_dir_recursive_absolute(directory)
-        FileAccess.set_unix_permissions(directory, 0x1C0) # 0700
     # Listening replaces any socket at the path. That is right for a crashed simulator's, but
-    # never take one that still answers.
-    if DirAccess.open(directory).file_exists(socket_path) and StreamPeerUDS.new().connect_to_host(socket_path) == OK:
+    # never take a live one.
+    if _is_listening(socket_path):
         push_error("another simulator owns %s" % socket_path)
         return false
     var server := UDSServer.new()
@@ -393,6 +393,14 @@ func _listen() -> bool:
     FileAccess.set_unix_permissions(socket_path, 0x180) # 0600
     ipc_server = server
     return true
+
+## Asks the kernel, since connecting would make a live simulator drop its worker.
+func _is_listening(path: String) -> bool:
+    var sockets := FileAccess.open("/proc/net/unix", FileAccess.READ)
+    while sockets != null and not sockets.eof_reached():
+        if sockets.get_line().ends_with(" " + path):
+            return true
+    return false
 
 func _exit_tree() -> void:
     if ipc_server != null:

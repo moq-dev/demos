@@ -92,15 +92,16 @@ func send(client: StreamPeerUDS, message: Dictionary) -> void:
 ## Everything the worker does, over the socket it does it on.
 func check_ipc(simulator: Node) -> void:
     check(FileAccess.get_unix_permissions(simulator.socket_path) == 0x180, "the socket is not private")
-    var rival = preload("res://fleet_simulator.gd").new()
-    rival.socket_path = simulator.socket_path
-    check(not rival._listen(), "a second simulator took a live socket")
-    rival.free()
-
     var client := StreamPeerUDS.new()
     check(client.connect_to_host(simulator.socket_path) == OK, "could not connect")
     var first := await pose(client, func(_pose): return true)
     check(first.get("parked") == true and first["agents"].size() == 16, "no parked snapshot on connect")
+
+    var rival = preload("res://fleet_simulator.gd").new()
+    rival.socket_path = simulator.socket_path
+    check(not rival._listen(), "a second simulator took a live socket")
+    rival.free()
+    # The commands below also prove that it left this worker connected.
     send(client, {"type": "park", "active": false})
     var commands := {
         "car-01": {"kind": "car", "throttle": 1.0, "steer": 0.0, "brake": 0.0},
