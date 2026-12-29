@@ -1,47 +1,33 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { transformAsync } from "@babel/core";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
 import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
 import { STATUS } from "./lib";
 
-// Vite compiles the JSX with Solid's preset, so compile it the same way here.
-await Bun.plugin({
-	name: "solid",
-	setup(build) {
-		build.onLoad({ filter: /voice\/src\/.*\.tsx$/ }, async ({ path }) => {
-			const result = await transformAsync(await Bun.file(path).text(), {
-				filename: path,
-				configFile: false,
-				babelrc: false,
-				presets: ["babel-preset-solid"],
-				parserOpts: { plugins: ["jsx", "typescript"] },
-			});
-			return { contents: result?.code ?? "", loader: "ts" };
-		});
-	},
-});
-
 const getUserMedia = mock(async () => {
 	throw new DOMException("refused", "NotAllowedError");
 });
 Object.defineProperty(navigator, "mediaDevices", {
-	value: Object.assign(new EventTarget(), { getUserMedia }),
+	value: Object.assign(new EventTarget(), {
+		getUserMedia,
+		enumerateDevices: async () => [{ kind: "audioinput", deviceId: "mic" }],
+	}),
 	configurable: true,
 });
-Object.assign(window, { isSecureContext: true });
+Object.assign(globalThis, { isSecureContext: true });
 Object.assign(globalThis, { AudioWorkletNode: class {} });
 
 const dialed: string[] = [];
-const dial = class {
+const dial = class extends EventTarget {
 	constructor(url: string | URL) {
+		super();
 		dialed.push(String(url));
-		throw new Error("no network in tests");
 	}
+	close() {}
 };
-Object.assign(globalThis, { WebSocket: dial, WebTransport: dial });
+Object.assign(globalThis, { WebSocket: dial, WebTransport: undefined });
 
-const { default: MoqVoice } = await import("./element.tsx");
+const { default: MoqVoice } = await import("./element");
 
 afterEach(() => {
 	document.body.replaceChildren();
@@ -114,6 +100,7 @@ test("leaving the screen mid-call tells the agent before the call's elements go"
 	const fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
 		Response.json({ project: "kit", id: "a".repeat(16), token: "token" })) as unknown as typeof fetch);
 	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
+	getUserMedia.mockImplementationOnce(() => new Promise<never>(() => {}));
 	window.turnstile = {
 		render: (_container, { callback }) => {
 			queueMicrotask(() => callback("passed"));
@@ -126,6 +113,8 @@ test("leaving the screen mid-call tells the agent before the call's elements go"
 		scroll(el, true);
 		(await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"))).click();
 		await until(() => sent.includes("client-ready"));
+		expect(sent).toEqual(["client-ready"]);
+		expect(find("moq-watch, moq-publish")).toBeNull();
 
 		scroll(el, false);
 		expect(sent.at(-1)).toBe("session-ending");
@@ -151,4 +140,101 @@ test("the element takes the page's tokens and shadows none", () => {
 	expect(shadowed(alone)).toEqual([]);
 	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
 	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
+});
+
+test("the full page uses the same element and lent connection, with a transcript and no visibility gate", async () => {
+	const base = document.createElement("base");
+	base.href = "https://example.com/";
+	document.head.append(base);
+	const { default: VoiceDemo } = await import("@moq/demo-voice");
+	base.remove();
+	const { connection, origin } = lend();
+	const el = VoiceDemo({ connection, siteKey: "test", tokenUrl: "/custom/token" });
+	document.body.append(el);
+	expect(el.compact).toBe(false);
+	expect(el.connection).toBe(connection);
+	expect(el.getAttribute("site-key")).toBe("test");
+	expect(el.getAttribute("token-url")).toBe("/custom/token");
+	expect(el.shadowRoot?.querySelector("[aria-label=Transcript]")).not.toBeNull();
+	expect(el.shadowRoot?.querySelectorAll(".transcript ul li")).toHaveLength(6);
+	expect(el.shadowRoot?.querySelector("moq-watch, moq-publish")).toBeNull();
+	expect(el.querySelector("[slot=challenge]")).not.toBeNull();
+	el.paused = true;
+	expect(el.shadowRoot?.querySelector(".voice")).toBeNull();
+	expect(el.children).toHaveLength(0);
+	el.paused = false;
+	el.removeAttribute("full");
+	expect(el.compact).toBe(true);
+	scroll(el, true);
+	expect(el.shadowRoot?.querySelector(".transcript")).toBeNull();
+	el.remove();
+	expect(origin.closed.peek()).toBeUndefined();
+	expect(dialed).toEqual([]);
+	origin.close();
+});
+
+test("Turnstile renders in light DOM, and pausing removes the widget before its callback can dial", async () => {
+	const { el, find } = open();
+	scroll(el, true);
+	const rendered = Promise.withResolvers<(token: string) => void>();
+	const remove = mock(() => {});
+	const fetch = spyOn(globalThis, "fetch");
+	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
+	window.turnstile = {
+		render: (container, { callback, sitekey }) => {
+			expect(sitekey).toBe("key");
+			expect(container.parentElement).toBe(el);
+			expect(container.slot).toBe("challenge");
+			rendered.resolve(callback);
+			return "widget";
+		},
+		remove,
+	};
+	try {
+		(await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"))).click();
+		const token = await rendered.promise;
+		el.paused = true;
+		expect(remove).toHaveBeenCalledWith("widget");
+		token("late");
+		await Promise.resolve();
+		expect(fetch).not.toHaveBeenCalled();
+	} finally {
+		window.turnstile = undefined;
+		fetch.mockRestore();
+	}
+});
+
+test("the transcript redraws delivery without re-aligning unchanged words and clears after a new call", async () => {
+	const { Effect } = await import("@moq/signals");
+	const { CallLog } = await import("./call");
+	const { mountTranscript } = await import("./transcript");
+	const scope = new Effect();
+	const root = document.createElement("div");
+	const draw = mountTranscript(scope, root);
+	const log = new CallLog();
+	const turns = [{ who: "ai" as const, text: "Hello", interim: "" }];
+	const read = mock(() => "Hello");
+	try {
+		draw(turns, log, true);
+		const word = root.querySelector<HTMLElement>(".turn p span");
+		expect(word?.textContent).toBe("Hello");
+		log.agentWords.push({
+			get text() {
+				return read();
+			},
+			start: 0,
+			end: 20,
+		});
+		log.received(0, 10, false);
+		draw(turns, log, true);
+		expect(word?.style.backgroundImage).toContain("--_buffered");
+		log.playhead(20);
+		draw(turns, log, false);
+		expect(word?.style.backgroundImage).toContain("--_delivered");
+		expect(read).toHaveBeenCalledTimes(1);
+		draw([], undefined, false);
+		expect(root.querySelector(".turn")).toBeNull();
+	} finally {
+		scope.close();
+	}
 });

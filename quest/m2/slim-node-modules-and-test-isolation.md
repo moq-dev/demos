@@ -21,7 +21,3 @@ Implementation guidance:
   - Prove zero cross-test state leakage by running the non-isolated suites repeatedly and in randomized order (`bun test --randomize` or multiple back-to-back runs), keeping `--isolate` on any file that mutates globals or module mocks.
 - **Validation:**
   - Record before/after `node_modules` size, `bun.lock` package count, and `just check-js` wall-clock time in PR `## Validation`, and verify `just ci` and deploy command resolution (`wrangler --version` via the pinned deploy path) succeed.
-
-## Related
-
-- [Rewrite @moq/demo-voice with headless VoiceSession and framework-free DOM element](/quest/m2/voice-rewrite.md) - removes another ~20+ MB of duplicate `solid-js@1.x` + `@babel/*` from `node_modules`

@@ -4,7 +4,8 @@
 // per name in SHAPES. Each is a 200x120 box whose point (100,50) is the center of the mouth, and
 // the box sits at (108,265) in the cat's 420x420 favicon box, just under the eyes. Draw on
 // transparent: the cat's slate shows through.
-import { createEffect, createSignal, For, onCleanup, onMount } from "solid-js";
+import { Effect, type GetterInit, getter } from "@moq/signals";
+import theme from "@moq-demos/ui/theme.css?inline";
 import bigD from "../public/voice/mouth/big-d.svg?no-inline";
 import bigO from "../public/voice/mouth/big-o.svg?no-inline";
 import rest from "../public/voice/mouth/rest.svg?no-inline";
@@ -36,15 +37,65 @@ type Tap = { analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; spectru
 // With no voice, `babble` makes up speech: bursts of syllables, each a random loudness and
 // brightness, through the same lip sync as the real thing. Reduced motion keeps the cat still,
 // apart from lip sync to a real voice.
-export default function Cat(props: { voice?: AudioNode; babble?: boolean; class?: string }) {
-	const [shape, setShape] = createSignal<Shape>("rest");
-	const [blink, setBlink] = createSignal(false);
+export function mountCat(
+	parent: HTMLElement | ShadowRoot,
+	props: {
+		voice?: GetterInit<AudioNode | undefined>;
+		babble?: boolean;
+		class?: string;
+	} = {},
+): () => void {
+	const effects = new Effect();
+	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	svg.setAttribute("viewBox", "0 0 420 420");
+	svg.setAttribute("role", "img");
+	svg.setAttribute("aria-label", "The MoQ cat");
+	if (props.class) svg.setAttribute("class", props.class);
+	svg.innerHTML = `
+		<rect width="420" height="420" rx="90" fill="var(--_surface)" />
+		<path transform="${FAVICON}" d="${M}" fill="var(--_ink)" />
+		<g><g transform="${FAVICON}" fill="var(--_accent)">
+			${EYES.map((d) => `<path d="${d}" />`).join("")}
+		</g></g>`;
+	const eyes = svg.querySelector("g");
+	// Preload all five so a swap never waits on the network.
+	const mouths = new Map(
+		SHAPES.map((shape) => {
+			const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+			image.setAttribute("href", MOUTHS[shape]);
+			image.setAttribute("x", "108");
+			image.setAttribute("y", "265");
+			image.setAttribute("width", "200");
+			image.setAttribute("height", "120");
+			image.setAttribute("visibility", shape === "rest" ? "visible" : "hidden");
+			svg.append(image);
+			return [shape, image] as const;
+		}),
+	);
+	parent.append(svg);
+	effects.cleanup(() => svg.remove());
+
+	let shape: Shape = "rest";
+	function setShape(next: Shape) {
+		if (shape === next) return;
+		mouths.get(shape)?.setAttribute("visibility", "hidden");
+		mouths.get(next)?.setAttribute("visibility", "visible");
+		shape = next;
+	}
+	let blink = false;
+	function setBlink(next: boolean) {
+		if (blink === next) return;
+		blink = next;
+		if (next) eyes?.setAttribute("transform", BLINK);
+		else eyes?.removeAttribute("transform");
+	}
 	let tap: Tap | undefined;
 
 	// A side branch off the player's output: nothing downstream of the analyser, so playback is
 	// untouched.
-	createEffect(() => {
-		const voice = props.voice;
+	const source = getter(props.voice);
+	effects.run((effect) => {
+		const voice = effect.get(source);
 		if (!voice) return;
 		const analyser = new AnalyserNode(voice.context, { fftSize: 1024 });
 		voice.connect(analyser);
@@ -54,13 +105,18 @@ export default function Cat(props: { voice?: AudioNode; babble?: boolean; class?
 			spectrum: new Float32Array(analyser.frequencyBinCount),
 		};
 		tap = current;
-		onCleanup(() => {
-			voice.disconnect(analyser);
+		effect.cleanup(() => {
 			if (tap === current) tap = undefined;
+			// The player can disconnect all outputs before this signal update runs.
+			try {
+				voice.disconnect(analyser);
+			} catch (error) {
+				if (!(error instanceof DOMException && error.name === "InvalidAccessError")) throw error;
+			}
 		});
 	});
 
-	onMount(() => {
+	{
 		let open = 0;
 		// The voice's brightness now and on average, in Hz, to tell its dark sounds from its bright.
 		let bright = 0;
@@ -133,35 +189,45 @@ export default function Cat(props: { voice?: AudioNode; babble?: boolean; class?
 			frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);
-		onCleanup(() => {
+		effects.cleanup(() => {
 			cancelAnimationFrame(frame);
 			document.removeEventListener("motion", syncStill);
 			reduce.removeEventListener("change", syncStill);
 		});
-	});
+	}
+	return () => effects.close();
+}
 
-	return (
-		<svg viewBox="0 0 420 420" class={props.class} role="img" aria-label="The MoQ cat">
-			<rect width="420" height="420" rx="90" fill="#0f172a" />
-			<path transform={FAVICON} d={M} fill="#fafafa" />
-			<g transform={blink() ? BLINK : undefined}>
-				<g transform={FAVICON} fill="#4cc315">
-					<For each={EYES}>{(d) => <path d={d} />}</For>
-				</g>
-			</g>
-			{/* All five stay loaded so a swap never waits on the network. */}
-			<For each={SHAPES}>
-				{(s) => (
-					<image
-						href={MOUTHS[s]}
-						x="108"
-						y="265"
-						width="200"
-						height="120"
-						visibility={shape() === s ? "visible" : "hidden"}
-					/>
-				)}
-			</For>
-		</svg>
+// The homepage renders this on the server, then mounts it when visible. Only the
+// browser needs the element. Disconnecting it also stops animation and analysis.
+if (typeof customElements !== "undefined") {
+	customElements.define(
+		"moq-cat",
+		class extends HTMLElement {
+			#dispose?: () => void;
+			connectedCallback() {
+				const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+				const style = document.createElement("style");
+				style.textContent = `${theme}:host { display: block } svg { display: block; width: 100%; height: 100% }`;
+				root.replaceChildren(style);
+				this.#dispose = mountCat(root, { babble: this.hasAttribute("babble") });
+			}
+			disconnectedCallback() {
+				this.#dispose?.();
+			}
+		},
 	);
+}
+
+export default function Cat(props: { babble?: boolean; class?: string } = {}): HTMLElement | { t: string } {
+	if (typeof document === "undefined") {
+		// moq.dev uses Astro client:visible. Its renderer needs an actual child
+		// to observe. The static HTML result reserves the cat's space until upgrade.
+		const classes = (props.class ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+		return { t: `<moq-cat class="${classes}"${props.babble ? " babble" : ""}></moq-cat>` };
+	}
+	const cat = document.createElement("moq-cat");
+	cat.toggleAttribute("babble", !!props.babble);
+	if (props.class) cat.className = props.class;
+	return cat;
 }
