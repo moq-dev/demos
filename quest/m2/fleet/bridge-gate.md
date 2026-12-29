@@ -2,7 +2,7 @@
 
 ## Goal
 
-A thin Godot 4 C++ engine module + minimal reproducible engine patch (mirroring `carla/build/plugin/MoqBridge` and sharing `fleet/bridge/include/fleet_bridge.h`) allocates exportable Vulkan slots on Godot's device, copies a headless Godot 4 Forward+ `SubViewport` Vulkan render target on Godot's rendering queue into `fleet/bridge`'s published `moq-video` `frame::vulkan::Slot` with **zero CPU pixel readback**, encodes H.264 (`sd` 426×240 and `hd` 1280×720) through published `moq-video`, probes hardware encoder capacity at startup, proves real frames decode over a local `moq-relay`, and records pinned versions plus capture-to-MoQ latency in `fleet/README.md`.
+A thin Godot 4 C++ engine module + minimal reproducible engine patch (mirroring `carla/build/plugin/MoqBridge` and linking the shared GPU bridge C ABI from [`shared-gpu-bridge.md`](/quest/m2/fleet/shared-gpu-bridge.md)) allocates exportable Vulkan slots on Godot's device, copies a headless Godot 4 Forward+ `SubViewport` Vulkan render target on Godot's rendering queue into the bridge's published `moq-video` `frame::vulkan::Slot` with **zero CPU pixel readback**, encodes H.264 (`sd` 426×240 and `hd` 1280×720) through published `moq-video`, probes hardware encoder capacity at startup, proves real frames decode over a local `moq-relay`, and records pinned versions plus capture-to-MoQ latency in `fleet/README.md`.
 
 ## Plan
 
@@ -15,23 +15,26 @@ Already landed on `main` (PR #23):
 - `fleet/bridge/` Rust crate with placeholder C ABI header (`include/fleet_bridge.h`: version/availability/error stubs only), Unix-socket demand/packet server, bounded slot ring, deterministic negative-capacity `Admission` logic, offline unit tests wired into `just ci`, and the baseline RX 9070 probe (`fleet/bridge/godot-probe.sh`).
 
 Remaining work to close this gate:
-- **Slot-handoff C ABI (`fleet/bridge/include/fleet_bridge.h` + `fleet/bridge/src/ffi.rs`):**
-  - Extend `fleet_bridge.h` with the full slot-handoff ABI (`open`, `import`, `wanted`, `acquire`, `submit`, `close`, mirroring `carla/include/carla_bridge.h`) and replace the always-failing `GodotVulkanAdapter` stub in `fleet/bridge/src/godot.rs`.
 - **Thin Godot 4 C++ module + reproducible build (`fleet/build/`):**
+  - Link directly against the unified `shared/gpu-bridge` C ABI (`open`, `import`, `wanted`, `acquire`, `submit`, `close`) from [`shared-gpu-bridge.md`](/quest/m2/fleet/shared-gpu-bridge.md)—do not re-introduce a separate `fleet_bridge.h` or duplicate FFI/socket layer.
   - Keep the patch/module minimal and auditable against pinned Godot 4.7.2 source (reproducible via Nix derivation or Containerfile, far smaller and faster than UE4.26 CARLA).
   - Verify whether pinned Godot enables `VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`, and `timelineSemaphore` during Vulkan device creation, and patch device creation if any are missing.
-  - Allocate the dedicated single-mip UNORM exportable images (`TRANSFER_DST | SAMPLED | STORAGE`) and timeline semaphores inside the Godot C++ module on Godot's Vulkan device and export them to `fleet/bridge`.
-  - Assert `TRANSFER_SRC` (copy-from) usage when a bridge `SubViewport` target is registered (patching usage only if the pinned source lacks it), copy each demanded camera's render target on Godot's graphics queue into its exportable slot, transition to `GENERAL`, release to `VK_QUEUE_FAMILY_EXTERNAL` with timeline-semaphore signaling, and acquire back only after `fleet/bridge` signals completion from published `moq-video`.
+  - Allocate the dedicated single-mip UNORM exportable images (`TRANSFER_DST | SAMPLED | STORAGE`) and timeline semaphores inside the Godot C++ module on Godot's Vulkan device and export them to `shared/gpu-bridge`.
+  - Assert `TRANSFER_SRC` (copy-from) usage when a bridge `SubViewport` target is registered (patching usage only if the pinned source lacks it), copy each demanded camera's render target on Godot's graphics queue into its exportable slot, transition to `GENERAL`, release to `VK_QUEUE_FAMILY_EXTERNAL` with timeline-semaphore signaling, and acquire back only after the bridge signals completion from published `moq-video`.
   - Keep zero CPU readback strictly enforced (no `get_image()` or staging-buffer download on the hot path). Stop and report evidence if the minimal patch cannot cleanly expose this boundary on published `moq-video`.
 - **Live zero-copy encode, startup capacity probe, and relay decode proof:**
-  - Wire `backend::probe` at startup to measure the available hardware encoder session budget and feed it into `Admission` (so `BridgeServer::listen` does not stay at `0/0` without env overrides or overshoot NVENC VRAM), then exercise saturation / negative-capacity fallback cleanly without crashing.
-  - Wire `fleet/bridge` to drive published `moq-video` (`vulkan` / `vulkan-video` on AMD RADV, `nvenc` selected on NVIDIA) and stream Annex-B H.264 packets over `fleet/bridge`'s Unix socket to a standalone MoQ test publisher into a local `moq-relay`, verifying frames decode cleanly with `@moq/watch` or `moq` CLI.
+  - Wire startup encoder-capacity probing into `shared/gpu-bridge`'s `Admission` (so the bridge does not stay at `0/0` without env overrides or overshoot NVENC VRAM), then exercise saturation / negative-capacity fallback cleanly without crashing.
+  - Drive published `moq-video` (`vulkan` / `vulkan-video` on AMD RADV, `nvenc` selected on NVIDIA) and stream Annex-B H.264 packets over the bridge's Unix socket to a standalone MoQ test publisher into a local `moq-relay`, verifying frames decode cleanly with `@moq/watch` or `moq` CLI.
   - Update `fleet/README.md` to remove the old upstream-stop prose and record pinned Godot/Mesa/Vulkan/`moq-video` versions, reproducible build instructions, and measured p50/p95/p99 capture-to-encode-to-MoQ latency on AMD RADV (`desktop`) plus NVIDIA NVENC notes.
-- Keep offline checks (`just fleet-bridge-check`, patch/build preflight scripts) passing in `just ci` on non-GPU hosts, and gate the live Vulkan encode/decode check behind `just fleet-bridge-gpu`.
+- Keep offline checks (`just gpu-bridge-check`, patch/build preflight scripts) passing in `just ci` on non-GPU hosts, and gate the live Vulkan encode/decode check behind `just fleet-bridge-gpu`.
 
 ## Hosts
 
 - linux - requires a Linux Vulkan GPU host (AMD RADV `desktop` or NVIDIA) to build the Godot module and prove headless zero-copy `SubViewport` to `moq-video` encoding
+
+## Required
+
+- [Unify CARLA and Fleet Vulkan bridges into one shared GPU bridge crate](/quest/m2/fleet/shared-gpu-bridge.md) - provides the shared C ABI, selectable `nvenc`/`vulkan` backend, and `Admission` layer that Godot's C++ module links against
 
 ## Related
 
