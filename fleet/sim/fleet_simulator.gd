@@ -1,7 +1,7 @@
 extends Node3D
 class_name FleetSimulator
-## Deterministic 30 Hz fleet world. The scene is usable with stock Godot headless and
-## optionally registers its SubViewport targets with the FleetBridge engine module.
+## Deterministic 30 Hz fleet world. The scene runs in stock Godot 4.6+ too, and registers its
+## SubViewport targets with the FleetBridge engine module when the engine has one.
 
 const SIM_HZ := 30
 const STEP := 1.0 / SIM_HZ
@@ -16,13 +16,13 @@ const DRONE_SPEED := 4.5
 var socket_path := ""
 var bridge_socket := ""
 var bridge_backend := "vulkan"
+var encoder_pairs := 0
 var capture_dir := ""
-var ipc_process: Dictionary = {}
-var ipc_stdio: FileAccess
+var ipc_server: UDSServer
+var ipc_peer: StreamPeerUDS
 var ipc_buffer := PackedByteArray()
-var ipc_connected := false
+var ipc_outbox := PackedByteArray()
 var parked := true
-var park_snapshot_sent := false
 var bridge: Object
 var agents: Array[Dictionary] = []
 var overview_camera: Camera3D
@@ -47,14 +47,29 @@ func _ready() -> void:
         bridge_socket = socket_path.get_base_dir().path_join("bridge.sock")
     bridge_backend = _argument("--bridge-backend", "vulkan")
     capture_dir = _argument("--capture-dir", "")
+    # Nobody sees the window. Only captures render it.
+    get_viewport().disable_3d = capture_dir.is_empty()
     _build_environment()
     _build_yard()
     _build_agents()
+    # By default, enough to watch every camera at once.
+    encoder_pairs = int(_argument("--encoder-pairs", str(agents.size())))
     _build_overview_camera()
     _sync_cameras()
-    _start_ipc()
     set_physics_process(false)
-    call_deferred("_open_gpu_bridge")
+    call_deferred("_start")
+
+func _start() -> void:
+    # The directory is private to the user, so nobody else can reach the sockets in it.
+    var directory := socket_path.get_base_dir()
+    if not DirAccess.dir_exists_absolute(directory):
+        DirAccess.make_dir_recursive_absolute(directory)
+        FileAccess.set_unix_permissions(directory, 0x1C0) # 0700
+    await _open_gpu_bridge()
+    # A worker probes the encoder too, which must not overlap the bridge measuring its budget.
+    if not _listen():
+        get_tree().quit(1)
+        return
     print("Fleet scene ready agents=%d hz=%d socket=%s" % [agents.size(), SIM_HZ, socket_path])
 
 func _argument(name: String, fallback: String) -> String:
@@ -325,7 +340,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], 
     for node in visual.find_children("ROTOR_*", "Node3D", true, false):
         rotor_nodes.append(node)
     agents.append({
-        "id": id, "kind": kind, "body": body, "home": at, "route": route, "route_index": 0,
+        "id": id, "kind": kind, "body": body, "home": at, "home_rotation": body.rotation, "route": route, "route_index": 0,
         "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes,
         "teleop": false, "estopped": false, "control": {}, "cmd_seq": null,
         "stuck": 0.0, "last_progress": at, "last_yaw": 0.0, "respawns": 0
@@ -364,21 +379,40 @@ func _build_overview_camera() -> void:
     overview_camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
     overview_camera.current = true
 
-func _start_ipc() -> void:
-    var helper := ProjectSettings.globalize_path("res://unix_socket.py")
-    var result := OS.execute_with_pipe("python3", PackedStringArray([helper, socket_path]), false)
-    if result.is_empty() or not result.has("stdio"):
-        push_error("Could not start AF_UNIX IPC helper")
-        return
-    ipc_process = result
-    ipc_stdio = result["stdio"] as FileAccess
+func _listen() -> bool:
+    # Listening replaces any socket at the path. That is right for a crashed simulator's, but
+    # never take a live one.
+    if _is_listening(socket_path):
+        push_error("another simulator owns %s" % socket_path)
+        return false
+    var server := UDSServer.new()
+    var result := server.listen(socket_path)
+    if result != OK:
+        push_error("could not listen on %s: %s" % [socket_path, error_string(result)])
+        return false
+    FileAccess.set_unix_permissions(socket_path, 0x180) # 0600
+    ipc_server = server
+    return true
+
+## Asks the kernel, since connecting would make a live simulator drop its worker.
+func _is_listening(path: String) -> bool:
+    var sockets := FileAccess.open("/proc/net/unix", FileAccess.READ)
+    while sockets != null and not sockets.eof_reached():
+        if sockets.get_line().ends_with(" " + path):
+            return true
+    return false
+
+func _exit_tree() -> void:
+    if ipc_server != null:
+        ipc_server.stop()
 
 func _open_gpu_bridge() -> void:
-    await RenderingServer.frame_post_draw
-    if bridge_socket.is_empty() or not Engine.has_singleton("FleetBridge"):
+    # The headless display driver never draws a frame, so it has nothing to capture or to wait for.
+    if DisplayServer.get_name() == "headless" or bridge_socket.is_empty() or not Engine.has_singleton("FleetBridge"):
         return
+    await RenderingServer.frame_post_draw
     bridge = Engine.get_singleton("FleetBridge")
-    if not bridge.call("open", bridge_socket, bridge_backend):
+    if not bridge.call("open", bridge_socket, bridge_backend, encoder_pairs):
         push_error("FleetBridge failed to open, continuing without video capture")
         bridge = null
         return
@@ -410,58 +444,74 @@ func _poll_bridge_demand() -> void:
             (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS if wanted > 0 and not parked else SubViewport.UPDATE_DISABLED
 
 func _poll_ipc() -> void:
-    if ipc_stdio == null:
+    if ipc_server == null:
         return
-    var packet := ipc_stdio.get_buffer(IPC_MAX_LINE)
-    if packet.is_empty():
-        if ipc_stdio.get_error() == ERR_FILE_EOF:
-            _disconnect_safety()
+    while ipc_server.is_connection_available():
+        # The newest worker wins. Hand back whatever the previous one was driving first.
+        var incoming := ipc_server.take_connection()
+        if ipc_peer != null:
+            _disconnect()
+        print("Fleet IPC connected")
+        ipc_peer = incoming
+        _send_pose()
+    if ipc_peer == null:
         return
-    ipc_buffer.append_array(packet)
-    if ipc_buffer.size() > IPC_MAX_LINE * 2:
-        ipc_buffer = PackedByteArray()
-        _send_error("IPC buffer exceeded limit")
-        return
+    # Everything the worker sent before leaving is moot, since leaving hands back every agent.
+    ipc_peer.poll()
+    while ipc_peer != null and ipc_peer.get_status() == StreamPeerSocket.STATUS_CONNECTED:
+        var received: Array = ipc_peer.get_partial_data(65536)
+        if received[0] != OK or received[1].is_empty():
+            break
+        ipc_buffer.append_array(received[1])
+        _read_lines()
+        if ipc_buffer.size() > IPC_MAX_LINE:
+            _send_error("IPC frame exceeded limit")
+            _disconnect()
+            return
+    if ipc_peer != null:
+        _flush()
+
+func _read_lines() -> void:
+    var start := 0
     var end := ipc_buffer.find(10)
     while end >= 0:
-        var line := ipc_buffer.slice(0, end)
-        ipc_buffer = ipc_buffer.slice(end + 1)
-        if line.size() > IPC_MAX_LINE:
-            _send_error("IPC frame exceeded limit")
+        var message = JSON.parse_string(ipc_buffer.slice(start, end).get_string_from_utf8())
+        if message is Dictionary:
+            _handle_message(message)
         else:
-            var message = JSON.parse_string(line.get_string_from_utf8())
-            if message is Dictionary:
-                _handle_message(message)
-            else:
-                _send_error("IPC frame must be a JSON object")
-        end = ipc_buffer.find(10)
+            _send_error("IPC frame must be a JSON object")
+        start = end + 1
+        end = ipc_buffer.find(10, start)
+    ipc_buffer = ipc_buffer.slice(start)
+
+## Write what the worker has room for, and drop a worker that stopped reading.
+func _flush() -> void:
+    if ipc_peer.get_status() == StreamPeerSocket.STATUS_CONNECTED and not ipc_outbox.is_empty():
+        var sent: Array = ipc_peer.put_partial_data(ipc_outbox)
+        if sent[0] == OK:
+            ipc_outbox = ipc_outbox.slice(sent[1])
+    if ipc_peer.get_status() != StreamPeerSocket.STATUS_CONNECTED or ipc_outbox.size() > IPC_MAX_LINE:
+        _disconnect()
 
 func _send_json(message: Dictionary) -> void:
-    if ipc_stdio == null:
+    if ipc_peer == null:
         return
-    var line := (JSON.stringify(message) + "\n").to_utf8_buffer()
-    if line.size() > IPC_MAX_LINE:
-        push_error("Refusing oversized IPC frame")
-        return
-    ipc_stdio.store_buffer(line)
-    ipc_stdio.flush()
-    if ipc_stdio.get_error() != OK:
-        _disconnect_safety()
+    ipc_outbox.append_array((JSON.stringify(message) + "\n").to_utf8_buffer())
+    _flush()
+
+func _disconnect() -> void:
+    print("Fleet IPC disconnected")
+    ipc_peer.disconnect_from_host()
+    ipc_peer = null
+    ipc_buffer.clear()
+    ipc_outbox.clear()
+    _disconnect_safety()
 
 func _send_error(message: String) -> void:
     push_warning("Fleet IPC: " + message)
 
 func _handle_message(message: Dictionary) -> void:
     var message_type := str(message.get("type", ""))
-    if message_type == "connected":
-        print("Fleet IPC connected")
-        ipc_connected = true
-        _send_pose(true)
-        return
-    if message_type == "disconnected":
-        print("Fleet IPC disconnected")
-        _disconnect_safety()
-        return
     if message_type == "park":
         if bool(message.get("active", false)):
             _park_world()
@@ -479,12 +529,6 @@ func _handle_message(message: Dictionary) -> void:
         return
     if message_type == "control":
         _control_agent(message)
-        return
-    # Local callers may use the user-facing drive/twist verbs. The worker uses control.
-    if message_type == "drive" or message_type == "twist":
-        var alias := message.duplicate(true)
-        alias["type"] = "control"
-        _control_agent(alias)
         return
     push_warning("unknown fleet IPC command type %s" % message_type)
 
@@ -515,7 +559,7 @@ func _control_agent(message: Dictionary) -> void:
         return
     agent["teleop"] = true
     agent["control"] = values
-    agent["cmd_seq"] = int(message.get("cmd_seq", message.get("seq", 0)))
+    agent["cmd_seq"] = int(message.get("cmd_seq", 0))
 
 func _release_agent(id: String) -> void:
     var agent := _find_agent(id)
@@ -538,51 +582,44 @@ func _respawn_agent(id: String) -> void:
     var body: CharacterBody3D = agent["body"]
     body.position = agent["home"]
     body.velocity = Vector3.ZERO
-    body.rotation = Vector3.ZERO
+    body.rotation = agent["home_rotation"]
     agent["route_index"] = 0
     agent["stuck"] = 0.0
     agent["last_progress"] = body.position
     agent["estopped"] = false
-    agent["teleop"] = false
+    # A pilot keeps the agent, which waits for their next command.
     agent["control"] = {}
-    agent["cmd_seq"] = null
     agent["respawns"] += 1
 
 func _park_world() -> void:
+    if parked: return
     parked = true
     set_physics_process(false)
-    get_viewport().disable_3d = true
     for agent in agents:
         for rendition in ["sd", "hd"]:
             (agent["camera"][rendition]["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
-    if not park_snapshot_sent:
-        _send_pose(true)
-        park_snapshot_sent = true
+    _send_pose()
     print("Fleet parked")
 
 func _wake_world() -> void:
     if not parked: return
     parked = false
-    park_snapshot_sent = false
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
             if camera["active"]:
                 (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
-    get_viewport().disable_3d = false
     set_physics_process(true)
-    _send_pose(true)
+    _send_pose()
     print("Fleet active")
 
 func _disconnect_safety() -> void:
-    ipc_connected = false
     for agent in agents:
         agent["teleop"] = false
         agent["control"] = {}
         agent["cmd_seq"] = null
         agent["estopped"] = false
-    if not parked:
-        _park_world()
+    _park_world()
 
 func _sync_cameras() -> void:
     for agent in agents:
@@ -600,7 +637,7 @@ func _physics_process(delta: float) -> void:
         _step_agent(agents[index], STEP, index)
     _sync_cameras()
     sequence += 1
-    _send_pose(false)
+    _send_pose()
 
 func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
     var body: CharacterBody3D = agent["body"]
@@ -609,7 +646,10 @@ func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
         return
     var kind: String = agent["kind"]
     var control: Dictionary = agent["control"]
-    if agent["teleop"] and not control.is_empty():
+    if agent["teleop"]:
+        if control.is_empty():
+            body.velocity = Vector3.ZERO
+            return
         if kind == "car":
             var forward_speed := float(control["throttle"]) * CAR_SPEED * (1.0 - float(control["brake"]))
             body.rotation.y += float(control["steer"]) * 1.5 * delta * sign(forward_speed)
@@ -688,8 +728,8 @@ func _clamp_to_bounds(agent: Dictionary) -> void:
         pos.y = 0.55 if agent["kind"] == "car" else 0.46
     body.position = pos
 
-func _send_pose(force: bool) -> void:
-    if not ipc_connected and not force:
+func _send_pose() -> void:
+    if ipc_peer == null:
         return
     var output_agents: Array[Dictionary] = []
     for agent in agents:

@@ -45,9 +45,11 @@
       perSystem =
         {
           pkgs,
+          rustToolchain,
           ...
         }:
         let
+          fleet = import ./fleet/build { inherit pkgs rustToolchain moqTools; };
           moqPackages = moq.packages.${pkgs.stdenv.hostPlatform.system};
           moqTools = [
             moqPackages.moq-relay
@@ -60,6 +62,7 @@
           }}";
         in
         {
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux fleet;
           shell = {
             packages = moqTools ++ [
               pkgs.nodejs_24
@@ -75,23 +78,21 @@
               ]))
             ];
           };
+          # What `just fleet-bridge-gpu` needs, including the patched engine.
           devShells.fleet = pkgs.mkShell {
-            packages = moqTools ++ (with pkgs; [
-              scons
-              wayland-scanner
-              python3
-              clang
-              lld
-              pkg-config
-              weston
-              vulkan-tools
-              ffmpeg
-              just
-              rustc
-              cargo
-              cmake
-              git
-            ]);
+            packages =
+              moqTools
+              ++ (with pkgs; [
+                weston
+                ffmpeg
+                just
+                python3
+                clang
+                pkg-config
+                cmake
+              ])
+              ++ [ rustToolchain ];
+            GODOT_BIN = pkgs.lib.getExe fleet.fleet-godot;
             FLEET_RADV = "${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
             FLEET_EGL = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [

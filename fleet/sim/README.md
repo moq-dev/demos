@@ -1,48 +1,32 @@
-# Godot fleet simulator
+# Fleet simulator
 
-`fleet/sim` is the Godot 4 Forward+ producer for the fleet epic. It creates a lit urban warehouse
-yard with 16 agents, imported PBR glTF vehicle, warehouse robot, and drone models,
-and deterministic patrol routes. Godot's physics clock is pinned to 30 Hz. Autonomous agents use
-fixed waypoint paths, local separation, bounds clamping, and a 2.5 second unstuck respawn.
+A Godot 4 Forward+ warehouse yard with 6 cars, 5 warehouse robots and 5 drones, all glTF models
+with PBR materials. Physics runs at a fixed 30 Hz. Unpiloted agents follow deterministic patrols
+with local separation, bounds, and a respawn after 2.5 seconds stuck.
 
-## Run
+`just fleet dev` runs it with everything it needs, and `just fleet headless` runs
+[`tests/sanity.gd`](tests/sanity.gd), which checks the scene and drives it over its worker socket.
 
-Fetch the pinned glTF inventory before the first run. The checkout is source-only and the
-script verifies every upstream checksum before launch.
+To open it in an editor, put the models in place first:
 
-```sh
-./fetch_assets.sh
+```bash
+nix build .#fleet-assets --out-link fleet/sim/assets
 ```
 
-Use the pinned Godot build from the fleet development shell when available.
+[`assets.json`](assets.json) pins each model by commit and hash. [`ASSETS.md`](ASSETS.md) records
+its license.
 
-```sh
-GODOT_BIN=/path/to/godot ./check.sh
-GODOT_BIN=/path/to/godot "$GODOT_BIN" --path fleet/sim -- \
-  --sim-socket "$XDG_RUNTIME_DIR/fleet-sim/sim.sock" \
-  --bridge-socket "${FLEET_BRIDGE_SOCKET:-$XDG_RUNTIME_DIR/fleet-sim/bridge.sock}" --bridge-backend vulkan
-```
+## Options
 
-The scene can run headlessly. `check.sh` always runs the offline asset and wire-contract checks,
-and runs `tests/sanity.gd` when `GODOT_BIN` or `godot` is present. The sanity check covers the
-16-agent mix, fixed rate, teleoperation handback, estop and respawn, disconnect safety, and park.
+Pass these after `--`:
 
-## IPC
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--sim-socket` | `$FLEET_SIM_SOCKET`, then `$XDG_RUNTIME_DIR/fleet-sim/sim.sock` | Socket for poses and commands, see [`WIRE.md`](../WIRE.md) |
+| `--bridge-socket` | `$FLEET_BRIDGE_SOCKET`, then `bridge.sock` beside it | GPU bridge socket |
+| `--bridge-backend` | `vulkan` | `vulkan` or `nvenc` |
+| `--encoder-pairs` | 16 | Most SD and HD encoders to open, each |
+| `--capture-dir` | | Save a PNG of each kind of agent and of the yard, then carry on |
 
-Set `FLEET_SIM_SOCKET` or pass `--sim-socket` to select the endpoint. The default is `${XDG_RUNTIME_DIR:-/tmp}/fleet-sim/sim.sock`. The simulator uses the pinned AF_UNIX NDJSON contract in [`../../quest/m2/fleet/README.md`](../../quest/m2/fleet/README.md). `unix_socket.py` is a tiny stream adapter because
-stock Godot 4 does not expose an AF_UNIX listener. It forwards UTF-8 newline-delimited objects
-without changing fields, enforces a 256 KiB frame bound, creates the parent with mode `0700`, and
-unlinks the socket on exit.
-
-Commands include `control` for car, robot, and drone velocity inputs, `release`, `estop`,
-`respawn`, `park`, and `camera`. A dropped worker connection immediately clears teleoperation and
-estop state and parks the world. The first `camera` demand changes the matching `SubViewport` from
-`UPDATE_DISABLED` to `UPDATE_ALWAYS`. With `FLEET_BRIDGE_SOCKET` or `--bridge-socket`, every `sd` and `hd` viewport is
-registered with the `FleetBridge` singleton, which performs the on-demand shared GPU bridge copy.
-
-## Captures
-
-Pass `--capture-dir /absolute/path` to save car, robot, drone, and yard-overview PNGs once the
-scene has rendered its first frames. Capture requests require a display or a Forward+ Vulkan host.
-The capture path is guarded on dummy headless drivers and leaves the process usable for automation
-when no render target exists.
+A lost worker connection hands every agent back, clears every `estop` and parks the yard. The
+newest worker wins. A second simulator refuses a socket that still answers.

@@ -30,8 +30,10 @@ typedef struct GpuBridgeConfig {
 	uint32_t backend;
 	const char *socket;
 	/* 0 requires both counts zero and means unlimited. 1 enables Status
-	 * events and exact concurrent encoder limits, including zero. 2 probes
-	 * real hardware session capacity at the first source registration. */
+	 * events and exact concurrent encoder limits, including zero. 2 also
+	 * enables Status, and opens real hardware sessions at the first source
+	 * registration to learn how many of these counts fit at once. They must not
+	 * both be zero. Keep them low on a GPU that others use. */
 	uint32_t capacity_mode;
 	uint32_t hd;
 	uint32_t sd;

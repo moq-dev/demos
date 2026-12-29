@@ -1,0 +1,20 @@
+[Unit]
+Description=Fleet simulator and MoQ worker
+Documentation=file://@FLEET_REPO@/fleet/README.md
+
+[Service]
+Type=simple
+Environment=FLEET_REPO=@FLEET_REPO@
+# MOQ_URL lives here, so a JWT in it stays off the command line.
+EnvironmentFile=@ENV_FILE@
+ExecStart=@NIX_BIN@ develop --accept-flake-config ${FLEET_REPO} --command just --justfile ${FLEET_REPO}/justfile fleet worker
+# How the recipe and the supervisor report an ordinary stop.
+SuccessExitStatus=130 143
+Restart=on-failure
+RestartSec=10s
+RestartSteps=4
+RestartMaxDelaySec=2min
+TimeoutStopSec=45s
+
+[Install]
+WantedBy=default.target
