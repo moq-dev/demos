@@ -5,25 +5,23 @@ mod carla;
 #[cfg(test)]
 mod test;
 
-use moq_video::frame::vulkan::Handles;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::mem::size_of;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use std::sync::Once;
 
 use anyhow::{Context, Result, bail};
-
+use moq_video::frame::vulkan::Handles;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::{Bridge, Device, Format, Hardware, Options, Previous, Size, Source};
 
 thread_local! {
-	static ERROR: RefCell<CString> = RefCell::new(CString::default());
+	static ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
 }
 
 /// Channel order and previous use have the same values in both headers.
@@ -52,11 +50,9 @@ fn init_log() {
 }
 
 fn guard<T>(failed: T, body: impl FnOnce() -> Result<T>) -> T {
-	ERROR.with(|slot| {
-		if !slot.borrow().is_empty() {
-			*slot.borrow_mut() = CString::default();
-		}
-	});
+	// Clear the TLS slot but keep its allocation alive for callers forwarding
+	// gpu_bridge_error() directly to source_fail.
+	let _previous = ERROR.take();
 	let error = match catch_unwind(AssertUnwindSafe(body)) {
 		Ok(Ok(value)) => return value,
 		Ok(Err(err)) => format!("{err:#}"),
@@ -71,7 +67,7 @@ fn guard<T>(failed: T, body: impl FnOnce() -> Result<T>) -> T {
 	};
 	tracing::error!(%error, "GPU bridge call failed");
 	let error = CString::new(error.replace('\0', " ")).expect("NULs replaced");
-	ERROR.with(|slot| *slot.borrow_mut() = error);
+	ERROR.set(Some(error));
 	failed
 }
 
@@ -107,6 +103,7 @@ pub struct GpuBridgeSourceConfig {
 	width: u32,
 	height: u32,
 }
+
 #[repr(C)]
 pub struct GpuBridgeSlotImport {
 	memory_fd: c_int,
@@ -114,6 +111,7 @@ pub struct GpuBridgeSlotImport {
 	allocation_size: u64,
 	memory_type: u32,
 }
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct GpuBridgeLease {
@@ -390,5 +388,5 @@ pub unsafe extern "C" fn gpu_bridge_source_close(ptr: *mut Source) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpu_bridge_error() -> *const c_char {
-	ERROR.with(|slot| slot.borrow().as_ptr())
+	ERROR.with_borrow(|slot| slot.as_deref().unwrap_or(c"").as_ptr())
 }

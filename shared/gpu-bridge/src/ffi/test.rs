@@ -1,8 +1,8 @@
-use super::carla::*;
 use std::io::Write;
 use std::mem::offset_of;
 use std::process::{Command, Stdio};
 
+use super::carla::*;
 use super::*;
 
 /// The plugin compares the header's version with the library's, so the two must agree.
@@ -201,7 +201,30 @@ fn camera() -> GpuBridgeSourceConfig {
 	}
 }
 
+// A concurrent fork (e.g. a C layout test starting cc) can inherit a
+// just-closed FD or socket lock until exec. Keep these assertions immediate
+// and isolate the process-wide logging subscriber and CARLA singleton too.
 #[test]
+fn producer_lifecycle() {
+	const ISOLATED: &str = "GPU_BRIDGE_ISOLATED";
+	if std::env::var_os(ISOLATED).is_none() {
+		let child = Command::new(std::env::current_exe().unwrap())
+			.args(["--exact", "ffi::test::producer_lifecycle", "--nocapture"])
+			.env(ISOLATED, "1")
+			.env("RUST_LOG", "error")
+			.output()
+			.unwrap();
+		let log = String::from_utf8_lossy(&child.stderr);
+		assert!(child.status.success(), "{log}");
+		assert!(log.contains("closing source with outstanding acquisition"), "{log}");
+		return;
+	}
+	version_size_backend_capacity_and_shutdown();
+	failed_batches_consume_every_fd_without_registering_a_stream();
+	lease_consumption_is_bound_to_source_slot_and_acquisition();
+	carla_rejects_zero_uuids_and_duplicate_ownership();
+}
+
 fn version_size_backend_capacity_and_shutdown() {
 	let dir = tempfile::tempdir().unwrap();
 	let socket = dir.path().join("test.sock");
@@ -218,9 +241,7 @@ fn version_size_backend_capacity_and_shutdown() {
 		cfg.capacity_enabled = 2;
 		assert!(gpu_bridge_open(V2_ABI, &cfg).is_null());
 		assert!(!socket.exists());
-		for (enabled, socket) in [(0, socket.clone()), (1, dir.path().join("test-limited.sock"))] {
-			let path = CString::new(socket.as_os_str().as_encoded_bytes()).unwrap();
-			cfg.socket = path.as_ptr();
+		for enabled in [0, 1] {
 			cfg.capacity_enabled = enabled;
 			let ptr = gpu_bridge_open(V2_ABI, &cfg);
 			assert!(!ptr.is_null(), "{}", error());
@@ -255,12 +276,10 @@ fn slot(peers: &mut Vec<std::os::unix::net::UnixStream>) -> GpuBridgeSlotImport 
 fn closed(peers: Vec<std::os::unix::net::UnixStream>) {
 	use std::io::Read;
 	for mut peer in peers {
-		peer.set_nonblocking(false).unwrap();
 		assert_eq!(peer.read(&mut [0]).unwrap(), 0);
 	}
 }
 
-#[test]
 fn failed_batches_consume_every_fd_without_registering_a_stream() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut bridge = Bridge::listen(dir.path().join("test.sock")).unwrap();
@@ -299,7 +318,6 @@ fn failed_batches_consume_every_fd_without_registering_a_stream() {
 	assert!(unsafe { gpu_bridge_source_open(&mut bridge, &camera(), std::ptr::null_mut(), 0) }.is_null());
 }
 
-#[test]
 fn lease_consumption_is_bound_to_source_slot_and_acquisition() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut bridge = Bridge::listen(dir.path().join("test.sock")).unwrap();
@@ -360,7 +378,6 @@ fn lease_consumption_is_bound_to_source_slot_and_acquisition() {
 	closed(peers);
 }
 
-#[test]
 fn carla_rejects_zero_uuids_and_duplicate_ownership() {
 	let mut peers = vec![];
 	let fd = descriptor(&mut peers);
