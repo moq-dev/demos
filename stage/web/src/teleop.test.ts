@@ -344,6 +344,33 @@ test("estop repeats until resumed, then motion waits for fresh input", async () 
 	commands.close();
 });
 
+test("claiming and resuming hold a multi-part arm at its tool centre, listed last", async () => {
+	const finger = (id: number, x: number) => ({
+		...manifestSchema.parse(structuredClone(manifest)).entities[2],
+		id,
+		name: `Part ${id}`,
+		kind: "static" as const,
+		parentId: undefined,
+		initialTransform: {
+			pos: [x, 1, 0] as [number, number, number],
+			quat: [0, 0, 0, 1] as [0, 0, 0, 1],
+			uniformScale: 1,
+		},
+	});
+	teleop.scene(scene((value) => value.entities.push(finger(20, 0.9), finger(21, 1.1), finger(22, 1))));
+	teleop.select("arm");
+	teleop.claim();
+	const commands = await reader();
+	expect(await commands.next()).toMatchObject({ type: "ik_target", x: 1, y: 1, z: 0 });
+	teleop.estop();
+	await commands.next();
+	teleop.resume();
+	await commands.next();
+	await clock.advance(Duration.millis(250));
+	expect(await commands.next()).toMatchObject({ type: "ik_target", x: 1, y: 1, z: 0 });
+	commands.close();
+});
+
 test("estop on a free robot is its first command", async () => {
 	teleop.select("arm");
 	teleop.estop();

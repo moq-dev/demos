@@ -363,7 +363,7 @@ export class Teleop {
 		if (this.#camera) this.#camera.wasdCaptured = this.#driving;
 	}
 
-	/** The robot's last listed part stands in for its tool, since the manifest does not name one. */
+	/** The contract lists the tool centre last, so commanding its own pose holds the robot still. */
 	#tool(initial = false): Vec3 | undefined {
 		const robot = this.#robot;
 		const camera = this.#camera;
