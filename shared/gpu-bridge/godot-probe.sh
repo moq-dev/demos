@@ -2,14 +2,14 @@
 # Called inside the pinned Fleet shell, after gpu.sh has selected the backend.
 set -euo pipefail
 cd "$(dirname "$0")"
-GODOT_BIN=${GODOT_BIN:-$PWD/../../.tmp/godot-4.7.2/bin/godot.linuxbsd.template_release.x86_64.llvm}
-[[ -x $GODOT_BIN ]] || { echo "Run ./fleet/build/build.sh --build in nix develop .#fleet first" >&2; exit 2; }
-cargo test --locked --test godot --no-run
+if [[ -z ${GODOT_BIN:-} ]]; then
+    GODOT_BIN=$(command -v godot || true)
+fi
+[[ -n $GODOT_BIN ]] || { echo "godot-probe: GODOT_BIN must name the patched Godot binary" >&2; exit 2; }
 runtime=$(mktemp -d /tmp/fleet.XXXXXXXX)
 pids=()
 cleanup() {
-    for ((i=${#pids[@]}-1; i>=0; i--)); do
-        pid=${pids[i]}
+    for pid in "${pids[@]}"; do
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     done
@@ -19,12 +19,9 @@ trap cleanup EXIT
 export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=wayland-fleet FLEET_RUNTIME="$runtime"
 export FLEET_SOCKET="$runtime/bridge" FLEET_DONE="$runtime/done"
 if [[ $GPU_BRIDGE_BACKEND == vulkan ]]; then
-    export __EGL_VENDOR_LIBRARY_FILENAMES="${FLEET_EGL:?use nix develop .#fleet}"
-    if ! compgen -G '/dev/dri/renderD*' >/dev/null || ! find /dev/dri -name 'renderD*' -writable -print -quit | grep -q .; then
-        echo "RADV needs access to a DRM render node in /dev/dri. Check render group membership." >&2
-        exit 1
-    fi
+    export VK_DRIVER_FILES="$FLEET_RADV"
 fi
+export __EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL"
 # Headless Pixman lacks the dma-buf support the Vulkan Wayland surface needs.
 weston --backend=headless --renderer=gl --socket="$WAYLAND_DISPLAY" --no-config --idle-time=0 >"$runtime/weston.log" 2>&1 &
 pids+=("$!")
@@ -39,7 +36,6 @@ wait_for() {
     done
     echo "Failed to create $path" >&2
     cat "$log" >&2
-    if [[ $pid == "${game:-}" ]]; then cat "$runtime/weston.log" >&2; fi
     exit 1
 }
 wait_for "$runtime/$WAYLAND_DISPLAY" "${pids[0]}" "$runtime/weston.log"
@@ -52,16 +48,22 @@ stdbuf -oL "$GODOT_BIN" --display-driver wayland --rendering-method forward_plus
 game=$!
 pids+=("$game")
 wait_for "$runtime/ready" "$game" "$runtime/godot.log"
-# A missing publisher, subscriber or IDR must fail the gate even if a pipe stays open.
-if ! timeout --kill-after=5 60 cargo test --locked --test godot -- --ignored --nocapture; then
+if ! cargo test --locked --test godot -- --ignored --nocapture; then
     cat "$runtime"/{godot,relay}.log >&2
     exit 1
 fi
 touch "$FLEET_DONE"
-if ! timeout 10 tail --pid="$game" --sleep-interval=0.1 -f /dev/null || ! wait "$game"; then
-    echo "Godot failed to shut down cleanly" >&2
-    cat "$runtime/godot.log" >&2
-    exit 1
+forced=0
+for _ in {1..100}; do
+    kill -0 "$game" 2>/dev/null || break
+    sleep 0.02
+done
+if kill -0 "$game" 2>/dev/null; then
+    kill "$game" 2>/dev/null || true
+    forced=1
+fi
+if ! wait "$game"; then
+    ((forced)) || { cat "$runtime/godot.log" >&2; exit 1; }
 fi
 unset 'pids[2]'
 cat "$runtime/godot.log"

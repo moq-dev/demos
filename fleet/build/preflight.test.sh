@@ -33,6 +33,6 @@ grep -q 'modules/register_module_types.h' "$register_header" || fail "Godot modu
 grep -q 'ExternalCopy' "$patch" || fail "Godot submission boundary does not carry bridge completion"
 grep -q 'VK_IMAGE_LAYOUT_UNDEFINED' "$module" || fail "fresh slots are not transitioned before copy"
 grep -q 'bookworm-slim@sha256:' "$here/Containerfile" || fail "container base image is not digest pinned"
-grep -q 'ed1daf0bf001b61586d9930840f2f1394092c079' "$here/build.sh" || fail "Godot source commit is not pinned"
-grep -q 'a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481' "$here/build.sh" "$here/Containerfile" || fail "Godot source hash is not pinned"
+grep -q 'ed1daf0bf001b61586d9930840f2f1394092c079' "$here/build.sh" "$here/flake.nix" || fail "Godot source commit is not pinned"
+grep -q 'a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481' "$here/build.sh" "$here/flake.nix" || fail "Godot source hash is not pinned"
 echo "fleet bridge preflight: ok"

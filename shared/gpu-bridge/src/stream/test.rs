@@ -429,6 +429,11 @@ fn last_detach_returns_capacity_and_reattach_rechecks_demand() {
 	stream.demand(KEY, 2).unwrap();
 	let mut other = Permits::default();
 	assert_eq!(admission.update(2, &tracks, &mut other, 2).0, 2);
+	let device = Device {
+		device_uuid: [1; 16],
+		driver_uuid: [2; 16],
+		render_node: None,
+	};
 	stream.attach(30, device, HD, Arc::default()).unwrap();
 	let mut state = stream.state.lock();
 	assert!(matches!(

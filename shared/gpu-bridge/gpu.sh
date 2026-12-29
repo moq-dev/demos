@@ -29,8 +29,6 @@ esac
 export GPU_BRIDGE_BACKEND
 driver=
 if [[ "$GPU_BRIDGE_BACKEND" == vulkan ]]; then
-    # Use the Fleet shell's RADV for both the engine and the stand-in.
-    if [[ -n ${FLEET_RADV:-} ]]; then export VK_DRIVER_FILES="$FLEET_RADV"; fi
     [[ -n "$amd" ]] || { echo "bridge-gpu: no AMD GPU" >&2; exit 1; }
 else
     [[ -n "$gpu" ]] || { echo "bridge-gpu: no NVIDIA GPU" >&2; exit 1; }
