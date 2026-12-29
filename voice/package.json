@@ -13,6 +13,12 @@
 		"./lib": "./src/lib.ts",
 		"./worker": "./worker/voice.ts"
 	},
+	"sideEffects": [
+		"./src/index.ts",
+		"./src/element.ts",
+		"./src/cat.ts",
+		"**/*.css"
+	],
 	"scripts": {
 		"dev": "vite --open",
 		"build": "vite build",

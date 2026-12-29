@@ -79,18 +79,10 @@ async function verify(container: HTMLElement, sitekey: string, signal: AbortSign
 	});
 }
 
-const tokenUrlAttribute = Attr.string((value) => {
-	if (window.location.origin === "null" && value.startsWith("/") && value[1] !== "/" && value[1] !== "\\") return;
-	parseSameOriginUrl(value, window.location.origin);
-});
-
 const attributes = {
 	"site-key": Attr.string(),
-	"token-url": (value: string | null) => {
-		const raw = tokenUrlAttribute(value);
-		if (raw === undefined || (window.location.origin === "null" && raw.startsWith("/"))) return raw;
-		return parseSameOriginUrl(raw, window.location.origin).href;
-	},
+	"token-url": (value: string | null) =>
+		value === null ? undefined : parseSameOriginUrl(value, window.location.origin).href,
 };
 
 /** A compact voice stage by default. Set full to add the packet transcript and legend. */

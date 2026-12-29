@@ -4,6 +4,9 @@ import { Net } from "@moq/publish";
 import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
 import { STATUS } from "./lib";
 
+const page = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+page.setURL("https://example.com/");
+
 const getUserMedia = mock(async () => {
 	throw new DOMException("refused", "NotAllowedError");
 });
@@ -66,6 +69,7 @@ test("voice properties mirror the page's settings and full layout can be selecte
 	expect(el.siteKey).toBe("key");
 	el.siteKey = "other";
 	el.tokenUrl = "/token";
+	expect(el.tokenUrl).toBe("https://example.com/token");
 	expect(el.getAttribute("site-key")).toBe("other");
 	expect(el.getAttribute("token-url")).toBe("/token");
 	el.removeAttribute("token-url");
@@ -167,11 +171,7 @@ test("the element takes the page's tokens and shadows none", () => {
 });
 
 test("the full page uses the same element and lent connection, with a transcript and no visibility gate", async () => {
-	const base = document.createElement("base");
-	base.href = "https://example.com/";
-	document.head.append(base);
 	const { default: VoiceDemo } = await import("@moq/demo-voice");
-	base.remove();
 	const { connection, origin } = lend();
 	const el = VoiceDemo({ connection, siteKey: "test", tokenUrl: "/custom/token" });
 	document.body.append(el);

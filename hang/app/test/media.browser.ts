@@ -609,11 +609,21 @@ Test.test(
 			const failed = bob.getByText("Video failed", { exact: true });
 			await failed.waitFor();
 			const retry = bob.getByRole("button", { name: /^Retry / });
-			const chat = await bob.locator("#chat").evaluate((el) => el.getBoundingClientRect().top);
-			Test.expect(await retry.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(chat);
-			const volume = bob.getByRole("button", { name: /^Mute / });
-			const top = await volume.evaluate((el) => el.getBoundingClientRect().top);
-			Test.expect(await retry.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(top);
+			// The tile animates into place. Measure all three controls in the same frame.
+			const { retryBottom, muteTop, chatTop } = await bob.evaluate(
+				({ retry, mute, chat }) => ({
+					retryBottom: retry.getBoundingClientRect().bottom,
+					muteTop: mute.getBoundingClientRect().top,
+					chatTop: chat.getBoundingClientRect().top,
+				}),
+				{
+					retry: await retry.elementHandle(),
+					mute: await bob.getByRole("button", { name: /^Mute / }).elementHandle(),
+					chat: await bob.locator("#chat").elementHandle(),
+				},
+			);
+			Test.expect(retryBottom).toBeLessThanOrEqual(chatTop);
+			Test.expect(retryBottom).toBeLessThanOrEqual(muteTop);
 			// Opening a context menu during a drag can swallow mouseup. The first click must still retry.
 			await bob.evaluate(() => {
 				window.dispatchEvent(new MouseEvent("mousedown", { button: 2 }));
