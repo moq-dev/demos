@@ -6,7 +6,7 @@ Exercise both the MuJoCo robotics producer (`stage/mujoco`) and stock headless G
 
 ## Plan
 
-Final convergence quest for [`quest/m3/stage/`](/quest/m3/stage/README.md) (mirroring [`quest/m2/fleet/packaging-and-acceptance.md`](/quest/m2/fleet/packaging-and-acceptance.md)) so [`viewer.md`](/quest/m3/stage/viewer.md), [`video-textures.md`](/quest/m3/stage/video-textures.md), [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md), [`mujoco.md`](/quest/m3/stage/mujoco.md), and [`godot.md`](/quest/m3/stage/godot.md) can build and land independently in parallel first.
+Final convergence quest for [`quest/m3/stage/`](/quest/m3/stage/README.md) so `viewer.md`, [`video-textures.md`](/quest/m3/stage/video-textures.md), and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) can build and land independently in parallel first.
 
 Implementation guidance:
 - **Live MuJoCo + `<moq-stage>` acceptance (`just stage-mujoco` + local `moq-relay` + browser):**
@@ -20,11 +20,8 @@ Implementation guidance:
 
 ## Required
 
-- [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - provides the core `<moq-stage>` viewer
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - provides live `.hang` video texture rendering in `<moq-stage>`
 - [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - provides interactive IK/drive teleop controls in `<moq-stage>`
-- [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - provides the MuJoCo robotics producer exercised in acceptance
-- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - provides the stock Godot 4 producer exercised in acceptance
 
 ## Related
 

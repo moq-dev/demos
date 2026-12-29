@@ -11,7 +11,7 @@ import * as Broadcast from "../../lib/broadcast";
 import * as Message from "../../lib/message";
 import * as Try from "../../lib/try";
 
-const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.moq.dev";
+const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.kixel.ai";
 
 // Load the worklets the build emits to /assets/ rather than blob: URLs.
 assets("/assets/");
@@ -32,8 +32,7 @@ if (broadcast) {
 
 async function mount(broadcast: Broadcast.Broadcast) {
 	Message.loading("Loading broadcast…");
-	const api: Try.Api = { url: import.meta.env.PUBLIC_API_URL, shape: import.meta.env.PUBLIC_TRY_API };
-	const params = await Try.watch(api, broadcast, new URLSearchParams(location.search));
+	const params = await Try.watch(import.meta.env.PUBLIC_API_URL, broadcast, new URLSearchParams(location.search));
 	const relay = Broadcast.relay(broadcast, params, DEFAULT_RELAY);
 	if (!relay) throw new Error("Invalid relay configuration.");
 
@@ -62,7 +61,7 @@ function usage() {
 			<p>Publish your own at <a href="https://moq.pub/">moq.pub</a>, then watch
 			it back at the same path here.</p>
 			<p>Optional:<br />
-			<code>?relay=https://cdn.moq.dev</code> &nbsp;
+			<code>?relay=https://cdn.kixel.ai</code> &nbsp;
 			<code>?jwt=&lt;token&gt;</code></p>
 		</div>`;
 }

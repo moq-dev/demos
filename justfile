@@ -24,7 +24,21 @@ check: _check-js-deps
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
+    run_job stage just check-stage
     finish_jobs
+
+# Offline MuJoCo stage protocol, geometry, lease, and demand checks.
+check-stage:
+    PYTHONPATH=stage/mujoco ruff check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
+    PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+
+stage-mujoco-venv *args:
+    shared/python/venv.sh stage/mujoco {{ args }}
+
+stage-mujoco *args:
+    shared/python/python.sh stage/mujoco stage-mujoco -m moq_stage_mujoco {{ args }}
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci:
@@ -59,6 +73,7 @@ check-rs:
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
     just gpu-bridge-check
+    just fleet-bridge-check
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js: _check-js-deps
@@ -68,7 +83,7 @@ check-js: _check-js-deps
     run_job biome bunx biome check .
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
-    for pkg in shared/ui boy/web carla/web world/web pointcloud/web hang/app sites voice; do
+    for pkg in shared/ui boy/web carla/web world/web pointcloud/web stage/web hang/app sites voice; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test
     done
@@ -215,8 +230,30 @@ world-web url='http://localhost:4443':
 pointcloud-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
 
+# --- Stage Godot ---
+
+# Smoke-test a local relay, or pass --serve to leave the scene running.
+[positional-arguments]
+stage-godot *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p moq-stage-godot --bin moq-stage-godot --example stage_probe
+    if [[ -z "${GODOT_BIN:-}" ]] && ! command -v godot >/dev/null; then
+        export GODOT_BIN
+        GODOT_BIN=$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230#godot^out')/bin/godot
+    fi
+    exec python3 stage/godot/run.py "$@"
+
 [working-directory("pointcloud/web")]
 pointcloud-web url='http://localhost:4443':
+    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
+
+# Headless Chromium smoke against the local Stage fixture shell.
+stage-smoke:
+    just _smoke stage/web smoke
+
+[working-directory("stage/web")]
+stage-web url='http://localhost:4443':
     VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- hang.live ---
@@ -257,7 +294,13 @@ sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
+# Offline Godot bridge module and patch preflight. This deliberately has no
+# Godot or GPU dependency, so it remains part of just ci on every host.
+fleet-bridge-check:
+    ./fleet/build/preflight.test.sh
+
 # Godot Forward+ handle and synchronization probe.
 [working-directory("shared/gpu-bridge")]
 fleet-bridge-gpu:
-    cargo test --locked --test godot -- --ignored
+    ./gpu.sh ./godot-probe.sh
+    ./gpu.sh cargo test --locked --test gpu -- --ignored

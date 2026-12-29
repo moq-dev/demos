@@ -3,7 +3,6 @@ import { Effect } from "@moq/signals";
 import { create } from "@moq-demos/ui/dom";
 import type { Stage } from "@moq-demos/ui/embed";
 import { mountCat } from "./cat";
-import { freezeEnabled } from "./freeze";
 import { BUFFER_LEAD_WINDOW_SECS, type Outcome, type VoiceSession } from "./session";
 import { mountTranscript } from "./transcript";
 
@@ -85,7 +84,6 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 	const said = create("p", { className: "voice__said", hidden: true });
 	const caption = create("div", { className: "voice__caption" }, status, said);
 	const button = create("button", { type: "button" });
-	const freeze = create("button", { type: "button", className: "voice__freeze" }, "Freeze network 3s");
 	const timer = create("span", {
 		className: "voice__clock",
 		hidden: true,
@@ -100,7 +98,7 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 			{ className: "voice__body" },
 			create("slot", { name: "challenge" }),
 			caption,
-			create("div", { className: "voice__actions" }, button, freeze, timer),
+			create("div", { className: "voice__actions" }, button, timer),
 		),
 		create("p", { className: "voice__privacy" }, PRIVACY),
 	);
@@ -114,18 +112,6 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		button.className = idle ? "voice__start" : "voice__stop";
 		button.textContent = idle ? "Start talking" : "Stop";
 		button.disabled = idle && (!session.configured.peek() || !agent || agent.busy || agent.budget_exhausted);
-		const log = session.log.peek();
-		const lead = log?.bufferLead ?? 0;
-		freeze.hidden = state !== "live";
-		freeze.disabled =
-			state !== "live" ||
-			!log ||
-			!freezeEnabled(log.isReplying, lead, log.replyFinished) ||
-			session.freezeRemaining.peek() !== undefined;
-		freeze.textContent =
-			session.freezeRemaining.peek() === undefined
-				? "Freeze network 3s"
-				: `Network frozen ${session.freezeRemaining.peek()}s`;
 		stage.classList.toggle("voice--challenge", state === "challenge");
 		const outcome = session.outcome.peek();
 		status.classList.toggle("voice__failed", !!outcome && outcome !== "time_up");
@@ -133,23 +119,12 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		if (message !== status.textContent) status.textContent = message;
 	};
 	controls();
-	for (const signal of [
-		session.state,
-		session.outcome,
-		session.agent,
-		session.configured,
-		session.connected,
-		session.freezeRemaining,
-	]) {
+	for (const signal of [session.state, session.outcome, session.agent, session.configured, session.connected]) {
 		effects.cleanup(signal.subscribe(controls));
 	}
 	effects.event(button, "click", () => {
 		if (session.state.peek() === "idle") void session.start();
 		else session.stop();
-		controls();
-	});
-	effects.event(freeze, "click", () => {
-		session.freeze(3000);
 		controls();
 	});
 	effects.watch(session.remaining, (remaining) => {
@@ -179,7 +154,6 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		value.textContent = `+${lead.toFixed(1)}s buffered ahead`;
 		progress.value = Math.min(BUFFER_LEAD_WINDOW_SECS, lead);
 		progress.setAttribute("aria-valuetext", `${lead.toFixed(1)} seconds buffered ahead`);
-		controls();
 		transcript?.(session.transcript.peek(), log, live);
 	};
 	draw();
