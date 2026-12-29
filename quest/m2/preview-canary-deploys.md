@@ -29,4 +29,4 @@ Implementation guidance:
 ## Related
 
 - [Wire unified just smoke and post-merge Chromium/real-relay CI](/quest/m2/ci-browser-relay-smoke.md) - wraps `sites/smoke.ts` against a private local `moq-relay`
-- [Add transparent, control-free OBS Browser Source mode to moq.watch](/quest/m2/moq-watch-obs-source.md) - touches `sites/watch/wrangler.jsonc` and adds the `?obs=1` route
+- [OBS Browser Source mode for moq.watch](https://github.com/moq-dev/demos/pull/77) - touches `sites/watch/wrangler.jsonc` and adds the `?obs=1` route
