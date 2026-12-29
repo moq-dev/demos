@@ -262,4 +262,5 @@ fleet-bridge-check:
 # Godot Forward+ handle and synchronization probe.
 [working-directory("shared/gpu-bridge")]
 fleet-bridge-gpu:
-    cargo test --locked --test godot -- --ignored
+    ./gpu.sh ./godot-probe.sh
+    ./gpu.sh cargo test --locked --test gpu -- --ignored

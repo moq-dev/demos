@@ -38,8 +38,8 @@ pretends that Godot's public main `RenderingDevice` is a local device.
 
 Godot is pinned to the `4.7.2-stable` tag at commit
 `ed1daf0bf001b61586d9930840f2f1394092c079` and the source archive SHA-256 is
-`e954996374cbd1cb5d72e0e3781cc537408e6ce73b010b12c6c2f308a820690a`.
-Mesa 26.3.3 and Vulkan 1.4.363 are the AMD RADV reference environment. The
+`a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481`.
+Mesa 26.3.2 and Vulkan 1.4.363 are the AMD RADV reference environment. The
 published bridge dependencies remain pinned to `moq-video` 0.22.11 and
 `moq-net` 0.22.6.
 
@@ -55,10 +55,14 @@ The script installs the module and the shared ABI header under
 
 ```text
 GODOT_SOURCE=/path/to/godot-4.7.2 \
-GODOT_SOURCE_COMMIT=ed1daf0bf001b61586d9930840f2f1394092c079 \
-GODOT_SOURCE_SHA256=e954996374cbd1cb5d72e0e3781cc537408e6ce73b010b12c6c2f308a820690a \
-./fleet/build/build.sh --source /path/to/godot-4.7.2
+./fleet/build/build.sh --source /path/to/godot-4.7.2 \
+  --bridge-library /path/to/shared/gpu-bridge/target/release/libgpu_bridge.a \
+  --build
 ```
+
+Build the bridge archive first with `cargo build --release --manifest-path
+shared/gpu-bridge/Cargo.toml`. The script rejects any source commit or archive
+hash other than the pinned Godot 4.7.2 values above.
 
 `fleet/build/Containerfile` and `fleet/build/flake.nix` provide the pinned
 compiler, Vulkan headers, and source-hash contract. The live engine build and
@@ -66,7 +70,7 @@ relay test require Linux with Weston and an AMD RADV or NVIDIA Vulkan encoder.
 
 ## Encoder capacity and live proof
 
-The v2 ABI accepts `GPU_BRIDGE_CAPACITY_PROBE` (`capacity_enabled = 2`). The
+The v2 ABI accepts `GPU_BRIDGE_CAPACITY_PROBE` (`capacity_mode = GPU_BRIDGE_CAPACITY_PROBE`). The
 first source registration measures real `moq-video` encoder sessions for 1280x720
 HD and 426x240 SD, drops all throwaway sessions, and publishes one immutable
 budget to `Admission`. Demand receives an exact `Status` event. HD falls back to
@@ -76,13 +80,15 @@ crash. CARLA's frozen v1 adapter keeps its unlimited behavior.
 The GPU gate is intentionally separate from `just ci`:
 
 ```text
+GODOT_BIN=/path/to/godot.linuxbsd.template_release.x86_64.llvm \
 just fleet-bridge-gpu
 ```
 
 On an AMD RADV host this runs the Forward+ probe and the native module smoke
 publisher. The acceptance harness starts a local `moq-relay`, sends the shared
 bridge's Annex-B packets to a standalone publisher, and verifies an IDR and
-subsequent decoded frames with `moq watch` or `@moq/watch`.
+subsequent decoded frames with the published `moq` import/export commands and
+ffmpeg.
 
 The spike supplied these published-backend reference measurements. They exclude
 Godot render submission and therefore are not presented as a capture-to-MoQ
@@ -95,7 +101,20 @@ measurement:
 | NVIDIA RTX 3070 Ti (`nvenc`) | 1280×720 | 4.880 ms | 7.923 ms | 8.111 ms |
 | NVIDIA RTX 3070 Ti (`nvenc`) | 426×240 | 1.315 ms | 5.912 ms | 7.103 ms |
 
-The linked GPU host was not available during this offline implementation pass,
-so the capture-to-encode-to-MoQ p50/p95/p99 and live relay decode remain to be
-recorded by `just fleet-bridge-gpu`. The module and bridge fail closed until that
-run succeeds. No CPU-readback fallback is permitted.
+The live gate was run on `desktop` with an AMD Radeon RX 9070, Mesa 26.3.2,
+and Vulkan 1.4.363. Startup measured capacity for four HD and four SD sessions.
+The patched Godot Forward+ scene produced 120 frames at each resolution. The
+Rust harness sent each Annex-B stream through the published `moq import` and
+`moq export` commands over a local `moq-relay`, then decoded the resulting H.264
+with ffmpeg. Both red and blue SubViewport transitions were present in both
+decoded tracks. The measurements below include the Godot capture timestamp.
+
+| Resolution | Capture to encoded packet p50 / p95 / p99 | Capture to MoQ subscriber p50 / p95 / p99 |
+| --- | --- | --- |
+| 426×240 | 2.297 / 3.213 / 3.454 ms | 36.361 / 38.075 / 38.513 ms |
+| 1280×720 | 4.734 / 5.797 / 6.123 ms | 38.725 / 40.828 / 41.247 ms |
+
+`fleet/build/build.sh --build` runs the pinned Godot SCons configuration with
+the module, Vulkan, and Wayland enabled. The module relies on the existing
+Godot render-target `CAN_COPY_FROM` usage, and refuses registration when that
+usage is absent. No CPU-readback fallback is permitted.

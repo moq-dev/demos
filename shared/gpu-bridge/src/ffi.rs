@@ -88,7 +88,7 @@ pub struct GpuBridgeConfig {
 	struct_size: u32,
 	backend: u32,
 	socket: *const c_char,
-	capacity_enabled: u32,
+	capacity_mode: u32,
 	hd: u32,
 	sd: u32,
 }
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn gpu_bridge_open(abi_version: u32, cfg: *const GpuBridge
 			bail!("empty socket path");
 		}
 		let hardware = v2_backend(config.backend)?;
-		let (capacity, probe_capacity) = match config.capacity_enabled {
+		let (capacity, probe_capacity) = match config.capacity_mode {
 			0 if config.hd == 0 && config.sd == 0 => (None, false),
 			1 => (
 				Some(crate::EncoderCapacity {
@@ -287,7 +287,6 @@ pub unsafe extern "C" fn gpu_bridge_source_open(
 		let format = format(config.channels)?;
 		let size = Size::new(config.width, config.height);
 		Source::validate_size(size)?;
-		bridge.shared.admission.probe(bridge.shared.hardware, device)?;
 		let mut imports = Vec::with_capacity(entries.len());
 		for (index, entry) in entries.iter().enumerate() {
 			// take_fds only succeeds with exactly two owners per entry.
@@ -300,6 +299,7 @@ pub unsafe extern "C" fn gpu_bridge_source_open(
 					.with_context(|| format!("import slot {index}"))?,
 			);
 		}
+		bridge.shared.admission.probe(bridge.shared.hardware, device)?;
 		let stream = bridge.shared.stream(stream)?;
 		let source = Source::register(stream, device, size, format, imports.into_iter().map(Some))?;
 		Ok(Box::into_raw(Box::new(source)))

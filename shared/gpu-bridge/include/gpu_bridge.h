@@ -21,6 +21,8 @@ typedef struct GpuBridgeSource GpuBridgeSource;
 #define GPU_BRIDGE_BACKEND_AUTO 0u
 #define GPU_BRIDGE_BACKEND_NVENC 1u
 #define GPU_BRIDGE_BACKEND_VULKAN 2u
+#define GPU_BRIDGE_CAPACITY_UNLIMITED 0u
+#define GPU_BRIDGE_CAPACITY_EXPLICIT 1u
 #define GPU_BRIDGE_CAPACITY_PROBE 2u
 
 typedef struct GpuBridgeConfig {
@@ -30,7 +32,7 @@ typedef struct GpuBridgeConfig {
 	/* 0 requires both counts zero and means unlimited. 1 enables Status
 	 * events and exact concurrent encoder limits, including zero. 2 probes
 	 * real hardware session capacity at the first source registration. */
-	uint32_t capacity_enabled;
+	uint32_t capacity_mode;
 	uint32_t hd;
 	uint32_t sd;
 } GpuBridgeConfig;

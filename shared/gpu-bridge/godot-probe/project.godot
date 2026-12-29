@@ -5,3 +5,7 @@ run/main_scene="res://probe.tscn"
 [display]
 window/size/viewport_width=64
 window/size/viewport_height=64
+
+[physics]
+2d/physics_engine="Dummy"
+3d/physics_engine="Dummy"

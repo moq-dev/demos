@@ -17,6 +17,11 @@ Decided 2026-12-29 (maintainer, `/quest-plan` audit of PR #46, PR #63, and draft
   2. Release `state.permits` in `shared/gpu-bridge/src/stream.rs` when the last camera detaches (non-fatal `detach` currently closes encoders in `encoder_demand()` while keeping `state.permits` allocated, starving other streams until demand changes or the session closes), re-admitting cleanly when a camera reattaches.
   3. Update stale `AGENTS.md` (line 5) and `shared/gpu-bridge/Cargo.toml` comments to document `shared/gpu-bridge/include/gpu_bridge.h` as the v2 C ABI alongside CARLA's frozen v1 compat header.
 
+Agent decisions:
+- Agent: Use a Godot render-graph driver callback for each `COPY_FROM` SubViewport and keep queue submission inside Godot's Vulkan driver. This preserves the graph's tracked target layout and uses the queue that owns the render work.
+- Agent: Carry each bridge slot's timeline wait and signal through Godot's own `vkQueueSubmit`, with a submission callback that returns the lease only after the queue submission succeeds. This gives the bridge one synchronization boundary without CPU pixel readback or guessed queue handles.
+- Agent: Verify the wire path with the published `moq` CLI `import` and `export` commands through a local `moq-relay`, then decode the exported Annex-B H.264 with ffmpeg. This keeps the proof on published packages while testing the relay path used by the gate.
+
 Already available in the shared bridge:
 - `shared/gpu-bridge/` owns the Unix socket, Vulkan slot ring, backend selection and admission. Run the baseline RX 9070 probe with `just fleet-bridge-gpu`.
 

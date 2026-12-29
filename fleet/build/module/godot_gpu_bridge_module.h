@@ -1,65 +1,36 @@
-#ifndef FLEET_BRIDGE_MODULE_H
-#define FLEET_BRIDGE_MODULE_H
+#pragma once
 
-#include <stdint.h>
-#include <vulkan/vulkan.h>
-#include "gpu_bridge.h"
+#include "drivers/vulkan/rendering_device_driver_vulkan.h"
+#include "include/gpu_bridge.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include <array>
 
-typedef struct FleetBridgeDevice FleetBridgeDevice;
-typedef struct FleetBridgeCamera FleetBridgeCamera;
-/* Exported by the patched Godot Vulkan driver. The module never submits on a
- * guessed queue or through the public main RenderingDevice. */
-int fleet_bridge_submit(VkQueue queue, VkCommandBuffer command_buffer, VkSemaphore timeline, uint64_t value);
+// The render thread exclusively owns cameras and their leases. A callback
+// registered while drawing a viewport completes in that same frame's submit.
+struct Camera {
+    struct Slot {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkSemaphore timeline = VK_NULL_HANDLE;
+        uint64_t last_signal = 0;
+    };
+    std::array<Slot, 3> slots{};
+    VkDevice device = VK_NULL_HANDLE;
+    VkPhysicalDevice physical = VK_NULL_HANDLE;
+    uint32_t family = 0;
+    GpuBridgeSource *source = nullptr;
+    VkImage image = VK_NULL_HANDLE;
+    VkExtent2D extent{};
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    GpuBridgeLease lease{};
+    uint64_t frame = 0;
+    uint64_t capture_us = 0;
+    bool failed = false;
 
-typedef struct FleetBridgeVulkanDevice {
-    VkInstance instance;
-    VkPhysicalDevice physical_device;
-    VkDevice device;
-    VkQueue graphics_queue;
-    uint32_t graphics_queue_family;
-    VkPhysicalDeviceProperties properties;
-    VkPhysicalDeviceMemoryProperties memory_properties;
-    VkBool32 timeline_semaphore_enabled;
-} FleetBridgeVulkanDevice;
-
-/* The module is enabled only after these extension entry points and features
- * were enabled during Godot's device creation. */
-int fleet_bridge_validate_device(const FleetBridgeVulkanDevice *device, const char **error);
-FleetBridgeDevice *fleet_bridge_device_open(const FleetBridgeVulkanDevice *device,
-                                             const char *socket,
-                                             uint32_t backend,
-                                             uint32_t capacity_enabled,
-                                             uint32_t hd,
-                                             uint32_t sd,
-                                             const char **error);
-void fleet_bridge_device_close(FleetBridgeDevice *device);
-
-/* Register a bridge SubViewport target. target_usage must include
- * VK_IMAGE_USAGE_TRANSFER_SRC_BIT. The module never reads pixels on the CPU. */
-FleetBridgeCamera *fleet_bridge_camera_open(FleetBridgeDevice *device,
-                                             const char *stream,
-                                             VkImage target,
-                                             VkFormat target_format,
-                                             VkImageUsageFlags target_usage,
-                                             VkExtent2D target_extent,
-                                             uint32_t channels,
-                                             const char **error);
-void fleet_bridge_camera_close(FleetBridgeCamera *camera);
-int fleet_bridge_camera_wanted(const FleetBridgeCamera *camera);
-
-/* Called on Godot's rendering queue after the SubViewport has rendered. */
-int fleet_bridge_camera_capture(FleetBridgeCamera *camera,
-                                VkCommandBuffer command_buffer,
-                                uint64_t frame,
-                                uint64_t timestamp_us,
-                                const char **error);
-void fleet_bridge_camera_fail(FleetBridgeCamera *camera, const char *message);
-
-#ifdef __cplusplus
-}
-#endif
-#endif
+    bool open(GpuBridge *bridge, const String &stream, RID texture);
+    void draw(RID texture);
+    void fail(String reason);
+    static void record(RDD *driver, RDD::CommandBufferID id, void *userdata);
+    static void submitted(void *userdata, bool success);
+    ~Camera();
+};

@@ -1,93 +1,144 @@
 diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
-index 4b1bd9f..b14f2f5 100644
+index 4b1bd9f..f110f13 100644
 --- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
 +++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
-@@ -30,6 +30,26 @@
- 
- #include "rendering_device_driver_vulkan.h"
- 
-+#ifdef GODOT_FLEET_GPU_BRIDGE
-+extern "C" int fleet_bridge_submit(VkQueue p_queue, VkCommandBuffer p_command_buffer, VkSemaphore p_timeline, uint64_t p_value) {
-+	VkCommandBufferSubmitInfo command = {};
-+	command.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-+	command.commandBuffer = p_command_buffer;
-+	VkSemaphoreSubmitInfo signal = {};
-+	signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-+	signal.semaphore = p_timeline;
-+	signal.value = p_value;
-+	signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-+	VkSubmitInfo2 submit = {};
-+	submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-+	submit.commandBufferInfoCount = 1;
-+	submit.pCommandBufferInfos = &command;
-+	submit.signalSemaphoreInfoCount = 1;
-+	submit.pSignalSemaphoreInfos = &signal;
-+	return vkQueueSubmit2(p_queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS ? 0 : -1;
-+}
-+#endif
-+
- #include "core/config/engine.h"
- #include "core/config/project_settings.h"
- #include "core/os/os.h"
-@@ -591,6 +611,13 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
+@@ -590,5 +590,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
+ 	// We don't actually use this extension, but some runtime components on some platforms
  	// can and will fill the validation layers with useless info otherwise if not enabled.
- 	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, false);
- 
-+#ifdef GODOT_FLEET_GPU_BRIDGE
-+	// Fleet's native module imports these handles into the published moq-video
-+	// Vulkan slot contract. Missing support is a device-creation error.
+-	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, false);
++	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, true);
 +	_register_requested_device_extension(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, true);
 +	_register_requested_device_extension(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, true);
-+#endif
-+
+ 
  	if (Engine::get_singleton()->is_generate_spirv_debug_info_enabled()) {
- 		_register_requested_device_extension(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, true);
- 	}
-@@ -1483,6 +1510,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
- 		}
+@@ -1484,4 +1486,10 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
  	}
  
-+#ifdef GODOT_FLEET_GPU_BRIDGE
-+	VkPhysicalDeviceTimelineSemaphoreFeatures fleet_timeline_features = {};
-+	fleet_timeline_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
-+	fleet_timeline_features.pNext = create_info_next;
-+	fleet_timeline_features.timelineSemaphore = VK_TRUE;
-+	create_info_next = &fleet_timeline_features;
-+#endif
++	VkPhysicalDeviceTimelineSemaphoreFeatures timeline = {};
++	timeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
++	timeline.pNext = create_info_next;
++	timeline.timelineSemaphore = VK_TRUE;
++	create_info_next = &timeline;
 +
  	VkDeviceCreateInfo create_info = {};
  	create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
- 	create_info.pNext = create_info_next;
+@@ -3214,4 +3222,24 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
+ 	}
+ 
++	// Keep leases paired with the exact command buffers that recorded them,
++	// even when the graph splits a frame into multiple queue submissions.
++	struct PendingCopies {
++		LocalVector<ExternalCopy> copies;
++		void finish(bool p_success) {
++			for (const ExternalCopy &copy : copies) {
++				copy.submitted(copy.userdata, p_success);
++			}
++			copies.clear();
++		}
++		~PendingCopies() { finish(false); }
++	} pending;
++	for (uint32_t i = 0; i < p_cmd_buffers.size(); i++) {
++		CommandBufferInfo *info = (CommandBufferInfo *)p_cmd_buffers[i].id;
++		for (const ExternalCopy &copy : info->copies) {
++			pending.copies.push_back(copy);
++		}
++		info->copies.clear();
++	}
++
+ 	if (!pending_flushes.allocations.is_empty()) {
+ 		// We must do this now, even if p_cmd_buffers is empty; because afterwards pending_flushes.allocations
+@@ -3252,4 +3280,26 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
+ 		VkSubmitInfo submit_info = {};
+ 		submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++		VkTimelineSemaphoreSubmitInfo timeline = {};
++		LocalVector<uint64_t> waits, signals;
++		if (!pending.copies.is_empty()) {
++			// Values for Godot's binary semaphores are ignored, but must be present.
++			waits.resize_initialized(wait_semaphores.size());
++			signals.resize_initialized(signal_semaphores.size());
++			for (const ExternalCopy &copy : pending.copies) {
++				if (copy.wait != 0) {
++					wait_semaphores.push_back(copy.timeline);
++					wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
++					waits.push_back(copy.wait);
++				}
++				signal_semaphores.push_back(copy.timeline);
++				signals.push_back(copy.ready);
++			}
++			timeline.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
++			timeline.waitSemaphoreValueCount = waits.size();
++			timeline.pWaitSemaphoreValues = waits.ptr();
++			timeline.signalSemaphoreValueCount = signals.size();
++			timeline.pSignalSemaphoreValues = signals.ptr();
++			submit_info.pNext = &timeline;
++		}
+ 		submit_info.waitSemaphoreCount = wait_semaphores.size();
+ 		submit_info.pWaitSemaphores = wait_semaphores.ptr();
+@@ -3263,4 +3313,5 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
+ 		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
+ 		device_queue.submit_mutex.unlock();
++		pending.finish(err == VK_SUCCESS);
+ 
+ 		if (err == VK_ERROR_DEVICE_LOST) {
 diff --git a/drivers/vulkan/rendering_device_driver_vulkan.h b/drivers/vulkan/rendering_device_driver_vulkan.h
-index 6d17386..e2d9376 100644
+index 6d17386..7604e83 100644
 --- a/drivers/vulkan/rendering_device_driver_vulkan.h
 +++ b/drivers/vulkan/rendering_device_driver_vulkan.h
-@@ -49,6 +49,12 @@
+@@ -405,5 +405,16 @@ private:
+ 	// ----- BUFFER -----
  
- class FileAccess;
- 
-+#ifdef GODOT_FLEET_GPU_BRIDGE
-+// Native fleet module boundary. The callback is invoked only after Godot has
-+// finished recording the SubViewport render pass on this queue.
-+extern "C" int fleet_bridge_submit(VkQueue p_queue, VkCommandBuffer p_command_buffer, VkSemaphore p_timeline, uint64_t p_value);
-+#endif
++public:
++	struct ExternalCopy {
++		VkSemaphore timeline;
++		uint64_t wait;
++		uint64_t ready;
++		void *userdata;
++		void (*submitted)(void *, bool);
++	};
 +
- // Design principles:
- // - Vulkan structs are zero-initialized and fields not requiring a non-zero value are omitted (except in cases where expresivity reasons apply).
- class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
-diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
-index 610ab92..e7b7e9c 100644
---- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
-+++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
-@@ -796,6 +796,11 @@ uint32_t RenderSceneBuffersRD::get_color_usage_bits(bool p_resolve, bool p_msaa,
- 	DEV_ASSERT((!p_resolve && !p_msaa) || (p_resolve != p_msaa));
++private:
+ 	struct CommandBufferInfo {
++		LocalVector<ExternalCopy> copies;
+ 		VkCommandBuffer vk_command_buffer = VK_NULL_HANDLE;
+ 		Framebuffer *active_framebuffer = nullptr;
+@@ -412,4 +423,10 @@ private:
  
- 	uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT;
-+#ifdef GODOT_FLEET_GPU_BRIDGE
-+	// Bridge SubViewport targets are copied on Godot's graphics queue.
-+	// Never register a target without explicit transfer-source usage.
-+	usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
-+#endif
- 	if (p_msaa) {
- 		usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
- 	} else if (p_resolve) {
+ public:
++	VkCommandBuffer record_external_copy(CommandBufferID p_id, const ExternalCopy &p_copy) {
++		CommandBufferInfo *info = (CommandBufferInfo *)p_id.id;
++		info->copies.push_back(p_copy);
++		return info->vk_command_buffer;
++	}
++
+ 	virtual CommandBufferID command_buffer_create(CommandPoolID p_cmd_pool) override final;
+ 	virtual bool command_buffer_begin(CommandBufferID p_cmd_buffer) override final;
+diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
+index 8098fea..d85111c 100644
+--- a/servers/rendering/renderer_viewport.cpp
++++ b/servers/rendering/renderer_viewport.cpp
+@@ -30,4 +30,5 @@
+ 
+ #include "renderer_viewport.h"
++#include "modules/fleet_bridge/register_types.h"
+ 
+ #include "core/config/engine.h"
+@@ -928,4 +929,5 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
+ 			// render standard mono camera
+ 			_draw_viewport(vp);
++			fleet_viewport_drawn(vp->self, vp->render_target);
+ 
+ 			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
+diff --git a/servers/rendering/rendering_device_graph.cpp b/servers/rendering/rendering_device_graph.cpp
+index fc17ed3..0562815 100644
+--- a/servers/rendering/rendering_device_graph.cpp
++++ b/servers/rendering/rendering_device_graph.cpp
+@@ -1926,4 +1926,9 @@ void RenderingDeviceGraph::add_driver_callback(RDD::DriverCallback p_callback, v
+ 	RecordedDriverCallbackCommand *command = static_cast<RecordedDriverCallbackCommand *>(_allocate_command(sizeof(RecordedDriverCallbackCommand), command_index));
+ 	command->type = RecordedCommand::TYPE_DRIVER_CALLBACK;
++	for (uint32_t i = 0; i < p_usages.size(); i++) {
++		if (p_usages[i] == RESOURCE_USAGE_COPY_FROM) {
++			command->self_stages.set_flag(RDD::PIPELINE_STAGE_COPY_BIT);
++		}
++	}
+ 	command->callback = p_callback;
+ 	command->userdata = p_userdata;
