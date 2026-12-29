@@ -58,6 +58,12 @@ grep -Fxq "ran vulkan " "$tmp/out"
 GPU_BRIDGE_BACKEND=nvenc expect_error "explicit NVIDIA without a card" "no NVIDIA GPU"
 GPU_BRIDGE_BACKEND=other expect_error "unknown backend" "expected GPU_BRIDGE_BACKEND"
 
+mkdir -p "$tmp/root/run/current-system/sw/lib"
+touch "$tmp/root/run/current-system/sw/lib/libvulkan.so.1"
+run
+grep -Fxq "ran vulkan $tmp/root/run/current-system/sw/lib" "$tmp/out"
+rm "$tmp/root/run/current-system/sw/lib/libvulkan.so.1"
+
 # An NVIDIA GPU without the kernel driver loaded.
 pci 0000:01:00.0 0x10de 0x030000
 expect_error "no kernel driver" "no loaded kernel driver"

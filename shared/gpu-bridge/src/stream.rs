@@ -20,7 +20,7 @@ use moq_video::{Frame, I420, Size, Surface};
 use parking_lot::Mutex;
 
 use crate::Hardware;
-use crate::capacity::Admission;
+use crate::capacity::{Admission, Permits};
 use crate::protocol::{self, Event, Rendition};
 use crate::server::{Output, Sent};
 use crate::source::Job;
@@ -61,6 +61,7 @@ pub(crate) struct Stream {
 }
 
 struct State {
+	permits: Permits,
 	session: Option<Session>,
 	/// Renditions with subscribers, as a mask of session indices.
 	demand: u8,
@@ -95,6 +96,7 @@ struct Attached {
 
 /// What to encode from one picture.
 struct Plan {
+	permits: Permits,
 	demand: u8,
 	session: SessionId,
 	renditions: Vec<Planned>,
@@ -111,6 +113,7 @@ impl Stream {
 		let stream = Arc::new(Self {
 			name,
 			state: Mutex::new(State {
+				permits: Permits::default(),
 				session: None,
 				demand: 0,
 				demand_pending: false,
@@ -212,7 +215,7 @@ impl Stream {
 
 	pub fn open(&self, session: Session) {
 		let mut state = self.state.lock();
-		state.release();
+		state.permits = Permits::default();
 		state.latest = vec![None; session.renditions.len()];
 		state.session = Some(session.clone());
 		state.demand = 0;
@@ -235,7 +238,7 @@ impl Stream {
 	fn end(&self, key: SessionId) {
 		let mut state = self.state.lock();
 		if state.session.as_ref().is_some_and(|session| session.key == key) {
-			state.release();
+			state.permits = Permits::default();
 			state.session = None;
 			state.demand = 0;
 			state.resync = 0;
@@ -249,10 +252,11 @@ impl Stream {
 		if u32::from(renditions) >> count != 0 {
 			bail!("demand mask {renditions:#b} names renditions beyond {count}");
 		}
-		let session = state.session.as_ref().expect("checked by renditions");
+		let State { session, permits, .. } = &mut *state;
+		let session = session.as_ref().expect("checked by renditions");
 		let (renditions, status) = session
 			.admission
-			.update(key.id, &session.renditions, state.demand, renditions);
+			.update(key.id, &session.renditions, permits, renditions);
 		if state.demand == renditions {
 			return Ok(status);
 		}
@@ -296,23 +300,20 @@ impl Stream {
 }
 
 impl State {
-	fn release(&mut self) {
-		if let Some(session) = &self.session {
-			session
-				.admission
-				.update(session.key.id, &session.renditions, self.demand, 0);
+	// Keep the worker's subscription mask and configs across a detach. The
+	// first frame after reattachment reconciles its encoders before encoding.
+	fn encoder_demand(&self) -> (u8, Permits) {
+		if self.sources.is_empty() {
+			(0, Permits::default())
+		} else {
+			(self.demand, self.permits.clone())
 		}
 	}
 
-	// Keep the worker's subscription mask and configs across a detach. The
-	// first frame after reattachment reconciles its encoders before encoding.
-	fn encoder_demand(&self) -> u8 {
-		if self.sources.is_empty() { 0 } else { self.demand }
-	}
-
-	fn take_demand(&mut self) -> Option<(SessionId, u8)> {
+	fn take_demand(&mut self) -> Option<(SessionId, u8, Permits)> {
 		self.demand_pending = false;
-		Some((self.session.as_ref()?.key, self.encoder_demand()))
+		let (mask, permits) = self.encoder_demand();
+		Some((self.session.as_ref()?.key, mask, permits))
 	}
 
 	fn renditions(&self, key: SessionId) -> Result<usize> {
@@ -345,6 +346,7 @@ impl State {
 			self.resync &= !bit;
 		}
 		Some(Plan {
+			permits: self.permits.clone(),
 			demand: self.demand,
 			session: session.key,
 			renditions,
@@ -400,13 +402,13 @@ fn run(stream: &Arc<Stream>, output: &Output, work: mpsc::Receiver<Work>) {
 				}
 			}
 			Work::Demand => {
-				let Some((key, demand)) = stream.state.lock().take_demand() else {
+				let Some((key, demand, permits)) = stream.state.lock().take_demand() else {
 					continue;
 				};
 				let Some(open) = encoding.as_mut().filter(|open| open.session.key == key) else {
 					continue;
 				};
-				if let Err(err) = open.set_demand(demand) {
+				if let Err(err) = open.set_demand(demand, permits) {
 					encoding = None;
 					fail(stream, output, key, &err);
 				}
@@ -447,9 +449,9 @@ fn open(stream: &Stream, output: &Output, session: Session, device: Device) -> O
 			// Demand can arrive before the first camera supplies its device.
 			let state = stream.state.lock();
 			state.renditions(key).ok()?;
-			let demand = state.encoder_demand();
+			let (demand, permits) = state.encoder_demand();
 			drop(state);
-			if let Err(err) = opened.set_demand(demand) {
+			if let Err(err) = opened.set_demand(demand, permits) {
 				fail(stream, output, key, &err);
 				return None;
 			}
@@ -508,7 +510,9 @@ fn frame(
 	}
 	// A queued picture can see new demand before its wakeup reaches us.
 	// Finish opening before publishing a slot that must have a GPU reader.
-	encoding.set_demand(plan.demand).map_err(|err| (key, err))?;
+	encoding
+		.set_demand(plan.demand, plan.permits.clone())
+		.map_err(|err| (key, err))?;
 	let image = job.publish().map_err(|err| (key, err))?;
 	encoding
 		.encode(stream, output, image, plan, number, timestamp_us)
@@ -519,6 +523,8 @@ struct Encoding {
 	session: Session,
 	device: Device,
 	encoders: Vec<Option<Encoder>>,
+	// Field order matters. Return the permits only after dropping encoders.
+	permits: Permits,
 	/// Renditions waiting for their first external-image IDR.
 	pending_config: u8,
 	gate: Gate,
@@ -583,13 +589,14 @@ impl Encoding {
 			if session.hardware == Hardware::AmdRadv || session.admission.limited() {
 				pending_config |= 1 << index;
 			} else {
-				let encoder = session.hardware.probe(rendition, device)?;
-				configs.push(probe(encoder).with_context(|| format!("probe rendition {}", rendition.name))?);
+				let init = session.hardware.probe(rendition, device).and_then(probe);
+				configs.push(init.with_context(|| format!("probe rendition {}", rendition.name))?);
 			}
 		}
 		Ok((
 			Self {
 				pending_config,
+				permits: Permits::default(),
 				encoders: session.renditions.iter().map(|_| None).collect(),
 				session,
 				device,
@@ -599,14 +606,20 @@ impl Encoding {
 		))
 	}
 
-	fn set_demand(&mut self, demand: u8) -> Result<()> {
-		reconcile(&mut self.encoders, demand, |index| {
+	fn set_demand(&mut self, demand: u8, permits: Permits) -> Result<()> {
+		let result = reconcile(&mut self.encoders, demand, |index| {
 			let rendition = &self.session.renditions[index];
 			self.session
 				.hardware
 				.probe(rendition, self.device)
 				.with_context(|| format!("open the encoder for {}", rendition.name))
-		})
+		});
+		if result.is_err() {
+			// A partial open can own sessions from either set of permits.
+			self.encoders.clear();
+		}
+		self.permits = permits;
+		result
 	}
 
 	fn encode(

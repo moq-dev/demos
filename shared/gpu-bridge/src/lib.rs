@@ -48,6 +48,7 @@ pub use moq_video::Size;
 pub use moq_video::frame::vulkan::{Device, Format};
 pub use source::{Acquired, Previous, Source};
 
+use capacity::Admission;
 use server::Output;
 use stream::Stream;
 
@@ -71,7 +72,8 @@ pub struct Options {
 }
 
 pub(crate) struct Shared {
-	options: Options,
+	hardware: Hardware,
+	admission: Admission,
 	path: PathBuf,
 	output: Arc<Output>,
 	streams: Mutex<HashMap<String, Arc<Stream>>>,
@@ -120,7 +122,8 @@ impl Bridge {
 		}
 		let listener = UnixListener::bind(&path).with_context(|| format!("listen on {}", path.display()))?;
 		let shared = Arc::new(Shared {
-			options,
+			hardware: options.hardware,
+			admission: Admission::new(options.capacity),
 			path,
 			output: Arc::default(),
 			streams: Mutex::default(),

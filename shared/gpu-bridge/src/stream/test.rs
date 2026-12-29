@@ -24,6 +24,7 @@ fn rendition(name: &str, size: Size) -> Rendition {
 /// worker's sd and hd renditions.
 fn state() -> (State, Arc<AtomicBool>, Arc<AtomicBool>) {
 	let mut state = State {
+		permits: Permits::default(),
 		session: Some(Session {
 			hardware: Hardware::default(),
 			admission: Admission::default(),
@@ -243,14 +244,17 @@ fn last_detach_releases_encoders_but_preserves_the_configured_session() {
 	stream.state.lock().device = Some(device);
 	stream.demand(KEY, 3).unwrap();
 	assert!(matches!(rx.try_recv(), Ok(Work::Demand)));
-	assert_eq!(stream.state.lock().take_demand(), Some((KEY, 3)));
+	assert_eq!(
+		stream.state.lock().take_demand().map(|(key, demand, _)| (key, demand)),
+		Some((KEY, 3))
+	);
 	stream.plan(20, stream.generation(), 1).unwrap();
 
 	stream.detach(10);
 	assert!(rx.try_recv().is_err());
 	stream.detach(20);
 	assert!(matches!(rx.try_recv(), Ok(Work::Demand)));
-	let (key, mask) = stream.state.lock().take_demand().unwrap();
+	let (key, mask, _) = stream.state.lock().take_demand().unwrap();
 	assert_eq!((key, mask), (KEY, 0));
 	let mut encoders = [Some(()), Some(())];
 	reconcile(&mut encoders, mask, |_| unreachable!()).unwrap();
@@ -259,7 +263,10 @@ fn last_detach_releases_encoders_but_preserves_the_configured_session() {
 	// Demand changes while detached must not reopen encoders either.
 	stream.demand(KEY, 2).unwrap();
 	assert!(matches!(rx.try_recv(), Ok(Work::Demand)));
-	assert_eq!(stream.state.lock().take_demand(), Some((KEY, 0)));
+	assert_eq!(
+		stream.state.lock().take_demand().map(|(key, demand, _)| (key, demand)),
+		Some((KEY, 0))
+	);
 	stream.attach(30, device, HD, Arc::default()).unwrap();
 	assert!(rx.try_recv().is_err(), "reattach must not send another Open or Config");
 	let plan = stream.plan(30, stream.generation(), 2).unwrap();
@@ -278,7 +285,7 @@ fn demand_wakes_the_encoder_thread_without_a_frame() {
 		if expected > 0 {
 			assert!(matches!(rx.try_recv(), Ok(Work::Demand)));
 		}
-		let (key, demand) = stream.state.lock().take_demand().unwrap();
+		let (key, demand, _) = stream.state.lock().take_demand().unwrap();
 		assert_eq!((key, demand), (KEY, mask));
 		reconcile(&mut encoders, demand, |_| {
 			opens += 1;
@@ -306,18 +313,41 @@ fn admission_retargets_the_camera_and_a_failed_session_returns_its_budget() {
 		})
 	));
 	assert_eq!(stream.state.lock().target, Some(10));
-	assert_eq!(admission.update(2, &session.renditions, 0, 3).0, 0);
+	assert_eq!(
+		admission.update(2, &session.renditions, &mut Permits::default(), 3).0,
+		0
+	);
+	// Hold a snapshot just like an encoder thread already processing a
+	// frame. Even a replacement connection must wait for that GPU session.
+	let plan = stream.plan(10, stream.generation(), 1).unwrap();
 	stream.end(KEY);
-	assert_eq!(admission.update(2, &session.renditions, 0, 3).0, 1);
+	session.key.connection += 1;
+	stream.open(session.clone());
+	assert!(matches!(
+		stream.demand(session.key, 1).unwrap(),
+		Some(Event::Status {
+			sd: false,
+			hd: false,
+			..
+		})
+	));
+	drop(plan);
+	assert_eq!(
+		admission.update(2, &session.renditions, &mut Permits::default(), 3).0,
+		1
+	);
 }
 
 #[test]
 fn no_capacity_setting_preserves_v1_but_explicit_zero_refuses() {
 	let tracks = state().0.session.unwrap().renditions;
-	assert_eq!(Admission::default().update(1, &tracks, 0, 3), (3, None));
+	assert_eq!(
+		Admission::default().update(1, &tracks, &mut Permits::default(), 3),
+		(3, None)
+	);
 	let zero = Admission::new(Some(crate::EncoderCapacity { hd: 0, sd: 0 }));
 	assert!(matches!(
-		zero.update(1, &tracks, 0, 3),
+		zero.update(1, &tracks, &mut Permits::default(), 3),
 		(
 			0,
 			Some(Event::Status {

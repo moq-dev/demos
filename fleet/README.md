@@ -69,10 +69,20 @@ sessions returned by `Hardware::probe` together, then drop them and supply
 The bridge answers each limited demand with a `Status` event (0x85) giving
 the actual HD and SD selections. HD can fall back only to an opened SD track.
 
+Fleet advertises both tracks before subscribing to camera frames. During
+deployment, run `Hardware::config` followed by `moq_video::encode::Config::probe`
+once per distinct rendition on the target device. Supply the resulting in-band
+H.264 catalog entries to the worker as startup data. Regenerate them when the
+device, driver, backend or encoding settings change. This probe reads RADV's
+session headers without submitting a CPU picture. The worker can advertise
+even a temporarily refused track and verify the real SPS against its catalog.
+
 For Vulkan or limited sessions, send `Demand` after `Open` without waiting
 for `Config`. The bridge extracts each track's Annex-B SPS/PPS from its
 first real keyframe and queues the config before that frame. CARLA v1 uses
 unlimited NVENC, gets configs at open, and never receives status events.
+A draining encoder still counts against capacity after a park or reconnect.
+A later demand can reclaim the slot once the encoder closes.
 
 The RX 9070 stand-in passed with Mesa 26.3.1 and Vulkan 1.4.363. Mesa
 26.0.8 on the same host lacked encode queue status queries. When multiple

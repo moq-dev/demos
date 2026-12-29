@@ -15,18 +15,20 @@ use anyhow::{Context, Result, bail};
 use parking_lot::{Condvar, Mutex};
 
 use crate::Shared;
-use crate::capacity::Admission;
 use crate::protocol::{self, Event, MAX_RENDITIONS, Request, VERSION};
 use crate::stream::{Session, SessionId, Stream};
 
-/// The worker opens one stream at a time. Allow a whole Open's configs
-/// plus the handshake and a final error even if the writer hasn't run.
-const CONTROL_DEPTH: usize = MAX_RENDITIONS + 2;
-/// Two ticks of slack at the demo's 30 fps (about 67 ms). Budget separately
-/// for each (stream, rendition), with room for two trucks (sim/trucks.json)
-/// at the protocol's maximum rendition count even if stream ids churn.
+/// Budget for the larger of CARLA (two trucks, up to eight tracks each)
+/// and Fleet (16 agents, two cameras with SD and HD each). A simultaneous
+/// wake can emit all configs and one status per camera before the writer
+/// runs. Leave room for Hello and a final error, even under stream id churn.
+const FLEET_CAMERAS: usize = 16 * 2;
+const TRACKS: usize = 2 * FLEET_CAMERAS;
+const _: () = assert!(TRACKS >= 2 * MAX_RENDITIONS);
+const CONTROL_DEPTH: usize = TRACKS + FLEET_CAMERAS + 2;
+/// Two ticks of slack at 30 fps (about 67 ms) per (stream, rendition).
 const PER_RENDITION: usize = 2;
-const FRAME_DEPTH: usize = 2 * MAX_RENDITIONS * PER_RENDITION;
+const FRAME_DEPTH: usize = TRACKS * PER_RENDITION;
 
 /// The connection and its queues change together. Only the writer waits for
 /// work, and it never holds the lock during encoding or socket I/O.
@@ -208,7 +210,6 @@ fn accept(shared: &Arc<Shared>, connection: u64, socket: UnixStream) -> Result<(
 		.spawn(move || {
 			let mut connection = Connection {
 				shared: &shared,
-				admission: Admission::new(shared.options.capacity),
 				key: connection,
 				streams: HashMap::new(),
 				hello: false,
@@ -234,7 +235,6 @@ struct Connection<'a> {
 	shared: &'a Arc<Shared>,
 	key: u64,
 	streams: HashMap<u32, Arc<Stream>>,
-	admission: Admission,
 	hello: bool,
 }
 
@@ -275,7 +275,8 @@ impl Connection<'_> {
 					bail!("stream id 0 is reserved for the connection");
 				}
 				validate(&name, &renditions)?;
-				if self.admission.limited() && renditions.iter().any(|r| !matches!(r.name.as_str(), "hd" | "sd")) {
+				if self.shared.admission.limited() && renditions.iter().any(|r| !matches!(r.name.as_str(), "hd" | "sd"))
+				{
 					bail!("limited streams support only hd and sd renditions");
 				}
 				if self.streams.contains_key(&id) {
@@ -287,8 +288,8 @@ impl Connection<'_> {
 				let stream = self.shared.stream(&name)?;
 				stream.open(Session {
 					key: self.session(id),
-					hardware: self.shared.options.hardware,
-					admission: self.admission.clone(),
+					hardware: self.shared.hardware,
+					admission: self.shared.admission.clone(),
 					renditions,
 				});
 				self.streams.insert(id, stream);

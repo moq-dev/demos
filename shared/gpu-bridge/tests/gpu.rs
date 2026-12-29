@@ -311,10 +311,66 @@ fn failed_open_needs_no_gpu() {
 	expect_failed_open(&bridge);
 }
 
+/// Fleet must be able to advertise a track before demand, including when
+/// HD is unavailable and the first frame actually arrives on SD.
+fn limited_demand(gpu: &Gpu) {
+	let hardware = standin::hardware();
+	let config = hardware.config(&renditions()[0], gpu.identity).unwrap();
+	let catalog = pollster::block_on(config.probe()).expect("probe catalog before demand");
+	let dir = tempfile::tempdir().unwrap();
+	let bridge = Bridge::start(
+		dir.path().join("limited.sock"),
+		Options {
+			hardware,
+			capacity: Some(gpu_bridge::EncoderCapacity { hd: 0, sd: 1 }),
+		},
+	)
+	.unwrap();
+	let mut sd = Camera::new(gpu, &bridge, STREAM, SD, 1);
+	let mut worker = Worker::connect(bridge.path());
+	worker.request_open(1);
+	worker.send(Request::Demand {
+		id: 1,
+		renditions: 0b10,
+	});
+	assert!(matches!(
+		worker.next(),
+		Event::Status {
+			id: 1,
+			sd: true,
+			hd: false,
+			..
+		}
+	));
+	assert!(sd.wanted());
+	render(&mut sd, 1, STEP_US);
+	let Event::Config {
+		id: 1,
+		rendition: 0,
+		init,
+	} = worker.next()
+	else {
+		panic!("expected the admitted track's config before its IDR");
+	};
+	let actual = moq_mux::codec::h264::config(&init).unwrap();
+	assert_eq!(catalog.codec, actual.codec);
+	assert_eq!(catalog.coded_width, actual.coded_width);
+	assert_eq!(catalog.coded_height, actual.coded_height);
+	assert!(matches!(
+		worker.next(),
+		Event::Frame(Frame {
+			rendition: 0,
+			keyframe: true,
+			..
+		})
+	));
+}
+
 #[test]
 #[ignore = "needs a Linux NVIDIA or AMD GPU; run by `just gpu-bridge-gpu`"]
 fn gpu_video_reaches_the_worker() {
 	let gpu = Gpu::open().expect("a matching Vulkan device");
+	limited_demand(&gpu);
 	let dir = tempfile::tempdir().expect("a directory for the socket");
 	let bridge = Bridge::start(
 		dir.path().join("bridge.sock"),

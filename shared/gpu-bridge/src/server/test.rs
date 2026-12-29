@@ -8,7 +8,8 @@ use crate::stream::Work;
 #[test]
 fn accept_backs_off_until_recovery_or_shutdown() {
 	let shared = Shared {
-		options: Default::default(),
+		hardware: Default::default(),
+		admission: Default::default(),
 		path: Default::default(),
 		output: Arc::default(),
 		streams: Mutex::default(),
@@ -129,14 +130,32 @@ fn control_overflow_shuts_down_the_socket_without_a_writer() {
 #[test]
 fn video_budget_is_per_stream_and_rendition_with_a_connection_limit() {
 	let (output, _socket, _peer) = connected();
-	for id in 1..=2 {
-		for rendition in 0..MAX_RENDITIONS as u8 {
+	output.send(1, Event::Hello { version: VERSION });
+	for id in 1..=FLEET_CAMERAS as u32 {
+		output.send(
+			1,
+			Event::Status {
+				id,
+				sd: true,
+				hd: true,
+				message: "admitted".into(),
+			},
+		);
+		for rendition in 0..2 {
+			output.send(
+				1,
+				Event::Config {
+					id,
+					rendition,
+					init: Bytes::new(),
+				},
+			);
 			assert_eq!(output.try_send(1, frame(id, rendition, 0)), Sent::Queued);
 			assert_eq!(output.try_send(1, frame(id, rendition, 1)), Sent::Queued);
 			assert_eq!(output.try_send(1, frame(id, rendition, 2)), Sent::Full);
 		}
 	}
-	assert_eq!(output.try_send(1, frame(3, 0, 0)), Sent::Full);
+	assert_eq!(output.try_send(1, frame(99, 0, 0)), Sent::Full);
 }
 
 #[test]
@@ -166,7 +185,6 @@ fn a_superseded_connection_changes_nothing() {
 	// Not the current connection: another worker replaced it (here, none
 	// is current at all).
 	let mut stale = Connection {
-		admission: Admission::default(),
 		shared: &bridge.shared,
 		key: u64::MAX,
 		streams: HashMap::new(),

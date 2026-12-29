@@ -23,9 +23,9 @@ impl Hardware {
 		}
 	}
 
-	/// Open one real hardware session. A startup probe can retain successful
-	/// sessions while measuring capacity, then drop them before listening.
-	pub fn probe(self, rendition: &Rendition, device: Device) -> Result<Encoder> {
+	/// The exact encoding settings for a track. At startup, Config::probe
+	/// can resolve its in-band H.264 catalog entry before there is demand.
+	pub fn config(self, rendition: &Rendition, device: Device) -> Result<Config> {
 		let framerate = FrameRate::new(rendition.framerate, 1).context("framerate")?;
 		let mut config = Config::new(rendition.width, rendition.height, framerate);
 		config.bitrate = Some(moq_net::bandwidth::Rate::from_bps(rendition.bitrate));
@@ -34,7 +34,13 @@ impl Hardware {
 		// incorrectly label the 240p rendition BT.601.
 		config.color = Some(Color::BT709);
 		config.input = Some(device);
-		Ok(Encoder::new(&config)?)
+		Ok(config)
+	}
+
+	/// Open one real hardware session. A startup probe can retain successful
+	/// sessions while measuring capacity, then drop them before listening.
+	pub fn probe(self, rendition: &Rendition, device: Device) -> Result<Encoder> {
+		Ok(Encoder::new(&self.config(rendition, device)?)?)
 	}
 }
 
