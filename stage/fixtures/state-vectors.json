@@ -1,0 +1,128 @@
+{
+	"keyframe": {
+		"file": "state-keyframe.bin",
+		"bytes": 220,
+		"header": {
+			"version": 1,
+			"flags": 1,
+			"reserved": 0,
+			"manifestRevision": 1,
+			"timestampUs": 4295067296,
+			"entityCount": 4,
+			"cameraCount": 2
+		},
+		"entities": [
+			{
+				"entityId": 2,
+				"pos": [1, 0.5, 0],
+				"quatI16": [0, 0, 0, 32767],
+				"quat": [0.0, 0.0, 0.0, 1.0],
+				"uniformScale": 0.5,
+				"flags": 1
+			},
+			{
+				"entityId": 3,
+				"pos": [1.25, 0.5, 0],
+				"quatI16": [0, 0, 23170, 23170],
+				"quat": [0.0, 0.0, 0.7071067811865476, 0.7071067811865476],
+				"uniformScale": 1,
+				"flags": 1
+			},
+			{
+				"entityId": 4,
+				"pos": [-2, 0, 1],
+				"quatI16": [0, 0, 0, 32767],
+				"quat": [0.0, 0.0, 0.0, 1.0],
+				"uniformScale": 1,
+				"flags": 1
+			},
+			{
+				"entityId": 65537,
+				"pos": [3, 0, -1],
+				"quatI16": [0, 0, 0, 32767],
+				"quat": [0.0, 0.0, 0.0, 1.0],
+				"uniformScale": 1,
+				"flags": 1
+			}
+		],
+		"cameras": [
+			{
+				"cameraIndex": 0,
+				"flags": 1,
+				"pos": [0, 2, 4],
+				"quatI16": [0, 0, 0, 32767],
+				"quat": [0.0, 0.0, 0.0, 1.0],
+				"fovDeg": 60,
+				"near": 0.125,
+				"far": 100
+			},
+			{
+				"cameraIndex": 2,
+				"flags": 0,
+				"pos": [-2, 0.5, 0.75],
+				"quatI16": [0, 0, 0, 32767],
+				"quat": [0.0, 0.0, 0.0, 1.0],
+				"fovDeg": 60,
+				"near": 0.125,
+				"far": 100
+			}
+		]
+	},
+	"delta": {
+		"file": "state-delta.bin",
+		"bytes": 88,
+		"header": {
+			"version": 1,
+			"flags": 0,
+			"reserved": 0,
+			"manifestRevision": 1,
+			"timestampUs": 4295100629,
+			"entityCount": 1,
+			"cameraCount": 1
+		},
+		"entities": [
+			{
+				"entityId": 4,
+				"pos": [-2, 0, 0.875],
+				"quatI16": [0, -16384, 0, 28377],
+				"quat": [0.0, -0.5000121632838158, 0.0, 0.8660183811953639],
+				"uniformScale": 1,
+				"flags": 1
+			}
+		],
+		"cameras": [
+			{
+				"cameraIndex": 2,
+				"flags": 0,
+				"pos": [-1.75, 0.5, 0.625],
+				"quatI16": [0, -23170, 0, 23170],
+				"quat": [0.0, -0.7071067811865476, 0.0, 0.7071067811865476],
+				"fovDeg": 60,
+				"near": 0.125,
+				"far": 100
+			}
+		]
+	},
+	"invalid": [
+		{
+			"reason": "bad version",
+			"hex": "02000000010000000a8b02000100000000000000"
+		},
+		{
+			"reason": "truncated",
+			"hex": "01000000010000000a8b020001000000000000"
+		},
+		{
+			"reason": "trailing bytes",
+			"hex": "01000000010000000a8b0200010000000000000000"
+		},
+		{
+			"reason": "entity count overflow",
+			"hex": "01000000010000000a8b02000100000001100000"
+		},
+		{
+			"reason": "camera count overflow",
+			"hex": "01000000010000000a8b02000100000000004100"
+		}
+	]
+}

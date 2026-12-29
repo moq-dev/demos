@@ -43,6 +43,7 @@ check-rs:
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js:
+    bun test stage/fixtures/verify.test.ts
     bun run --cwd shared/ui check
     bun run --cwd shared/ui test
     bun run --cwd boy/web check
