@@ -20,7 +20,6 @@ Implementation guidance:
 
 ## Required
 
-- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - provides the expanded record-level hostile vectors verified across all Stage decoders
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - provides the core `<moq-stage>` viewer
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - provides live `.hang` video texture rendering in `<moq-stage>`
 - [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - provides interactive IK/drive teleop controls in `<moq-stage>`

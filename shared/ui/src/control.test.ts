@@ -72,6 +72,27 @@ test("the initial snapshot, one-shot actions and heartbeats use separate groups"
 	}
 });
 
+test("microsecond echoes preserve sub-millisecond timing even for same-tick sends", async () => {
+	client.start();
+	const id = required(client.viewer.peek());
+	await clock.advance(Duration.micros(12_345));
+	const first = required(client.send());
+	expect(first.sentMs).toBe(12);
+	expect(first.sentUs).toBe(12_345);
+	const sameTick = required(client.send());
+	expect(sameTick.sentUs).toBe(first.sentUs);
+	expect(client.echo(id, sameTick.sequence, sameTick.sentUs)).toBe(0);
+
+	await clock.advance(Duration.micros(1));
+	const next = required(client.send());
+	expect(next.sentUs).toBe(first.sentUs + 1);
+	expect(next.sentMs).toBe(first.sentMs);
+	await clock.advance(Duration.micros(1_250));
+	expect(client.echo(id, next.sequence, first.sentUs)).toBeUndefined();
+	expect(client.echo(id, next.sequence, next.sentUs)).toBe(1.25);
+	expect(client.echo(id, next.sequence, next.sentMs)).toBeUndefined();
+});
+
 test("status echoes must match this session and supersede older samples", async () => {
 	client.start();
 	const id = required(client.viewer.peek());
