@@ -1,4 +1,15 @@
 import "./element.ts";
 
 const element = document.querySelector("moq-stage");
-if (element && import.meta.env.VITE_RELAY_URL) element.url = import.meta.env.VITE_RELAY_URL;
+if (element) {
+	const params = new URLSearchParams(location.search);
+	if (params.has("fixture")) {
+		const { fixture } = await import("./fixture.ts");
+		const local = await fixture();
+		element.connection = local.connection;
+		window.addEventListener("pagehide", () => local.close(), { once: true });
+	} else {
+		element.broadcast = params.get("broadcast") ?? undefined;
+		element.url = params.get("url") ?? import.meta.env.VITE_RELAY_URL;
+	}
+}

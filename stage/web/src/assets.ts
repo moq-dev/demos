@@ -10,7 +10,8 @@ export interface LoadedAsset {
 	readonly ref: AssetRef;
 }
 
-/** Pure JS fallback for LAN pages without WebCrypto. */
+/** Use the published pure TypeScript implementation for LAN pages without WebCrypto.
+ * @noble/hashes avoids a second implementation and is exercised against the fixture digests. */
 export function sha256(bytes: Uint8Array): string {
 	return bytesToHex(hash(bytes));
 }
@@ -96,16 +97,14 @@ export class AssetLoader {
 	}
 
 	async #read(ref: AssetRef, kind: "glb" | "spz", level: AssetLevel) {
-		const track = this.broadcast
-			.track(ref.track)
-			.subscribe({
-				ranges: [
-					{
-						start: { live: { min: Moq.Clock.Duration.ZERO, max: Moq.Clock.Duration.ZERO } },
-						priority: level === "coarse" ? 1 : 0,
-					},
-				],
-			});
+		const track = this.broadcast.track(ref.track).subscribe({
+			ranges: [
+				{
+					start: { live: { min: Moq.Clock.Duration.ZERO, max: Moq.Clock.Duration.ZERO } },
+					priority: level === "coarse" ? 1 : 0,
+				},
+			],
+		});
 		this.#tracks.set(track, undefined);
 		try {
 			const group = await track.recvGroup();

@@ -1,5 +1,6 @@
 import * as Moq from "@moq/net";
 import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import type { Stage } from "./embed.ts";
 import css from "./style.css?inline";
 import { mount } from "./view.ts";
 
@@ -9,6 +10,10 @@ const attributes = { broadcast: Attr.path("stage/bay") };
 export default class MoqStage extends EmbedElement<typeof attributes> {
 	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
 
+	#stage?: Stage;
+	get stage() {
+		return this.#stage;
+	}
 	constructor() {
 		super({
 			name: "MoQ Stage",
@@ -16,8 +21,14 @@ export default class MoqStage extends EmbedElement<typeof attributes> {
 			attributes,
 			layout: "compact-default",
 			connect: (enabled) => new Moq.Connection({ enabled }),
-			play: ({ root, connection }) =>
-				mount(root, connection, this.values.broadcast.peek()?.toString(), this.values.broadcast),
+			play: (embed) => {
+				const view = mount(embed, this.values.broadcast);
+				this.#stage = view.stage;
+				return () => {
+					this.#stage = undefined;
+					view.close();
+				};
+			},
 		});
 	}
 

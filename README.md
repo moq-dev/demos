@@ -10,6 +10,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 | [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
 | [`world/`](world/) | local (`just world-producer`, `just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
 | [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
+| [`stage/`](stage/) | local (`just stage-web`, `just stage-smoke`) | `@moq/demo-stage` | Embeddable Stage v1 WebGL2 viewer for glTF and Gaussian-splat scenes with progressive assets and camera policy controls. |
 | [`hang/`](hang/) | [hang.live](https://hang.live) | `@hang/live` | Real-time WebGL2 spatial conferencing app built on MoQ with zero WebRTC. |
 | [`sites/`](sites/) | [moq.pub](https://moq.pub), [moq.watch](https://moq.watch) | `@moq-demos/sites` | Bare-bones MoQ publisher (`moq.pub`) and player (`moq.watch`) sites. |
 | [`voice/`](voice/) | [moq.dev/voice](https://moq.dev/voice) | `@moq/demo-voice` | Voice AI demo frontend and `/voice/token` Cloudflare Worker for the Pipecat MoQ voice agent. |

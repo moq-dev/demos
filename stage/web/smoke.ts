@@ -1,21 +1,56 @@
+import { strict as assert } from "node:assert";
 import { chromium } from "playwright";
+import { createServer } from "vite";
+import { chromiumEnvironment } from "../../shared/test/chromium.ts";
 
-const server = Bun.spawn(["bun", "--bun", "vite", "--host", "127.0.0.1", "--port", "4173"], {
-	stdout: "ignore",
-	stderr: "inherit",
-});
+const server = await createServer({ root: import.meta.dir, server: { host: "127.0.0.1", port: 0 } });
+await server.listen();
 try {
-	await new Promise((resolve) => setTimeout(resolve, 750));
-	const browser = await chromium.launch({ headless: true });
+	const browser = await chromium.launch({
+		headless: true,
+		env: chromiumEnvironment(),
+		args: ["--enable-unsafe-swiftshader"],
+		...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chromium" }),
+	});
 	try {
-		const page = await browser.newPage();
-		await page.goto("http://127.0.0.1:4173", { waitUntil: "networkidle" });
-		await page.locator("moq-stage").waitFor();
-		if (!(await page.locator("moq-stage").evaluate((element) => !!element.shadowRoot?.querySelector("canvas"))))
-			throw new Error("stage canvas did not mount");
+		const page = await browser.newPage({ viewport: { width: 800, height: 480 } });
+		const errors: string[] = [];
+		page.on("pageerror", (error) => {
+			errors.push(error.message);
+			console.error(error);
+		});
+		page.on("console", (message) => {
+			if (["warning", "error"].includes(message.type())) console.warn(message.text());
+		});
+		const address = server.httpServer?.address();
+		assert(address && typeof address !== "string");
+		await page.goto(`http://127.0.0.1:${address.port}/?fixture`);
+		await page.waitForFunction(() => {
+			const stage = document.querySelector("moq-stage")?.stage;
+			return (
+				stage?.ready &&
+				stage.renderer?.levels.get("panel") === "fine" &&
+				stage.renderer.levels.get("bay") === "fine" &&
+				stage.renderer.frames > 1 &&
+				stage.stats.stateKbps > 0
+			);
+		});
+		const viewer = page.locator("moq-stage");
+		assert.match(await viewer.locator(".hud").innerText(), /6000 kbps/);
+		assert.equal(await viewer.locator('[role="status"]').textContent(), "");
+		await viewer.locator("select").selectOption("arm/wrist");
+		await page.waitForFunction(() => document.querySelector("moq-stage")?.stage?.camera?.activeCamera === "arm/wrist");
+		await viewer.getByRole("button", { name: "Free cam" }).click();
+		await page.keyboard.down("w");
+		await page.waitForFunction(() => (document.querySelector("moq-stage")?.stage?.camera?.view.pos[2] ?? 0) < 0);
+		await page.keyboard.up("w");
+		await viewer.evaluate((el) => el.setAttribute("paused", ""));
+		assert.equal(await viewer.locator("canvas").count(), 0);
+		assert.deepEqual(errors, []);
+		console.log("Stage fixture rendered both fine assets, live HUD, wrist and free cameras, and paused.");
 	} finally {
 		await browser.close();
 	}
 } finally {
-	server.kill();
+	await server.close();
 }

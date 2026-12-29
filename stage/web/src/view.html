@@ -1,5 +1,13 @@
 <div class="stage">
-	<canvas id="view" tabindex="0" aria-label="3D stage viewer"></canvas>
-	<p class="status" id="status">Connecting…</p>
-	<p class="hud" id="hud">0 kbps · 0 MB assets</p>
+    <canvas tabindex="0" aria-label="3D stage. In free view drag to orbit, right drag to pan, and use WASD to fly."></canvas>
+    <div class="toolbar">
+        <label><span class="dot"></span><select aria-label="Camera"></select></label>
+        <button type="button" aria-pressed="false" title="Drag to orbit, right drag to pan, WASD to fly">Free cam</button>
+    </div>
+    <span role="status"></span>
+    <div class="hud">
+        <span>Scene<strong id="rate">—</strong></span>
+        <span>1080p30 H.264<strong id="video">—</strong></span>
+        <span>Assets · once<strong id="assets">—</strong></span>
+    </div>
 </div>
