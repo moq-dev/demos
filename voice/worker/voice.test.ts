@@ -38,25 +38,30 @@ const env = (overrides: Partial<Env> = {}): Env =>
 
 // Turnstile's siteverify, passing only PASS sent with our secret, and recording each form.
 const verifies: FormData[] = [];
-const siteverify = () =>
+const siteverify = (hostname: unknown = "moq.dev") =>
 	spyOn(globalThis, "fetch").mockImplementation((async (_url: string, init: RequestInit) => {
 		const form = init.body as FormData;
 		verifies.push(form);
 		const success = form.get("secret") === SECRET && form.get("response") === PASS;
-		return Response.json({ success });
+		return Response.json({ success, hostname: hostname ?? undefined });
 	}) as typeof fetch);
 
 afterEach(() => {
 	verifies.length = 0;
 });
 
-const mint = (e: Env, init: { ip?: string; challenge?: unknown; method?: string } = {}) =>
+const mint = (e: Env, init: { ip?: string; challenge?: unknown; method?: string; contentType?: string | null } = {}) =>
 	worker.fetch(
 		new Request("https://moq.dev/voice/token", {
 			method: init.method ?? "POST",
-			headers: { "CF-Connecting-IP": init.ip ?? "203.0.113.7", "Content-Type": "application/json" },
+			headers: {
+				"CF-Connecting-IP": init.ip ?? "203.0.113.7",
+				...(init.contentType === null ? {} : { "Content-Type": init.contentType ?? "application/json" }),
+			},
 			body:
-				init.method === "GET" ? undefined : JSON.stringify({ challenge: "challenge" in init ? init.challenge : PASS }),
+				init.method === "GET"
+					? undefined
+					: new TextEncoder().encode(JSON.stringify({ challenge: "challenge" in init ? init.challenge : PASS })),
 		}),
 		e,
 	);
@@ -66,10 +71,10 @@ const decode = (token: string) => JSON.parse(Buffer.from(token.split(".")[1] ?? 
 describe("POST /voice/token", () => {
 	test("mints a token that reaches only its own call", async () => {
 		using _ = siteverify();
-		const res = await mint(env());
+		const res = await mint(env({ VOICE_PROJECT: `${PROJECT}/` }), { contentType: "Application/JSON; charset=utf-8" });
 		expect(res.status).toBe(200);
 		expect(res.headers.get("Cache-Control")).toBe("no-store");
-		const ticket = (await res.json()) as Voice.Ticket;
+		const ticket = Voice.parseTicket(await res.json(), PROJECT);
 		expect(ticket.project).toBe(PROJECT);
 		expect(ticket.id).toMatch(Voice.SESSION_ID);
 
@@ -79,7 +84,7 @@ describe("POST /voice/token", () => {
 		const payload = decode(ticket.token);
 		expect({ ...payload, subscribe: payload.subscribe.toSorted() }).toEqual({
 			root: PROJECT,
-			publish: [`${Voice.caller(ticket.id)}/**`],
+			publish: { path: [`${Voice.caller(ticket.id)}/**`], rate: 256_000 },
 			subscribe: [`${Voice.agent(ticket.id)}/**`, `${Voice.STATUS}/**`].toSorted(),
 			exp: payload.exp,
 		});
@@ -94,7 +99,7 @@ describe("POST /voice/token", () => {
 		expect(at(Voice.STATUS).subscribe.matches("")).toBe(true);
 		expect(at(Voice.agent(ticket.id)).publish.matches("")).toBe(false);
 		expect(at(Voice.caller(ticket.id)).subscribe.matches("")).toBe(false);
-		const other = "0123456789abcdef";
+		const other = Voice.parseSessionId("0123456789abcdef");
 		expect(() => at(Voice.caller(other))).toThrow();
 		expect(() => at(Voice.agent(other))).toThrow();
 
@@ -143,14 +148,58 @@ describe("POST /voice/token", () => {
 		expect(await refused.json()).toEqual({ error: "rate_limited" });
 	});
 
-	test("refuses where the demo isn't set up", async () => {
+	test("rejects simple POSTs without spending quota or verifying a challenge", async () => {
 		using _ = siteverify();
-		for (const missing of ["VOICE_PROJECT", "VOICE_KEY", "TURNSTILE_SECRET_KEY"] as const) {
-			const res = await mint(env({ [missing]: undefined }));
-			expect(res.status).toBe(503);
-			expect(await res.json()).toEqual({ error: "unconfigured" });
+		const e = env({ VOICE_RATE_LIMIT: limiter(1) });
+		for (const contentType of [
+			null,
+			"text/plain",
+			"application/x-www-form-urlencoded",
+			"multipart/form-data",
+			"application/jsonp",
+		]) {
+			const res = await mint(e, { contentType });
+			expect(res.status).toBe(415);
+			expect(res.headers.get("Cache-Control")).toBe("no-store");
 		}
 		expect(verifies).toHaveLength(0);
+		expect((await mint(e)).status).toBe(200);
+	});
+
+	test("refuses a successful Turnstile response without the request hostname", async () => {
+		for (const hostname of [null, "", false, "other.example", "other.moq.dev"]) {
+			using _ = siteverify(hostname);
+			const res = await mint(env());
+			expect(res.status).toBe(403);
+			expect(await res.json()).toEqual({ error: "challenge" });
+		}
+	});
+
+	test("invalid bindings fail before reading the IP, rate limiting or verifying a challenge", async () => {
+		using _ = siteverify();
+		using log = spyOn(console, "error").mockImplementation(() => {});
+		const bad: Partial<Env>[] = [
+			{ VOICE_PROJECT: undefined },
+			{ VOICE_PROJECT: "/" },
+			{ VOICE_PROJECT: "a/**" },
+			{ VOICE_KEY: undefined },
+			{ VOICE_KEY: "bad JWK" },
+			{ VOICE_KEY: JSON.stringify(Auth.Key.public(key)) },
+			{ VOICE_KEY: JSON.stringify({ ...key, scope: { root: "other" } }) },
+			{ TURNSTILE_SECRET_KEY: undefined },
+			{ TURNSTILE_SECRET_KEY: " " },
+			{ VOICE_RATE_LIMIT: undefined },
+			{ VOICE_RATE_LIMIT: {} as Env["VOICE_RATE_LIMIT"] },
+		];
+		const limit = limiter(1);
+		for (const overrides of bad) {
+			const res = await mint(env({ VOICE_RATE_LIMIT: limit, ...overrides }), { ip: "" });
+			expect(res.status).toBe(503);
+			expect(await res.json()).toEqual({ error: "unconfigured" });
+			expect(log.mock.calls.at(-1)?.[0]).toContain(Object.keys(overrides)[0]);
+		}
+		expect(verifies).toHaveLength(0);
+		expect((await mint(env({ VOICE_RATE_LIMIT: limit }))).status).toBe(200);
 	});
 
 	test("answers only POST", async () => {
@@ -167,5 +216,19 @@ describe("address", () => {
 		expect(address("2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
 		expect(address("2001:db8::1")).toBe("2001:db8:0:0::/64");
 		expect(address("::1")).toBe("0:0:0:0::/64");
+	});
+
+	test("mapped IPv4 shares only the native address's bucket", () => {
+		expect(address("::ffff:203.0.113.7")).toBe("203.0.113.7");
+		expect(address("::FFFF:cb00:7107")).toBe("203.0.113.7");
+		expect(address("0:0:0:0:0:ffff:cb00:7108")).toBe("203.0.113.8");
+		expect(address("::ffff:0:0")).toBe("0.0.0.0");
+		expect(address("2001:db8::ffff:cb00:7107")).toBe("2001:db8:0:0::/64");
+	});
+
+	test("malformed IPv6 never yields a key", () => {
+		for (const ip of ["1::2::3", "1:2:3:4:5:6:7:8:9", "1:2:3", "::ffff:256.0.0.1", "::gg", "12345::", ":::"]) {
+			expect(() => address(ip)).toThrow("Invalid IPv6");
+		}
 	});
 });

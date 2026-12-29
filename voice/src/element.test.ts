@@ -26,9 +26,10 @@ const getUserMedia = mock(async () => {
 	throw new DOMException("refused", "NotAllowedError");
 });
 Object.defineProperty(navigator, "mediaDevices", {
-	value: Object.assign(new EventTarget(), { getUserMedia }),
+	value: Object.assign(new EventTarget(), { getUserMedia, enumerateDevices: async () => [] }),
 	configurable: true,
 });
+window.location.href = "https://voice.example/";
 Object.assign(window, { isSecureContext: true });
 Object.assign(globalThis, { AudioWorkletNode: class {} });
 
@@ -61,6 +62,7 @@ async function until<T>(read: () => T | undefined | null | false): Promise<T> {
 /** An on-screen element whose lent relay says the agent is free. */
 function open() {
 	const { connection, origin } = lend();
+	Object.assign(connection, { viewers: new Net.Signals.Signal(undefined), sample: new Net.Signals.Signal(undefined) });
 	const track = origin.route(Net.Path.from(STATUS)).broadcast.createTrack("status");
 	if (!track) throw new Error("the status track already exists");
 	new Json.Snapshot.Producer({ track }).update(
@@ -88,6 +90,25 @@ test("the stage idles off screen, and shows where the audio goes before a call c
 	expect(find(".voice")).toBeNull();
 	// The bot check's slot leaves with the player.
 	expect(el.children).toHaveLength(0);
+});
+
+test("a relay without a project cannot offer a call even when the agent is available", () => {
+	const { el, find } = open();
+	el.connection.url.set(new URL("https://relay.example.com/"));
+	scroll(el, true);
+	expect(find<HTMLButtonElement>(".voice__start")?.disabled).toBe(true);
+	expect(find("[role=status]")?.textContent).toContain("isn't set up");
+	expect(getUserMedia).not.toHaveBeenCalled();
+});
+
+test("a cross-origin token endpoint idles the stage until corrected", () => {
+	const { el, find } = open();
+	scroll(el, true);
+	expect(() => el.setAttribute("token-url", "https://other.example/token")).toThrow();
+	expect(find(".voice")).toBeNull();
+	el.setAttribute("token-url", "/custom");
+	expect(find(".voice")).not.toBeNull();
+	expect(getUserMedia).not.toHaveBeenCalled();
 });
 
 test("only a click on Start asks for the microphone", async () => {
@@ -123,9 +144,15 @@ test("leaving the screen mid-call tells the agent before the call's elements go"
 	};
 	try {
 		const { el, find } = open();
+		el.connection.url.set(new URL("https://relay.example.com/kit/?jwt=old&stale=1#old"));
+		el.setAttribute("token-url", "/custom");
 		scroll(el, true);
 		(await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"))).click();
 		await until(() => sent.includes("client-ready"));
+		expect(String(fetched.mock.calls[0]?.[0])).toBe("https://voice.example/custom");
+		expect(find<HTMLElementTagNameMap["moq-publish"]>("moq-publish")?.url?.href).toBe(
+			"https://relay.example.com/kit?jwt=token",
+		);
 
 		scroll(el, false);
 		expect(sent.at(-1)).toBe("session-ending");

@@ -50,15 +50,6 @@ type Message = {
 	epoch?: string;
 };
 
-// Snapshot published on the status broadcast.
-type AgentStatus = {
-	active: number;
-	max: number;
-	busy: boolean;
-	budget_exhausted: boolean;
-	max_duration_secs: number;
-};
-
 /** How a page other than moq.dev sets up the demo. Each default comes from moq.dev's build. */
 export interface VoiceProps {
 	/**
@@ -87,15 +78,10 @@ const PROJECT = import.meta.env.PUBLIC_VOICE_PROJECT;
 const UNCONFIGURED = "The voice demo isn't set up on this site.";
 const SITE_KEY = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY;
 const RELAY = import.meta.env.PUBLIC_VOICE_RELAY_URL;
-const RELAY_URL = PROJECT && RELAY ? new URL(`/${PROJECT}`, RELAY) : undefined;
+function defaultRelay(): URL | undefined {
+	return PROJECT && RELAY ? new URL(`/${Voice.normalizeProject(PROJECT)}`, RELAY) : undefined;
+}
 const TURNSTILE_SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-
-// The agent subscribes to this fixed-name track on our broadcast and publishes its own beside
-// its audio. Neither is in the catalog.
-const RTVI_TRACK = "transcript.json.z";
-// The agent's own measurements of the call, a window of records.
-const TIMELINE_TRACK = "voice.json";
-const RTVI_VERSION = "2.1.0";
 
 const DEFAULT_MAX_DURATION_SECS = 300;
 // How long to wait for the worker to announce our reply broadcast after we start publishing.
@@ -194,43 +180,6 @@ function BufferLead(props: { log?: CallLog; live: boolean }) {
 			</div>
 		</div>
 	);
-}
-
-function parseAgentStatus(raw: unknown): AgentStatus | undefined {
-	if (!raw || typeof raw !== "object") return undefined;
-	const obj = raw as Record<string, unknown>;
-	if (
-		typeof obj.active !== "number" ||
-		typeof obj.max !== "number" ||
-		typeof obj.busy !== "boolean" ||
-		typeof obj.budget_exhausted !== "boolean" ||
-		typeof obj.max_duration_secs !== "number"
-	) {
-		return undefined;
-	}
-	return {
-		active: obj.active,
-		max: obj.max,
-		busy: obj.busy,
-		budget_exhausted: obj.budget_exhausted,
-		max_duration_secs: obj.max_duration_secs,
-	};
-}
-
-// What POST /voice/token answered, checked before its token goes anywhere.
-function parseTicket(raw: unknown, project: string | undefined): Voice.Ticket {
-	const ticket = raw as Partial<Voice.Ticket> | undefined;
-	if (
-		!ticket ||
-		!project ||
-		ticket.project !== project ||
-		typeof ticket.id !== "string" ||
-		!Voice.SESSION_ID.test(ticket.id) ||
-		typeof ticket.token !== "string" ||
-		!ticket.token
-	)
-		throw new Error("Invalid voice ticket.");
-	return ticket as Voice.Ticket;
 }
 
 type Outcome =
@@ -334,13 +283,8 @@ async function probeMicrophone(): Promise<Outcome | undefined> {
 	}
 }
 
-function refusal(body: unknown): Outcome {
-	const error = (body as { error?: unknown } | undefined)?.error;
-	return error === "challenge" || error === "rate_limited" ? error : "unavailable";
-}
-
 // Why the agent can't take a call right now, if it can't.
-function unavailable(state: AgentStatus | undefined): Outcome | undefined {
+function unavailable(state: Voice.AgentStatus | undefined): Outcome | undefined {
 	if (!state) return "offline";
 	if (state.budget_exhausted) return "daily_budget";
 	if (state.busy) return "busy";
@@ -350,11 +294,21 @@ function unavailable(state: AgentStatus | undefined): Outcome | undefined {
 export default function VoiceDemo(props: VoiceProps) {
 	const [lentUrl, setLentUrl] = createSignal(props.connection?.url.peek());
 	if (props.connection) onCleanup(props.connection.url.subscribe(setLentUrl));
-	const relayUrl = () => (props.connection ? lentUrl() : RELAY_URL);
+	const config = createMemo(() => {
+		try {
+			const relay = props.connection ? lentUrl() : defaultRelay();
+			if (!relay) return;
+			const project = Voice.parseRelayProject(relay);
+			const tokenUrl = Voice.parseSameOriginUrl(props.tokenUrl ?? "/voice/token", window.location.origin);
+			return { relay: new URL(relay), project, tokenUrl };
+		} catch {
+			return undefined;
+		}
+	});
 	const siteKey = () => props.siteKey ?? SITE_KEY;
 
 	const [state, setState] = createSignal<State>({ kind: "idle" });
-	const [agentStatus, setAgentStatus] = createSignal<AgentStatus>();
+	const [agentStatus, setAgentStatus] = createSignal<Voice.AgentStatus>();
 	const [relayConnected, setRelayConnected] = createSignal(false);
 	const [transcript, setTranscript] = createSignal<Turn[]>([]);
 	// The agent's decoded audio, before volume, for the cat to lip-sync to.
@@ -392,9 +346,12 @@ export default function VoiceDemo(props: VoiceProps) {
 	};
 	onCleanup(stop);
 	props.compact?.hangup(stop);
+	createEffect(() => {
+		if (!config() || !siteKey()) stop();
+	});
 
 	const start = async () => {
-		if (state().kind !== "idle") return;
+		if (state().kind !== "idle" || !config() || !siteKey()) return;
 		setTranscript([]);
 		const busy = unavailable(agentStatus());
 		if (busy) return finish(busy);
@@ -437,30 +394,36 @@ export default function VoiceDemo(props: VoiceProps) {
 	const dial = async (challenge: string) => {
 		const minting: State = { kind: "minting" };
 		setState(minting);
-		const relay = relayUrl();
+		const target = config();
+		if (!target) return finish("unavailable");
 		let ticket: Voice.Ticket;
+		let url: URL;
 		try {
-			const res = await fetch(props.tokenUrl ?? "/voice/token", {
+			const res = await fetch(target.tokenUrl, {
+				mode: "same-origin",
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ challenge }),
 			});
 			if (state() !== minting) return;
-			if (!res.ok) return finish(refusal(await res.json().catch(() => undefined)));
-			ticket = parseTicket(await res.json(), relay?.pathname.slice(1));
+			const body = await res.json();
+			if (state() !== minting) return;
+			if (!res.ok) {
+				const error = Voice.parseRefusal(body);
+				return finish(error === "challenge" || error === "rate_limited" ? error : "unavailable");
+			}
+			ticket = Voice.parseTicket(body, target.project);
+			url = Voice.callRelayUrl(target.relay, ticket);
 		} catch (err) {
 			console.error("voice: no ticket", err);
 			if (state() === minting) finish("unavailable");
 			return;
 		}
-		if (state() !== minting || !relay) return;
 
 		const latest = agentStatus();
 		const busy = unavailable(latest);
 		if (busy) return finish(busy);
 
-		const url = new URL(relay);
-		url.searchParams.set("jwt", ticket.token);
 		const epoch = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(
 			"",
 		);
@@ -478,7 +441,7 @@ export default function VoiceDemo(props: VoiceProps) {
 			label: "rtvi-ai",
 			type: "client-ready",
 			id: crypto.randomUUID(),
-			data: { version: RTVI_VERSION, about: { library: "moq.dev" } },
+			data: { version: Voice.RTVI_VERSION, about: { library: "moq.dev" } },
 		});
 		setState({ kind: "dialing", call: next });
 	};
@@ -590,7 +553,7 @@ export default function VoiceDemo(props: VoiceProps) {
 							if (effect.abort.aborted) return;
 							// A finished track: the worker is going away, and its broadcast with it.
 							if (!next) return setAgentStatus(undefined);
-							setAgentStatus(parseAgentStatus(next.value));
+							setAgentStatus(Voice.parseAgentStatus(next.value));
 							backoff = STATUS_RETRY_MS;
 						}
 					} catch {
@@ -614,8 +577,8 @@ export default function VoiceDemo(props: VoiceProps) {
 		effects.run((effect) => {
 			const broadcast = effect.get(el.broadcast.out.active);
 			if (!broadcast) return;
-			const track = broadcast.createTrack(RTVI_TRACK, { compression: "deflate" });
-			if (!track) throw new Error(`the track ${RTVI_TRACK} already exists`);
+			const track = broadcast.createTrack(Voice.RTVI_TRACK, { compression: "deflate" });
+			if (!track) throw new Error(`the track ${Voice.RTVI_TRACK} already exists`);
 			const producer = new Json.Stream.Producer<Message>({ track });
 			for (const record of current.messages) producer.append(record, Net.Time.Timestamp.unscaled(0n));
 			current.producer = producer;
@@ -669,7 +632,7 @@ export default function VoiceDemo(props: VoiceProps) {
 			}
 			onPickup(current);
 
-			const timelineTrack = active.track(TIMELINE_TRACK).subscribe();
+			const timelineTrack = active.track(Voice.TIMELINE_TRACK).subscribe();
 			effect.cleanup(() => timelineTrack.close());
 			const records = new Json.Window.Consumer<AgentRecord>({ track: timelineTrack });
 			effect.spawn(async () => {
@@ -679,7 +642,7 @@ export default function VoiceDemo(props: VoiceProps) {
 				}
 			});
 
-			const track = active.track(RTVI_TRACK).subscribe();
+			const track = active.track(Voice.RTVI_TRACK).subscribe();
 			effect.cleanup(() => track.close());
 			const consumer = new Json.Stream.Consumer<Message>({ track });
 			effect.spawn(async () => {
@@ -726,7 +689,7 @@ export default function VoiceDemo(props: VoiceProps) {
 	};
 
 	const idleHint = () => {
-		if (!relayUrl() || !siteKey()) return UNCONFIGURED;
+		if (!config() || !siteKey()) return UNCONFIGURED;
 		const agent = agentStatus();
 		if (!agent) {
 			return relayConnected() ? OUTCOMES.offline : "Connecting to relay...";
@@ -738,13 +701,13 @@ export default function VoiceDemo(props: VoiceProps) {
 		return `${limit}, English, self-hosted preview (${agent.active}/${agent.max} active). Needs your microphone.`;
 	};
 
-	const disabled = () => !siteKey() || unavailable(agentStatus()) !== undefined;
+	const disabled = () => !config() || !siteKey() || unavailable(agentStatus()) !== undefined;
 
 	// What carries the call. None of it shows.
 	const elements = () => (
 		<>
 			{/* Hidden status watcher so availability updates live over MoQ without polling. */}
-			<Show when={relayUrl()}>
+			<Show when={config()?.relay}>
 				{(url) => (
 					<moq-watch
 						ref={bindStatus}

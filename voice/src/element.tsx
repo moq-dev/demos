@@ -11,6 +11,7 @@ import { Net } from "@moq/publish";
 import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { type Accessor, createSignal, type Setter } from "solid-js";
 import { render } from "solid-js/web";
+import { parseSameOriginUrl } from "./lib";
 import css from "./stage.css?inline";
 import VoiceDemo from "./voice-demo";
 
@@ -86,7 +87,15 @@ export default class MoqVoice extends EmbedElement {
 	override attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
 		super.attributeChangedCallback(name, oldValue, newValue);
 		if (name === "site-key") this.#siteKey[1](newValue ?? undefined);
-		else if (name === "token-url") this.#tokenUrl[1](newValue ?? undefined);
+		else if (name === "token-url") {
+			try {
+				this.#tokenUrl[1](newValue === null ? undefined : parseSameOriginUrl(newValue, window.location.origin).href);
+			} catch (error) {
+				this.refuse(name, true);
+				throw error;
+			}
+			this.refuse(name, false);
+		}
 	}
 }
 
