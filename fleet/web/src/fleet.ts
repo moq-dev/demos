@@ -1,9 +1,10 @@
+import { wall } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
 import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { FleetControl } from "./controls.ts";
-import { type FleetAgent, type FleetStatus, FleetStatusSchema } from "./schemas.ts";
+import { type FleetStatus, FleetStatusSchema } from "./schemas.ts";
 
 export const DEFAULT_STATUS = Moq.Path.from("fleet/status");
 export const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/fleet");
@@ -18,6 +19,8 @@ export class FleetController {
 	readonly status = new Moq.Signals.Signal<FleetStatus | undefined>(undefined);
 	readonly focused = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly hovered = new Moq.Signals.Signal<string | undefined>(undefined);
+	/** The agent on the stage: focused, else hovered, else the first. */
+	readonly displayed = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly rendition = new Moq.Signals.Signal<"sd" | "hd">("sd");
 	readonly message = new Moq.Signals.Signal("Connecting…");
 	readonly player: Watch.Player;
@@ -30,7 +33,6 @@ export class FleetController {
 	readonly #enabled = new Moq.Signals.Signal(true);
 	readonly #target = new Moq.Signals.Derived([this.rendition], (rendition) => ({ name: rendition }));
 	readonly #canvas = new Moq.Signals.Signal<HTMLCanvasElement | undefined>(undefined);
-	#activeAgent?: FleetAgent;
 	#controlAgent?: string;
 
 	constructor(props: FleetControllerProps) {
@@ -67,15 +69,11 @@ export class FleetController {
 	}
 	setFocused(id: string | undefined): void {
 		this.focused.set(id);
-		this.#activeAgent = this.status.peek()?.agents.find((agent) => agent.id === id);
-		this.#setVideo(this.#activeAgent, "hd");
+		this.#display();
 	}
 	setHovered(id: string | undefined): void {
 		this.hovered.set(id);
-		if (!this.focused.peek()) {
-			this.#activeAgent = this.status.peek()?.agents.find((agent) => agent.id === id);
-			this.#setVideo(this.#activeAgent, "sd");
-		}
+		this.#display();
 	}
 	quickSwitch(direction = 1): void {
 		const agents = this.status.peek()?.agents ?? [];
@@ -93,19 +91,39 @@ export class FleetController {
 	release(): void {
 		this.control.peek()?.release();
 	}
+	/** How far the picture on screen trails the newest received video, in milliseconds. */
+	videoLatency(): number | undefined {
+		if (!this.#enabled.peek()) return undefined;
+		const arrival = this.player.video.out.stats.peek()?.arrival;
+		const painted = this.player.renderer.out.timestamp.peek();
+		if (!arrival || painted === undefined) return undefined;
+		return Math.max(0, arrival.timestamp.asMillis() - painted.asMillis() + wall().since(arrival.wall).asMillis());
+	}
 	close(): void {
 		this.#effects.close();
 		this.control.peek()?.close();
 	}
-	#setVideo(agent: FleetAgent | undefined, rendition: "sd" | "hd"): void {
+	/** Show the focused agent, else the hovered one, else the first. */
+	#display(): void {
+		const agents = this.status.peek()?.agents ?? [];
+		const focused = agents.find((agent) => agent.id === this.focused.peek());
+		const agent = focused ?? agents.find((agent) => agent.id === this.hovered.peek()) ?? agents[0];
+		this.displayed.set(agent?.id);
 		const camera = agent?.cameras[0];
-		if (!agent || !camera) {
+		if (!camera) {
 			this.#enabled.set(false);
 			return;
 		}
-		this.rendition.set(rendition);
+		this.rendition.set(focused ? "hd" : "sd");
 		this.#videoPath.set(Moq.Path.from("fleet", agent.id, `${camera.id}.hang`));
 		this.#enabled.set(camera.video_state !== "unavailable");
+	}
+	/** Let the focused agent's lease decide whether this viewer drives or watches. */
+	#updateLease(): void {
+		const control = this.control.peek();
+		const agent = this.status.peek()?.agents.find((agent) => agent.id === this.#controlAgent);
+		if (!control || !agent) return;
+		control.setSpectator(control.publisher.status(agent.lease.driver_id ?? undefined) === "spectator");
 	}
 	#runStatus(effect: Moq.Signals.Effect): void {
 		const origin = effect.get(this.#connection.origin);
@@ -128,19 +146,9 @@ export class FleetController {
 						const next = await snapshots.next();
 						if (!next) break;
 						this.status.set(next.value);
-						this.control
-							.peek()
-							?.setSpectator(
-								next.value.agents.find((a) => a.id === this.focused.peek())?.lease.driver_id !== undefined &&
-									next.value.agents.find((a) => a.id === this.focused.peek())?.lease.driver_id !==
-										this.control.peek()?.viewer.peek(),
-							);
+						this.#updateLease();
 						this.message.set(next.value.parked ? "Fleet paused" : `${next.value.agents.length} agents online`);
-						const target =
-							next.value.agents.find((a) => a.id === this.focused.peek()) ??
-							next.value.agents.find((a) => a.id === this.hovered.peek()) ??
-							next.value.agents[0];
-						if (target) this.#setVideo(target, this.focused.peek() ? "hd" : "sd");
+						this.#display();
 					}
 				} catch {
 					if (!session.abort.aborted) this.message.set("Invalid fleet status");
@@ -178,5 +186,6 @@ export class FleetController {
 		});
 		this.#controlAgent = agent.id;
 		this.control.set(control);
+		this.#updateLease();
 	}
 }

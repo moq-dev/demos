@@ -59,7 +59,3 @@ export function leaseState(agent: FleetAgent, viewer?: string): "autonomous" | "
 	if (agent.lease.mode === "autonomous" || agent.lease.driver_id == null) return "autonomous";
 	return agent.lease.driver_id === viewer ? "piloted" : "spectator";
 }
-export function controlRtt(agent: FleetAgent, sentAt = Date.now()): number | undefined {
-	if (agent.lease.cmd_seq == null || agent.lease.cmd_sent_ms == null) return undefined;
-	return Math.max(0, sentAt - agent.lease.cmd_sent_ms);
-}

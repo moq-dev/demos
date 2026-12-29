@@ -12,7 +12,6 @@ test("embed exports are headless and limited to the controller surface", async (
 		"FleetController",
 		"FleetStatusSchema",
 		"controlFromHeld",
-		"controlRtt",
 		"leaseState",
 		"mapGamepad",
 		"mapKeyboard",

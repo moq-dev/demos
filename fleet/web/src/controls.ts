@@ -10,6 +10,8 @@ export interface HeldControls {
 	brake: boolean;
 }
 export const neutralControls = (): HeldControls => ({ forward: 0, lateral: 0, vertical: 0, yaw: 0, brake: false });
+const isNeutral = (value: HeldControls): boolean =>
+	value.forward === 0 && value.lateral === 0 && value.vertical === 0 && value.yaw === 0 && !value.brake;
 const keys = new Set([
 	"KeyW",
 	"KeyA",
@@ -108,6 +110,7 @@ export class FleetControl {
 	#pad?: Gamepad;
 	#estop?: boolean;
 	#spectator = false;
+	#rtt?: { viewer: string; ms: number };
 	constructor(props: FleetControlProps) {
 		this.#props = props;
 		this.publisher = new LeaseClient({
@@ -115,6 +118,10 @@ export class FleetControl {
 			viewerPrefix: props.viewerPrefix,
 			idle: Duration.secs(30),
 			snapshot: (stamp) => this.#snapshot(stamp),
+			// The server clears estop with the lease, so the next claim must not repeat it.
+			onStop: () => {
+				this.#estop = undefined;
+			},
 		});
 		this.viewer = this.publisher.viewer;
 	}
@@ -127,7 +134,7 @@ export class FleetControl {
 		this.publisher.start();
 	}
 	setKey(code: string, pressed: boolean): boolean {
-		if (this.#spectator) return false;
+		if (pressed && this.#spectator) return false;
 		if (this.#props.kind.peek() !== "drone" && ["KeyQ", "KeyE", "ShiftLeft", "ShiftRight"].includes(code)) return false;
 		if (!keys.has(code)) return false;
 		const next = new Set(this.held.peek());
@@ -143,13 +150,18 @@ export class FleetControl {
 		this.#pad = undefined;
 		if (this.publisher.viewer.peek()) this.publisher.send({ held: false });
 	}
-	setGamepad(pad: Gamepad): void {
+	/** Drive with a deflected pad. A neutral or disconnected one hands control back to the keyboard. */
+	setGamepad(pad: Gamepad | undefined): void {
 		if (this.#spectator) return;
-		this.#pad = pad;
-		if (!this.isNeutral()) {
-			this.publisher.start();
-			this.publisher.send({ held: true });
+		if (!pad || isNeutral(mapGamepad(this.#props.kind.peek(), pad))) {
+			if (!this.#pad) return;
+			this.#pad = undefined;
+			this.publisher.send({ held: this.held.peek().size > 0 });
+			return;
 		}
+		this.#pad = pad;
+		this.publisher.start();
+		this.publisher.send({ held: true });
 	}
 	estop(active: boolean): void {
 		if (this.#spectator) return;
@@ -170,12 +182,19 @@ export class FleetControl {
 		this.publisher.stop();
 	}
 	setSpectator(value: boolean): void {
+		if (value === this.#spectator) return;
 		this.#spectator = value;
-		if (value) this.publisher.stop();
+		if (!value) return;
+		this.publisher.stop();
+		this.clear();
 	}
+	/** The latest control RTT of this lease. Status repeats an echo until a newer command arrives. */
 	rtt(sequence: number, sentMs?: number): number | undefined {
 		const viewer = this.viewer.peek();
-		return viewer === undefined ? undefined : this.publisher.echo(viewer, sequence, sentMs);
+		if (viewer === undefined) return undefined;
+		const ms = this.publisher.echo(viewer, sequence, sentMs);
+		if (ms !== undefined) this.#rtt = { viewer, ms };
+		return this.#rtt?.viewer === viewer ? this.#rtt.ms : undefined;
 	}
 	close(): void {
 		this.publisher.close();
@@ -186,7 +205,6 @@ export class FleetControl {
 		return controlFromHeld(this.#props.kind.peek(), this.current(), stamp);
 	}
 	isNeutral(): boolean {
-		const value = this.current();
-		return value.forward === 0 && value.lateral === 0 && value.vertical === 0 && value.yaw === 0 && !value.brake;
+		return isNeutral(this.current());
 	}
 }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { controlFromHeld, mapKeyboard } from "./controls.ts";
-import { controlRtt, type FleetStatus, leaseState, parseFleetStatus } from "./schemas.ts";
+import { type FleetStatus, leaseState, parseFleetStatus } from "./schemas.ts";
 
 const status = {
 	version: 1,
@@ -31,9 +31,6 @@ test("parses fleet/status and distinguishes pilot, spectator, autonomous", () =>
 			"bob",
 		),
 	).toBe("autonomous");
-});
-test("calculates RTT from echoed command timestamp", () => {
-	expect(controlRtt(parseFleetStatus(status).agents[0], 1000)).toBe(10);
 });
 test("maps car, robot, and drone controls to their wire shapes", () => {
 	const stamp = { sequence: 7, sentMs: 42, sentUs: 42000 };

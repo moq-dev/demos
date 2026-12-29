@@ -1,10 +1,15 @@
+import { Duration } from "@moq/clock";
 import * as Moq from "@moq/net";
 import { create } from "@moq-demos/ui/dom";
 import type { FleetController } from "./fleet.ts";
 import { leaseState } from "./schemas.ts";
+
+const POLL = Duration.millis(250);
+const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
+
 export class MapView {
 	readonly element: HTMLElement;
-	readonly #cards = new Map<string, HTMLButtonElement>();
+	readonly #cards = new Map<string, { button: HTMLButtonElement; state: HTMLElement }>();
 	constructor(controller: FleetController, onSelect: (id: string) => void) {
 		this.element = create("section", {
 			className: "fleet-map",
@@ -19,25 +24,24 @@ export class MapView {
 				live.add(agent.id);
 				let card = this.#cards.get(agent.id);
 				if (!card) {
-					card = create("button", {
-						className: "agent",
-						type: "button",
-						attributes: { "aria-label": `${agent.kind} ${agent.id}` },
-					});
-					card.addEventListener("click", () => onSelect(agent.id));
-					card.addEventListener("mouseenter", () => controller.setHovered(agent.id));
-					card.addEventListener("mouseleave", () => controller.setHovered(undefined));
+					// Snapshots only update text, since replacing an element mid-click loses the click.
+					const label = `${agent.kind} ${agent.id}`;
+					const state = create("small");
+					const button = create("button", { type: "button", attributes: { "aria-label": label } }, label, state);
+					button.addEventListener("click", () => onSelect(agent.id));
+					button.addEventListener("mouseenter", () => controller.setHovered(agent.id));
+					button.addEventListener("mouseleave", () => controller.setHovered(undefined));
+					card = { button, state };
 					this.#cards.set(agent.id, card);
-					this.element.append(card);
+					this.element.append(button);
 				}
 				const state = leaseState(agent, controller.control.peek()?.viewer.peek());
-				card.className = `agent agent--${agent.kind} agent--${state}`;
-				card.textContent = `${agent.kind} ${agent.id}`;
-				card.append(create("small", { textContent: `${state} · ${agent.pose.speed.toFixed(1)} m/s` }));
+				card.button.className = `agent agent--${agent.kind} agent--${state}`;
+				card.state.textContent = `${state} · ${agent.pose.speed.toFixed(1)} m/s`;
 			}
 			for (const [id, card] of this.#cards)
 				if (!live.has(id)) {
-					card.remove();
+					card.button.remove();
 					this.#cards.delete(id);
 				}
 		});
@@ -70,14 +74,17 @@ export class PovView {
 		}
 		this.element.append(hud, controls);
 		const effect = new Moq.Signals.Effect();
+		const latency = new Moq.Signals.Signal(millis(undefined));
+		effect.interval(() => latency.set(millis(controller.videoLatency())), POLL);
 		effect.run((inner) => {
 			const status = inner.get(controller.status);
-			const agent = status?.agents.find((item) => item.id === controller.focused.peek());
+			const displayed = inner.get(controller.displayed);
+			const agent = status?.agents.find((item) => item.id === displayed);
 			const viewer = controller.control.peek()?.viewer.peek();
 			const rtt =
-				agent !== undefined && agent.lease.driver_id === viewer && agent.lease.cmd_sent_ms != null
-					? `${(controller.control.peek()?.rtt(agent.lease.cmd_seq ?? 0, agent.lease.cmd_sent_ms) ?? 0).toFixed(0)} ms`
-					: "—";
+				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
+					? controller.control.peek()?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
+					: undefined;
 			const capacity = status?.capacity.degraded ? " · encoder capacity degraded" : "";
 			const camera = agent?.cameras[0];
 			const cameraNotice =
@@ -87,7 +94,7 @@ export class PovView {
 						? " · SD fallback"
 						: "";
 			const spectator = agent && leaseState(agent, viewer) === "spectator" ? " · spectator" : "";
-			hud.textContent = `${inner.get(controller.message)} · ${inner.get(controller.rendition).toUpperCase()} · control RTT ${rtt}${capacity}${cameraNotice}${spectator}`;
+			hud.textContent = `${inner.get(controller.message)} · ${inner.get(controller.rendition).toUpperCase()} · video latency ${inner.get(latency)} · control RTT ${millis(rtt)}${capacity}${cameraNotice}${spectator}`;
 		});
 		effect.event(canvas, "click", () => {
 			if (!controller.focused.peek())
@@ -101,13 +108,10 @@ export class PovView {
 			controller.control.peek()?.setKey(event.code, false);
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
-		const poll = window.setInterval(() => {
-			if ((canvas.getRootNode() as ShadowRoot).activeElement === canvas) {
-				const pad = navigator.getGamepads?.()[0];
-				if (pad) controller.control.peek()?.setGamepad(pad);
-			}
-		}, 250);
-		effect.cleanup(() => window.clearInterval(poll));
+		effect.interval(() => {
+			if ((canvas.getRootNode() as ShadowRoot).activeElement !== canvas) return;
+			controller.control.peek()?.setGamepad(navigator.getGamepads?.()[0] ?? undefined);
+		}, POLL);
 		(this.element as HTMLElement & { dispose?: () => void }).dispose = () => effect.close();
 	}
 }
