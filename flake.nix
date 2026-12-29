@@ -17,12 +17,15 @@
     # quest's nixpkgs, so every repository's dev shell gets the same C compiler and mbx
     # shares build scripts, proc-macros, and the crates built on them across repositories.
     nixpkgs.follows = "quest/nixpkgs";
+    # Keep the upstream toolchain so both release binaries substitute from nix.moq.dev.
+    moq.url = "github:moq-dev/moq";
     quest.url = "github:kixel-ai/quest";
   };
 
   outputs =
     {
       self,
+      moq,
       nixpkgs,
       quest,
       ...
@@ -45,6 +48,11 @@
           ...
         }:
         let
+          moqPackages = moq.packages.${pkgs.stdenv.hostPlatform.system};
+          moqTools = [
+            moqPackages.moq-relay
+            moqPackages.moq
+          ];
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
             withFirefox = false;
             withWebkit = false;
@@ -54,19 +62,25 @@
         {
           shell = {
             inherit PLAYWRIGHT_BROWSERS_PATH;
-            packages = with pkgs; [
-              nodejs_24
-              pkg-config
-              cmake
-              clang
-            ];
+            packages =
+              with pkgs;
+              moqTools
+              ++ [
+                nodejs_24
+                pkg-config
+                cmake
+                clang
+              ];
           };
           devShells.smoke = pkgs.mkShell {
             inherit PLAYWRIGHT_BROWSERS_PATH;
-            nativeBuildInputs = with pkgs; [
-              bun
-              just
-            ];
+            nativeBuildInputs =
+              with pkgs;
+              moqTools
+              ++ [
+                bun
+                just
+              ];
           };
         };
     };

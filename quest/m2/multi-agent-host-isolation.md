@@ -13,7 +13,7 @@ Implementation guidance:
 - **Overridable / ephemeral dev ports (`hang/app/vite.config.ts:41-43`, `sites/pub/vite.config.ts:19`, `sites/watch/vite.config.ts:19`, `hang/dev/`):**
   - In `hang/app/vite.config.ts`, honor `PORT` (defaulting to `1420`) with `strictPort: Boolean(process.env.PORT)`—falling back to a free port when `PORT` is unset for interactive multi-session dev, while failing fast if a caller/script explicitly requested a specific `PORT` so smoke harnesses never silently talk to another worktree's server.
   - Apply the same `PORT` + `strictPort: Boolean(process.env.PORT)` pattern in `sites/pub/vite.config.ts` (default `5174`) and `sites/watch/vite.config.ts` (default `5173`).
-  - Coordinate with [`browser-tests-fresh-checkout.md`](/quest/m2/browser-tests-fresh-checkout.md) so `hang/dev/` dev and smoke workflows accept overridable relay/auth ports and temporary `RELAY_SECRET` keys rather than colliding on `127.0.0.1:4440` / `:4443` and shared in-tree `hang/dev/root.jwk`.
+  - Ensure `hang/dev/` dev and smoke workflows accept overridable relay/auth ports and temporary `RELAY_SECRET` keys rather than colliding on `127.0.0.1:4440` / `:4443` and shared in-tree `hang/dev/root.jwk`.
 - **CARLA shared-host isolation (`carla/build/build.sh:38,62,90-120`, `carla/build/limits.sh:36-43`, `carla/sim/server.sh:21-30,171`):**
   - In `carla/build/build.sh`, make `--bridge-only` safe alongside a concurrent full UE4 build by isolating all three collision points: (1) a separate `--bridge-only` lock and Cargo target directory (`CARLA_BRIDGE_TARGET` or per-worktree isolation), (2) a distinct podman container name (e.g., including a per-invocation/target suffix so `podman run --replace` never kills a full build's `$container-bridge`), and (3) a private temporary output staging directory populated by snapshotting the existing stamped CARLA shipping artifacts from `$work/out` under a brief shared lock (or reading from an immutable stamped release dir) before copying the freshly built `libcarla_bridge.so` and building the runtime image—so `--bridge-only` can never hash or package a half-written `CarlaUE4-Linux-Shipping` binary.
   - In `carla/build/limits.sh`, support a configurable memory-fraction cap (e.g., `BUILD_MEMORY_FRACTION` or conservative default when running on a shared multi-agent host instead of grabbing up to 75% of total RAM / 36 GiB and 12/10 parallel C++ jobs) while preserving existing `BUILD_MEMORY`, `NINJA_JOBS`, and `UE_JOBS` overrides and keeping `limits.sh` tests green.
@@ -26,5 +26,4 @@ Implementation guidance:
 
 ## Related
 
-- [Make browser smoke and media tests pass from a fresh nix develop checkout](/quest/m2/browser-tests-fresh-checkout.md) - touches `hang/dev/justfile` and local `hang` smoke orchestration
 - [Unify CARLA and Fleet Vulkan bridges into one shared GPU bridge crate](/quest/m2/fleet/shared-gpu-bridge.md) - retires `fleet/bridge/src/socket.rs` and updates `carla/build/build.sh` bridge compilation

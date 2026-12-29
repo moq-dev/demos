@@ -1,19 +1,15 @@
 import * as Test from "bun:test";
 import * as Path from "node:path";
-import * as Process from "node:process";
 import * as Util from "node:util";
 import * as Playwright from "playwright";
 import * as Vite from "vite";
-import { chromiumEnvironment } from "./chromium.ts";
+import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
 import { isRenderError } from "./console.ts";
 import type { Progress } from "./media.tsx";
+import { relayAddress, startRelay } from "./servers.ts";
 
 type Kind = "camera" | "microphone";
 const app = Path.resolve(import.meta.dir, "..");
-
-function relayAddress(log: string): string | undefined {
-	return /listening addr=(127\.0\.0\.1:\d+) kind="http"/.exec(Util.stripVTControlCharacters(log))?.[1];
-}
 
 Test.test("relay readiness accepts terminal styling in CI logs", () => {
 	const record = 'INFO moq_relay::web: listening addr=127.0.0.1:60669 kind="http"';
@@ -52,55 +48,14 @@ Test.test("Chromium's Linux environment drops Wayland", () => {
 });
 
 // One relay and one Vite server for every browser test.
-let relay: Bun.Subprocess<"ignore", "ignore", "pipe"> | undefined;
-let relayOutput: Promise<void> | undefined;
-let relayLog = "";
+let relay: ReturnType<typeof startRelay>;
 let relayUrl = "";
 let server: Vite.ViteDevServer | undefined;
 let base: URL;
 
 Test.beforeAll(async () => {
-	const ready = Promise.withResolvers<string>();
-	relay = Bun.spawn(
-		[
-			"moq-relay",
-			"--listen",
-			"127.0.0.1:0",
-			"--listen-tls-generate",
-			"localhost",
-			"--web-http-listen",
-			"127.0.0.1:0",
-			"--auth-public=",
-			"--drain-timeout",
-			"0s",
-		],
-		{
-			stdin: "ignore",
-			stdout: "ignore",
-			stderr: "pipe",
-			env: { ...Process.env, RUST_LOG: "warn,moq_relay::web=info" },
-		},
-	);
-	const stderr = relay.stderr;
-	relayOutput = (async () => {
-		try {
-			const decoder = new TextDecoder();
-			for await (const chunk of stderr) {
-				relayLog += decoder.decode(chunk, { stream: true });
-				const address = relayAddress(relayLog);
-				if (address) ready.resolve(`ws://${address}`);
-			}
-			ready.reject(new Error(`Relay exited before listening: ${relayLog}`));
-		} catch (error) {
-			ready.reject(error);
-		}
-	})();
-	const deadline = setTimeout(() => ready.reject(new Error(`Relay did not start: ${relayLog}`)), 10_000);
-	try {
-		relayUrl = await ready.promise;
-	} finally {
-		clearTimeout(deadline);
-	}
+	relay = startRelay();
+	relayUrl = `ws://${await relay.ready}`;
 	server = await Vite.createServer({
 		root: app,
 		configFile: Path.join(app, "vite.config.ts"),
@@ -113,8 +68,7 @@ Test.beforeAll(async () => {
 });
 
 Test.afterAll(async () => {
-	relay?.kill();
-	const cleanup = await Promise.allSettled([server?.close(), relay?.exited, relayOutput]);
+	const cleanup = await Promise.allSettled([server?.close(), relay?.close()]);
 	const failures = cleanup.filter((result) => result.status === "rejected").map((result) => result.reason);
 	if (failures.length) throw new AggregateError(failures, "Browser test cleanup failed");
 });
@@ -371,7 +325,7 @@ Test.test(
 			await viewer.evaluate(() => window.mediaTest.close());
 			Test.expect(errors).toEqual([]);
 		} catch (error) {
-			console.error(relayLog);
+			console.error(relay.log);
 			throw error;
 		} finally {
 			await browser.close();
@@ -462,7 +416,7 @@ Test.test(
 			// and logs go first.
 			console.error(error);
 			console.error("page errors:", JSON.stringify(errors));
-			console.error(relayLog);
+			console.error(relay.log);
 			const states = await Promise.all(pages.map(report));
 			for (const [index, state] of states.entries()) {
 				console.error(`room page ${index} state:`, JSON.stringify(state));
@@ -590,7 +544,7 @@ Test.test(
 			}
 			Test.expect(errors).toEqual([]);
 		} catch (error) {
-			console.error(relayLog);
+			console.error(relay.log);
 			throw error;
 		} finally {
 			await browser.close();
@@ -650,7 +604,7 @@ Test.test(
 			for (const page of [alice, bob]) await page.evaluate(() => window.roomTest.close());
 			Test.expect((await bob.evaluate(() => window.roomTest.state())).open.length).toBe(0);
 		} catch (error) {
-			console.error(relayLog);
+			console.error(relay.log);
 			throw error;
 		} finally {
 			await browser.close();
@@ -732,7 +686,7 @@ Test.test(
 				.waitFor({ state: "attached", timeout: 15_000 });
 			for (const page of [ada, bob]) await page.evaluate(() => window.roomTest.close());
 		} catch (error) {
-			console.error(relayLog);
+			console.error(relay.log);
 			throw error;
 		} finally {
 			await browser.close();

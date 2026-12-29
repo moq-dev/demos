@@ -3,6 +3,7 @@
 Code shared across multiple demos in this repository.
 
 ```text
+├── test/    # Chromium launch environment for Playwright smoke tests
 ├── ui/      # @moq-demos/ui — EmbedElement base, Midnight Tide theme, DOM/formatting/sparkline/Vite/test helpers
 └── python/  # Shared Python 3.12 virtualenv, loader wrapper, and rootless systemd user-service installer
 ```
