@@ -30,7 +30,7 @@ is an RGBA8/BGRA8 UNORM image. It also refuses a device without
 `VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`,
 `VK_KHR_timeline_semaphore`, and an enabled `timelineSemaphore` feature. The
 minimal Godot patch in [`build/patches/`](build/patches/) adds those device
-requirements and marks Forward+ color targets copyable from. It adds the private
+requirements. It adds the private
 renderer submission boundary beside the Vulkan driver, so the extension never
 pretends that Godot's public main `RenderingDevice` is a local device.
 
@@ -103,7 +103,7 @@ measurement:
 | NVIDIA RTX 3070 Ti (`nvenc`) | 426×240 | 1.315 ms | 5.912 ms | 7.103 ms |
 
 The live gate was run on `desktop` with an AMD Radeon RX 9070, Mesa 26.3.2,
-and Vulkan 1.4.363. Startup measured capacity for four HD and four SD sessions.
+and Vulkan 1.4.363. Startup probing reached its cap of four HD and four SD sessions.
 The patched Godot Forward+ scene produced 120 frames at each resolution. The
 Rust harness sent each Annex-B stream through the published `moq import` and
 `moq export` commands over a local `moq-relay`, then decoded the resulting H.264

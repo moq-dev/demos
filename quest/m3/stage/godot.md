@@ -6,7 +6,7 @@ Prove the Stage v1 wire contract is genuinely engine-agnostic by shipping a stoc
 
 ## Plan
 
-Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`mujoco.md`](/quest/m3/stage/mujoco.md) (live browser integration against `<moq-stage>` and `stage/README.md` bitrate tables run in [`acceptance.md`](/quest/m3/stage/acceptance.md)). Deliberately contrasts with [`quest/m2/fleet/bridge-gate.md`](/quest/m2/fleet/bridge-gate.md): because the viewer renders the scene client-side, stock `godot --headless` runs on CPU with zero GPU, zero Weston compositor, zero custom engine build, and zero server-side H.264 encoding.
+Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`mujoco.md`](/quest/m3/stage/mujoco.md) (live browser integration against `<moq-stage>` and `stage/README.md` bitrate tables run in [`acceptance.md`](/quest/m3/stage/acceptance.md)). Deliberately contrasts with `quest/m2/fleet/bridge-gate.md`: because the viewer renders the scene client-side, stock `godot --headless` runs on CPU with zero GPU, zero Weston compositor, zero custom engine build, and zero server-side H.264 encoding.
 
 Implementation guidance:
 - **Thin Rust MoQ publisher (`stage/godot/rs/`, added to root `Cargo.toml` as `moq-stage-godot`):**
