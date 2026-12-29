@@ -59,13 +59,14 @@ export async function join(env: Relay, room: string, path: string): Promise<Prot
 }
 
 // Mints an identity no participant holds, so the publish token can never stream as anyone else.
-// Uncapped like a participant's: the released relay refuses a grant with a `rate` over WebSocket, OBS's fallback.
 async function external(env: Relay, room: string): Promise<Protocol.External> {
 	const path = `external/${crypto.randomUUID()}`;
+	// Allow room for OBS at 1080p60. The relay paces both QUIC and WebSocket in bits per second.
+	const rate = 10_000_000;
 	return {
 		relay: relay(env, room),
 		path,
-		publish: await sign(env, room, { publish: [path] }, EXTERNAL_LIFETIME),
+		publish: await sign(env, room, { publish: { path: [path], rate } }, EXTERNAL_LIFETIME),
 		subscribe: await sign(env, room, { subscribe: [""] }, EXTERNAL_LIFETIME),
 		lifetime: EXTERNAL_LIFETIME,
 	};

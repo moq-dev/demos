@@ -122,7 +122,7 @@ test("a malformed secret is refused", async () => {
 	}
 });
 
-test("an external publisher streams only as its fresh identity, until it expires", async () => {
+test("an external publisher is capped at 10 Mbps and scoped to its fresh identity", async () => {
 	const { key, join, external } = await routes();
 	const participant = (await join({})).path;
 
@@ -138,7 +138,7 @@ test("an external publisher streams only as its fresh identity, until it expires
 	expect(permissions.publish.matches("external/other/camera.hang")).toBe(false);
 	expect(permissions.subscribe.size).toBe(0);
 	expect(decode(mint.publish)).toMatchObject({
-		publish: [`${mint.path}/**`],
+		publish: { path: [`${mint.path}/**`], rate: 10_000_000 },
 		exp: START + Room.EXTERNAL_LIFETIME,
 	});
 
