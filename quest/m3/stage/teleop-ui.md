@@ -6,8 +6,6 @@ Enable anonymous visitors in `@moq/demo-stage` (`stage/web/src/teleop.ts`) to cl
 
 ## Plan
 
-Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) once core `viewer.md` lands.
-
 Implementation guidance:
 - **Teleop controller (`stage/web/src/teleop.ts`):**
   - For entities declaring `controllable: { agentId, kind: "ik_target" | "drive", bounds? }`, publish exclusive lease commands to `viewer/stage/{stageName}/{agentId}/{pilotId}` (`control` track, one JSON command per MoQ group, `maxAge: 250 ms`, 250 ms heartbeat; reusing `@moq-demos/ui/control`'s `ControlPublisher`) matching the Stage v1 wire contract in `stage/README.md` and `stage/fixtures/control.json`.
@@ -21,5 +19,4 @@ Implementation guidance:
 
 ## Related
 
-- [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - sibling parallel viewer extension
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - exercises interactive teleop end-to-end against both live producers
