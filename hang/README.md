@@ -15,7 +15,7 @@ See [`VISION.md`](VISION.md) for product goals and anti-goals.
 └── scripts/      # Release/check helper scripts
 ```
 
-Media streams over WebTransport via published `@moq/*` packages from npm, through [cdn.moq.dev](https://cdn.moq.dev) in production and a local `moq-relay` in development.
+Media streams over WebTransport via published `@moq/*` packages from npm, through [cdn.kixel.ai](https://cdn.kixel.ai) in production and a local `moq-relay` in development.
 
 ## Local development
 

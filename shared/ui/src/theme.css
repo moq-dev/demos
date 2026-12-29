@@ -2,7 +2,7 @@
  * Midnight Tide, private to each shadow root.
  *
  * Every alias reads the host page's semantic token first and falls back to Midnight Tide, so an
- * embed takes on `moq.pro` or `moq.dev` branding with no setup. Never declare `--color-*` or
+ * embed takes on `kixel.ai` or `moq.dev` branding with no setup. Never declare `--color-*` or
  * `--font-*` here or in any demo: a declaration on `:host` replaces the value inherited from the
  * page. Style with the `--_*` aliases instead. See ../EMBED.md.
  */
