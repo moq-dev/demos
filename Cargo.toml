@@ -5,6 +5,7 @@ members = [
 	"pointcloud/rs",
 	"shared/rs",
 	"world/rs",
+	"stage/godot/rs",
 ]
 # shared/gpu-bridge has its own workspace and Cargo.lock so carla/build/build.sh can
 # compile it standalone inside the Debian bullseye container for CARLA 0.9.16.
