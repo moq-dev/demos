@@ -12,9 +12,8 @@ fetch() {
   trap - RETURN
 }
 
-# Every URL is pinned to an immutable upstream commit. The robot keeps its glTF
-# JSON and external binary buffer remain separate for the transport robot source
-# asset. The AMR model is a compact MIT glTF authored for the factory demo.
+# Every URL is pinned to an immutable upstream commit. Each downloaded glTF is
+# verified before it is moved into the source-only asset directory.
 fetch vehicle_cesium_milk_truck.glb \
   https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/CesiumMilkTruck/glTF-Binary/CesiumMilkTruck.glb \
   2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a

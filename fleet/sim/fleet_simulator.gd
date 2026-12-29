@@ -228,11 +228,27 @@ func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 
         push_error("Could not instantiate PBR glTF %s" % path)
         return _fallback_visual(parent, path)
     visual.scale = Vector3.ONE * scale
-    var grounded_offset := 0.04 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
+    var grounded_offset := -0.51 if path.get_file().begins_with("robot_") else (-0.55 if path.get_file().begins_with("vehicle_") else 0.0)
     visual.position = Vector3(0, grounded_offset, 0)
     visual.rotation.y = yaw_correction
+    if path.get_file().begins_with("robot_"):
+        _decorate_robot_visual(visual)
     parent.add_child(visual)
     return visual
+
+func _decorate_robot_visual(visual: Node3D) -> void:
+    # The MIT AMR glTF supplies the chassis, deck, and payload. Its source model
+    # intentionally omits the running gear, so add four PBR tire and hub meshes
+    # at the wheel stations instead of presenting a floating box stand-in.
+    var tire_material := _pbr("AMR tire rubber", Color("#171b1d"), 0.02, 0.82)
+    var hub_material := _pbr("AMR wheel hubs", Color("#8d9aa0"), 0.78, 0.25)
+    for side in [-1.0, 1.0]:
+        for axle in [-1.0, 1.0]:
+            var wheel_name := "wheel_%s_%s" % ["left" if side < 0.0 else "right", "front" if axle < 0.0 else "rear"]
+            var tire := _cylinder(visual, 0.19, 0.14, Vector3(0.78 * side, 0.17, 0.34 * axle), tire_material, wheel_name)
+            tire.rotation_degrees = Vector3(0, 0, 90)
+            var hub := _cylinder(tire, 0.095, 0.148, Vector3.ZERO, hub_material, "hub_%s_%s" % ["left" if side < 0.0 else "right", "front" if axle < 0.0 else "rear"])
+            hub.rotation_degrees = Vector3(0, 0, 90)
 
 func _fallback_visual(parent: Node3D, path: String) -> Node3D:
     # This is only a missing-asset recovery path. Normal builds use the fetched glTF PBR files.
@@ -270,7 +286,7 @@ func _build_agents() -> void:
         _route([Vector3(-4, 0.46, 15), Vector3(28, 0.46, 15), Vector3(28, 0.46, 20), Vector3(-4, 0.46, 20)])
     ]
     for index in robot_routes.size():
-        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_amr.glb", 1.0)
+        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_amr.glb", 1.0, PI / 2.0)
 
     var drone_routes := [
         _route([Vector3(-24, 6.0, -13), Vector3(24, 7.0, -13), Vector3(24, 8.0, 13), Vector3(-24, 7.0, 13)]),

@@ -11,6 +11,11 @@ func _init() -> void:
     for agent in simulator.agents:
         if agent["kind"] == "drone":
             assert(agent["rotors"].size() == 4, "drone rotor animation nodes missing")
+        elif agent["kind"] == "robot":
+            var wheels: Array[Node] = agent["visual"].find_children("wheel_*", "MeshInstance3D", true, false)
+            assert(wheels.size() == 4, "AMR wheel geometry missing")
+            assert(absf(float(agent["visual"].position.y) + 0.51) < 0.001, "AMR visual is not grounded")
+            assert(absf(float(agent["visual"].rotation.y) - PI / 2.0) < 0.001, "AMR yaw correction missing")
     simulator._wake_world()
     for _frame in 90:
         simulator._physics_process(1.0 / 30.0)
