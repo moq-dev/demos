@@ -1,0 +1,41 @@
+[project]
+name = "moq-stage-mujoco"
+version = "0.1.0"
+description = "Headless MuJoCo robotics bay published over the Stage v1 MoQ contract."
+requires-python = ">=3.12"
+dependencies = [
+    "mujoco>=4.2,<5",
+    "numpy>=2",
+    "moq-rs>=0.22.1,<0.23",
+]
+optional-dependencies.video = ["av>=14"]
+
+[project.scripts]
+moq-stage-mujoco = "moq_stage_mujoco.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["moq_stage_mujoco"]
+
+[tool.setuptools.package-data]
+moq_stage_mujoco = ["bay.xml", "py.typed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "RUF100"]
+
+[tool.pyright]
+include = ["moq_stage_mujoco"]
+pythonVersion = "3.12"
+reportMissingImports = "warning"
+reportMissingModuleSource = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -15,8 +15,10 @@ Every interactive demo is a custom element another page can mount on a small sta
 | `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP`, `Gamepads` |
 | `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
 | `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
+| `@moq/demo-stage` | `<moq-stage>` | `Stage`, `decodeState`, `Manifest` |
 | `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
+| `@moq/demo-fleet` | `<moq-fleet>` | `FleetController`, `FleetControl`, `mapKeyboard`, `mapGamepad` |
 
 - `./element` registers the element and default-exports its class. Import it in the browser only: it needs `HTMLElement`.
 - `./embed` is the demo without its UI, for a page that draws its own controls. It registers nothing and touches no DOM.
@@ -33,7 +35,7 @@ Each element adds its own attributes, listed on its class. All of them share thr
 | `compact` | Fill a 16:9 stage instead of laying out a page section. |
 | `paused` | Stay idle and show a play button, which removes the attribute. |
 
-Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud and World, `viewerPrefix` and `singleViewer` on World, and `siteKey` and `tokenUrl` on Voice.
+Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud, Stage and World, `viewerPrefix` and `singleViewer` on World, and `siteKey` and `tokenUrl` on Voice.
 
 An invalid URL or path immediately stops playback, even on a lent connection. JavaScript setters throw synchronously. The browser reports exceptions from HTML attribute changes to the page's error handler. Correct or clear each invalid input to resume. Assign `undefined` to reset a path or URL. Setting `el.url` only updates the element's own relay and does not copy the URL into the markup.
 
