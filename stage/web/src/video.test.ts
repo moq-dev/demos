@@ -110,7 +110,18 @@ function keyframe(manifest: Manifest, hidden: number[] = [], timestampUs = 1n): 
 		keyframe: true,
 		manifestRevision: manifest.revision,
 		timestampUs,
-		cameras: [],
+		cameras: [
+			{
+				cameraIndex: 0,
+				flags: 0,
+				pos: [0, 2, 4],
+				quat: [0, 0, 0, 1],
+				quatI16: [0, 0, 0, 32767],
+				fovDeg: 60,
+				near: 0.125,
+				far: 100,
+			},
+		],
 		entities: manifest.entities.map(({ id }) => ({
 			entityId: id,
 			pos: [0, 0, 0],
