@@ -81,11 +81,14 @@ function stubDom(navigator: object = {}) {
 		Node: FakeNode,
 		DocumentFragment: class {},
 		IntersectionObserver: class {
+			frame = 0;
 			constructor(readonly notify: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() {
-				this.notify([{ isIntersecting: true }]);
+				this.frame = requestAnimationFrame(() => this.notify([{ isIntersecting: true }]));
 			}
-			disconnect() {}
+			disconnect() {
+				cancelAnimationFrame(this.frame);
+			}
 		},
 		window: new EventTarget(),
 		navigator,
@@ -110,7 +113,7 @@ function stubDom(navigator: object = {}) {
 
 test("only visible games download video, with four times the pixel budget when expanded", async () => {
 	onTestFinished(new Manual().install().close);
-	using _dom = stubDom();
+	using dom = stubDom();
 	const connection = new Moq.Connection({ enabled: false });
 	const origin = new Moq.Origin.Producer();
 	const expanded = new Signal<string | undefined>(undefined);
@@ -118,10 +121,23 @@ test("only visible games download video, with four times the pixel budget when e
 	try {
 		game.canvas.set(document.createElement("canvas"));
 		await settle();
+		dom.frame();
 		game.dimensions.set({ width: 160, height: 144 });
 		await settle();
 		expect(game.videoDecoder.in.enabled.peek()).toBe(true);
 		expect(game.videoSource.in.target.peek()?.pixels).toBe(160 * 144);
+
+		// Expanding and collapsing the same tile must keep video running between frames.
+		const transitions: boolean[] = [];
+		const stop = game.videoDecoder.in.enabled.subscribe((enabled) => transitions.push(enabled));
+		expanded.set(game.sessionId);
+		await settle();
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(4 * 160 * 144);
+		expanded.set(undefined);
+		await settle();
+		expect(game.videoSource.in.target.peek()?.pixels).toBe(160 * 144);
+		stop();
+		expect(transitions).toEqual([]);
 
 		expanded.set("other");
 		await settle();
@@ -129,8 +145,9 @@ test("only visible games download video, with four times the pixel budget when e
 
 		expanded.set(game.sessionId);
 		await settle();
+		dom.frame();
+		await settle();
 		expect(game.videoDecoder.in.enabled.peek()).toBe(true);
-		expect(game.videoSource.in.target.peek()?.pixels).toBe(4 * 160 * 144);
 
 		Object.assign(document, { hidden: true });
 		document.dispatchEvent(new Event("visibilitychange"));

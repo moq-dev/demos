@@ -175,10 +175,12 @@ export class Game {
 		// Derive active state from expanded + hovered.
 		this.#signals.run(this.#runActive.bind(this));
 
-		// Keep the renderer's 20% viewport margin on the grid and the expanded game.
-		const visible = new Moq.Signals.Derived([expanded], (id) =>
-			id === undefined || id === sessionId ? "20%" : "never",
-		);
+		// Filter equal policies so expanding a visible tile never restarts its IntersectionObserver.
+		const visible = new Moq.Signals.Signal<Watch.Video.Visible>("20%");
+		this.#signals.run((effect) => {
+			const id = effect.get(expanded);
+			visible.set(id === undefined || id === sessionId ? "20%" : "never");
+		});
 		const audioMuted = new Moq.Signals.Derived([this.userMuted, this.active], (muted, active) => muted || !active);
 		const player = new Watch.Player({
 			origin: config.origin,
@@ -203,6 +205,20 @@ export class Game {
 
 		this.#signals.run((effect) => this.dimensions.set(nativeDimensions(effect.get(this.videoSource.out.catalog))));
 		this.#signals.run(this.#runPixelBudget.bind(this));
+
+		// Player unlocks only enabled decoders. A gesture on one tile should also unlock the
+		// others for later hover, without downloading audio. https://github.com/moq-dev/moq/issues/14935
+		this.#signals.run((effect) => {
+			const context = effect.get(player.audio.out.context);
+			if (!context || !effect.get(player.audio.source.out.config) || effect.get(player.audio.in.enabled)) return;
+
+			const unlock = () => {
+				if (context.state === "suspended") void context.resume().catch(() => {});
+			};
+			for (const event of ["pointerdown", "pointerup", "keydown", "click"]) {
+				effect.event(document, event, unlock);
+			}
+		});
 
 		// Subscribe to status track.
 		this.#signals.run(this.#runStatus.bind(this));
