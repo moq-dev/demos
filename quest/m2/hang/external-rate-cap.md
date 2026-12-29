@@ -16,6 +16,8 @@ Implementation guidance:
 - Validate against `cdn.kixel.ai` over both QUIC and WebSocket (UDP blocked) using `moq` CLI / OBS once [moq-dev/moq.pro#7971](https://github.com/moq-dev/moq.pro/issues/7971) is fixed.
 - Consider capping participants' join tokens the same way once verified, since capping external tokens alone leaves guest browser tokens uncapped.
 
+Parked: parked/m2/hang/external-rate-cap @ 5fd585a04a1eddc38580dd9e36d987b08581aefc (https://github.com/moq-dev/demos/pull/52)
+
 ## Waiting
 
 - moq-dev/moq.pro: [moq-dev/moq.pro#7971](https://github.com/moq-dev/moq.pro/issues/7971) is resolved and live `cdn.kixel.ai` accepts `publish: { path, rate }` JWTs over both QUIC/WebTransport and WebSocket without returning `unauthorized`. Check: issue #7971 is closed and a 14 Mbps test source using the 10 Mbps external token delivers ~10 Mbps on `cdn.kixel.ai` over both transports.
