@@ -2,7 +2,7 @@
 
 ## Goal
 
-From a fresh checkout with no external `moq` checkout or untracked files, `hang/app`'s `test:media`, `hang/app`'s local `smoke`, and `world/web`'s `smoke` all run and pass cleanly against a pinned `moq-relay` (using `devShells.smoke` for Playwright Chromium once [`slim-nix-shell-and-ci-workflows.md`](/quest/m2/slim-nix-shell-and-ci-workflows.md) moves `PLAYWRIGHT_BROWSERS_PATH` out of the default devShell, with `just world-smoke` building `moq-world` via the default Rust toolchain and launching Chromium via `devShells.smoke`).
+From a fresh checkout with no external `moq` checkout or untracked files, `hang/app`'s `test:media`, `hang/app`'s local `smoke`, and `world/web`'s `smoke` all run and pass cleanly against a pinned `moq-relay` (using `devShells.smoke` for Playwright Chromium with `just world-smoke` building `moq-world` via the default Rust toolchain and launching Chromium via `devShells.smoke`).
 
 ## Plan
 
@@ -25,7 +25,3 @@ Remaining work:
 ## Closes
 
 - [#10](https://github.com/moq-dev/demos/issues/10)
-
-## Related
-
-- [Remove Playwright Chromium from default nix develop and slim and cache GitHub Actions](/quest/m2/slim-nix-shell-and-ci-workflows.md) - moves `PLAYWRIGHT_BROWSERS_PATH` out of the default shell into `devShells.smoke`
