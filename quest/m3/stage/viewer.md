@@ -33,8 +33,6 @@ Implementation guidance:
 
 ## Related
 
-- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - additive parallel fixture/control hardening; all decoders converge on its record-level hostile vectors in `acceptance.md`
-
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - parallel viewer extension binding `.hang` streams onto 3D surfaces and frustums
 - [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - parallel viewer extension adding exclusive teleop leases and 3D IK/drive controls
 - [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - parallel robotics producer targeting the same Stage v1 contract
