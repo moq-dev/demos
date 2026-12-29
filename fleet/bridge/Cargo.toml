@@ -1,5 +1,8 @@
 [workspace]
 
+[profile.dev.package."*"]
+debug = false
+
 [package]
 name = "moq-fleet-bridge"
 description = "Godot fleet GPU bridge contract and Unix socket video transport"
