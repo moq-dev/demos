@@ -16,9 +16,12 @@ Implementation guidance:
 - Validate against `cdn.moq.dev` over both QUIC and WebSocket (UDP blocked) using `moq` CLI / OBS once [moq-dev/moq.pro#7971](https://github.com/moq-dev/moq.pro/issues/7971) is fixed.
 - Consider capping participants' join tokens the same way once verified, since capping external tokens alone leaves guest browser tokens uncapped.
 
+Parked: parked/m2/hang/external-rate-cap @ 5fd585a04a1eddc38580dd9e36d987b08581aefc (https://github.com/moq-dev/demos/pull/52)
+
 ## Waiting
 
 - moq-dev/moq.pro: [moq-dev/moq.pro#7971](https://github.com/moq-dev/moq.pro/issues/7971) is resolved and live `cdn.moq.dev` accepts `publish: { path, rate }` JWTs over both QUIC/WebTransport and WebSocket without returning `unauthorized`. Check: issue #7971 is closed and a 14 Mbps test source using the 10 Mbps external token delivers ~10 Mbps on `cdn.moq.dev` over both transports.
+- Maintainer: cdn.moq.dev: Investigate the live relay closing capped Hang publishers with unauthorized after connection on both QUIC and WebSocket. Keep this draft until a 14 Mbps test source using the external token delivers media at about 10 Mbps on both transports. Uncapped production ingest works and the local relay enforces both caps. Code is pushed, just ci and local Quest review passed.
 
 ## Related
 
