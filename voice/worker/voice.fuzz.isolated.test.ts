@@ -128,7 +128,11 @@ test("a hostile request mints one fresh call after Turnstile, or not at all", as
 			}
 			expect(verified).toBe(1);
 			const answered = JSON.parse(JSON.stringify(verdict)) as { success?: unknown; hostname?: unknown } | null;
-			if (answered?.success !== true || String(answered.hostname).toLowerCase() !== "moq.dev") {
+			if (
+				answered?.success !== true ||
+				typeof answered.hostname !== "string" ||
+				answered.hostname.toLowerCase() !== "moq.dev"
+			) {
 				seen.refused++;
 				expect([response.status, signed]).toEqual([403, 0]);
 				return;

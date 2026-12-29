@@ -61,7 +61,7 @@ const goodBody = fc.oneof(
 const badBody = fc.oneof(
 	fc.constantFrom("", "null", "[]", "7", '"text"', "{", '{"secret":null}', '{"secret":{}}', '{"secret":""}'),
 	fc.string({ unit: "binary" }).map((secret) => JSON.stringify({ secret: `${secret}!` })),
-	fc.string({ unit: "binary" }).map((text) => `{${text}`),
+	fc.string({ unit: "binary" }).map((text) => `{{${text}`),
 );
 const body = fc.oneof(
 	{ weight: 3, arbitrary: goodBody.map((value) => ({ ok: true, text: JSON.stringify(value) })) },
