@@ -1,4 +1,5 @@
-import type { Box, Manifest, StateCamera, StateEntity, StateFrame, Transform } from "./wire.ts";
+import {Quaternion,Vector3} from "three";
+import type { Box, Manifest, StateCamera, StateEntity, StateFrame } from "./wire.ts";
 
 export type Vec3 = [number, number, number];
 export type Quat = [number, number, number, number];
@@ -17,277 +18,163 @@ export interface CameraView extends Pose {
 
 const identity: Pose = { pos: [0, 0, 0], quat: [0, 0, 0, 1], uniformScale: 1 };
 
-function pose(value: Transform | StateEntity | StateCamera): Pose {
-	return {
-		pos: [...value.pos] as Vec3,
-		quat: [...value.quat] as Quat,
-		uniformScale: "uniformScale" in value ? value.uniformScale : 1,
-	};
+export function compose(parent:Pose,local:Pose):Pose{
+    const q=new Quaternion(...parent.quat);
+    const pos=new Vector3(...local.pos).multiplyScalar(parent.uniformScale).applyQuaternion(q).add(new Vector3(...parent.pos));
+    return {pos:pos.toArray(),quat:q.multiply(new Quaternion(...local.quat)).normalize().toArray(),uniformScale:parent.uniformScale*local.uniformScale};
 }
 
-function normalize(q: readonly number[]): Quat {
-	const length = Math.hypot(...q);
-	if (!length) return [0, 0, 0, 1];
-	return [q[0] / length, q[1] / length, q[2] / length, q[3] / length];
+export function slerp(a:Quat,b:Quat,t:number):Quat{
+    return new Quaternion(...a).slerp(new Quaternion(...b),t).toArray();
 }
 
-function multiply(a: Quat, b: Quat): Quat {
-	return normalize([
-		a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-		a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-		a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-		a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
-	]);
+function interpolate(a: Pose, b: Pose, t:number):Pose{
+    if(t>=1)return b;
+    return {pos:new Vector3(...a.pos).lerp(new Vector3(...b.pos),t).toArray(),quat:slerp(a.quat,b.quat,t),uniformScale:a.uniformScale+t*(b.uniformScale-a.uniformScale)};
 }
 
-function rotate(q: Quat, v: Vec3): Vec3 {
-	const t: Vec3 = [2 * (q[1] * v[2] - q[2] * v[1]), 2 * (q[2] * v[0] - q[0] * v[2]), 2 * (q[0] * v[1] - q[1] * v[0])];
-	return [
-		v[0] + q[3] * t[0] + q[1] * t[2] - q[2] * t[1],
-		v[1] + q[3] * t[1] + q[2] * t[0] - q[0] * t[2],
-		v[2] + q[3] * t[2] + q[0] * t[1] - q[1] * t[0],
-	];
-}
-
-/** Compose a parent world transform with a local transform exactly once. */
-export function compose(parent: Pose, local: Pose): Pose {
-	const rotated = rotate(parent.quat, [
-		local.pos[0] * parent.uniformScale,
-		local.pos[1] * parent.uniformScale,
-		local.pos[2] * parent.uniformScale,
-	]);
-	return {
-		pos: [parent.pos[0] + rotated[0], parent.pos[1] + rotated[1], parent.pos[2] + rotated[2]],
-		quat: multiply(parent.quat, local.quat),
-		uniformScale: parent.uniformScale * local.uniformScale,
-	};
-}
-
-export function lerp(a: Vec3, b: Vec3, factor: number): Vec3 {
-	return [a[0] + (b[0] - a[0]) * factor, a[1] + (b[1] - a[1]) * factor, a[2] + (b[2] - a[2]) * factor];
-}
-
-export function slerp(a: Quat, b: Quat, factor: number): Quat {
-	let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-	const target: Quat = [...b];
-	if (dot < 0) {
-		dot = -dot;
-		target[0] = -target[0];
-		target[1] = -target[1];
-		target[2] = -target[2];
-		target[3] = -target[3];
-	}
-	if (dot > 0.9995)
-		return normalize([
-			a[0] + (target[0] - a[0]) * factor,
-			a[1] + (target[1] - a[1]) * factor,
-			a[2] + (target[2] - a[2]) * factor,
-			a[3] + (target[3] - a[3]) * factor,
-		]);
-	const angle = Math.acos(Math.min(1, dot));
-	const denominator = Math.sin(angle);
-	const left = Math.sin((1 - factor) * angle) / denominator;
-	const right = Math.sin(factor * angle) / denominator;
-	return normalize([
-		a[0] * left + target[0] * right,
-		a[1] * left + target[1] * right,
-		a[2] * left + target[2] * right,
-		a[3] * left + target[3] * right,
-	]);
-}
-
-function interpolate(a: Pose, b: Pose, factor: number): Pose {
-	return {
-		pos: lerp(a.pos, b.pos, factor),
-		quat: slerp(a.quat, b.quat, factor),
-		uniformScale: a.uniformScale + (b.uniformScale - a.uniformScale) * factor,
-	};
-}
-
-function clamp(value: number, bounds: Box | undefined): number {
-	return bounds ? Math.min(bounds.max[0], Math.max(bounds.min[0], value)) : value;
+function clamp(value: number, bounds: Box | undefined, axis: number): number {
+	return bounds ? Math.min(bounds.max[axis], Math.max(bounds.min[axis], value)) : value;
 }
 
 /** State-aware camera and entity pose controller shared by the renderer and future teleop UI. */
 export class CameraController {
-	manifest: Manifest;
-	readonly entities = new Map<number, Pose>();
-	readonly cameras = new Map<number, StateCamera>();
-	readonly streamedEntities = new Set<number>();
-	readonly streamedCameras = new Set<number>();
-	#previous = new Map<number, Pose>();
-	#targetEntities = new Map<number, Pose>();
-	#previousCameras = new Map<number, StateCamera>();
-	#targetCameras = new Map<number, StateCamera>();
-	#lastTimestamp?: bigint;
-	#lastAt = 0;
-	#revision = 0;
-	#ready = false;
-	#waitingKeyframe = true;
-	#activeCamera: string;
-	#view?: CameraView;
-	#freeCam = false;
-	#freePose: Pose = { ...identity, pos: [0, 1, 3] };
-	#wasd = false;
+    readonly visibility=new Map<number,boolean>();
+    readonly #definitions=new Map<number,Manifest["entities"][number]>();
+    #targets=new Map<number,StateEntity>();
+    #cameras=new Map<number,StateCamera>();
+    #fromEntities=new Map<number,Pose>();
+    #fromCameras=new Map<number,Pose>();
+    #world=new Map<number,Pose>();
+    #lastAt=0;
+    #timestamp?:bigint;
+    #factor=1;
+    #director?:number;
+    #manual?:string;
+    #free?:CameraView;
+    #ready=false;
+    wasdCaptured=false;
 
-	constructor(manifest: Manifest) {
-		this.manifest = manifest;
-		this.#revision = manifest.revision;
-		this.#activeCamera = manifest.cameraPolicy.defaultCamera;
-	}
+    constructor(readonly manifest:Manifest){
+        for(const entity of manifest.entities)this.#definitions.set(entity.id,entity);
+    }
+    get ready(){return this.#ready;}
+    get activeCamera(){
+        return this.#manual ?? (this.#director===undefined?this.manifest.cameraPolicy.defaultCamera:this.manifest.cameras[this.#director].id);
+    }
+    get followingDirector(){return !this.#manual && !this.#free;}
+    get freeCam(){return !!this.#free;}
+    get view(){return this.#free??this.cameraView(this.activeCamera);}
 
-	setManifest(manifest: Manifest): void {
-		if (manifest.revision === this.manifest.revision) {
-			this.manifest = manifest;
-			return;
-		}
-		this.manifest = manifest;
-		this.#revision = manifest.revision;
-		this.#ready = false;
-		this.#waitingKeyframe = true;
-		this.#activeCamera = manifest.cameraPolicy.defaultCamera;
-		this.entities.clear();
-		this.cameras.clear();
-	}
+    selectCamera(id?:string){
+        if(id!==undefined && !this.manifest.cameras.some(camera=>camera.id===id))throw new Error("Unknown camera");
+        this.#manual=id;
+        this.#free=undefined;
+    }
+    setFreeCam(enabled:boolean){
+        if(!enabled){this.#free=undefined;return;}
+        if(!this.manifest.cameraPolicy.allowFreeCam || this.#free)return;
+        this.#free={...this.view};
+        this.moveFreeCam([0,0,0]);
+    }
+    moveFreeCam(delta:Vec3,quat?:Quat){
+        if(!this.#free)return;
+        const bounds=this.manifest.cameraPolicy.freeCamBounds;
+        this.#free.pos=this.#free.pos.map((v,i)=>clamp(v+delta[i],bounds,i)) as Vec3;
+        if(quat)this.#free.quat=quat;
+    }
+    invalidateGroup(){this.#ready=false;}
 
-	/** Apply a frame only after a matching keyframe has established the streamed sets. */
-	apply(frame: StateFrame, at = performance.now()): boolean {
-		if (frame.manifestRevision !== this.#revision) return false;
-		const knownEntities = new Set(this.manifest.entities.map((entity) => entity.id));
-		const knownCameras = new Set(this.manifest.cameras.map((_camera, index) => index));
-		if (
-			frame.entities.some((record) => !knownEntities.has(record.entityId)) ||
-			frame.cameras.some((record) => !knownCameras.has(record.cameraIndex))
-		)
-			throw new Error("state references an unknown record");
-		if (!frame.keyframe && (!this.#ready || this.#waitingKeyframe)) return false;
-		if (this.#lastTimestamp !== undefined && frame.timestampUs <= this.#lastTimestamp) return false;
-		if (frame.keyframe) {
-			this.streamedEntities.clear();
-			this.streamedCameras.clear();
-			for (const record of frame.entities) this.streamedEntities.add(record.entityId);
-			for (const record of frame.cameras) this.streamedCameras.add(record.cameraIndex);
-			this.#ready = true;
-			this.#waitingKeyframe = false;
-		}
-		this.#previous = new Map(this.entities);
-		this.#previousCameras = new Map(this.cameras);
-		for (const record of frame.entities) this.entities.set(record.entityId, pose(record));
-		for (const record of frame.cameras) this.cameras.set(record.cameraIndex, record);
-		this.#targetEntities = new Map(this.entities);
-		this.#targetCameras = new Map(this.cameras);
-		this.#lastTimestamp = frame.timestampUs;
-		this.#lastAt = at;
-		const directors = [...this.cameras.entries()].filter(([, record]) => (record.flags & 1) !== 0);
-		if (directors.length > 1) throw new Error("more than one director camera is active");
-		if (directors.length && !this.#freeCam) {
-			const camera = this.manifest.cameras[directors[0][0]];
-			if (camera) this.#setActive(camera.id, true);
-		}
-		return true;
-	}
+    /** Treat an entire invalid delta as a gap. No mutation until all references and flags agree. */
+    apply(frame:StateFrame,at=performance.now()){
+        if(frame.manifestRevision!==this.manifest.revision || (!frame.keyframe&&!this.#ready))return false;
+        if(this.#timestamp!==undefined && frame.timestampUs<=this.#timestamp)return false;
+        const wasReady=this.#ready;
+        this.#ready=false;
+        const next=frame.keyframe?new Map<number,StateEntity>():this.#targets;
+        for(const entity of frame.entities){
+            if(!this.#definitions.has(entity.entityId)||(!frame.keyframe&&!next.has(entity.entityId)))throw new Error("Unexpected streamed entity");
+            if(frame.keyframe)next.set(entity.entityId,entity);
+        }
+        if(frame.keyframe)for(const {id,kind} of this.manifest.entities){
+            if((kind==="dynamic"||kind==="robot")&&!next.has(id))throw new Error("Incomplete keyframe");
+        }
+        const cameras=frame.keyframe?new Map<number,StateCamera>():new Map(this.#cameras);
+        for(const camera of frame.cameras){
+            if(!this.manifest.cameras[camera.cameraIndex]||(!frame.keyframe&&!cameras.has(camera.cameraIndex)))throw new Error("Unexpected streamed camera");
+            cameras.set(camera.cameraIndex,camera);
+        }
+        let director:number|undefined;
+        for(const c of cameras.values())if(c.flags){
+            if(director!==undefined)throw new Error("Conflicting director selection");
+            director=c.cameraIndex;
+        }
 
-	/** Advance smooth interpolation. A director cut always snaps by setting factor to one. */
-	update(at = performance.now()): CameraView | undefined {
-		const hz = this.manifest.targetHz;
-		const factor = this.#lastAt ? Math.min(1, Math.max(0, ((at - this.#lastAt) / 1000) * hz)) : 1;
-		for (const [id, target] of this.#targetEntities)
-			this.entities.set(id, interpolate(this.#previous.get(id) ?? target, target, factor));
-		for (const [id, target] of this.#targetCameras) {
-			const previous = this.#previousCameras.get(id) ?? target;
-			this.cameras.set(id, {
-				...target,
-				pos: lerp(previous.pos, target.pos, factor),
-				quat: slerp(previous.quat, target.quat, factor),
-			});
-		}
-		if (this.#freeCam) return { ...this.#freePose, fovDeg: 60, near: 0.125, far: 100 };
-		const index = this.manifest.cameras.findIndex((camera) => camera.id === this.#activeCamera);
-		if (index < 0) return undefined;
-		const definition = this.manifest.cameras[index];
-		const record = this.cameras.get(index);
-		const world = record ? pose(record) : this.attachedCamera(definition);
-		this.#view = {
-			...world,
-			fovDeg: record?.fovDeg ?? definition.fovDeg,
-			near: record?.near ?? definition.near,
-			far: record?.far ?? definition.far,
-		};
-		return this.#view;
-	}
+        this.update(at);
+        this.#fromEntities=wasReady?new Map([...this.#targets.keys()].map(id=>[id,this.worldTransform(id)])):new Map();
+        const previousCameras=new Map<number,Pose>();
+        if(wasReady)for(const [index,camera] of this.#cameras)previousCameras.set(index,this.#cameraPose(camera));
+        if(director!==this.#director && director!==undefined && this.followingDirector)previousCameras.delete(director);
+        this.#fromCameras=previousCameras;
+        if(frame.keyframe)this.visibility.clear();
+        for(const entity of frame.entities){
+            next.set(entity.entityId,entity);
+            this.visibility.set(entity.entityId,!!entity.flags);
+        }
+        this.#targets=next;
+        this.#cameras=cameras;
+        this.#director=director;
+        this.#timestamp=frame.timestampUs;
+        this.#lastAt=at;
+        this.#ready=true;
+        this.update(at);
+        return true;
+    }
 
-	get activeCamera(): string {
-		return this.#activeCamera;
-	}
-	get freeCam(): boolean {
-		return this.#freeCam;
-	}
-	get ready(): boolean {
-		return this.#ready;
-	}
-	get view(): CameraView | undefined {
-		return this.#view;
-	}
-	get wasdCaptured(): boolean {
-		return this.#wasd;
-	}
-	set wasdCaptured(value: boolean) {
-		this.#wasd = value;
-	}
-	/** Discard the active group after a malformed or lost frame. */
-	invalidateGroup(): void {
-		this.#waitingKeyframe = true;
-	}
-
-	selectCamera(id: string): void {
-		this.#setActive(id, true);
-	}
-
-	setFreeCam(enabled: boolean): void {
-		if (enabled && !this.manifest.cameraPolicy.allowFreeCam) return;
-		this.#freeCam = enabled;
-	}
-
-	moveFreeCam(delta: Vec3): void {
-		if (!this.#freeCam) return;
-		this.#freePose.pos = [
-			clamp(this.#freePose.pos[0] + delta[0], this.manifest.cameraPolicy.freeCamBounds),
-			clamp(this.#freePose.pos[1] + delta[1], this.manifest.cameraPolicy.freeCamBounds),
-			clamp(this.#freePose.pos[2] + delta[2], this.manifest.cameraPolicy.freeCamBounds),
-		];
-	}
-
-	worldTransform(entityId: number): Pose {
-		const entity = this.manifest.entities.find((item) => item.id === entityId);
-		if (!entity) return { ...identity, pos: [...identity.pos] };
-		const streamed = this.entities.get(entityId);
-		if (streamed) return streamed;
-		const parent = entity.parentId === undefined ? identity : this.worldTransform(entity.parentId);
-		return compose(parent, pose(entity.initialTransform));
-	}
-
-	private attachedCamera(definition: Manifest["cameras"][number]): Pose {
-		if (definition.entityId === undefined) return { ...identity, pos: [...identity.pos] };
-		return compose(
-			this.worldTransform(definition.entityId),
-			definition.localOffset ? pose(definition.localOffset) : identity,
-		);
-	}
-
-	#setActive(id: string, snap: boolean): void {
-		if (!this.manifest.cameras.some((camera) => camera.id === id)) return;
-		this.#activeCamera = id;
-		if (snap) {
-			const index = this.manifest.cameras.findIndex((camera) => camera.id === id);
-			const target = this.#targetCameras.get(index) ?? this.cameras.get(index);
-			if (target) this.#previousCameras.set(index, target);
-			this.#lastAt = performance.now();
-		}
-	}
-}
-
-export class StageCamera extends CameraController {}
-
-export function cameraPolicyLocked(manifest: Manifest): boolean {
-	return !manifest.cameraPolicy.allowFreeCam;
+    update(at=performance.now()):CameraView{
+        this.#factor=Math.max(0,Math.min(1,(at-this.#lastAt)*this.manifest.targetHz/1000));
+        this.#world.clear();
+        return this.view;
+    }
+    #cameraPose(camera:StateCamera){
+        const target={pos:camera.pos,quat:camera.quat,uniformScale:1};
+        const from=this.#fromCameras.get(camera.cameraIndex);
+        return from?interpolate(from,target,this.#factor):target;
+    }
+    cameraView(id:string):CameraView{
+        const index=this.manifest.cameras.findIndex(c=>c.id===id);
+        const definition=this.manifest.cameras[index];
+        if(!definition)throw new Error("Unknown camera");
+        const record=this.#cameras.get(index);
+        const pose=record?this.#cameraPose(record):compose(definition.entityId===undefined?identity:this.worldTransform(definition.entityId),definition.localOffset??identity);
+        const {fovDeg,near,far}=record??definition;
+        return {...pose,fovDeg,near,far};
+    }
+    /** Cache composed poses for one draw. Even a 4096-deep hierarchy needs no recursion. */
+    worldTransform(entityId:number):Pose{
+        const chain=[];
+        let id:number|undefined=entityId;
+        let pose=identity;
+        while(id!==undefined){
+            const cached=this.#world.get(id);
+            if(cached){pose=cached;break;}
+            const target=this.#targets.get(id);
+            if(target){
+                const from=this.#fromEntities.get(id);
+                pose=from?interpolate(from,target,this.#factor):target;
+                this.#world.set(id,pose);
+                break;
+            }
+            const entity=this.#definitions.get(id);
+            if(!entity)throw new Error("Unknown entity");
+            chain.push(entity);
+            id=entity.parentId;
+        }
+        for(let i=chain.length-1;i>=0;i--){
+            const entity=chain[i];
+            pose=compose(pose,entity.initialTransform);
+            this.#world.set(entity.id,pose);
+        }
+        return pose;
+    }
 }

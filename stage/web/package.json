@@ -24,8 +24,9 @@
 		"@moq/clock": "^0.22.1",
 		"@moq/json": "^0.22.2",
 		"@moq/net": "^0.22.3",
-		"three": "^0.188.0",
+		"@noble/hashes": "^2.5.1",
 		"@sparkjsdev/spark": "^2.5.0",
+		"three": "^0.188.0",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {

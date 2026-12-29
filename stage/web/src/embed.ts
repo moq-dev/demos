@@ -7,7 +7,7 @@ import { StageRenderer } from "./renderer.ts";
 import { decodeState, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
 
 export { AssetLoader, sha256, validateAsset } from "./assets.ts";
-export { CameraController, compose, StageCamera, slerp } from "./camera.ts";
+export { CameraController, compose, slerp } from "./camera.ts";
 export { StageRenderer } from "./renderer.ts";
 export type {
 	AssetRef,
@@ -31,164 +31,139 @@ export interface StageOptions {
 	canvas?: HTMLCanvasElement;
 }
 
-/** Headless Stage viewer. It owns subscriptions and leaves the supplied connection untouched. */
+/** Stage owns its subscriptions and GPU resources. The host owns its connection. */
 export class Stage {
-	readonly broadcast: Moq.Signals.Signal<Moq.Path.Valid>;
-	readonly camera?: CameraController;
-	readonly renderer?: StageRenderer;
-	readonly stats = { stateBytes: 0, stateKbps: 0, assetBytes: 0, assetMegabytes: 0, equivalentVideoKbps: 0 };
-	#effects = new Moq.Signals.Effect();
-	#manifest?: Manifest;
-	#status?: Status;
-	#message = "Connecting…";
-	#lastBytesAt = performance.now();
-	#lastBytes = 0;
-	#closed = false;
+    readonly broadcast:Moq.Signals.Signal<Moq.Path.Valid>;
+    readonly stats={stateBytes:0,stateKbps:0,mediaKbps:0,assetBytes:0};
+    readonly #effects=new Moq.Signals.Effect();
+    #camera?:CameraController;
+    #renderer?:StageRenderer;
+    #status?:Status;
+    #message="Connecting…";
+    #assetWarning="";
+    #since=performance.now();
+    #lastBytes=0;
 
-	constructor(connection: BorrowedConnection, options: StageOptions | string = {}) {
-		const config = typeof options === "string" ? { broadcast: options } : options;
-		this.broadcast = new Moq.Signals.Signal(Moq.Path.from(config.broadcast ?? DEFAULT_BROADCAST));
-		if (config.canvas) {
-			// The renderer is created after the manifest, since camera policy and lights belong to it.
-			void this.#open(connection, config.canvas);
-		} else {
-			void this.#open(connection);
-		}
-	}
-
-	get manifest(): Manifest | undefined {
-		return this.#manifest;
-	}
-	get status(): Status | undefined {
-		return this.#status;
-	}
-	get message(): string {
-		return this.#message;
-	}
-	get ready(): boolean {
-		return !!this.#manifest && !!this.camera?.ready;
-	}
-
-	async #open(connection: BorrowedConnection, canvas?: HTMLCanvasElement): Promise<void> {
-		this.#effects.run((effect) => {
-			const origin = effect.get(connection.origin);
-			const connectionStatus = effect.get(connection.status);
-			this.#message = connectionStatus === "connecting" ? "Connecting…" : "Relay offline";
-			if (!origin || connectionStatus !== "connected") return;
-			const name = effect.get(this.broadcast);
-			const following = origin.follow(name);
-			effect.cleanup(() => following.close());
-			effect.run((session) => {
-				const active = session.get(following.active);
-				this.#message = "Producer offline";
-				if (!active) return;
-				const snapshots = new Json.Snapshot.Consumer({
-					track: active.track("manifest"),
-					schema: manifestSchema,
-					priority: 10,
-				});
-				const statuses = new Json.Snapshot.Consumer({
-					track: active.track("status"),
-					schema: statusSchema,
-					priority: 1,
-				});
-				const state = active.track("state").subscribe({
-					ranges: [{ start: { live: { min: Moq.Clock.Duration.ZERO, max: Moq.Clock.Duration.secs(1) } }, priority: 5 }],
-				});
-				const clean = () => {
-					snapshots.close();
-					statuses.close();
-					state.close();
-				};
-				session.cleanup(clean);
-				session.spawn(async () => {
-					try {
-						const snapshot = await snapshots.latest();
-						if (!snapshot || session.abort.aborted) {
-							this.#message = "Manifest unavailable";
-							return;
-						}
-						this.#manifest = snapshot.value;
-						const controller = new CameraController(snapshot.value);
-						(this as { camera?: CameraController }).camera = controller;
-						const renderer = canvas ? new StageRenderer(snapshot.value, { canvas }) : undefined;
-						(this as { renderer?: StageRenderer }).renderer = renderer;
-						const assets = new AssetLoader(active, snapshot.value);
-						for (const entity of snapshot.value.entities)
-							if (entity.proxyBox && renderer) renderer.setProxy(entity.id, entity.proxyBox);
-						// Coarse subscriptions are intentionally started first. Fine loads are best effort and
-						// never remove a visible coarse asset when a slow link cannot finish.
-						for (const id of Object.keys(snapshot.value.assets)) {
-							void assets
-								.load(id, "coarse")
-								.then((loaded) => {
-									this.stats.assetBytes += loaded.bytes.byteLength;
-									this.stats.assetMegabytes = this.stats.assetBytes / 1e6;
-									if (renderer) void renderer.setAsset(id, loaded, snapshot.value.assets[id].kind);
-								})
-								.catch(() => undefined);
-						}
-						this.#message = "Waiting for state…";
-						await this.#readState(state, controller, renderer, session.abort);
-					} catch (error) {
-						if (!session.abort.aborted) this.#message = error instanceof Error ? error.message : "Invalid Stage";
-					}
-				});
-				session.spawn(async () => {
-					try {
-						for (;;) {
-							const snapshot = await statuses.next();
-							if (!snapshot || session.abort.aborted) break;
-							this.#status = snapshot.value;
-							this.stats.equivalentVideoKbps = snapshot.value.equivalentVideoKbps;
-						}
-					} catch {
-						if (!session.abort.aborted) this.#status = undefined;
-					}
-				});
-			});
-		});
-	}
-
-	async #readState(
-		track: Moq.Track.Subscriber,
-		controller: CameraController,
-		renderer: StageRenderer | undefined,
-		signal: AbortSignal,
-	): Promise<void> {
-		for (;;) {
-			const group = await track.recvGroup();
-			if (!group || signal.aborted) return;
-			try {
-				const frame = await group.readFrame();
-				if (!frame) continue;
-				const decoded = decodeState(frame.payload);
-				this.stats.stateBytes += frame.payload.byteLength;
-				const now = performance.now();
-				if (now - this.#lastBytesAt >= 1000) {
-					this.stats.stateKbps = ((this.stats.stateBytes - this.#lastBytes) * 8) / (now - this.#lastBytesAt);
-					this.#lastBytesAt = now;
-					this.#lastBytes = this.stats.stateBytes;
-				}
-				if (controller.apply(decoded, now)) {
-					this.#message = "";
-					renderer?.applyState(decoded, now);
-				}
-			} catch {
-				// Malformed frames invalidate the current group. The next keyframe restores it.
-				controller.invalidateGroup();
-			} finally {
-				group.close();
-			}
-		}
-	}
-
-	close(): void {
-		if (this.#closed) return;
-		this.#closed = true;
-		this.#effects.close();
-		this.renderer?.close();
-	}
+    constructor(connection:BorrowedConnection,options:StageOptions={}){
+        this.broadcast=new Moq.Signals.Signal(Moq.Path.from(options.broadcast??DEFAULT_BROADCAST));
+        this.#effects.run(effect=>{
+            const origin=effect.get(connection.origin);
+            const status=effect.get(connection.status);
+            this.#message=status==="connecting"?"Connecting…":"Relay offline";
+            if(!origin||status!=="connected")return;
+            const following=origin.follow(effect.get(this.broadcast));
+            effect.cleanup(()=>following.close());
+            effect.run(session=>{
+                const active=session.get(following.active);
+                this.#message="Producer offline";
+                if(!active)return;
+                this.#message="Waiting for manifest…";
+                const manifests=new Json.Snapshot.Consumer({track:active.track("manifest"),schema:manifestSchema,priority:3});
+                const statuses=new Json.Snapshot.Consumer({track:active.track("status"),schema:statusSchema,priority:2});
+                const state=active.track("state").subscribe({ranges:[{start:{live:{min:Moq.Clock.Duration.ZERO,max:Moq.Clock.Duration.secs(1)}},priority:3}]}).ordered();
+                let loader:AssetLoader|undefined;
+                session.cleanup(()=>{
+                    state.close();
+                    statuses.close();
+                    manifests.close();
+                    loader?.close();
+                    this.#renderer?.close(false);
+                    this.#renderer=undefined;
+                    this.#camera=undefined;
+                    this.#assetWarning="";
+                    this.#status=undefined;
+                    this.stats.stateBytes=this.stats.stateKbps=this.stats.mediaKbps=this.stats.assetBytes=this.#lastBytes=0;
+                    this.#since=performance.now();
+                });
+                session.spawn(async()=>{
+                    try{
+                        for await(const snapshot of statuses){
+                            if(session.abort.aborted)return;
+                            this.#status=snapshot.value;
+                        }
+                    }catch{
+                        if(!session.abort.aborted)this.#status=undefined;
+                    }finally{statuses.close();}
+                });
+                session.spawn(async()=>{
+                    try{
+                        for await(const {value:manifest} of manifests){
+                            if(session.abort.aborted)return;
+                            if(this.manifest && manifest.revision<=this.manifest.revision)continue;
+                            loader?.close();
+                            this.#renderer?.close(false);
+                            const camera=new CameraController(manifest);
+                            this.#camera=camera;
+                            this.#message="Waiting for keyframe…";
+                            this.#assetWarning="";
+                            const renderer=options.canvas?new StageRenderer(camera,options.canvas):undefined;
+                            this.#renderer=renderer;
+                            const assets=new AssetLoader(active,manifest,n=>{this.stats.assetBytes+=n;});
+                            loader=assets;
+                            session.spawn(()=>assets.stream(async(id,loaded)=>{
+                                await renderer?.setAsset(id,loaded);
+                            },(id,error)=>{
+                                console.warn("Stage asset unavailable",id,error);
+                                this.#assetWarning=manifest.assets[id].kind==="spz"?"Splats unavailable · mesh view":"Some geometry unavailable";
+                            }));
+                        }
+                    }catch(error){
+                        if(!session.abort.aborted){
+                            console.warn("Stage manifest unavailable",error);
+                            this.#message="Invalid or unavailable manifest";
+                            state.close();
+                        }
+                    }finally{manifests.close();}
+                });
+                session.spawn(async()=>{
+                    let current:bigint|undefined;
+                    try{
+                        for(;;){
+                            const frame=await state.readFrame();
+                            if(session.abort.aborted)return;
+                            if(!frame){this.#message="State offline";return;}
+                            this.stats.stateBytes+=frame.payload.byteLength;
+                            this.sample();
+                            const camera=this.#camera;
+                            if(!camera)continue;
+                            // Skip a group that beats its manifest. Only frame zero can restart playback.
+                            if(frame.frame!==0 && current!==frame.group)continue;
+                            try{
+                                const decoded=decodeState(frame.payload);
+                                if(decoded.keyframe!==(frame.frame===0) || !camera.apply(decoded))throw new Error("Missing matching keyframe");
+                                current=frame.group;
+                                this.#message="";
+                            }catch{
+                                camera.invalidateGroup();
+                                current=undefined;
+                                this.#message="Waiting for keyframe…";
+                            }
+                        }
+                    }catch{
+                        if(!session.abort.aborted)this.#message="State offline";
+                    }finally{state.close();}
+                });
+            });
+        });
+    }
+    get manifest():Manifest|undefined{return this.#camera?.manifest;}
+    get camera(){return this.#camera;}
+    get renderer(){return this.#renderer;}
+    get status(){return this.#status;}
+    get ready(){return !!this.#camera?.ready;}
+    get message(){return this.#renderer?.warning || this.#message || this.#assetWarning;}
+    sample(now=performance.now()){
+        const elapsed=now-this.#since;
+        if(elapsed>=1000){
+            this.stats.stateKbps=8*(this.stats.stateBytes-this.#lastBytes)/elapsed;
+            this.#lastBytes=this.stats.stateBytes;
+            this.#since=now;
+        }
+        return this.stats;
+    }
+    close(){
+        this.#renderer?.close();
+        this.#effects.close();
+    }
 }
-
 export default Stage;
