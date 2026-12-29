@@ -6,7 +6,7 @@ Bind `manifest.videoTextures` entries in `@moq/demo-stage` (`stage/web/src/video
 
 ## Plan
 
-Runs in parallel with [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) and concurrently with [`mujoco.md`](/quest/m3/stage/mujoco.md) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
+Runs in parallel with [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md) once core [`viewer.md`](/quest/m3/stage/viewer.md) lands.
 
 Implementation guidance:
 - **Video texture manager (`stage/web/src/video.ts`):**
@@ -25,5 +25,4 @@ Implementation guidance:
 ## Related
 
 - [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - sibling parallel viewer extension
-- [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - publishes `--camera-video` and `--video-broadcast` video texture bindings
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - verifies live video texture playback end-to-end against MuJoCo and Godot
