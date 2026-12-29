@@ -1,6 +1,6 @@
 {
 	// Check the configuration file schema, the main reason why we're not using TOML.
-	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"$schema": "https://unpkg.com/wrangler@4.173.1/config-schema.json",
 
 	// Default configuration for local development
 	"name": "moq-watch-local",

@@ -373,11 +373,7 @@ export class Space {
 				});
 
 				effect.run((effect) => {
-					this.#gesture.settle({
-						handle,
-						position: effect.get(source.location.window.position),
-						applied: effect.get(source.location.window.applied),
-					});
+					this.#gesture.settle(handle, effect.get(source.location.window.applied));
 				});
 			});
 		}

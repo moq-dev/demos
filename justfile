@@ -181,9 +181,8 @@ boy-web url='http://localhost:4443':
 boy-start rom url='http://localhost:4443' *args:
     cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost {{ args }}
 
-[working-directory("boy/web")]
 boy-deploy:
-    bun wrangler deploy
+    nix develop .#web --command wrangler deploy --cwd boy/web
 
 # Run browser tests in the Chromium shell when the build shell omits it.
 _smoke directory script:
@@ -232,10 +231,8 @@ hang-dev:
 hang-build:
     bun run build
 
-[working-directory("hang/app")]
-hang-deploy:
-    bun run build
-    bun wrangler deploy --env live
+hang-deploy: hang-build
+    nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
 # --- moq.pub & moq.watch ---
 
@@ -251,11 +248,9 @@ watch-dev:
 sites-build mode="staging":
     bun run "build:{{ mode }}"
 
-[working-directory("sites")]
-sites-deploy mode="staging":
-    bun run "build:{{ mode }}"
-    bun wrangler deploy --config pub/wrangler.jsonc --env "{{ mode }}"
-    bun wrangler deploy --config watch/wrangler.jsonc --env "{{ mode }}"
+sites-deploy mode="staging": (sites-build mode)
+    nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
+    nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
 # Godot Forward+ handle and synchronization probe.

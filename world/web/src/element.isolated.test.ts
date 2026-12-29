@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
-import type * as Moq from "@moq/net";
+import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
 import type { World } from "./world.ts";
 
@@ -19,7 +19,7 @@ const worlds: World[] = [];
 const view = await import("./view.ts");
 const { mount } = view;
 mock.module("./view.ts", () => ({
-	mount: (root: ShadowRoot, connection: Moq.Connection, open: (canvas: HTMLCanvasElement) => World) =>
+	mount: (root: ShadowRoot, connection: BorrowedConnection, open: (canvas: HTMLCanvasElement) => World) =>
 		mount(root, connection, (canvas) => {
 			const world = open(canvas);
 			worlds.push(world);
@@ -35,10 +35,29 @@ test("the element registers and observes its attributes", () => {
 		"url",
 		"compact",
 		"paused",
+		"full",
 		"broadcast",
 		"viewer-prefix",
 		"single-viewer",
 	]);
+});
+
+test("world properties mirror paths and flags and refuse invalid writes", () => {
+	const el = new MoqWorld();
+	document.body.append(el);
+	expect(() => {
+		el.viewerPrefix = "/bad";
+	}).toThrow();
+	expect(el.connection.enabled.peek()).toBe(false);
+	el.viewerPrefix = "control";
+	el.broadcast = "player";
+	el.singleViewer = true;
+	expect(el.connection.enabled.peek()).toBe(true);
+	expect(el.getAttribute("viewer-prefix")).toBe("control");
+	expect(el.getAttribute("broadcast")).toBe("player");
+	expect(el.hasAttribute("single-viewer")).toBe(true);
+	el.removeAttribute("single-viewer");
+	expect(el.singleViewer).toBe(false);
 });
 
 test("the connection is open only while the element is in a document", async () => {

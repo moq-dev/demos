@@ -1,6 +1,6 @@
+import { media } from "@moq-demos/ui/vite-plugin-moq-assets";
 import { defineConfig } from "vite";
 import { routing } from "../lib/dev";
-import { media } from "../lib/media.ts";
 
 // moq.watch — a static Vite build of the @moq/watch player. The Worker in
 // ../lib/worker.ts serves the dist/ output.

@@ -26,7 +26,7 @@ export default class MoqCarla extends EmbedElement {
 			name: "CARLA",
 			css,
 			connect: (enabled) => new Moq.Connection({ enabled: PREVIEW ? false : enabled }),
-			play: ({ root, connection, compact }) => mount(root, connection, compact),
+			play: mount,
 		});
 	}
 }

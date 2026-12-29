@@ -5,7 +5,8 @@
 //! the GPU. Unsupported devices and failed GPU operations are errors.
 //!
 //! - [`Bridge`] listens for the worker and owns the streams. The CARLA plugin
-//!   holds one per process through the C ABI in `carla/include/carla_bridge.h`.
+//!   holds one per process through `carla/include/carla_bridge.h`. Other
+//!   producers own explicit handles via `include/gpu_bridge.h`.
 //! - A stream is one worker broadcast (`truck1/front`) with its renditions,
 //!   demand and encoders. Cameras register as sources of a stream by name.
 //! - A [`Source`] is one camera's bounded set of exportable image slots.

@@ -3,14 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, createServer } from "vite";
-import { media, prebuilt } from "./media";
+import { media, prebuilt } from "./vite-plugin-moq-assets";
 
 const LIBAV = [/^libav-.*\.wasm\.mjs$/, /^libav-.*\.wasm\.wasm$/];
 const sites = [
-	{ pkg: "@moq/watch", root: join(import.meta.dir, "../watch"), files: [/^render-worklet\.js$/, ...LIBAV] },
+	{ pkg: "@moq/watch", root: join(import.meta.dir, "../../../sites/watch"), files: [/^render-worklet\.js$/, ...LIBAV] },
 	{
 		pkg: "@moq/publish",
-		root: join(import.meta.dir, "../pub"),
+		root: join(import.meta.dir, "../../../sites/pub"),
 		files: [/^capture-worklet\.js$/, /^capture-worker\.js$/, ...LIBAV],
 	},
 ];
