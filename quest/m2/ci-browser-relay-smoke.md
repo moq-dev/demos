@@ -25,4 +25,4 @@ Implementation guidance:
 ## Related
 
 - [Add simulated 3s network drop test to Voice AI](/quest/m2/voice-network-freeze.md) - benefits directly from the real-relay `voice-smoke` harness
-- [Add transparent, control-free OBS Browser Source mode to moq.watch](/quest/m2/moq-watch-obs-source.md) - touches `sites/watch` and can extend `sites/smoke.ts`
+- [OBS Browser Source mode for moq.watch](https://github.com/moq-dev/demos/pull/77) - touches `sites/watch` and can extend `sites/smoke.ts`

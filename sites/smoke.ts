@@ -205,20 +205,17 @@ try {
 		await Promise.all([plays(watch), loads(watch, RENDER)]);
 	});
 
-	// This checkout decides whether the OBS page must exist, so a broken route cannot skip its check.
-	if (await Bun.file(new URL("watch/obs.html", import.meta.url)).exists()) {
-		await step("moq.watch plays it on the transparent ?obs=1 page", async () => {
-			const obs = await open(chromium, "obs", url(watchOrigin, path, { obs: "1" }));
-			await Promise.all([plays(obs), loads(obs, RENDER)]);
-			const backgrounds = await obs.evaluate(() =>
-				[document.documentElement, document.body].map((element) => getComputedStyle(element).backgroundColor),
-			);
-			if (backgrounds.some((color) => color !== "rgba(0, 0, 0, 0)")) {
-				throw new Error(`the OBS page is not transparent: ${backgrounds.join(", ")}`);
-			}
-			if (await obs.locator("moq-watch-ui").count()) throw new Error("the OBS page shows player controls");
-		});
-	}
+	await step("moq.watch plays it on the transparent ?obs=1 page", async () => {
+		const obs = await open(chromium, "obs", url(watchOrigin, path, { obs: "1" }));
+		await Promise.all([plays(obs), loads(obs, RENDER)]);
+		const backgrounds = await obs.evaluate(() =>
+			[document.documentElement, document.body].map((element) => getComputedStyle(element).backgroundColor),
+		);
+		if (backgrounds.some((color) => color !== "rgba(0, 0, 0, 0)")) {
+			throw new Error(`the OBS page is not transparent: ${backgrounds.join(", ")}`);
+		}
+		if (await obs.locator("moq-watch-ui").count()) throw new Error("the OBS page shows player controls");
+	});
 	console.info("smoke passed");
 } catch (error) {
 	console.error(`smoke failed at step "${current}"`);

@@ -26,4 +26,4 @@ Implementation guidance:
 ## Related
 
 - [Add cross-language differential and property tests for wire protocols](/quest/m2/wire-differential-fuzzing.md) - companion property/differential suite for binary & JSON wire formats
-- [Add transparent, control-free OBS Browser Source mode to moq.watch](/quest/m2/moq-watch-obs-source.md) - adds strict `#jwt=` fragment auth and secret-redaction paths in `sites/`
+- [OBS Browser Source mode for moq.watch](https://github.com/moq-dev/demos/pull/77) - adds strict `#jwt=` fragment auth and secret-redaction paths in `sites/`
