@@ -6,7 +6,7 @@ Ship the core embeddable browser package `@moq/demo-stage` (`stage/web`, exporti
 
 ## Plan
 
-Runs in parallel with [`mujoco.md`](/quest/m3/stage/mujoco.md) and [`godot.md`](/quest/m3/stage/godot.md). Live MoQ video textures and interactive robot teleop layer cleanly on top in parallel via [`video-textures.md`](/quest/m3/stage/video-textures.md) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md).
+Runs in parallel with [`mujoco.md`](/quest/m3/stage/mujoco.md). Live MoQ video textures and interactive robot teleop layer cleanly on top in parallel via [`video-textures.md`](/quest/m3/stage/video-textures.md) and [`teleop-ui.md`](/quest/m3/stage/teleop-ui.md).
 
 Implementation guidance:
 - **Wire codec (`stage/web/src/wire.ts`):**
@@ -36,5 +36,4 @@ Implementation guidance:
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - parallel viewer extension binding `.hang` streams onto 3D surfaces and frustums
 - [Add interactive robot teleop and 3D IK gizmo to @moq/demo-stage](/quest/m3/stage/teleop-ui.md) - parallel viewer extension adding exclusive teleop leases and 3D IK/drive controls
 - [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - parallel robotics producer targeting the same Stage v1 contract
-- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel game-engine producer targeting the same Stage v1 contract
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - exercises the full viewer against both live producers
