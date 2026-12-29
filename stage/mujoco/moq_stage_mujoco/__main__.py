@@ -18,10 +18,9 @@ from .simulator import HZ, Simulation
 log = logging.getLogger(__name__)
 
 
-async def controls(publisher: Publisher, broadcast: Any, agent: str, pilot: str) -> None:
+async def controls(publisher: Publisher, broadcast: Any, agent: str, publication: Publication) -> None:
     import moq  # type: ignore[import-not-found]
 
-    publication = Publication(pilot)
     lease = publisher.leases[agent]
     try:
         subscription = moq.Subscription(
@@ -35,7 +34,8 @@ async def controls(publisher: Publisher, broadcast: Any, agent: str, pilot: str)
                             frame = await group.read_frame()
                             if frame is None or await group.read_frame() is not None:
                                 continue
-                    except TimeoutError:
+                    except (TimeoutError, moq.Error):
+                        # A lost group must not end the pilot. The track reports its own end.
                         continue
                 command = parse_control(frame.payload, agent)
                 if (
@@ -45,7 +45,7 @@ async def controls(publisher: Publisher, broadcast: Any, agent: str, pilot: str)
                 ):
                     publisher.scene.simulation.respawn(agent)
     except moq.Error as error:
-        log.info("control track for %s ended (%s)", pilot, error)
+        log.info("control track for %s ended (%s)", publication.pilot, error)
     finally:
         lease.close(publication)
 
@@ -54,8 +54,9 @@ async def follow(client: Any, publisher: Publisher, path: str, agent: str, pilot
     import moq  # type: ignore[import-not-found]
 
     # Every new availability denotes a different publisher, even at the same pilot path.
+    lease = publisher.leases[agent]
+    runs: dict[Publication, asyncio.Task[None]] = {}
     async with client.follow(path) as following, asyncio.TaskGroup() as tasks:
-        run = None
         while True:
             try:
                 broadcast = await following.available()
@@ -64,12 +65,15 @@ async def follow(client: Any, publisher: Publisher, path: str, agent: str, pilot
                     return
                 log.info("pilot %s unavailable (%s)", pilot, error)
                 broadcast = None
-            if run:
-                run.cancel()
-                await asyncio.gather(run, return_exceptions=True)
-                run = None
+            # Anyone can publish at a visible pilot path. The leaseholder keeps its run until
+            # its own track ends, so a copy cannot release or take the lease.
+            replaced = [publication for publication in runs if lease.owner is not publication]
+            for publication in replaced:
+                runs[publication].cancel()
+            await asyncio.gather(*(runs.pop(publication) for publication in replaced), return_exceptions=True)
             if broadcast is not None:
-                run = tasks.create_task(controls(publisher, broadcast, agent, pilot))
+                publication = Publication(pilot)
+                runs[publication] = tasks.create_task(controls(publisher, broadcast, agent, publication))
 
 
 async def discover(client: Any, publisher: Publisher, name: str) -> None:

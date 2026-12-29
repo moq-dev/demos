@@ -58,22 +58,28 @@ class Simulation:
     def respawn(self, agent: str) -> None:
         d = self.data
         if agent == "arm":
-            self.phase = 0.0
             self.point = HOME
             self.grip = 0.0
             d.qpos[:8] = d.ctrl[:] = ik(HOME, 0)
             d.qvel[:8] = 0
-            for name in ("parcel", "spare"):
-                joint = int(self.model.body(name).jntadr[0])
-                offset = self.model.jnt_qposadr[joint]
-                d.qpos[offset : offset + 7] = self.model.qpos0[offset : offset + 7]
-                velocity = self.model.jnt_dofadr[joint]
-                d.qvel[velocity : velocity + 6] = 0
+            self._restart()
         else:
             # Last seven scalar joints are the rover's planar base and four wheels.
             d.qpos[-7:] = (0, -RADIUS, 0, 0, 0, 0, 0)
             d.qvel[-7:] = 0
             self.speed = self.spin = 0.0
+
+    def _restart(self) -> None:
+        """Begin the routine again with its props back on their pads."""
+        d = self.data
+        self.phase = 0.0
+        self.displaced = False
+        for name in ("parcel", "spare"):
+            joint = int(self.model.body(name).jntadr[0])
+            offset = self.model.jnt_qposadr[joint]
+            d.qpos[offset : offset + 7] = self.model.qpos0[offset : offset + 7]
+            velocity = self.model.jnt_dofadr[joint]
+            d.qvel[velocity : velocity + 6] = 0
 
     def _drive(self, lease: Lease, dt: float) -> None:
         x, y, yaw = self.data.qpos[-7:-4]
@@ -103,13 +109,19 @@ class Simulation:
         dt = self.model.opt.timestep
         arm = leases["arm"]
         while self.data.time + dt / 2 < self.ticks / HZ:
-            if not arm.owner:
+            if self.displaced and not arm.owner and self.point == HOME and self.grip == 0:
+                self._restart()
+            if arm.owner:
+                self.displaced = True
+                goal, grip = self.point, self.grip
+                if arm.motion and arm.motion.target:
+                    goal, grip = arm.motion.target, arm.motion.gripper
+            elif self.displaced:
+                # A pilot may have moved the props. Clear the bench before resetting them.
+                goal, grip = HOME, 0.0
+            else:
                 goal, grip = routine(self.phase)
                 self.phase += dt
-            elif arm.motion and arm.motion.target:
-                goal, grip = arm.motion.target, arm.motion.gripper
-            else:
-                goal, grip = self.point, self.grip
             fraction = min(1.0, dt * 0.75 / max(1e-10, dist(self.point, goal)))
             x, y, z = (v + (w - v) * fraction for v, w in zip(self.point, goal, strict=True))
             self.point = x, y, z

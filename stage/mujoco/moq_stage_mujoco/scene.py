@@ -73,9 +73,20 @@ class Scene:
                 "meshName": "screen",
                 "broadcast": video,
             }
-            if wrist:
-                texture.update(aspect=4 / 3, rendition="main", frustumCameraId="arm/wrist")
             textures.append(texture)
+            if wrist:
+                texture.update(aspect=4 / 3, rendition="main")
+                # A frustum binding draws on the camera's billboard instead of the target mesh.
+                textures.append(
+                    {
+                        "id": "pov",
+                        "targetEntityId": int(model.camera("wrist").bodyid[0]),
+                        "broadcast": video,
+                        "aspect": 4 / 3,
+                        "rendition": "main",
+                        "frustumCameraId": "arm/wrist",
+                    }
+                )
         box = {"min": [-4, 0, -4], "max": [4, 4, 4]}
         self.manifest = {
             "version": 1,
