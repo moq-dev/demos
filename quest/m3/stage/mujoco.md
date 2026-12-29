@@ -34,11 +34,9 @@ Implementation guidance:
   - Wire offline Python checks (`ruff`, `pyright`, `pytest` covering bidirectional coordinate conversion, binary `state` and JSON compatibility with `stage/fixtures/` golden vectors from [the Stage v1 contract](/stage/README.md), lease arbitration/hijack prevention/idle timeout/estop-clear/watchdog handback, and demand parking including camera video demand) into `justfile` (`just check-stage`, called from `just check`, plus `just stage-mujoco`). Follow `carla/sim/tests/conftest.py` by stubbing `moq` and `mujoco` in unit tests so `just ci` runs offline without the MuJoCo/MoQ venv.
   - Exercise `moq-stage-mujoco` against a local `moq-relay` verifying live `manifest`, SHA-256 `assets/{sha256}`, 30 Hz binary `state` keyframes/deltas, `status`, demand park/wake, exclusive teleop lease round-trips, and both `--video-broadcast` and `--camera-video` tracks cleanly (real browser `<moq-stage>` visual verification, screenshots, and `stage/README.md` bitrate benchmarks run in [`acceptance.md`](/quest/m3/stage/acceptance.md)).
 
-## Required
-
-- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - provides the complete record-level hostile vectors and compact overflow fixture format before MuJoCo's codec is written
-
 ## Related
+
+- [Harden Stage v1 fixtures and align ControlPublisher microsecond timestamps](/quest/m3/stage/contract-hardening.md) - additive parallel fixture/control hardening; all decoders converge on its record-level hostile vectors in `acceptance.md`
 
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer implementing the same Stage v1 contract
 - [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel second engine adapter proving the same wire contract
