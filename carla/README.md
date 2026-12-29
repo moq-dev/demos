@@ -18,9 +18,11 @@ accepted on `status`, which every viewer reads.
 ## Running locally
 
 Needs a Linux host with an NVIDIA GPU and podman; the repo's dev shell
-(`nix develop`, or direnv) provides everything else. Build the patched
-simulator image from [`build/`](build/) and create the worker's virtualenv
-once, then run the simulator, worker, and web player against a MoQ relay:
+(`nix develop`, or direnv) provides everything else. Building the simulator
+image from [`build/`](build/) also needs `gh` signed in to a GitHub account
+[linked to Epic Games](https://www.epicgames.com/account/connections) and about
+60 GB of free disk. Build the image and create the worker's virtualenv once,
+then run the simulator, worker, and web player against a MoQ relay:
 
 ```bash
 just carla build                       # prints the image tag
@@ -34,9 +36,11 @@ just carla web                         # terminal 3: web player
 `just carla cdi` generates the rootless `nvidia.com/gpu` CDI device the
 container runs with, from Nix's `nvidia-ctk` or, on a host without Nix, the
 distro's; rerun it after a driver update, and `just carla server`
-refuses a stale one. On a SELinux host the container runs with
-`label=disable`, because SELinux denies `/dev/nvidia*` in a way that looks like
-a missing driver.
+refuses a stale one. For rootless Podman to find `~/.config/cdi`, set
+`cdi_spec_dirs = ["/etc/cdi", "/var/run/cdi", "<your home>/.config/cdi"]` under
+`[engine]` in `~/.config/containers/containers.conf`. On a SELinux host the
+container runs with `label=disable`, because SELinux denies `/dev/nvidia*` in a
+way that looks like a missing driver.
 
 The launchers also read `CARLA_*` settings from `carla.env` (see
 [Keeping it running](#keeping-it-running)), so an image pinned there needs no

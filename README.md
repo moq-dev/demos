@@ -36,7 +36,7 @@ just ci
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
 
-All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts embeddable `@moq/demo-*` packages from this repository as a git submodule.
+All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, `@moq/demo-world`, and `@moq/demo-voice` from this repository as a git submodule.
 
 See [`VISION.md`](VISION.md) for scope and principles, and [Embedding a demo](shared/ui/EMBED.md) to mount a demo on your own page.
 

@@ -2,18 +2,7 @@
 
 A crowd-controlled Game Boy Color and NES emulator that streams video and audio over [Media over QUIC](https://moq.dev).
 
-Viewers connect via the `<moq-boy>` element in [`../web/`](../web/) (`@moq/demo-boy`), watch with sub-second latency, and share button inputs. The emulator auto-pauses when nobody is watching. See [`../README.md`](../README.md) for the full demo overview and ROM Worker setup.
-
-## Consoles
-
-The ROM's extension picks the console:
-
-| ROM | Console | Controllers |
-| --- | --- | --- |
-| `.gb`, `.gbc` | Game Boy Color, 160×144 | 1 |
-| `.nes` | NES, 256×240 | 2, or 1 to 4 with `--controllers` |
-
-Everyone on a controller shares it: a button is pressed while any of them holds it. Viewers of an NES game pick which controller to play, and resetting it takes a majority of the players.
+Viewers connect via the `<moq-boy>` element in [`../web/`](../web/) (`@moq/demo-boy`), watch with sub-second latency, and share button inputs. The emulator auto-pauses when nobody is watching. See [`../README.md`](../README.md) for supported consoles, reset voting, controls, and ROM hosting.
 
 ## Usage
 

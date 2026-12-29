@@ -45,10 +45,10 @@ just -f hang/dev/justfile auth       # moq auth verifier on 127.0.0.1:4440
 | `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` (`wrangler deploy --env live`) |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
 | `bun run --cwd hang/app test` | Worker, dev middleware, and happy-dom app unit tests |
-| `bun run --cwd hang/app test:media` | Playwright Chromium end-to-end media tests |
-| `bun run --cwd hang/app smoke` | Playwright smoke test |
+| `bun run --cwd hang/app test:media` | Playwright Chromium end-to-end media tests (requires `moq-relay` on `PATH`) |
+| `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |
 
-Pushes to `main` touching `hang/**` deploy automatically to `hang.live` via [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
+Any push to `main` matching the paths in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys `hang.live` (live) and `moq.pub` / `moq.watch` (staging).
 
 ## License
 

@@ -40,8 +40,8 @@ loads a map, moves trucks, or changes world/render settings. `--carla-host`,
 `--carla-port`, `--timeout`, `--resolution`, `--padding`, `--ground-z`, `--fov`,
 and `--out` allow an explicit capture configuration. The frame wait defaults to 30 seconds.
 
-Copy both `<Town>.aerial.png` and `<Town>.aerial.json` into this directory.
-The manifest's `image` is a relative basename and `bbox` is
+By default this writes `<Town>.aerial.png` and `<Town>.aerial.json` into this
+directory. The manifest's `image` is a relative basename and `bbox` is
 `[minX, minY, maxX, maxY]` in world metres, with +x right and +y down. It also
 records `name`, image `width`/`height`, `groundZ`, the camera transform and FOV,
 and the simulator `frame`. The PNG and manifest are a pair: ship them together.

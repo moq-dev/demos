@@ -58,15 +58,15 @@ capture/synchronization):
 
 | Backend | Resolution | p50 | p95 | p99 |
 | --- | --- | ---: | ---: | ---: |
-| AMD RADV (`vulkan-video`) | 1280×720 | 1.424 ms | 3.816 ms | 5.193 ms |
-| AMD RADV (`vulkan-video`) | 426×240 | 0.933 ms | 2.598 ms | 6.348 ms |
+| AMD RADV (`vulkan`) | 1280×720 | 1.424 ms | 3.816 ms | 5.193 ms |
+| AMD RADV (`vulkan`) | 426×240 | 0.933 ms | 2.598 ms | 6.348 ms |
 | NVIDIA RTX 3070 Ti (`nvenc`) | 1280×720 | 4.880 ms | 7.923 ms | 8.111 ms |
 | NVIDIA RTX 3070 Ti (`nvenc`) | 426×240 | 1.315 ms | 5.912 ms | 7.103 ms |
 
 ## Checks
 
 - `just fleet-bridge-check` (Linux) — formatting, clippy, and unit tests for `bridge/`.
-- `just fleet-bridge-gpu` (Linux + Weston + Vulkan GPU) — runs the ignored Forward+ probe verifying live texture/queue handles, usage bits, and headless behavior.
+- `just fleet-bridge-gpu` (Linux + Weston + Vulkan GPU) — runs the ignored Forward+ probe and checks that it reports a `RenderingDevice`, texture/queue handles, usage bits, and the missing synchronization APIs.
 - [`bridge/examples/smoke.rs`](bridge/examples/smoke.rs) — round-trips the Unix socket protocol vectors.
 
 A live decode acceptance check (local `moq-relay` + bridge Annex-B frames inspected with `moq watch` or `@moq/watch`) remains blocked until the Godot synchronization boundary lands.
