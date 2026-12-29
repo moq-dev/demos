@@ -89,9 +89,7 @@ export default function Create(): JSX.Element {
 
 			<Switch
 				fallback={
-					<div class="text-gray-400 text-sm text-center">
-						type a room name to join it, or start a random one
-					</div>
+					<div class="text-gray-400 text-sm text-center">type a room name to join it, or start a random one</div>
 				}
 			>
 				<Match when={roomNameError()}>
@@ -108,8 +106,7 @@ export default function Create(): JSX.Element {
 						<span class="icon-[mdi--information-outline] text-link-hue" />
 						<span class="text-link-hue font-medium">Hangs are public</span>
 						<span class="text-gray-400 text-sm col-start-2">
-							Anybody with this URL can join. Use something cool and unique if you want to keep strangers
-							out.
+							Anybody with this URL can join. Use something cool and unique if you want to keep strangers out.
 						</span>
 					</div>
 				</Match>

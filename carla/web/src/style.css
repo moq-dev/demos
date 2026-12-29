@@ -189,6 +189,9 @@ button:disabled {
 .truck {
 	--preview-width: 238px;
 }
+:host([compact]) .truck {
+	--preview-width: min(238px, 45cqw);
+}
 #markers .truck {
 	position: absolute;
 }
@@ -865,9 +868,6 @@ kbd {
 :host([compact]) #offline p {
 	font-size: 0.75rem;
 	line-height: 1.5;
-}
-:host([compact]) .truck {
-	--preview-width: min(238px, 45cqw);
 }
 :host([compact]) .truck[data-focused="true"] .card {
 	position: absolute;

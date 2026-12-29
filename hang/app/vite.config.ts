@@ -38,9 +38,9 @@ export default defineConfig(() => {
 		},
 
 		server: {
-			port: 1420,
+			port: Number(process.env.PORT || 1420),
 			open: true,
-			strictPort: true,
+			strictPort: Boolean(process.env.PORT),
 			hmr: false,
 			fs: {
 				allow: [

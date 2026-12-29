@@ -268,9 +268,7 @@ export class Debug {
 			// Format: "avc1 1280x720 @ 2.5 Mbps"
 			describe: (rendition) => {
 				const size =
-					rendition.codedWidth && rendition.codedHeight
-						? `${rendition.codedWidth}x${rendition.codedHeight}`
-						: "?x?";
+					rendition.codedWidth && rendition.codedHeight ? `${rendition.codedWidth}x${rendition.codedHeight}` : "?x?";
 				const bitrate = rendition.bitrate !== undefined ? ` @ ${formatBitrate(rendition.bitrate)}` : "";
 				return `${rendition.codec.split(".").shift()} ${size}${bitrate}`;
 			},
@@ -336,11 +334,7 @@ export class Debug {
 					DOM.create(
 						"tr",
 						{},
-						DOM.create(
-							"th",
-							{ className: "text-left font-normal", scope: "row" },
-							id.split("/").pop() ?? id,
-						),
+						DOM.create("th", { className: "text-left font-normal", scope: "row" }, id.split("/").pop() ?? id),
 						...columns.map(([, className, read]) => cell("td", className, read(stats))),
 					),
 				),

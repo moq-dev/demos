@@ -1,8 +1,8 @@
 // Joins a deployed hang.live from two headless Chromium pages with fake cameras and checks that each
 // lists the other by name, reading only what the shipped page shows: A starts the room from the landing page and
-// B opens its link, as a second tab would. Run it as `just smoke <origin>`.
+// B opens its link, as a second tab would. Run locally with `just hang-smoke` or pass a deployed origin.
 import * as Playwright from "playwright";
-import { chromiumEnvironment } from "./chromium.ts";
+import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
 import { isRenderError } from "./console.ts";
 
 const target = process.argv[2];

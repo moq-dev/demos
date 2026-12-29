@@ -50,10 +50,9 @@ export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 		() => ({ room: props.room, attempt: attempt() }),
 		({ room, attempt }) => {
 			if (!attempt) return;
-			const abort = new AbortController();
 			// Every renewal names the same identity, as this tab's secret derives it.
-			join.start(() => Api.join(room, abort.signal), abort.signal);
-			return () => abort.abort();
+			join.start((signal) => Api.join(room, signal));
+			return () => join.close();
 		},
 	);
 	const rejoin = () => {
