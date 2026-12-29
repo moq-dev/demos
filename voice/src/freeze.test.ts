@@ -47,7 +47,8 @@ test("the freeze gate requires speaking audio or a finished buffered reply", () 
 	expect(freezeEnabled(false, 10)).toBe(false);
 	expect(freezeEnabled(true, 2.99)).toBe(false);
 	expect(freezeEnabled(true, 3)).toBe(true);
-	expect(freezeEnabled(false, 0.5, true)).toBe(true);
+	expect(freezeEnabled(true, 0.5, true)).toBe(true);
+	expect(freezeEnabled(false, 0.5, true)).toBe(false);
 });
 
 test("freeze countdown is deterministic and resumes at zero", async () => {
@@ -105,6 +106,7 @@ test("mirrors Info and pauses only media while controls keep flowing", async () 
 	fixture.transcript.writeFrame({ payload: new Uint8Array([2]), timestamp: Net.Time.Timestamp.fromMillis(0) });
 	fixture.timeline.writeFrame({ payload: new Uint8Array([4]), timestamp: Net.Time.Timestamp.fromMillis(0) });
 	fixture.media.writeFrame({ payload: new Uint8Array([3]), timestamp: Net.Time.Timestamp.fromMillis(0) });
+	fixture.media.writeFrame({ payload: new Uint8Array([5]), timestamp: Net.Time.Timestamp.fromMillis(20) });
 	const catalogReader = mirrored.track("catalog.json").subscribe({ ranges: [{ order: "ascending" }] });
 	const controlReader = mirrored.track("transcript.json.z").subscribe({ ranges: [{ order: "ascending" }] });
 	const timelineReader = mirrored.track("voice.json").subscribe({ ranges: [{ order: "ascending" }] });
@@ -128,6 +130,9 @@ test("mirrors Info and pauses only media while controls keep flowing", async () 
 	const mediaGroup = await mediaPending;
 	expect(mediaGroup).toBeDefined();
 	mediaGroup?.close();
+	const secondMediaGroup = await mediaReader.recvGroup();
+	expect(secondMediaGroup).toBeDefined();
+	secondMediaGroup?.close();
 	mediaReader.close();
 	catalogReader.close();
 	controlReader.close();
@@ -154,12 +159,13 @@ test("re-adds a finished track and recovers after a source close", async () => {
 	expect(replacement).toBeDefined();
 	const replacementMirror = await mirroredBroadcast(forwarder, fixture.path);
 	await waitForInfo(replacementMirror, "audio");
-	const reader = replacementMirror.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
-	replacement?.writeFrame({ payload: new Uint8Array([9]), timestamp: Net.Time.Timestamp.fromMillis(20) });
-	const group = await reader.recvGroup();
-	expect(group).toBeDefined();
-	group?.close();
-	reader.close();
+	const openGroup = replacement?.appendGroup({
+		payload: new Uint8Array([9]),
+		timestamp: Net.Time.Timestamp.fromMillis(20),
+	});
+	await tick();
+	replacement?.close();
+	openGroup?.abort();
 
 	// Closing an unfinished source must tear down its local producer, allowing the same name again.
 	replacement?.close();
@@ -219,10 +225,40 @@ test("mirrors a catalog-named on-demand track when listing fails", async () => {
 		});
 		const info = await waitForInfo(mirrored, "on-demand");
 		expect(info.maxAge?.asMillis()).toBe(9000);
+		const reader = mirrored.track("on-demand").subscribe({ ranges: [{ order: "ascending" }] });
+		onDemand?.writeFrame({ payload: new Uint8Array([11]), timestamp: Net.Time.Timestamp.fromMillis(0) });
+		const group = await reader.recvGroup();
+		expect(group).toBeDefined();
+		group?.close();
+		reader.close();
 		forwarder.close();
 		effect.close();
 	} finally {
 		prototype.tracks = originalTracks;
 		fixture.origin.close();
 	}
+});
+
+test("drops media queued during a freeze when resumed for barge-in", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+	const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+	await waitForInfo(mirrored, "audio");
+	const reader = mirrored.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
+	const pending = reader.recvGroup();
+	forwarder.freeze(3000);
+	fixture.media.writeFrame({ payload: new Uint8Array([21]), timestamp: Net.Time.Timestamp.fromMillis(0) });
+	await tick();
+	forwarder.resume(true);
+	fixture.media.writeFrame({ payload: new Uint8Array([22]), timestamp: Net.Time.Timestamp.fromMillis(20) });
+	const group = await pending;
+	expect(group).toBeDefined();
+	const frame = await group?.readFrame();
+	expect(frame?.payload[0]).toBe(22);
+	group?.close();
+	reader.close();
+	forwarder.close();
+	effect.close();
+	fixture.origin.close();
 });

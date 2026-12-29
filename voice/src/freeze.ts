@@ -5,9 +5,24 @@ import * as Watch from "@moq/watch";
 const CATALOG_TRACK = "catalog.json";
 const CONTROL_TRACKS = new Set([CATALOG_TRACK, "transcript.json.z", "voice.json"]);
 
+function catalogTrackNames(payload: Uint8Array): string[] {
+	try {
+		const catalog = JSON.parse(new TextDecoder().decode(payload)) as {
+			video?: { renditions?: Record<string, { track?: string }> };
+			audio?: { renditions?: Record<string, { track?: string }> };
+			text?: { renditions?: Record<string, { track?: string }> };
+		};
+		return [catalog.video?.renditions, catalog.audio?.renditions, catalog.text?.renditions].flatMap((section) =>
+			Object.entries(section ?? {}).map(([id, entry]) => entry.track ?? id),
+		);
+	} catch {
+		return [];
+	}
+}
+
 /** Whether the demo's network-freeze control is safe to expose. */
 export function freezeEnabled(replying: boolean, leadSeconds: number, replyFinished = false): boolean {
-	return (replying && leadSeconds >= 3) || (replyFinished && leadSeconds > 0);
+	return replying && (leadSeconds >= 3 || (replyFinished && leadSeconds > 0));
 }
 
 /** A resilient local mirror of the agent broadcast used by the simulated network drop. */
@@ -102,7 +117,21 @@ export class ReplyForwarder {
 		};
 		const forward = (name: string, producer: Net.Track.Producer) => {
 			scope.run((child) =>
-				child.spawn(() => this.#forwardTrack(child, name, remote.track(name), producer, () => cleanup(name, producer))),
+				child.spawn(() =>
+					this.#forwardTrack(
+						child,
+						name,
+						remote.track(name),
+						producer,
+						() => cleanup(name, producer),
+						name === CATALOG_TRACK
+							? async (frame) => {
+									const names = catalogTrackNames(frame.payload);
+									await Promise.all(names.map((track) => ensure(track)));
+								}
+							: undefined,
+					),
+				),
 			);
 		};
 		const announceIfReady = () => {
@@ -154,10 +183,8 @@ export class ReplyForwarder {
 					if (scope.abort.aborted || this.#closed) return;
 					if (event.kind === "added" && event.type === "track") await ensure(event.name, event.info);
 					if (event.kind === "removed" && event.type === "track") cleanup(event.name, producers.get(event.name));
-					if (event.kind === "finished" && event.type === "track") {
-						if (!CONTROL_TRACKS.has(event.name)) this.#finished.set(true);
-						cleanup(event.name, producers.get(event.name));
-					}
+					if (event.kind === "finished" && event.type === "track" && !CONTROL_TRACKS.has(event.name))
+						this.#finished.set(true);
 				}
 			} catch {
 				// moq-transport and older relays reject listings. Fixed/catalog discovery continues.
@@ -175,11 +202,22 @@ export class ReplyForwarder {
 		source: Net.Track.Consumer,
 		target: Net.Track.Producer,
 		onEnd: () => void,
+		beforeFrame?: (frame: Net.Group.Frame) => Promise<void>,
 	): Promise<void> {
 		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
+		let generation = this.#generation;
 		try {
 			for (;;) {
 				if (scope.abort.aborted || this.#closed) return;
+				if (generation !== this.#generation) {
+					subscriber.update({ ranges: [] });
+					subscriber.update({
+						ranges: [
+							{ start: { live: { min: Clock.Duration.millis(0), max: Clock.Duration.millis(0) } }, order: "ascending" },
+						],
+					});
+					generation = this.#generation;
+				}
 				let group: Net.Group.Consumer | undefined;
 				try {
 					group = await subscriber.nextGroup();
@@ -204,14 +242,15 @@ export class ReplyForwarder {
 				}
 				let output: Net.Group.Producer | undefined;
 				let outputClosed = false;
-				const generation = this.#generation;
+				const groupGeneration = generation;
 				try {
 					for (;;) {
 						const frame = await group.readFrame();
 						if (!frame) break;
+						await beforeFrame?.(frame);
 						if (!CONTROL_TRACKS.has(name)) {
 							await this.#waitIfPaused(scope);
-							if (generation !== this.#generation) {
+							if (groupGeneration !== this.#generation) {
 								try {
 									output?.abort();
 									outputClosed = true;
