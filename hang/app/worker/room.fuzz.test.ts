@@ -151,6 +151,22 @@ test("a hostile request mints for exactly its own valid room, or not at all", as
 	for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
 });
 
+test("a valid room is one literal segment that no URL parser rewrites", () => {
+	const seen = { valid: 0, invalid: 0 };
+	const name = fc.oneof(valid, hostile, fc.string({ unit: fc.constantFrom(".", "-"), maxLength: 3 }));
+	fc.assert(
+		fc.property(name, (name) => {
+			if (!isValidRoom(name)) {
+				seen.invalid++;
+				return;
+			}
+			seen.valid++;
+			expect(new URL(`https://relay.example/${PREFIX}/${name}`).pathname).toBe(`/${PREFIX}/${name}`);
+		}),
+	);
+	for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
+});
+
 test("a broken binding fails closed without quoting itself", async () => {
 	const jwk = JSON.parse(env.RELAY_SECRET);
 	const text = fc.string({ unit: "binary" }).map((text) => `${CANARY}${text}`);

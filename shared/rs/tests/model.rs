@@ -77,7 +77,7 @@ fn viewers() -> Vec<Viewer> {
 
 fn input() -> impl Strategy<Value = Input> {
 	prop_oneof![
-		4 => (0..3u8).prop_map(Input::Motion),
+		4 => prop_oneof![Just(0), 0..3u8].prop_map(Input::Motion),
 		2 => Just(Input::Estop),
 		1 => Just(Input::Reset),
 		1 => Just(Input::Respawn),
@@ -85,7 +85,8 @@ fn input() -> impl Strategy<Value = Input> {
 }
 
 fn op() -> impl Strategy<Value = Op> {
-	let viewer = || 0..6usize;
+	// Favor one viewer, so sequences about a single publisher's lease get long enough to matter.
+	let viewer = || prop_oneof![2 => Just(0), 3 => 0..6usize];
 	prop_oneof![
 		6 => (viewer(), input()).prop_map(|(v, i)| Op::Accept(v, i)),
 		2 => (viewer(), input(), 1..130u64).prop_map(|(v, i, beats)| Op::Hold(v, i, beats)),

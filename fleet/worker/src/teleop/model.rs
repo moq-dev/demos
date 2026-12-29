@@ -108,8 +108,6 @@ impl Harness {
 	}
 
 	fn input(&mut self, viewer: &Viewer, action: Action) -> Result<(), TestCaseError> {
-		let commands = self.teleop.expire(self.now());
-		self.obey(commands)?;
 		self.seq += 1;
 		let input = Input {
 			seq: self.seq,
@@ -119,7 +117,11 @@ impl Harness {
 		let owner = self.teleop.lease.pilot().cloned();
 		let commands = self.teleop.apply(Event::Command(viewer.clone(), input), self.now());
 		if owner.is_some_and(|owner| owner != *viewer) {
-			prop_assert!(commands.is_empty(), "a spoofed input became a command");
+			// Not expired beforehand, so a lapsed lease must be handed back in the same call.
+			let released = commands
+				.iter()
+				.any(|command| matches!(command, Command::Release { .. }));
+			prop_assert!(commands.is_empty() || released, "a spoofed input became a command");
 		}
 		self.obey(commands)
 	}
