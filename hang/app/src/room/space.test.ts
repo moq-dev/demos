@@ -95,6 +95,28 @@ function profile({ publisher, track }: Awaited<ReturnType<typeof peer>>) {
 	return (name?: string) => names.update({ name }, Moq.Time.Timestamp.fromMillis(next++));
 }
 
+test("adding a duplicate broadcast leaves the tiles and debug overlays unchanged", async () => {
+	const { tile, source } = await peer();
+	const { space } = room;
+	const ordered = [...space.ordered.peek()];
+	const debug = Settings.debug.tracks.peek();
+	try {
+		Settings.debug.tracks.set(true);
+		await settle();
+		const overlays = () => document.querySelectorAll('button[aria-controls^="health-evidence-"]').length;
+		const before = overlays();
+		expect(before).toBeGreaterThan(0);
+		expect(() => space.add(tile.path, source)).toThrow(`broadcast already exists: ${tile.path}`);
+		await settle();
+		expect(space.lookup.get(tile.path)).toBe(tile);
+		expect(space.lookup.size).toBe(ordered.length);
+		expect(space.ordered.peek()).toEqual(ordered);
+		expect(overlays()).toBe(before);
+	} finally {
+		Settings.debug.tracks.set(debug);
+	}
+});
+
 test("a participant keeps one camera name across alias changes, screen shares and other arrivals", async () => {
 	const identity = "guest/0123456789abcdef";
 	const screen = await peer(`${identity}/screen`);

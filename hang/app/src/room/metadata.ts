@@ -25,6 +25,14 @@ const LOCATION_TRACK = "hang/location.json";
 /** The snapshot track of a broadcast's typing state. */
 const CHAT_TRACK = "hang/chat.json";
 
+/** Chat input and received messages share the HTML maxlength unit, UTF-16 code units. */
+export const CHAT_MAX_LENGTH = 2000;
+
+/** Keep a cut through a surrogate pair from producing invalid JSON text for @moq/json. */
+export function limitChat(value: string): string {
+	return value.slice(0, CHAT_MAX_LENGTH).toWellFormed();
+}
+
 /** The datagram track of `LiveValue`s, beside `@moq/room`'s well-known tracks. */
 const LIVE_TRACK = "hang/live.json";
 
@@ -87,37 +95,56 @@ type ChatValue = {
 	typing?: boolean;
 };
 
-// A remote publisher's values are untrusted, so each is validated before it reaches the UI. The stacking
-// order stays local, so a peer's `z` is dropped, and its scale is held to our own zoom limits.
+// Leave room for offscreen motion out to Broadcast's exit radius, without overflowing tile physics.
+function clampCoord(n: number): number {
+	return Math.max(-2, Math.min(2, n));
+}
+
+const CoordSchema = z.pipe(z.number(), z.transform(clampCoord));
+
+// Stacking order stays local, so a peer's `z` is dropped.
 const PositionShape = {
-	x: z.optional(z.number()),
-	y: z.optional(z.number()),
+	x: z.optional(CoordSchema),
+	y: z.optional(CoordSchema),
 	s: z.optional(z.pipe(z.number(), z.transform(clampScale))),
 };
 
 const PositionSchema: z.ZodMiniType<Position> = z.object(PositionShape);
 
-const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: z.string() });
+// Handles and request IDs are normally 11 characters. Bound both lists of outstanding moves per snapshot.
+const MAX_ID_LENGTH = 64;
+const MAX_MOVES = 128;
+const IdSchema = z.string().check(z.maxLength(MAX_ID_LENGTH));
+const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: IdSchema });
+
+// Reject oversized collections before Zod parses each entry and allocates a copy or an error per item.
+const MoveLimit = z.custom((value) => {
+	if (typeof value !== "object" || value === null) return false;
+	if (Array.isArray(value)) return value.length <= MAX_MOVES;
+	// Check handles here so even a validation error's path cannot echo an oversized key.
+	const handles = Object.keys(value);
+	return handles.length <= MAX_MOVES && handles.every((handle) => handle.length <= MAX_ID_LENGTH);
+});
 
 const LocationSchema: z.ZodMiniType<LocationValue> = z.object({
 	window: z.optional(
 		z.object({
 			position: z.optional(PositionSchema),
-			handle: z.optional(z.string()),
-			applied: z.optional(z.array(z.string())),
+			handle: z.optional(IdSchema),
+			applied: z.optional(z.pipe(MoveLimit, z.array(IdSchema))),
 		}),
 	),
 	peers: z.optional(
 		z.object({
-			positions: z.optional(z.record(z.string(), RequestSchema)),
+			positions: z.optional(z.pipe(MoveLimit, z.record(z.string(), RequestSchema))),
 		}),
 	),
 });
 
 const LiveSchema: z.ZodMiniType<LiveValue> = z.object({
-	cursor: z.optional(z.object({ x: z.number(), y: z.number() })),
+	cursor: z.optional(z.object({ x: CoordSchema, y: CoordSchema })),
 	window: z.optional(PositionSchema),
-	peer: z.optional(z.object({ handle: z.string(), position: PositionSchema })),
+	peer: z.optional(z.object({ handle: IdSchema, position: PositionSchema })),
 });
 
 const ChatSchema: z.ZodMiniType<ChatValue> = z.object({
@@ -238,6 +265,7 @@ export function serveExtras(
 			window: {
 				position: effect.get(location.window.position),
 				handle: movable ? effect.get(location.window.handle) : undefined,
+				// Present even when empty, so peers know to wait for the echo instead of matching positions.
 				applied: movable ? (effect.get(location.window.applied) ?? []) : undefined,
 			},
 			peers: {
@@ -613,25 +641,24 @@ function subscribeMessages(
 						if (!frame) break;
 						codec.decode(frame.payload);
 
-						const pushed: { index: number; value: string }[] = [];
+						// Pushes advance in index order and pops only remove a prefix.
+						let record: { index: number; value: string } | undefined;
 						for (let event = decoder.next(); event; event = decoder.next()) {
 							if ("push" in event) {
-								if (typeof event.push.value !== "string")
-									throw new Error("chat record must be a string");
-								pushed.push({ index: event.push.index, value: event.push.value });
+								if (typeof event.push.value !== "string") throw new Error("chat record must be a string");
+								record = { index: event.push.index, value: event.push.value };
 							} else if ("pop" in event) {
-								while (pushed[0] && pushed[0].index < event.pop.end) pushed.shift();
+								if (record && record.index < event.pop.end) record = undefined;
 								if (shown !== undefined && shown < event.pop.end) {
 									shown = undefined;
 									latest.set(undefined);
 								}
 							}
 						}
-						const record = pushed.at(-1);
 						if (record) {
 							shown = record.index;
 							// Forced, so the same text sent twice still shows twice.
-							latest.set(record.value, true);
+							latest.set(limitChat(record.value), true);
 						}
 					}
 				} finally {

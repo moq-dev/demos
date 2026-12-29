@@ -33,6 +33,14 @@ just carla worker                      # terminal 2: worker (defaults to http://
 just carla web                         # terminal 3: web player
 ```
 
+After a full build, `just carla build --bridge-only` can reuse the last matching
+shipping artifacts while another build compiles Unreal. The default Cargo targets
+are separate for each checkout and build mode. If you set `CARLA_BRIDGE_TARGET`
+for a bridge-only build, keep it unique to that checkout.
+Builds default to 33% of host RAM, capped at 36 GiB. Set `BUILD_MEMORY_PERCENT`
+to change the share or `BUILD_MEMORY` for an explicit limit. `NINJA_JOBS` and
+`UE_JOBS` override the corresponding job counts.
+
 `just carla cdi` generates the rootless `nvidia.com/gpu` CDI device the
 container runs with, from Nix's `nvidia-ctk` or, on a host without Nix, the
 distro's; rerun it after a driver update, and `just carla server`
@@ -49,6 +57,8 @@ is left to the service: a manual worker takes it only from the environment.
 
 | Setting | Default | |
 | --- | --- | --- |
+| `CARLA_NAME` | `carla` | Podman container name owned by this session |
+| `CARLA_REPLACE` | `0` for manual runs, `1` in the systemd unit | set to `1` to replace an existing container of that name |
 | `CARLA_IMAGE` | the stock CARLA image, which the worker refuses | the simulator image to run |
 | `CARLA_QUALITY_LEVEL` | `Epic` | `Epic`, about 5.5 GB of VRAM, or `Low`, which drops shadows and post-processing and draws only 50 m, for smaller GPUs |
 | `CARLA_BRIDGE_DIR` | `$XDG_RUNTIME_DIR/carla-bridge` | directory of the socket the simulator and worker share |

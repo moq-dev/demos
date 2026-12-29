@@ -66,9 +66,7 @@ export function trouble(effect: Effect, source: Source): Getter<Trouble | undefi
 		// An error outlives the media it stopped, so once a peer turns that off nothing is wrong.
 		const failed = KINDS.filter(
 			(kind) =>
-				!unsupported.includes(kind) &&
-				effect.get(source[kind].active) !== undefined &&
-				effect.get(source[kind].error),
+				!unsupported.includes(kind) && effect.get(source[kind].active) !== undefined && effect.get(source[kind].error),
 		);
 		const text = [
 			...unsupported.map((kind) => `Unsupported ${kind} codec`),

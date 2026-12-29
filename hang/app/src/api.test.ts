@@ -31,3 +31,48 @@ test("an error page or an empty body leaves only the status to show", async () =
 	expect(await failure(page, "text/html; charset=UTF-8", { status: 500 })).toBe("HTTP 500");
 	expect(await failure(" \n", "text/plain", { status: 502 })).toBe("HTTP 502");
 });
+
+test("invalid room names never reach fetch", async () => {
+	for (const room of ["", ".", "..", "bad/name", "bad?name", "a".repeat(101)]) {
+		await expect(Api.join(room, new AbortController().signal)).rejects.toThrow(ROOM_NAME_ERROR);
+		await expect(Api.external(room)).rejects.toThrow(ROOM_NAME_ERROR);
+	}
+	expect(fetched).not.toHaveBeenCalled();
+});
+
+test("both endpoints check their response and tolerate added fields", async () => {
+	const signal = new AbortController().signal;
+	const grant = { relay: "https://relay.example/hang/a", lifetime: 600, path: "guest/a", token: "jwt" };
+	const external = { relay: grant.relay, lifetime: 600, path: "external/a", publish: "pub", subscribe: "sub" };
+	fetched.mockResolvedValueOnce(Response.json({ ...grant, future: true }));
+	expect(await Api.join("a", signal)).toEqual(grant);
+	expect(fetched).toHaveBeenCalledWith("/room/a/join", expect.objectContaining({ method: "POST", signal }));
+	fetched.mockResolvedValueOnce(Response.json({ ...external, future: true }));
+	expect(await Api.external("a")).toEqual(external);
+	expect(fetched).toHaveBeenCalledWith("/room/a/external", { method: "POST" });
+
+	for (const invalid of [
+		{ relay: "ftp://example.com" },
+		{ relay: "/relative" },
+		{ path: "" },
+		{ path: "guest/**" },
+		{ path: "guest/.." },
+		{ lifetime: 0 },
+		{ lifetime: -1 },
+		{ lifetime: "600" },
+		{ lifetime: undefined },
+	]) {
+		fetched.mockResolvedValueOnce(Response.json({ ...grant, ...invalid }));
+		await expect(Api.join("a", signal)).rejects.toThrow("Invalid room response");
+		fetched.mockResolvedValueOnce(Response.json({ ...external, ...invalid }));
+		await expect(Api.external("a")).rejects.toThrow("Invalid streaming response");
+	}
+	for (const token of ["", " ", 42, undefined]) {
+		fetched.mockResolvedValueOnce(Response.json({ ...grant, token }));
+		await expect(Api.join("a", signal)).rejects.toThrow("Invalid room response");
+		for (const field of ["publish", "subscribe"]) {
+			fetched.mockResolvedValueOnce(Response.json({ ...external, [field]: token }));
+			await expect(Api.external("a")).rejects.toThrow("Invalid streaming response");
+		}
+	}
+});

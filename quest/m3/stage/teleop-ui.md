@@ -10,7 +10,7 @@ Runs in parallel with [`video-textures.md`](/quest/m3/stage/video-textures.md) (
 
 Implementation guidance:
 - **Teleop controller (`stage/web/src/teleop.ts`):**
-  - For entities declaring `controllable: { agentId, kind: "ik_target" | "drive", bounds? }`, publish exclusive lease commands to `viewer/stage/{stageName}/{agentId}/{pilotId}` (`control` track, one JSON command per MoQ group, `maxAge: 250 ms`, 250 ms heartbeat; reusing `@moq-demos/ui/control`'s `ControlPublisher` if [`shared-teleop-primitives.md`](/quest/m2/shared-teleop-primitives.md) has landed) matching the Stage v1 wire contract in `stage/README.md` and `stage/fixtures/control.json`.
+  - For entities declaring `controllable: { agentId, kind: "ik_target" | "drive", bounds? }`, publish exclusive lease commands to `viewer/stage/{stageName}/{agentId}/{pilotId}` (`control` track, one JSON command per MoQ group, `maxAge: 250 ms`, 250 ms heartbeat; reusing `@moq-demos/ui/control`'s `ControlPublisher`) matching the Stage v1 wire contract in `stage/README.md` and `stage/fixtures/control.json`.
   - Track per-agent lease state from `status` snapshots: show active pilot ownership vs spectator notice when another pilot holds `agentId`, compute live control RTT ms from echoed `sequence`/`timestamps`, and surface `workspaceClamped` / `estopped` states clearly in the HUD.
 - **Interaction & input arbitration:**
   - **`ik_target`:** click-to-select a controllable robot and drag a 3D viewport target gizmo (clamped to `controllable.bounds` in right-handed Y-up metres) plus gripper open/close control.
@@ -26,7 +26,6 @@ Implementation guidance:
 ## Related
 
 - [Add live MoQ video textures to @moq/demo-stage](/quest/m3/stage/video-textures.md) - sibling parallel viewer extension
-- [Extract shared demo teleop lease, viewer-follower, and demand primitives](/quest/m2/shared-teleop-primitives.md) - provides the reusable `@moq-demos/ui/control` `ControlPublisher` helper
 - [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - handles `ik_target` arm and `drive` rover leases
 - [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - handles `drive` rover leases
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - exercises interactive teleop end-to-end against both live producers

@@ -3,6 +3,7 @@ import { createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 import type { Room } from "../room";
 import type { HangLocalSource } from "../room/local";
 import { chatKey } from "./keys";
+import { CHAT_MAX_LENGTH, limitChat } from "../room/metadata";
 
 export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 	const [input, setInput] = createSignal<HTMLInputElement | undefined>(undefined);
@@ -47,7 +48,7 @@ export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Ele
 	const submit = (e: SubmitEvent) => {
 		e.preventDefault();
 
-		const m = message();
+		const m = limitChat(message());
 		if (!m) return;
 
 		// Force it, so sending the same message twice replays it and restarts its expiry.
@@ -64,6 +65,7 @@ export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Ele
 					type="text"
 					autocomplete="off"
 					placeholder="chat"
+					maxlength={CHAT_MAX_LENGTH}
 					ref={setInput}
 					value={message()}
 					onInput={(e) => setMessage(e.currentTarget.value)}

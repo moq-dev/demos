@@ -1,6 +1,7 @@
-# A workspace of its own, so the root workspace never compiles a demo. Its
-# moq crates still come from this checkout.
 [workspace]
+
+[profile.dev.package."*"]
+debug = false
 
 [package]
 name = "moq-carla-bridge"

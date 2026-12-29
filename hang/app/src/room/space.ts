@@ -270,6 +270,10 @@ export class Space {
 
 	/** Add a tile for `source` under `id`, which must be new. */
 	add<T extends BroadcastSource>(id: string, source: T, screen = false): Broadcast<T> {
+		if (this.lookup.has(id)) {
+			throw new Error(`broadcast already exists: ${id}`);
+		}
+
 		const broadcast = new Broadcast({
 			path: id,
 			source,
@@ -284,10 +288,6 @@ export class Space {
 
 		const debug = new Debug(broadcast);
 		broadcast.signals.cleanup(() => debug.close());
-
-		if (this.lookup.has(id)) {
-			throw new Error(`broadcast already exists: ${id}`);
-		}
 
 		this.lookup.set(id, broadcast);
 
