@@ -88,13 +88,13 @@ impl Catalog {
 			"conflicting asset registration"
 		);
 		let bytes = decode_asset(data, lod)?;
-		let digest = format!("{:x}", Sha256::digest(&bytes));
+		let digest = hex::encode(Sha256::digest(&bytes));
 		let name = format!("assets/{digest}");
 		if !self.tracks.contains_key(&name) {
 			let info = track::Info::default()
 				.with_timescale(Timescale::MICRO)
 				.with_max_age(None);
-			let mut track = broadcast.create_track(&name, info)?;
+			let track = broadcast.create_track(name.as_str(), info).context("asset track")?;
 			let mut frames = bytes
 				.chunks(65_536)
 				.map(|chunk| frame::Frame::new(Timestamp::from_micros(0).unwrap(), chunk.to_vec()));
@@ -208,12 +208,15 @@ impl Tracks {
 		let json_track =
 			|name: &str| broadcast.create_track(name, info.clone().with_compression(track::Compression::Deflate));
 		let config = moq_json::snapshot::Config::default().with_deltas(false);
-		let mut manifest = moq_json::snapshot::Producer::new(json_track("manifest")?, config.clone());
+		let mut manifest =
+			moq_json::snapshot::Producer::new(json_track("manifest").context("manifest track")?, config.clone());
 		manifest.update(&value, Timestamp::from_micros(0)?)?;
-		let status = json_track("status")?;
+		let status = json_track("status").context("status track")?;
 		let status_demand = status.demand();
 		let status = moq_json::snapshot::Producer::new(status, config);
-		let state = broadcast.create_track("state", info.with_max_age(Duration::from_secs(1)))?;
+		let state = broadcast
+			.create_track("state", info.with_max_age(Duration::from_secs(1)))
+			.context("state track")?;
 		let state_demand = state.demand();
 		let gate = DemandGate::new([state_demand.clone(), status_demand.clone()]);
 		Ok(Self {
@@ -302,7 +305,7 @@ async fn stream(
 	let mut telemetry = Telemetry::default();
 	let mut deadline = clock::now().saturating_add(teleop::HEARTBEAT);
 	tracks.status(active, &telemetry, &agents)?;
-	write_message(&mut writer, &json!({"type":"demand","active":false})).await?;
+	write_message(&mut writer, &json!({"type":"Demand","active":false})).await?;
 	loop {
 		// Keep the partially consumed JSON line when a control or demand change wins.
 		let message = read_message(&mut reader);
@@ -340,7 +343,7 @@ async fn stream(
 				if !active && let Some(group) = tracks.group.take() {
 					group.finish()?;
 				}
-				write_message(&mut writer, &json!({"type":"demand","active":active})).await?;
+				write_message(&mut writer, &json!({"type":"Demand","active":active})).await?;
 				dirty = true;
 			}
 			if dirty {
