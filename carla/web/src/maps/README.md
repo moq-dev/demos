@@ -4,15 +4,16 @@ One `<Town>.json` per CARLA town, drawn under the truck markers on the map.
 Bake against a running simulator and commit the result:
 
 ```bash
-cd demo/carla/sim
+just carla map
+# or from carla/sim:
 ./python.sh -m moq_carla_sim.roadmap --out ../web/src/maps
 ```
 
 The file is a GeoJSON `FeatureCollection` of lane centrelines, but its
 coordinates are **CARLA world metres** (x east, y south), not WGS84 degrees:
 the same axes the trucks publish on `status.pose`, so the player projects both
-with one transform. See `demo/carla/sim/moq_carla_sim/roadmap.py` for why, and
-`map.ts` for the projection.
+with one transform. See [`roadmap.py`](../../../sim/moq_carla_sim/roadmap.py)
+for why, and [`map.ts`](../map.ts) for the projection.
 
 The player matches the file name against the town each truck reports. Nothing
 here is required: without a match it fits the view around the trucks themselves
@@ -29,18 +30,18 @@ On the machine running CARLA, open a truck camera in the player to activate
 rendering, then run:
 
 ```bash
-cd demo/carla/sim
+cd carla/sim
 ./python.sh -m moq_carla_sim.aerial
 ```
 
 The capture reads the loaded town and its baked road bounds. It creates one
 temporary RGB camera and removes it even when capture fails; it never ticks,
 loads a map, moves trucks, or changes world/render settings. `--carla-host`,
-`--carla-port`, `--timeout`, `--resolution`, `--padding`, `--ground-z`, and `--fov`
-allow an explicit capture configuration. The frame wait defaults to 30 seconds.
+`--carla-port`, `--timeout`, `--resolution`, `--padding`, `--ground-z`, `--fov`,
+and `--out` allow an explicit capture configuration. The frame wait defaults to 30 seconds.
 
-Copy both `<Town>.aerial.png` and `<Town>.aerial.json` into this directory.
-The manifest's `image` is a relative basename and `bbox` is
+By default this writes `<Town>.aerial.png` and `<Town>.aerial.json` into this
+directory. The manifest's `image` is a relative basename and `bbox` is
 `[minX, minY, maxX, maxY]` in world metres, with +x right and +y down. It also
 records `name`, image `width`/`height`, `groundZ`, the camera transform and FOV,
 and the simulator `frame`. The PNG and manifest are a pair: ship them together.

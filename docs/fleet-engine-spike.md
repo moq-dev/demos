@@ -172,20 +172,16 @@ cache warm. A clean toolchain build was not measured. The spike prototypes remai
 under `.tmp/` and are not part of the change.
 
 The follow-up plan is four ordered implementation work packages tracked by
-[issue #21](https://github.com/moq-dev/demos/issues/21). First,
-prove the Godot-to-Vulkan-slot handoff, reuse the existing CARLA bridge, select
-the `moq-video` backend, and add a PipeWire and DMA-BUF fallback. Second, create
-the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic agent
-state. Third, add the anonymous teleoperation relay, fleet map and grid, and
-on-demand camera demand model. Fourth, add the Nix and container smoke test,
+[issue #21](https://github.com/moq-dev/demos/issues/21) (see
+[`fleet/README.md`](../fleet/README.md) for the current bridge gate status).
+First, prove the Godot-to-Vulkan-slot handoff, reuse the existing CARLA bridge,
+select the `moq-video` backend, and add a PipeWire and DMA-BUF fallback. Second,
+create the Godot fleet scene with PBR glTF asset loading and 30 Hz deterministic
+agent state. Third, add the anonymous teleoperation relay, fleet map and grid,
+and on-demand camera demand model. Fourth, add the Nix and container smoke test,
 asset license manifest, and a 16-agent acceptance benchmark on both this AMD
 VA-API host and the NVIDIA NVENC host. The bridge and acceptance quests are
 work gates before a user-facing fleet launch.
-
-The Quest guide requires implementation PRs to add no quests except moves and
-rollovers, with verified out-of-scope follow-ups filed as GitHub issues. Issue
-#21 preserves the four implementation work packages for a later quest-plan or
-quest-import PR.
 
 Visual realism remains unverified against CARLA. The yard has licensed PBR
 surfaces and shadows, but the agent meshes are colored boxes and the scene is a

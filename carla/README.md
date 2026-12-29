@@ -18,23 +18,29 @@ accepted on `status`, which every viewer reads.
 ## Running locally
 
 Needs a Linux host with an NVIDIA GPU and podman; the repo's dev shell
-(`nix develop`, or direnv) provides everything else. Build the simulator image
-with [moq-dev/carla](https://github.com/moq-dev/carla) and the worker's
-virtualenv once, then leave the simulator running:
+(`nix develop`, or direnv) provides everything else. Building the simulator
+image from [`build/`](build/) also needs `gh` signed in to a GitHub account
+[linked to Epic Games](https://www.epicgames.com/account/connections) and about
+60 GB of free disk. Build the image and create the worker's virtualenv once,
+then run the simulator, worker, and web player against a MoQ relay:
 
 ```bash
-./carla/build/build.sh                # prints the image tag
+just carla build                       # prints the image tag
+just carla cdi                         # once, and after NVIDIA driver updates
 just carla venv
-CARLA_IMAGE=<tag> just carla server   # separate terminal
-just carla                            # relay + every truck + web player
+CARLA_IMAGE=<tag> just carla server    # terminal 1: CARLA simulator
+just carla worker                      # terminal 2: worker (defaults to http://localhost:4443)
+just carla web                         # terminal 3: web player
 ```
 
 `just carla cdi` generates the rootless `nvidia.com/gpu` CDI device the
 container runs with, from Nix's `nvidia-ctk` or, on a host without Nix, the
 distro's; rerun it after a driver update, and `just carla server`
-refuses a stale one. On a SELinux host the container runs with
-`label=disable`, because SELinux denies `/dev/nvidia*` in a way that looks like
-a missing driver.
+refuses a stale one. For rootless Podman to find `~/.config/cdi`, set
+`cdi_spec_dirs = ["/etc/cdi", "/var/run/cdi", "<your home>/.config/cdi"]` under
+`[engine]` in `~/.config/containers/containers.conf`. On a SELinux host the
+container runs with `label=disable`, because SELinux denies `/dev/nvidia*` in a
+way that looks like a missing driver.
 
 The launchers also read `CARLA_*` settings from `carla.env` (see
 [Keeping it running](#keeping-it-running)), so an image pinned there needs no
@@ -143,9 +149,9 @@ driver paths in status. Use per-driver grants for isolated control.
 
 The trucks listed in `sim/trucks.json` share one CARLA map, so they can see
 each other. The worker is Python because CARLA's own client is a Python wheel
-and moq's Python bindings (built from `py/` in this checkout by
-`just carla venv`) cover publishing and the JSON tracks. CARLA advises a single
-command-sending client, and one process keeps Traffic Manager coherent.
+and `moq-rs` on PyPI (installed by `just carla venv`) covers publishing and
+the JSON tracks. CARLA advises a single command-sending client, and one process
+keeps Traffic Manager coherent.
 
 - **Video follows demand.** A map preview subscribes to `sd` and the focused
   view to `hd`. The simulator renders only the camera covering the largest
@@ -168,8 +174,7 @@ Bake a town's roads for the player's map against a running simulator with
 ## The GPU video bridge
 
 Camera pixels never leave the GPU. `bridge/` is a library the simulator loads:
-the CARLA plugin ([moq-dev/carla](https://github.com/moq-dev/carla)'s
-`plugin/MoqBridge`) copies each camera's render target
+the CARLA plugin ([`build/plugin/MoqBridge`](build/plugin/MoqBridge)) copies each camera's render target
 into an exportable Vulkan image on Unreal's own queue, and the bridge hands it
 to the `moq-video` encoder on the same device, which converts, scales, and
 encodes it there. Compressed frames cross a Unix socket to the worker
@@ -185,7 +190,7 @@ worker exits for systemd to restart.
   sets the filter (default `info`), such as `RUST_LOG=info,moq_video=debug`.
 - **Tested without CARLA.** A Vulkan stand-in for the plugin drives the
   bridge: `just carla bridge-gpu` runs it on an NVIDIA host, and
-  `cargo run --manifest-path demo/carla/bridge/Cargo.toml --example standin -- <socket> truck1/front`
+  `cargo run --manifest-path carla/bridge/Cargo.toml --example standin -- <socket> truck1/front`
   feeds a worker by hand. The plugin itself compiles only in the CARLA build.
 
 The C ABI the plugin calls is `carla/include/carla_bridge.h`, shared directly
@@ -205,8 +210,8 @@ just carla service-install
 
 # The units read this. MOQ_URL carries a token allowed to publish `carla`
 # and subscribe `viewer/carla`, where drivers publish; keeping it here keeps
-# it off the command line. CARLA_IMAGE is the tag the moq-dev/carla build printed, since the worker
-# refuses a stock simulator.
+# it off the command line. CARLA_IMAGE is the tag printed by `just carla build`,
+# since the worker refuses a stock simulator.
 env_file="${CARLA_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/moq}/carla.env"
 cat >"$env_file" <<'EOF'
 MOQ_URL=https://cdn.moq.dev/demo?jwt=...
@@ -228,8 +233,9 @@ at login.
 
 The player is a `<moq-carla>` custom element: importing
 `@moq/demo-carla/element` registers it, and its `url` attribute names the relay.
-`just carla web` serves it on a local dev page. With no simulator publishing,
-it says so.
+See [`../shared/ui/EMBED.md`](../shared/ui/EMBED.md) for compact mode, lent
+connections, and headless (`@moq/demo-carla/embed`) usage. `just carla web`
+serves it on a local dev page. With no simulator publishing, it says so.
 
 Hover a truck for a 240p preview or select it for 720p. Amber pins count
 human drivers. Join them to share control in **Anarchy** mode. White rails
@@ -252,6 +258,7 @@ unfamiliar layout; the result is stored per device.
 
 ## Checks
 
-`just carla check` lints and tests the worker and its launchers without CARLA
-or a GPU. `just js` covers the player, `just carla bridge-check` the bridge, and
-`just carla bridge-gpu` runs the bridge's hardware test.
+- `just check-carla` runs offline checks for both `build/` (`just carla build-check`: shellcheck, patch checks, and C++ plugin tests) and `sim/` (`just carla sim-check`: shellcheck, pytest, and launcher tests) without CARLA or a GPU.
+- `just carla bridge-check` checks formatting, clippy, and unit tests for `bridge/`.
+- `just carla bridge-gpu` runs the bridge's Vulkan hardware test on an NVIDIA host.
+- `just check-js` (or `bun run --cwd carla/web check && bun run --cwd carla/web test`) covers the web player.
