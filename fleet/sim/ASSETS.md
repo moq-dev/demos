@@ -1,8 +1,8 @@
 # Fleet simulation assets
 
-The simulator keeps the binary set small and checks every imported model before use. Third-party
-models are redistributed under their stated open licences. `fetch_assets.sh` can restore the two
-larger upstream files when a checkout is intentionally made source-only.
+The simulator keeps the checkout source-only and checks every imported model before use. Third-party
+models are regenerated or fetched under their stated open licences. Run `fetch_assets.sh` before
+launching the simulator. It verifies the upstream file and regenerates the compact local models.
 
 | Asset | Source URL | Author | License | SHA-256 |
 | --- | --- | --- | --- | --- |

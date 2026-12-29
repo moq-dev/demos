@@ -7,6 +7,13 @@ fixed waypoint paths, local separation, bounds clamping, and a 2.5 second unstuc
 
 ## Run
 
+Fetch the pinned glTF inventory before the first run. The checkout is source-only and the
+script verifies the upstream checksum before generating the compact MIT models.
+
+```sh
+./fetch_assets.sh
+```
+
 Use the pinned Godot build from the fleet development shell when available.
 
 ```sh

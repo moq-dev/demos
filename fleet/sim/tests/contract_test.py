@@ -20,11 +20,22 @@ EXPECTED = {
 }
 
 def check_assets() -> None:
-    for name, expected in EXPECTED.items():
-        path = ROOT / "assets" / name
-        data = path.read_bytes()
-        assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), f"{name} is not a glTF 2.0 binary"
-        assert hashlib.sha256(data).hexdigest() == expected, f"{name} checksum mismatch"
+    # Source-only checkouts regenerate the compact MIT models on demand. A developer
+    # checkout may already have fetched the Cesium model, so validate either layout.
+    with tempfile.TemporaryDirectory(prefix="fleet-assets-") as tmp:
+        generated = Path(tmp)
+        subprocess.run([sys.executable, str(ROOT / "tools" / "gen_assets.py"), str(generated)], check=True)
+        for name in ("vehicle_delivery_van.glb", "warehouse_robot.glb", "quadcopter_drone.glb"):
+            data = (generated / name).read_bytes()
+            assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), f"{name} is not a glTF 2.0 binary"
+            assert hashlib.sha256(data).hexdigest() == EXPECTED[name], f"{name} generator checksum mismatch"
+    fetched = ROOT / "assets" / "vehicle_cesium_milk_truck.glb"
+    if fetched.exists():
+        data = fetched.read_bytes()
+        assert data[:4] == b"glTF" and data[4:8] == bytes((2, 0, 0, 0)), "Cesium model is not a glTF 2.0 binary"
+        assert hashlib.sha256(data).hexdigest() == EXPECTED[fetched.name], "Cesium model checksum mismatch"
+    fetch_script = (ROOT / "fetch_assets.sh").read_text()
+    assert EXPECTED["vehicle_cesium_milk_truck.glb"] in fetch_script, "Cesium download is not checksum pinned"
     manifest = (ROOT / "ASSETS.md").read_text()
     for name in EXPECTED:
         assert name in manifest and "License" in manifest, f"asset manifest missing {name}"
