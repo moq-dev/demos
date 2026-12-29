@@ -103,7 +103,7 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 ### Use a git submodule
 
-Hosts such as moq.dev, moq.pro, and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
+Hosts such as moq.dev and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
 
 ```sh
 git submodule add https://github.com/moq-dev/demos.git demos
@@ -173,7 +173,7 @@ unsubscribe();
 session.close();
 ```
 
-`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, `log`, and `freezeRemaining` are also readable signals. The session exposes `freeze(durationMs = 3000)` for the network-freeze demo control. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call. Supplying `replyOrigin` disables the built-in freeze forwarding pump, so `freeze()` returns `false`.
+`session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
 
 ## Adding a demo
 

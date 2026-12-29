@@ -13,11 +13,11 @@ Hang started with product ambitions and burned them down on purpose. There is **
 
 ## Bets Worth Defending
 
-- **Stateless full-featured conferencing, zero login.** Keep `/@room` anonymous and friction-free (one stateless Worker signing short-lived tokens, per-tab guest identity, no accounts/OAuth/D1/R2), while providing the essentials needed to hand a link to a coworker: a fast pre-join device preview, grid/speaker and spatial layout modes, screen sharing, and on-demand live captions from `moq.pro`.
+- **Stateless full-featured conferencing, zero login.** Keep `/@room` anonymous and friction-free (one stateless Worker signing short-lived tokens, per-tab guest identity, no accounts/OAuth/D1/R2), while providing the essentials needed to hand a link to a coworker: a fast pre-join device preview, grid/speaker and spatial layout modes, screen sharing, and on-demand live captions from `kixel.ai`.
 - **Break out of the boring grid.** Keep the WebGL2 scene, wobbling tiles, spatial audio, datagram cursors, and moving each other's tiles as the signature default. Owning the render loop instead of hiding behind `<video>` is the point.
 - **Solo-testable in five seconds.** Let an anonymous visitor drop a live public MoQ test tile into their room so they can drag it, hear spatial panning, trigger `sd → hd` simulcast, and open **Inspect MoQ** before inviting anyone else.
-- **Open interop, no gateways.** A room is a signed prefix on `cdn.moq.dev`. Browsers, OBS, FFmpeg, GStreamer, and `moq` CLI publish as tiles or record any participant to MP4—no custom SFU.
-- **Pull-based and on-demand.** Nothing streams until subscribed: zooming pulls HD simulcast, and captions (then translation) come from `moq.pro` only while CC is on.
+- **Open interop, no gateways.** A room is a signed prefix on `cdn.kixel.ai`. Browsers, OBS, FFmpeg, GStreamer, and `moq` CLI publish as tiles or record any participant to MP4—no custom SFU.
+- **Pull-based and on-demand.** Nothing streams until subscribed: zooming pulls HD simulcast, and captions (then translation) come from `kixel.ai` only while CC is on.
 - **Legible transport.** **Inspect MoQ** shows `QUIC`/`WS`, simulcast shifts (`sd → hd`), tracks, and health grades—with generic grading and stats moving upstream into `@moq/watch`.
 
 ## Anti-Goals

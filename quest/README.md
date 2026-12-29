@@ -4,7 +4,7 @@ Planned work for `moq-dev/demos`.
 
 ## Goal
 
-Ship live, anonymous-friendly, front-page-embeddable demos that make [Media over QUIC](https://moq.dev) undeniable in five seconds across `moq.dev`, `moq.pro`, and `kixel.ai`—built only on published `moq-dev/moq` packages. See [`VISION.md`](../VISION.md) for scope and anti-goals.
+Ship live, anonymous-friendly, front-page-embeddable demos that make [Media over QUIC](https://moq.dev) undeniable in five seconds across `moq.dev` and `kixel.ai`—built only on published `moq-dev/moq` packages. See [`VISION.md`](../VISION.md) for scope and anti-goals.
 
 ## Plan
 

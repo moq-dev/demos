@@ -1,57 +1,99 @@
 # Fleet bridge gate
 
-This directory records the first fleet implementation gate following the
-[fleet engine spike](../docs/fleet-engine-spike.md). The standalone Rust crate
-in [`shared/gpu-bridge/`](../shared/gpu-bridge/) (`gpu-bridge`) implements the socket protocol,
-demand wake/park state, bounded slot ring, and deterministic encoder-capacity
-admission. It consumes only published `moq-video` 0.22.11 and `moq-net` 0.22.6.
+This directory records the Godot 4 Forward+ handoff into the shared GPU bridge.
+The producer module in [`build/`](build/) runs on Godot's Vulkan device and calls
+only the v2 C ABI in [`shared/gpu-bridge/include/gpu_bridge.h`](../shared/gpu-bridge/include/gpu_bridge.h).
+The shared crate owns the Unix socket, source slot ring, published `moq-video`
+encoder, and measured encoder-capacity admission. No Fleet-specific Rust bridge
+or private `moq-video` implementation is copied into this repository.
 
-## Stop condition and evidence
+## Implemented handoff
 
-The Godot handoff is intentionally stopped. Godot 4.7.2's
-`RenderingDevice.get_driver_resource` exposes raw Vulkan handles, including a
-queue and texture image, but is insufficient for zero-copy `moq-video` interop:
+`fleet/build/module/fleet_bridge.cpp` allocates three dedicated, single-mip
+RGBA8/BGRA8 UNORM images with `TRANSFER_DST | SAMPLED | STORAGE` usage and one
+exported timeline semaphore per image. It exports each allocation and semaphore
+as an opaque FD and registers the complete batch with `gpu_bridge_source_open`.
+The producer keeps those Vulkan objects alive through source close.
 
-- The public `SubViewport` API does not guarantee transfer-source usage for
-  every render target.
-- GDExtension has no supported hook that establishes renderer submission
-  completion, imports/exports external semaphores, or inserts the required
-  whole-image barrier before a `VK_QUEUE_FAMILY_EXTERNAL` release and acquire
-  after `moq-video`'s returned completion.
-- `RenderingServer.get_rendering_device()` returns the main `RenderingDevice`,
-  while Godot's `RenderingDevice.xml` contract restricts `submit()` and `sync()`
-  to local devices only.
+For a demanded camera, the module takes a linear lease from
+`gpu_bridge_source_acquire`, waits for the previous timeline value when needed,
+acquires the image from `VK_QUEUE_FAMILY_EXTERNAL`, copies the SubViewport target
+on Godot's graphics queue, restores the target layout, transitions the slot to
+`GENERAL`, releases ownership to `VK_QUEUE_FAMILY_EXTERNAL`, and signals the
+lease's `ready` value. The bridge only returns the slot after the published
+encoder signals the completion value. A failed or partial submission returns the
+lease or fails the source. There is no `get_image()`, staging buffer, CPU pixel
+copy, or guessed Vulkan handle path.
 
-Guessing handles would race Godot or use an image with incompatible usage, and
-calling `get_image()` would violate the zero-copy requirement. The Godot engine
-module and patch must guarantee `SubViewport` transfer usage and expose the
-synchronization boundary.
+The module refuses a target unless it has `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` and
+is an RGBA8/BGRA8 UNORM image. It also refuses a device without
+`VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`,
+`VK_KHR_timeline_semaphore`, and an enabled `timelineSemaphore` feature. The
+minimal Godot patch in [`build/patches/`](build/patches/) adds those device
+requirements. It adds the private
+renderer submission boundary beside the Vulkan driver, so the extension never
+pretends that Godot's public main `RenderingDevice` is a local device.
 
-Run [the Godot probe](../shared/gpu-bridge/godot-probe.sh) with pinned `godot` and
-`weston` binaries to repeat the probe on a Vulkan host:
+## Reproducible build
 
-- **Forward+ run:** `Godot Engine v4.7.2.stable.nixpkgs.ed1daf0bf`,
-  `AMD Radeon RX 9070 (RADV GFX1201)`, `texture_rid=RID(...)`,
-  `rendering_device=<RenderingDevice#...>`, non-zero `vk_image` and `vk_queue`,
-  `usage_bits=139` (sampling, storage, and copy-from on this run),
-  `external_semaphore_api=false`, and
-  `main_rendering_device_submit_sync=unsupported_local_device_only`.
-- **Headless-only run:** `rendering_device=<Object#null>`.
+Godot is pinned to the `4.7.2-stable` tag at commit
+`ed1daf0bf001b61586d9930840f2f1394092c079` and the source archive SHA-256 is
+`a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481`.
+Mesa 26.3.2 and Vulkan 1.4.363 are the AMD RADV reference environment. The root `.#fleet` shell supplies the matching Mesa ICD and published MoQ tools. The
+published bridge dependencies remain pinned to `moq-video` 0.22.11 and
+`moq-net` 0.22.6.
 
-## Host, versions, and backend probe baselines
+Offline preflight and the C++ ABI syntax check run on every host:
 
-The target host is `desktop` with AMD Radeon RX 9070, RADV GFX1201, Mesa
-26.3.3, Vulkan 1.4.363, and Godot 4.7.2 from the spike environment.
-`gpu-bridge` uses `moq-video` 0.22.11 with its `nvidia` and
-`vulkan-video` features. On the NVIDIA host (RTX 3070 Ti, driver 580.196.07,
-Vulkan 1.4.312), NVENC hit OOM after five concurrent 1280×720 sessions under
-shared CARLA load, so the admission planner downgrades to an opened SD
-rendition or refuses cleanly with a status event rather than claiming implicit
-sharing.
+```text
+just fleet-bridge-check
+```
 
-No capture-to-encode-to-MoQ latency is claimed for this gate. The spike's
-throwaway probe measured only the published encoder backends (excluding Godot
-capture/synchronization):
+A fresh Godot checkout is patched only after its tag and commit are verified.
+The script installs the module and the shared ABI header under
+`modules/fleet_bridge/`:
+
+```text
+nix develop .#fleet --command ./fleet/build/build.sh \
+  --source /path/to/godot-4.7.2 \
+  --bridge-library /path/to/shared/gpu-bridge/target/release/libgpu_bridge.a \
+  --build
+```
+
+Build the bridge archive first with `nix develop .#fleet --command cargo build
+--release --manifest-path shared/gpu-bridge/Cargo.toml`. The script rejects any
+source commit or archive hash other than the pinned Godot 4.7.2 values above.
+
+`fleet/build/Containerfile` and the root `.#fleet` shell provide the pinned
+compiler, Vulkan headers, and source-hash contract. The live engine build and
+relay test require Linux with Weston and an AMD RADV or NVIDIA Vulkan encoder.
+
+## Encoder capacity and live proof
+
+The v2 ABI accepts `GPU_BRIDGE_CAPACITY_PROBE` (`capacity_mode = GPU_BRIDGE_CAPACITY_PROBE`). The
+first source registration measures real `moq-video` encoder sessions for 1280x720
+HD and 426x240 SD, drops all throwaway sessions, and publishes one immutable
+budget to `Admission`. Demand receives an exact `Status` event. HD falls back to
+an opened SD rendition, while negative capacity refuses cleanly without a
+crash. CARLA's frozen v1 adapter keeps its unlimited behavior.
+
+The GPU gate is intentionally separate from `just ci`:
+
+```text
+nix develop .#fleet --command env \
+  GODOT_BIN=/path/to/godot.linuxbsd.template_release.x86_64.llvm \
+  just fleet-bridge-gpu
+```
+
+On an AMD RADV host this runs the Forward+ probe and the native module smoke
+publisher. The acceptance harness starts a local `moq-relay`, sends the shared
+bridge's Annex-B packets to a standalone publisher, and verifies an IDR and
+subsequent decoded frames with the published `moq` import/export commands and
+ffmpeg.
+
+The spike supplied these published-backend reference measurements. They exclude
+Godot render submission and therefore are not presented as a capture-to-MoQ
+measurement:
 
 | Backend | Resolution | p50 | p95 | p99 |
 | --- | --- | ---: | ---: | ---: |
@@ -60,46 +102,20 @@ capture/synchronization):
 | NVIDIA RTX 3070 Ti (`nvenc`) | 1280×720 | 4.880 ms | 7.923 ms | 8.111 ms |
 | NVIDIA RTX 3070 Ti (`nvenc`) | 426×240 | 1.315 ms | 5.912 ms | 7.103 ms |
 
-## Using the shared bridge
+The live gate was run on `desktop` with an AMD Radeon RX 9070, Mesa 26.3.2,
+and Vulkan 1.4.363. Startup probing reached its cap of four HD and four SD sessions.
+The patched Godot Forward+ scene produced 120 frames at each resolution. The
+Rust harness sent each Annex-B stream through the published `moq import` and
+`moq export` commands over a local `moq-relay`, then decoded the resulting H.264
+with ffmpeg. Both red and blue SubViewport transitions were present in both
+decoded tracks. The measurements below include the Godot capture timestamp.
 
-Pass `Hardware::AmdRadv` or `Hardware::NvidiaNvenc` to `Bridge::start` via
-`Options`. Both features are enabled by default. A startup probe can hold the
-sessions returned by `Hardware::probe` together, then drop them and supply
-`Some(EncoderCapacity { hd, sd })`. Only an explicit budget limits demand.
-The bridge answers each limited demand with a `Status` event (0x85) giving
-the actual HD and SD selections. HD can fall back only to an opened SD track.
+| Resolution | Capture to encoded packet p50 / p95 / p99 | Capture to MoQ subscriber p50 / p95 / p99 |
+| --- | --- | --- |
+| 426×240 | 2.297 / 3.213 / 3.454 ms | 36.361 / 38.075 / 38.513 ms |
+| 1280×720 | 4.734 / 5.797 / 6.123 ms | 38.725 / 40.828 / 41.247 ms |
 
-Fleet advertises both tracks before subscribing to camera frames. During
-deployment, run `Hardware::config` followed by `moq_video::encode::Config::probe`
-once per distinct rendition on the target device. Supply the resulting in-band
-H.264 catalog entries to the worker as startup data. Regenerate them when the
-device, driver, backend or encoding settings change. This probe reads RADV's
-session headers without submitting a CPU picture. The worker can advertise
-even a temporarily refused track and verify the real SPS against its catalog.
-
-For Vulkan or limited sessions, send `Demand` after `Open` without waiting
-for `Config`. The bridge extracts each track's Annex-B SPS/PPS from its
-first real keyframe and queues the config before that frame. CARLA v1 uses
-unlimited NVENC, gets configs at open, and never receives status events.
-A draining encoder still counts against capacity after a park or reconnect.
-Keep the subscriber's requested mask separate from the granted mask in
-`Status`. Until they match, renew outstanding requests on simulation pose
-updates, one camera per tick in round-robin order. Wait for that camera's
-previous reply before renewing it. Stop when admitted or unsubscribed,
-and send zero demand immediately on park. This lets an unchanged subscription
-recover from a refusal or SD downgrade when the previous encoder closes.
-
-The RX 9070 stand-in passed with Mesa 26.3.1 and Vulkan 1.4.363. Mesa
-26.0.8 on the same host lacked encode queue status queries. When multiple
-drivers are installed, select a compatible RADV ICD with `VK_DRIVER_FILES`
-and use its matching Vulkan loader. On a mixed GPU host, set
-`GPU_BRIDGE_BACKEND=vulkan` to test AMD or `nvenc` to test NVIDIA.
-
-## Checks
-
-- `just gpu-bridge-check` (Linux) — formatting, clippy, and unit tests for the shared bridge.
-- `just gpu-bridge-gpu` runs a Vulkan stand-in through socket delivery, H.264 decode, and color checks on NVIDIA or AMD RADV.
-- `just fleet-bridge-gpu` (Linux + Weston + Vulkan GPU) — runs the ignored Forward+ probe and checks that it reports a `RenderingDevice`, texture/queue handles, usage bits, and the missing synchronization APIs.
-- [`smoke.rs`](../shared/gpu-bridge/examples/smoke.rs) — round-trips the Unix socket protocol vectors.
-
-A live decode acceptance check (local `moq-relay` + bridge Annex-B frames inspected with `moq watch` or `@moq/watch`) remains blocked until the Godot synchronization boundary lands.
+`fleet/build/build.sh --build` runs the pinned Godot SCons configuration with
+the module, Vulkan, and Wayland enabled. The module relies on the existing
+Godot render-target `CAN_COPY_FROM` usage, and refuses registration when that
+usage is absent. No CPU-readback fallback is permitted.

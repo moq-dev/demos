@@ -8,7 +8,7 @@ import * as Message from "../../lib/message";
 import * as Share from "../../lib/share";
 import * as Try from "../../lib/try";
 
-const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.moq.dev";
+const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.kixel.ai";
 
 // Load the worklets the build emits to /assets/ rather than blob: URLs.
 assets("/assets/");
@@ -25,10 +25,7 @@ async function start() {
 		throw new Error("Specify /<project>/<broadcast>, or start a private broadcast.");
 	}
 	Message.loading("Creating a private broadcast…");
-	const token = await Try.publish({
-		url: import.meta.env.PUBLIC_API_URL,
-		shape: import.meta.env.PUBLIC_TRY_API,
-	});
+	const token = await Try.publish(import.meta.env.PUBLIC_API_URL);
 	const created = { project: token.project, name: token.broadcast };
 	params.set("jwt", token.publishToken);
 	// Reloads retain the credential, while sharing only the path grants watch access.
