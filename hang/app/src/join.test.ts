@@ -23,7 +23,7 @@ function harness() {
 		retry: () => void retries.push(tokens.peek()),
 	};
 	const tokens = new Signal<readonly string[]>([]);
-	const identity = new Signal(Moq.Path.from("pending"));
+	const identity = new Signal<Moq.Path.Valid | undefined>(undefined);
 	const wake = new Signal(0);
 	const join = new Join({ connection, tokens, identity, wake });
 	const urls: (string | undefined)[] = [];
@@ -76,7 +76,7 @@ test("switching rooms leaves the previous one before the new grant arrives, even
 	// Synchronously, so nothing more is published to the old room as us.
 	expect(connection.url.peek()).toBeUndefined();
 	expect(tokens.peek()).toEqual([]);
-	expect(identity.peek()).toBe(Moq.Path.from("pending"));
+	expect(identity.peek()).toBeUndefined();
 	await settle();
 	expect(join.state.peek()).toEqual({ kind: "pending" });
 
@@ -177,4 +177,60 @@ test("a wake after a sleep replaces the expired token without redialing", async 
 	} finally {
 		installed.close();
 	}
+});
+
+test("starting again cancels the last signer and ignores a late success", async () => {
+	const { join, tokens, identity } = harness();
+	const stale = pending();
+	let signal: AbortSignal | undefined;
+	join.start((active) => {
+		signal = active;
+		return stale.sign();
+	});
+	join.start(async () => grant("b", "bob"));
+	expect(signal?.aborted).toBe(true);
+	stale.resolve(grant("a"));
+	await settle();
+	expect(tokens.peek()).toEqual(["b-token"]);
+	expect(identity.peek()).toBe(Moq.Path.from("bob"));
+});
+
+test("replacing or closing a join retires its renewal loop and credentials", async () => {
+	const clock = new Manual();
+	installed = clock.install();
+	const { join, connection, tokens, identity } = harness();
+	const calls: string[] = [];
+	const sign = (room: string) => async () => {
+		calls.push(room);
+		return { ...grant(room), lifetime: 10 };
+	};
+	join.start(sign("a"));
+	await clock.advance(Clock.Duration.ZERO);
+	join.start(sign("b"));
+	await clock.advance(Clock.Duration.secs(5));
+	expect(calls).toEqual(["a", "b", "b"]);
+	join.close();
+	join.close();
+	expect(connection.url.peek()).toBeUndefined();
+	expect(tokens.peek()).toEqual([]);
+	expect(identity.peek()).toBeUndefined();
+	expect(join.state.peek().kind).toBe("pending");
+	await clock.advance(Clock.Duration.secs(10));
+	expect(calls).toEqual(["a", "b", "b"]);
+});
+
+test("an external abort clears the grant and an already aborted signal never signs", async () => {
+	const { join, tokens, identity } = harness();
+	const controller = new AbortController();
+	let calls = 0;
+	const sign = async () => grant(String(++calls));
+	join.start(sign, controller.signal);
+	await settle();
+	expect(tokens.peek()).toEqual(["1-token"]);
+	controller.abort();
+	expect(tokens.peek()).toEqual([]);
+	expect(identity.peek()).toBeUndefined();
+	join.start(sign, controller.signal);
+	await settle();
+	expect(calls).toBe(1);
 });

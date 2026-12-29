@@ -1,16 +1,9 @@
-import { expect, mock, onTestFinished, spyOn, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-
-// Bun cannot load the blob-URL worklet import used by the audio decoder. This test never provides
-// an audio rendition, so the decoder never creates an AudioContext or reaches the worklet.
-mock.module("../../../js/watch/src/audio/render-worklet.ts?worklet", () => ({
-	default: async () => "blob:fake-render",
-}));
-
-const { Game, nativeDimensions } = await import("./game");
+import { Game, nativeDimensions } from "./game.ts";
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 async function settle(times = 5): Promise<void> {
@@ -19,8 +12,6 @@ async function settle(times = 5): Promise<void> {
 
 test("audio downloads only while the tile is active and audible", async () => {
 	onTestFinished(new Manual().install().close);
-	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-	Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
 
 	const connection = new Moq.Connection({ enabled: false });
 	const origin = new Moq.Origin.Producer();
@@ -33,33 +24,49 @@ test("audio downloads only while the tile is active and audible", async () => {
 		viewerPrefix: "viewer",
 	});
 
+	const audio = (enabled: boolean) => {
+		expect(game.audioEmitter.in.muted.peek()).toBe(!enabled);
+		expect(game.audioEmitter.out.enabled.peek()).toBe(enabled);
+		expect(game.audioDecoder.in.enabled.peek()).toBe(enabled);
+	};
 	try {
-		expect(game.audioEmitter.out.enabled.peek()).toBe(false);
-		expect(game.audioDecoder.in.enabled.peek()).toBe(false);
+		await settle();
+		audio(false);
 
 		game.hovered.set(true);
+		game.volume.set(0.75);
 		await settle();
-		expect(game.audioEmitter.out.enabled.peek()).toBe(true);
-		expect(game.audioDecoder.in.enabled.peek()).toBe(true);
+		audio(true);
+		expect(game.audioEmitter.in.volume.peek()).toBe(0.75);
+
+		// Expanding a different tile wins even before the pointer leaves this one.
+		game.expanded.set("other");
+		await settle();
+		audio(false);
+
+		game.hovered.set(false);
+		game.expanded.set(game.sessionId);
+		await settle();
+		audio(true);
 
 		game.userMuted.set(true);
 		await settle();
-		expect(game.audioEmitter.out.enabled.peek()).toBe(false);
-		expect(game.audioDecoder.in.enabled.peek()).toBe(false);
+		audio(false);
+
+		game.expanded.set(undefined);
+		game.userMuted.set(false);
+		await settle();
+		audio(false);
 	} finally {
 		game.close();
 		origin.close();
 		connection.close();
-		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
-		else Reflect.deleteProperty(globalThis, "document");
 	}
 });
 
 // Either way the loop ends instead of reading on: the publisher broke its contract or the track failed.
 test.each(["fails the schema", "errors"] as const)("status ends when the value %s", async (ending) => {
 	onTestFinished(new Manual().install().close);
-	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-	Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
 	const error = spyOn(console, "error").mockImplementation(() => {});
 
 	const connection = new Moq.Connection({ enabled: false });
@@ -103,8 +110,6 @@ test.each(["fails the schema", "errors"] as const)("status ends when the value %
 		origin.close();
 		connection.close();
 		error.mockRestore();
-		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
-		else Reflect.deleteProperty(globalThis, "document");
 	}
 });
 
@@ -118,8 +123,6 @@ async function commands(origin: Moq.Origin.Producer, viewerId: string) {
 }
 
 test("input publishes a command broadcast until the idle timer or deactivation closes it", async () => {
-	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-	Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
 	const clock = new Manual();
 	onTestFinished(clock.install().close);
 
@@ -180,16 +183,12 @@ test("input publishes a command broadcast until the idle timer or deactivation c
 		game.close();
 		origin.close();
 		connection.close();
-		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
-		else Reflect.deleteProperty(globalThis, "document");
 	}
 });
 
 // Input given while offline would land late, out of context; a reset pressed then must not fire on reconnect.
 test("a command sent while disconnected is dropped, not replayed on reconnect", async () => {
 	onTestFinished(new Manual().install().close);
-	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-	Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
 
 	const connection = new Moq.Connection({ enabled: false });
 	const status = new Moq.Signals.Signal<string>("connecting");
@@ -222,15 +221,11 @@ test("a command sent while disconnected is dropped, not replayed on reconnect", 
 		game.close();
 		origin.close();
 		connection.close();
-		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
-		else Reflect.deleteProperty(globalThis, "document");
 	}
 });
 
 test("a command names the picked controller only where there is a choice", async () => {
 	onTestFinished(new Manual().install().close);
-	const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-	Object.defineProperty(globalThis, "document", { configurable: true, value: new EventTarget() });
 
 	const connection = new Moq.Connection({ enabled: false });
 	Object.defineProperty(connection, "status", { value: new Moq.Signals.Signal("connected") });
@@ -272,8 +267,6 @@ test("a command names the picked controller only where there is a choice", async
 		game.close();
 		origin.close();
 		connection.close();
-		if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
-		else Reflect.deleteProperty(globalThis, "document");
 	}
 });
 

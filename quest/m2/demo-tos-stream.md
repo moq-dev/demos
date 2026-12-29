@@ -24,7 +24,7 @@ Non-goals:
 Verification when executing:
 - Confirm `curl -fsS https://cdn.moq.dev/fetch/demo/tos.hang/catalog.json` returns HTTP 200 with both video and audio tracks.
 - Run `just ci`.
-- After merging to `main` (which deploys `hang.live` to live and `moq.watch` only to staging per `.github/workflows/deploy.yml`), run the `Deploy` workflow via `workflow_dispatch` with `sites_env=live` so production `moq.watch` updates.
+- After merging to `main` (which deploys `hang.live` to live and `moq.watch` only to staging via the separate deploy workflows), run the `Deploy Sites` workflow via `workflow_dispatch` with `sites_env=live` so production `moq.watch` updates.
 - Confirm the production `moq.watch` landing-page usage link points to `/demo/tos.hang`, and exercise live playback on `moq.watch` (`/demo/tos.hang`) and `hang.live` ("Add demo stream" solo tile) before retiring `bbb.hang`.
 
 ## Waiting

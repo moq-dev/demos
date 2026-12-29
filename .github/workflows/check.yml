@@ -21,5 +21,26 @@ jobs:
           determinate: false
           extra-conf: |
             accept-flake-config = true
-      - run: nix develop --command bun install --frozen-lockfile
-      - run: nix develop --command just ci
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            shared/gpu-bridge/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml') }}
+      - name: Check and build
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: |
+          nix develop --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            just ci
+          '

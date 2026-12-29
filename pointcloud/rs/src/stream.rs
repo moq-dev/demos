@@ -3,11 +3,11 @@
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
-use std::task::Poll;
 use std::time::Duration;
 
 use anyhow::Context;
 use kio::clock::{self, Instant, Wall};
+use moq_demos_common::DemandGate;
 use moq_net::{Timescale, Timestamp, frame, track};
 
 use crate::grid::{self, Budget, Lod, Manifest};
@@ -40,6 +40,7 @@ struct Layer {
 pub struct Stream {
 	scene: Arc<Scene>,
 	layers: Vec<Layer>,
+	demand: DemandGate,
 	/// The time between frames.
 	period: Duration,
 	/// When the scene started, on both clocks.
@@ -83,6 +84,7 @@ impl Stream {
 
 		Ok(Self {
 			scene: Arc::new(Scene::new(budget)),
+			demand: DemandGate::new(layers.iter().map(|layer| layer.track.demand())),
 			layers,
 			period: Duration::from_secs(1) / u32::from(options.hz.get()),
 			started,
@@ -95,38 +97,12 @@ impl Stream {
 		let mut ticker = clock::interval(self.period);
 		ticker.set_missed_tick_behavior(clock::MissedTickBehavior::Skip);
 		loop {
-			self.wanted().await?;
+			self.demand.wait().await?;
 			ticker.tick().await;
 			self.tick().await?;
 			// A frame slower than the interval leaves the next tick ready, so give the session a turn.
 			tokio::task::yield_now().await;
 		}
-	}
-
-	/// Return at once while someone watches any tile. Otherwise sleep until someone does.
-	async fn wanted(&self) -> anyhow::Result<()> {
-		// Fresh handles, so the first poll of each reports its current state.
-		let mut demands: Vec<_> = self.layers.iter().map(|layer| layer.track.demand()).collect();
-		if demands.iter().any(track::Demand::wanted) {
-			return Ok(());
-		}
-		tracing::info!("no viewers, pausing");
-		kio::wait(move |waiter| {
-			for demand in &mut demands {
-				// Poll until pending, which is what arms the waiter.
-				while let Poll::Ready(wanted) = demand.poll_wanted_changed(waiter) {
-					match wanted {
-						Ok(false) => {}
-						Ok(true) => return Poll::Ready(Ok(())),
-						Err(err) => return Poll::Ready(Err(err)),
-					}
-				}
-			}
-			Poll::Pending
-		})
-		.await?;
-		tracing::info!("viewer subscribed, resuming");
-		Ok(())
 	}
 
 	/// Publish one frame on every watched track.

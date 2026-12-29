@@ -1,7 +1,7 @@
 import * as Clock from "@moq/clock";
 import * as Moq from "@moq/net";
 import * as Publish from "@moq/publish";
-import { Metadata, Local as RoomLocal } from "@moq/room";
+import { Metadata, Paths, Local as RoomLocal } from "@moq/room";
 import { Effect, type Getter, Signal } from "@moq/signals";
 import Settings from "../settings";
 import { type ChatFields, chatFields, type LocationFields, locationFields, serveExtras } from "./metadata";
@@ -9,7 +9,7 @@ import { type ChatFields, chatFields, type LocationFields, locationFields, serve
 /** Where and as whom we publish. */
 interface LocalProps {
 	connection: Moq.Connection;
-	identity?: Signal<Moq.Path.Valid> | Moq.Path.Valid;
+	identity?: Signal<Moq.Path.Valid | undefined> | Moq.Path.Valid;
 }
 
 /** The capture track behind a source, unless it carries media decoded elsewhere. */
@@ -25,7 +25,7 @@ function captured(source: Publish.Video.Source | Publish.Audio.Source | undefine
  */
 export class Local {
 	readonly core: RoomLocal;
-	readonly identity: Signal<Moq.Path.Valid>;
+	readonly identity: Signal<Moq.Path.Valid | undefined>;
 
 	readonly camera: HangLocalSource;
 	readonly share: HangLocalSource;
@@ -38,12 +38,19 @@ export class Local {
 	#signals = new Effect();
 
 	constructor(props: LocalProps) {
-		this.identity = Signal.from(props.identity ?? Moq.Path.from("pending"));
+		this.identity = Signal.from<Moq.Path.Valid | undefined>(props.identity);
+
+		// RoomLocal requires a name even for private preview. Only replace it with actual grants.
+		const identity = new Signal(this.identity.peek() ?? Moq.Path.empty());
+		this.#signals.run((effect) => {
+			const granted = effect.get(this.identity);
+			if (granted !== undefined) identity.set(granted);
+		});
 
 		this.core = new RoomLocal({
 			origin: props.connection.origin,
 			bandwidth: props.connection.allocator,
-			identity: this.identity,
+			identity,
 			// The preview opens devices independently. Only a joined Room announces them.
 			enabled: false,
 			camera: { enabled: Settings.camera.enabled },
@@ -121,6 +128,15 @@ export class Local {
 			effect.timer(() => {
 				this.camera.chat.message.latest.set("");
 			}, Clock.Duration.millis(10000));
+		});
+	}
+
+	/** Announce only while joined, once RoomLocal has applied this grant to its broadcast names. */
+	publish() {
+		return this.#signals.run((effect) => {
+			const identity = effect.get(this.identity);
+			if (identity === undefined || effect.get(this.camera.name) !== Paths.broadcastPath(identity, "camera")) return;
+			effect.set(this.core.enabled, true, false);
 		});
 	}
 

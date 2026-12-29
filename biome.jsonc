@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
 	"vcs": {
 		"enabled": true,
 		"clientKind": "git",
@@ -7,14 +7,7 @@
 	},
 	"files": {
 		"ignoreUnknown": true,
-		"includes": [
-			"**",
-			"!**/dist",
-			"!**/node_modules",
-			"!**/target",
-			"!**/.wrangler",
-			"!carla/build/**"
-		]
+		"includes": ["**", "!**/dist", "!**/node_modules", "!**/target", "!**/.wrangler", "!carla/build"]
 	},
 	"formatter": {
 		"enabled": true,
@@ -24,7 +17,7 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"recommended": true
+			"preset": "recommended"
 		}
 	},
 	"css": {
@@ -48,5 +41,126 @@
 		"formatter": {
 			"enabled": false
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["hang/app/src/**/*.ts", "hang/app/src/**/*.tsx", "!**/*.test.ts", "!**/*.test.tsx"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["**/worker", "**/worker/**"],
+										"message": "Call the Worker through api.ts."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["hang/app/src/room/**/*.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["solid-js", "solid-js/**", "@solidjs/**", "**/worker", "**/worker/**"],
+										"message": "Keep Solid and Worker code out of room logic."
+									}
+								]
+							}
+						},
+						"noRestrictedGlobals": {
+							"level": "error",
+							"options": {
+								"deniedGlobals": {
+									"Date": "Use @moq/clock in room logic.",
+									"performance": "Use @moq/clock in room logic.",
+									"setTimeout": "Use @moq/clock in room logic.",
+									"setInterval": "Use @moq/clock in room logic.",
+									"clearTimeout": "Use @moq/clock in room logic.",
+									"clearInterval": "Use @moq/clock in room logic."
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["hang/app/worker/**/*.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["solid-js", "solid-js/**", "@solidjs/**", "**/src/**", "!../src/protocol"],
+										"message": "Only protocol.ts is shared with the app."
+									}
+								]
+							}
+						},
+						"noRestrictedGlobals": {
+							"level": "error",
+							"options": {
+								"deniedGlobals": {
+									"window": "Keep browser APIs in the app.",
+									"document": "Keep browser APIs in the app.",
+									"navigator": "Keep browser APIs in the app.",
+									"localStorage": "Keep browser APIs in the app.",
+									"sessionStorage": "Keep browser APIs in the app.",
+									"HTMLElement": "Keep browser APIs in the app."
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["hang/app/src/protocol.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["./**", "../**", "solid-js", "solid-js/**", "@solidjs/**"],
+										"message": "Keep the protocol independent of the app and Worker."
+									}
+								]
+							}
+						},
+						"noRestrictedGlobals": {
+							"level": "error",
+							"options": {
+								"deniedGlobals": {
+									"window": "Keep browser APIs in the app.",
+									"document": "Keep browser APIs in the app.",
+									"navigator": "Keep browser APIs in the app.",
+									"localStorage": "Keep browser APIs in the app.",
+									"sessionStorage": "Keep browser APIs in the app.",
+									"HTMLElement": "Keep browser APIs in the app."
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	]
 }
