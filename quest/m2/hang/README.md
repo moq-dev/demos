@@ -2,7 +2,7 @@
 
 ## Goal
 
-Deliver a complete, anonymous, zero-login conferencing experience on `hang.live`—combining Hang's signature spatial WebGL2 canvas with the practical features needed for a real coworker call (pre-join device preview, grid/speaker + spatial layout modes, live captions from `moq.pro`, upstream `@moq/watch` health HUD, reliable camera reopen, and capped external ingest).
+Deliver a complete, anonymous, zero-login conferencing experience on `hang.live`—combining Hang's signature spatial WebGL2 canvas with the practical features needed for a real coworker call (pre-join device preview, grid/speaker + spatial layout modes, live captions from `kixel.ai`, upstream `@moq/watch` health HUD, reliable camera reopen, and capped external ingest).
 
 ## Plan
 

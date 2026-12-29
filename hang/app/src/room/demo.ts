@@ -18,7 +18,7 @@ const SETTLE = Clock.Duration.millis(500);
 /** Dial the public demo relay, which takes no token. */
 export function dial(): Moq.Connection {
 	// Unshared, so closing this handle ends its session.
-	return new Moq.Connection({ url: new URL("https://cdn.moq.dev/demo"), share: false });
+	return new Moq.Connection({ url: new URL("https://cdn.kixel.ai/demo"), share: false });
 }
 
 /** A public stream someone alone in a room can add as a tile only they see. */

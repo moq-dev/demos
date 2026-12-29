@@ -48,6 +48,8 @@ pub(crate) enum Work {
 	Demand,
 	/// The first camera attached, so a session waiting for its device can open.
 	Attached,
+	/// Reconcile subscriptions after the previous encoders have drained.
+	Readmit,
 	/// A camera's producer failed: fail this session.
 	Fail(SessionId, String),
 	Shutdown,
@@ -63,7 +65,9 @@ pub(crate) struct Stream {
 struct State {
 	permits: Permits,
 	session: Option<Session>,
-	/// Renditions with subscribers, as a mask of session indices.
+	/// Latest subscription, retained while no camera is attached.
+	requested: u8,
+	/// Admitted subset of the subscription.
 	demand: u8,
 	/// At most one wakeup queued while the encoder thread is busy.
 	demand_pending: bool,
@@ -115,6 +119,7 @@ impl Stream {
 			state: Mutex::new(State {
 				permits: Permits::default(),
 				session: None,
+				requested: 0,
 				demand: 0,
 				demand_pending: false,
 				resync: 0,
@@ -176,6 +181,9 @@ impl Stream {
 			}
 		}
 		state.failed = None;
+		if state.sources.is_empty() && state.requested != 0 && state.limited() {
+			self.send(Work::Readmit);
+		}
 		state.sources.push(Attached { id, size, wanted });
 		state.retarget();
 		Ok(())
@@ -191,6 +199,10 @@ impl Stream {
 			return;
 		};
 		state.sources.remove(index).wanted.store(false, Ordering::Release);
+		if state.sources.is_empty() && state.limited() {
+			state.permits = Permits::default();
+			state.demand = 0;
+		}
 		state.retarget();
 		if state.sources.is_empty() {
 			self.wake_demand(&mut state);
@@ -218,6 +230,7 @@ impl Stream {
 		state.permits = Permits::default();
 		state.latest = vec![None; session.renditions.len()];
 		state.session = Some(session.clone());
+		state.requested = 0;
 		state.demand = 0;
 		state.resync = 0;
 		state.retarget();
@@ -240,6 +253,7 @@ impl Stream {
 		if state.session.as_ref().is_some_and(|session| session.key == key) {
 			state.permits = Permits::default();
 			state.session = None;
+			state.requested = 0;
 			state.demand = 0;
 			state.resync = 0;
 			state.retarget();
@@ -251,6 +265,15 @@ impl Stream {
 		let count = state.renditions(key)?;
 		if u32::from(renditions) >> count != 0 {
 			bail!("demand mask {renditions:#b} names renditions beyond {count}");
+		}
+		state.requested = renditions;
+		if state.sources.is_empty() && state.limited() && state.device.is_some() {
+			return Ok(Some(Event::Status {
+				id: key.id,
+				sd: false,
+				hd: false,
+				message: "no camera attached".into(),
+			}));
 		}
 		let State { session, permits, .. } = &mut *state;
 		let session = session.as_ref().expect("checked by renditions");
@@ -300,6 +323,25 @@ impl Stream {
 }
 
 impl State {
+	fn limited(&self) -> bool {
+		self.session.as_ref().is_some_and(|s| s.admission.limited())
+	}
+
+	fn readmit(&mut self) -> Option<(SessionId, Event)> {
+		if self.sources.is_empty() || self.requested == 0 || self.demand != 0 {
+			return None;
+		}
+		let session = self.session.as_ref()?;
+		let key = session.key;
+		let (mask, status) = session
+			.admission
+			.update(key.id, &session.renditions, &mut self.permits, self.requested);
+		self.demand = mask;
+		self.resync |= mask;
+		self.retarget();
+		Some((key, status?))
+	}
+
 	// Keep the worker's subscription mask and configs across a detach. The
 	// first frame after reattachment reconciles its encoders before encoding.
 	fn encoder_demand(&self) -> (u8, Permits) {
@@ -399,6 +441,12 @@ fn run(stream: &Arc<Stream>, output: &Output, work: mpsc::Receiver<Work>) {
 			Work::Attached => {
 				if let (Some(session), Some(device)) = (waiting.take(), stream.device()) {
 					encoding = open(stream, output, session, device);
+				}
+			}
+			Work::Readmit => {
+				let status = stream.state.lock().readmit();
+				if let Some((key, status)) = status {
+					output.send(key.connection, status);
 				}
 			}
 			Work::Demand => {

@@ -79,10 +79,10 @@ export default function Privacy() {
 							sets no cookies and does not track you across sites or build visitor profiles.
 						</li>
 						<li>
-							<strong>MoQ relays</strong> (<code>cdn.moq.dev</code>) carry everything you share in a hang: video, audio,
-							screen shares, chat messages, cursors, tile positions, your name, and your avatar. The relays forward it
-							to other participants live and keep only the relay cache described above. The relays also log your IP
-							address when you connect.
+							<strong>MoQ relays</strong> (<code>cdn.kixel.ai</code>) carry everything you share in a hang: video,
+							audio, screen shares, chat messages, cursors, tile positions, your name, and your avatar. The relays
+							forward it to other participants live and keep only the relay cache described above. The relays also log
+							your IP address when you connect.
 						</li>
 					</ul>
 				</section>

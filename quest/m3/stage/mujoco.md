@@ -6,7 +6,7 @@ Ship a headless CPU MuJoCo robotics producer (`stage/mujoco/`, `moq-stage-mujoco
 
 ## Plan
 
-Runs in parallel with `viewer.md` and [`godot.md`](/quest/m3/stage/godot.md). Live browser verification against `<moq-stage>`, review screenshots, measured bitrate tables, and root `README.md` linking run in [`acceptance.md`](/quest/m3/stage/acceptance.md).
+Live browser verification against `<moq-stage>`, review screenshots, measured bitrate tables, and root `README.md` linking run in [`acceptance.md`](/quest/m3/stage/acceptance.md).
 
 Implementation guidance:
 - **Package & runtime (`stage/mujoco/`):**
@@ -36,5 +36,5 @@ Implementation guidance:
 
 ## Related
 
-- [Build stock Godot 4 headless stage exporter on the shared MoQ contract](/quest/m3/stage/godot.md) - parallel second engine adapter proving the same wire contract
+- [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer implementing the same Stage v1 contract
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - integrates and benchmarks MuJoCo + `<moq-stage>` in a real browser
