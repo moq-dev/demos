@@ -11,8 +11,7 @@ See [`VISION.md`](VISION.md) for product goals and anti-goals.
 │   ├── src/      # SolidJS + Vite + Tailwind CSS v4 frontend and WebGL2 room renderer (@hang/live)
 │   ├── worker/   # Stateless Cloudflare Worker signing /room/:room/join and /room/:room/external
 │   └── dev/      # Vite middleware running the Worker's room-token routes in local dev
-├── dev/          # Local moq-relay config (root.toml) and auth helper recipes
-└── scripts/      # Release/check helper scripts
+└── dev/          # Local moq-relay config (root.toml) and auth helper recipes
 ```
 
 Media streams over WebTransport via published `@moq/*` packages from npm, through [cdn.kixel.ai](https://cdn.kixel.ai) in production and a local `moq-relay` in development.
@@ -50,7 +49,7 @@ export RELAY_SECRET
 | --- | --- |
 | `just hang-dev` | Run the Vite dev server (default port 1420) (with `/room/*` token routes) |
 | `just hang-build` | Build the app (`bun run --cwd hang/app build`) |
-| `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` with the Nix-pinned Wrangler |
+| `just hang-deploy` | Escape hatch: build and deploy straight to `hang.live`, skipping the preview-URL smoke |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
 | `bun run --cwd hang/app test` | Worker, dev middleware, and app tests, including Happy DOM component tests |
 | `just hang-test-media` | Playwright Chromium end-to-end media tests |
@@ -59,7 +58,14 @@ export RELAY_SECRET
 
 The local Playwright recipes enter `nix develop .#smoke` automatically. Use that shell for a direct `bun` smoke against a deployed origin.
 
-[Deploy Hang](../.github/workflows/deploy-hang.yml) publishes `hang.live` on pushes to `main` that change Hang, shared UI, root package files, or the workflow itself.
+[Deploy Hang](../.github/workflows/deploy-hang.yml) publishes `hang.live` on pushes to `main` that change Hang, shared UI, root package files, the smoke helpers, or the workflow itself. It uploads a Worker version that takes no traffic, joins a room on that version's preview URL with the smoke above, and only then promotes it to 100%. A failed smoke leaves visitors on the previous version.
+
+To roll back, promote an earlier version:
+
+```bash
+nix develop .#web --command wrangler versions list --cwd hang/app --env live
+nix develop .#web --command wrangler versions deploy <version-id>@100% --cwd hang/app --env live --yes
+```
 
 ## License
 

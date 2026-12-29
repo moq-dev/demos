@@ -3,6 +3,7 @@
 // B opens its link, as a second tab would. Run locally with `just hang-smoke` or pass a deployed origin.
 import * as Playwright from "playwright";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
+import { awaitPropagation } from "../../../shared/test/propagation.ts";
 import { isRenderError } from "./console.ts";
 
 const target = process.argv[2];
@@ -17,8 +18,8 @@ const expected = process.argv[3] ? await Bun.file(process.argv[3]).text() : unde
 const room = `hang-smoke-${crypto.randomUUID()}`;
 const url = new URL(`/@${room}`, origin);
 const TIMEOUT = 30_000;
-// How long a page may take to be this build's: `just ship` already waited for the deploy to spread, so only a
-// machine it did not reach is still on the previous one.
+// How long a page may take to be this build's: the Deploy Hang workflow smokes a version's preview URL right after
+// uploading it, which some locations may not serve yet.
 const PROPAGATION = 30_000;
 
 const errors: string[] = [];
@@ -55,6 +56,7 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 		// A returning guest's saved name, so the other page can tell this one apart.
 		localStorage.setItem("settings.account.name", name);
 	}, name);
+	await awaitPropagation(page, target.origin);
 	let stale: Error | undefined;
 	if (expected !== undefined) {
 		// A location can serve either build until the deploy reaches all of its machines, so refetch the page

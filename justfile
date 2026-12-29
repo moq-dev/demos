@@ -16,6 +16,8 @@ check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
+    shellcheck shared/upload-version*.sh
+    shared/upload-version.test.sh
     source shared/jobs.sh
     # Divide the budget between Rust, plugin compiles and JS. Below three
     # slots the pool also serializes groups as needed.
@@ -23,6 +25,7 @@ check: _check-js-deps
     js=$((JOBS - carla - 1))
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
+    run_job fleet just fleet-sim-check
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
     run_job stage just check-stage
     finish_jobs
@@ -302,6 +305,7 @@ hang-dev:
 hang-build:
     bun run build
 
+# Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-hang.yml.
 hang-deploy: hang-build
     nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
@@ -319,6 +323,7 @@ watch-dev:
 sites-build mode="staging":
     bun run "build:{{ mode }}"
 
+# Escape hatch: deploys straight to 100%, skipping the preview-URL smoke in deploy-sites.yml.
 sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
@@ -328,6 +333,9 @@ sites-deploy mode="staging": (sites-build mode)
 # Godot or GPU dependency, so it remains part of just ci on every host.
 fleet-bridge-check:
     ./fleet/build/preflight.test.sh
+
+fleet-sim-check:
+    ./fleet/sim/check.sh
 
 # Godot Forward+ handle and synchronization probe.
 [working-directory("shared/gpu-bridge")]

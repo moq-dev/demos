@@ -1,0 +1,24 @@
+; Godot 4 Forward+ fleet simulator. The bridge build enables Vulkan zero-copy captures.
+config_version=5
+
+[application]
+config/name="MoQ Fleet Simulator"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/window_width_override=1280
+window/size/window_height_override=720
+
+[rendering]
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="forward_plus"
+environment/defaults/default_clear_color=Color(0.03, 0.05, 0.08, 1)
+textures/default_filters/use_nearest_mipmap_filter=false
+
+[physics]
+common/physics_ticks_per_second=30
+
+[application/run]
+main_scene="res://main.tscn"
