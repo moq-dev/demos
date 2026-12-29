@@ -13,23 +13,25 @@ import {
 	renewalDelay,
 } from "./obs-runtime";
 
-assets("/assets/");
-const canvasNode = document.querySelector("canvas");
-const messageNode = document.querySelector<HTMLElement>("#message");
-if (!canvasNode || !messageNode) throw new Error("OBS page is missing its media surface.");
-const message = messageNode;
-const canvas = new Watch.Signals.Signal<HTMLCanvasElement | undefined>(canvasNode);
-const enabled = new Watch.Signals.Signal(true);
-const playerEnabled = new Watch.Signals.Signal(true);
-const tokens = new Watch.Signals.Signal<readonly string[]>([]);
-const expiry = new Watch.Signals.Signal<number | undefined>(undefined);
-const playerSignal = new Watch.Signals.Signal<Watch.Player | undefined>(undefined);
-const terminalError = new Watch.Signals.Signal<string | undefined>(undefined);
-const operatorError = new Watch.Signals.Signal<string | undefined>(undefined);
-function show(text: string | undefined): void {
-	message.textContent = text ?? "";
-	message.dataset.visible = String(text !== undefined);
+export interface ObsMountDependencies {
+	document?: Document;
+	window?: Window;
+	api?: string;
+	relay?: string;
+	connection?: (props: ConstructorParameters<typeof Watch.Net.Connection>[0]) => Watch.Net.Connection;
+	player?: (props: ConstructorParameters<typeof Watch.Player>[0]) => Watch.Player;
+	watchToken?: typeof Try.watchToken;
 }
+
+function defaultDependencies(): Required<Pick<ObsMountDependencies, "document" | "window" | "api" | "relay">> {
+	return {
+		document,
+		window,
+		api: import.meta.env.PUBLIC_API_URL,
+		relay: import.meta.env.PUBLIC_RELAY_URL,
+	};
+}
+
 function log(error: unknown): void {
 	console.error(sanitize(error));
 }
@@ -53,14 +55,14 @@ function terminal(error: unknown): boolean {
 		error instanceof Watch.Net.Errors.RefusedRedirect
 	);
 }
-function waitOnline(ms: number, signal?: AbortSignal): Promise<void> {
+function waitOnline(view: Window, ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		let settled = false;
 		const timer = new AbortController();
 		const finish = (error?: unknown) => {
 			if (settled) return;
 			settled = true;
-			window.removeEventListener("online", online);
+			view.removeEventListener("online", online);
 			signal?.removeEventListener("abort", abort);
 			timer.abort();
 			if (error === undefined) resolve();
@@ -70,28 +72,40 @@ function waitOnline(ms: number, signal?: AbortSignal): Promise<void> {
 		const abort = () => finish(signal?.reason ?? new DOMException("timer closed", "AbortError"));
 		if (signal?.aborted) return abort();
 		signal?.addEventListener("abort", abort, { once: true });
-		window.addEventListener("online", online, { once: true });
+		view.addEventListener("online", online, { once: true });
 		void Watch.Clock.sleep(Watch.Clock.Duration.millis(ms), { signal: timer.signal }).then(
 			() => finish(),
 			(error) => finish(error),
 		);
 	});
 }
-async function mint(api: string, broadcast: Broadcast.Broadcast, signal?: AbortSignal): Promise<Try.TryWatch> {
+async function mint(
+	view: Window,
+	api: string,
+	broadcast: Broadcast.Broadcast,
+	signal: AbortSignal | undefined,
+	watchToken: typeof Try.watchToken,
+): Promise<Try.TryWatch> {
 	let delay = 200;
 	for (;;) {
 		try {
-			return await Try.watchToken(api, broadcast, signal);
+			return await watchToken(api, broadcast, signal);
 		} catch (error) {
 			if (!isRetryable(error)) throw error;
 			log(error);
-			await waitOnline(delay, signal);
+			await waitOnline(view, delay, signal);
 			delay = Math.min(delay * 2, 5000);
 		}
 	}
 }
-function makePlayer(connection: Watch.Net.Connection, broadcast: Broadcast.Broadcast): Watch.Player {
-	return new Watch.Player({
+function makePlayer(
+	player: (props: ConstructorParameters<typeof Watch.Player>[0]) => Watch.Player,
+	connection: Watch.Net.Connection,
+	broadcast: Broadcast.Broadcast,
+	canvas: Watch.Signals.Getter<HTMLCanvasElement | undefined>,
+	playerEnabled: Watch.Signals.Signal<boolean>,
+): Watch.Player {
+	return player({
 		origin: connection.origin,
 		name: Watch.Net.Path.from(broadcast.name),
 		enabled: playerEnabled,
@@ -101,22 +115,45 @@ function makePlayer(connection: Watch.Net.Connection, broadcast: Broadcast.Broad
 		viewer: { viewers: connection.viewers },
 	});
 }
-async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
-	const api = import.meta.env.PUBLIC_API_URL;
-	let relayUrl = relay(config, import.meta.env.PUBLIC_RELAY_URL, Boolean(config.jwt || config.needsTryToken));
+export async function mount(
+	config: ReturnType<typeof parse>,
+	supplied: ObsMountDependencies = {},
+): Promise<() => void> {
+	const deps = { ...defaultDependencies(), ...supplied };
+	const view = deps.window;
+	const doc = deps.document;
+	const message = doc.querySelector<HTMLElement>("#message");
+	const canvasNode = doc.querySelector("canvas");
+	if (!canvasNode || !message) throw new Error("OBS page is missing its media surface.");
+	const show = (text: string | undefined) => {
+		message.textContent = text ?? "";
+		message.dataset.visible = String(text !== undefined);
+	};
+	const canvas = new Watch.Signals.Signal<HTMLCanvasElement | undefined>(canvasNode);
+	const enabled = new Watch.Signals.Signal(true);
+	const playerEnabled = new Watch.Signals.Signal(true);
+	const tokens = new Watch.Signals.Signal<readonly string[]>([]);
+	const expiry = new Watch.Signals.Signal<number | undefined>(undefined);
+	const playerSignal = new Watch.Signals.Signal<Watch.Player | undefined>(undefined);
+	const terminalError = new Watch.Signals.Signal<string | undefined>(undefined);
+	const operatorError = new Watch.Signals.Signal<string | undefined>(undefined);
+	const connectionFactory = supplied.connection ?? ((props) => new Watch.Net.Connection(props));
+	const playerFactory = supplied.player ?? ((props) => new Watch.Player(props));
+	const watchToken = supplied.watchToken ?? Try.watchToken;
+	let relayUrl = relay(config, deps.relay, Boolean(config.jwt || config.needsTryToken));
 	if (config.needsTryToken) {
-		const minted = await mint(api, config.broadcast);
-		relayUrl = relay(config, import.meta.env.PUBLIC_RELAY_URL, true);
+		const minted = await mint(view, deps.api, config.broadcast, undefined, watchToken);
+		relayUrl = relay(config, deps.relay, true);
 		tokens.set([minted.watchToken]);
 		expiry.set(minted.expiresAt.getTime());
 	} else if (config.jwt) tokens.set([config.jwt]);
-	const connection = new Watch.Net.Connection({
+	const connection = connectionFactory({
 		url: relayUrl,
 		enabled,
 		tokens,
 		backoff: { max: Watch.Clock.Duration.secs(5) },
 	});
-	let player = makePlayer(connection, config.broadcast);
+	let player = makePlayer(playerFactory, connection, config.broadcast, canvas, playerEnabled);
 	playerSignal.set(player);
 	let closed = false;
 	let retryCancel: (() => void) | undefined;
@@ -139,9 +176,9 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		try {
 			if (restart) {
 				operatorError.set("Connection unavailable. Retrying soon.");
-				await waitOnline(connectionRetryDelay(startupRetries++), controller.signal);
+				await waitOnline(view, connectionRetryDelay(startupRetries++), controller.signal);
 			}
-			const minted = await mint(api, config.broadcast, controller.signal);
+			const minted = await mint(view, deps.api, config.broadcast, controller.signal, watchToken);
 			if (closed) return;
 			tokens.set([minted.watchToken]);
 			expiry.set(minted.expiresAt.getTime());
@@ -167,21 +204,21 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		const online = () => {
 			controller.abort();
 			if (retryCancel === cancel) retryCancel = undefined;
-			window.removeEventListener("online", online);
+			view.removeEventListener("online", online);
 			if (!closed) enabled.set(true);
 		};
 		const cancel = () => {
 			controller.abort();
-			window.removeEventListener("online", online);
+			view.removeEventListener("online", online);
 			if (retryCancel === cancel) retryCancel = undefined;
 		};
 		retryCancel = cancel;
-		window.addEventListener("online", online, { once: true });
+		view.addEventListener("online", online, { once: true });
 		void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay), { signal: controller.signal }).then(
 			() => {
 				if (retryCancel !== cancel) return;
 				retryCancel = undefined;
-				window.removeEventListener("online", online);
+				view.removeEventListener("online", online);
 				if (!closed) enabled.set(true);
 			},
 			() => {},
@@ -217,13 +254,13 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 					decoderRecoveryCancel = undefined;
 				}
 				if (closed) return;
-				const next = document.createElement("canvas");
+				const next = doc.createElement("canvas");
 				next.setAttribute("aria-hidden", "true");
 				canvas.peek()?.replaceWith(next);
 				canvas.set(next);
 				if (kind === "renderer") return;
 				player.close();
-				player = makePlayer(connection, config.broadcast);
+				player = makePlayer(playerFactory, connection, config.broadcast, canvas, playerEnabled);
 				playerSignal.set(player);
 			},
 			() => {
@@ -280,7 +317,8 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 	const connectionEffect = new Watch.Signals.Effect((effect) => {
 		const error = effect.get(connection.error);
 		const failure = effect.get(connection.failure);
-		if (effect.get(connection.transport) && terminalError.peek() === undefined) {
+		const transport = effect.get(connection.transport);
+		if (transport && error === undefined && failure === undefined && terminalError.peek() === undefined) {
 			operatorError.set(undefined);
 		}
 		if (error && error !== lastError) {
@@ -323,15 +361,28 @@ async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
 		expiryEffect.close();
 		teardown();
 	};
-	window.addEventListener("pagehide", pagehide, { once: true });
+	view.addEventListener("pagehide", pagehide, { once: true });
 	return pagehide;
 }
-let teardown: (() => void) | undefined;
-try {
-	teardown = await mount(parse(location));
-} catch (error) {
-	const text = error instanceof ObsConfigError ? error.message : "OBS playback could not be configured.";
-	show(text);
-	log(error);
+export async function start(): Promise<() => void> {
+	assets("/assets/");
+	return mount(parse(location));
 }
-void teardown;
+
+if (
+	typeof document !== "undefined" &&
+	typeof window !== "undefined" &&
+	(globalThis as { __MOQ_OBS_TEST__?: boolean }).__MOQ_OBS_TEST__ !== true
+) {
+	try {
+		await start();
+	} catch (error) {
+		const message = document.querySelector<HTMLElement>("#message");
+		const text = error instanceof ObsConfigError ? error.message : "OBS playback could not be configured.";
+		if (message) {
+			message.textContent = text;
+			message.dataset.visible = "true";
+		}
+		log(error);
+	}
+}
