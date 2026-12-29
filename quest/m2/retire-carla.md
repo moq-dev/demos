@@ -19,12 +19,8 @@ Implementation guidance:
   - Delete `shared/gpu-bridge/src/ffi/carla.rs` and remove `mod carla;` + any v1-only helpers (`Source::import`, `Source::acquire`, `Source::submit`, `Source::cancel` if unused outside v1/standin—update `tests/standin` to use the v2 lease API if needed) and remove `"cdylib"` from `shared/gpu-bridge/Cargo.toml`'s `crate-type` (keeping `["rlib", "staticlib"]` for Godot Fleet and Rust tests).
   - Remove `[workspace]` from `shared/gpu-bridge/Cargo.toml`, delete `shared/gpu-bridge/Cargo.lock`, move `"shared/gpu-bridge"` from `exclude` into `members` in root `Cargo.toml`, remove the obsolete `/shared/gpu-bridge` Cargo entry from `.github/dependabot.yml`, and update `.github/workflows/check.yml` (dropping `shared/gpu-bridge/target` cache path) and `justfile` (`check-rs` / `fix` no longer need separate `gpu-bridge` fmt/clippy/test calls once covered by `--workspace`).
 - **Prune docs & guidelines:**
-  - Update `AGENTS.md` (delete the temporary CARLA freeze bullet), `VISION.md` (remove `retiring carla/` and CARLA appliance note), `README.md`, `shared/README.md`, `shared/ui/EMBED.md`, `fleet/README.md:59-64` (updating the `libgpu_bridge.a` build path to root `target/release/libgpu_bridge.a`), and `flake.nix` (`description`).
+  - Update `AGENTS.md` (delete the temporary CARLA freeze bullet), `VISION.md` (remove `retiring carla/` and CARLA appliance note), `README.md`, `shared/README.md`, `shared/ui/EMBED.md`, `fleet/README.md` (CARLA caveats in the NVIDIA results), `flake.nix` (`description`), and `fleet/build/default.nix` (build `gpu-bridge` from the root workspace and `Cargo.lock`).
 - **Verification:** Run `just ci` and (on Linux GPU host) `just fleet-bridge-gpu` to confirm Godot Fleet's v2 bridge builds and passes cleanly from the unified workspace.
-
-## Required
-
-- [Pin fleet Nix/container packaging and run dual-GPU 16-agent acceptance](/quest/m2/fleet/packaging-and-acceptance.md) - proves `fleet/` passes dual-GPU 16-agent acceptance as the CARLA replacement
 
 ## Waiting
 

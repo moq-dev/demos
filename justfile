@@ -16,6 +16,8 @@ check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
+    shellcheck shared/upload-version*.sh
+    shared/upload-version.test.sh
     source shared/jobs.sh
     # Divide the budget between Rust, plugin compiles and JS. Below three
     # slots the pool also serializes groups as needed.
@@ -24,6 +26,7 @@ check: _check-js-deps
     run_job invariants just check-invariants
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
+    run_job fleet just fleet-sim-check
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
     run_job stage just check-stage
     finish_jobs
@@ -34,6 +37,29 @@ check-stage:
     PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
     PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
     PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+    just stage-differential
+
+# Prove the Rust, Python and TypeScript Stage codecs agree on one generated corpus.
+# Its features match check-rs, so both share one build.
+stage-differential:
+    cargo build --quiet --workspace --features openh264 --example stage_wire_peer
+    PYTHONPATH=stage/mujoco STAGE_WIRE_PEER="${CARGO_TARGET_DIR:-target}/debug/examples/stage_wire_peer" \
+        bun stage/web/differential.ts
+
+# Run every wire property and differential suite with a larger budget than just ci.
+fuzz-wire cases="10000" seed="2": _check-js-deps
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export FUZZ_CASES={{ quote(cases) }} FUZZ_SEED={{ quote(seed) }}
+    export PROPTEST_CASES=$FUZZ_CASES PROPTEST_RNG_SEED=$FUZZ_SEED
+    source shared/jobs.sh
+    run_job rust cargo test -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
+    run_job python env PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests/test_wire_fuzz.py
+    run_job differential just stage-differential
+    # Bun fails any test over five seconds by default.
+    run_job web bun test --only-failures --timeout 3600000 \
+        ./stage/web/src/fuzz.test.ts ./pointcloud/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
+    finish_jobs
 
 stage-mujoco-venv *args:
     shared/python/venv.sh stage/mujoco {{ args }}
@@ -123,6 +149,13 @@ gpu-bridge-check:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
+
+# Check the pure-Rust FFI config, lease and protocol tests for undefined behavior. Not part of just ci.
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-miri:
+    MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" CARGO_TARGET_DIR=target/miri \
+        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
+        protocol:: capacity:: ffi::model:: --skip ffi::model::lifecycle_matches_its_model
 
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-gpu:
@@ -279,6 +312,7 @@ hang-dev:
 hang-build:
     bun run build
 
+# Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-hang.yml.
 hang-deploy: hang-build
     nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
@@ -296,6 +330,7 @@ watch-dev:
 sites-build mode="staging":
     bun run "build:{{ mode }}"
 
+# Escape hatch: deploys straight to 100%, skipping the preview-URL smoke in deploy-sites.yml.
 sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
@@ -306,8 +341,68 @@ sites-deploy mode="staging": (sites-build mode)
 fleet-bridge-check:
     ./fleet/build/preflight.test.sh
 
-# Godot Forward+ handle and synchronization probe.
+fleet-sim-check:
+    python3 fleet/sim/tests/contract_test.py
+    ruff check fleet/run
+    ruff format --check fleet/run
+    shellcheck -x fleet/systemd/*.sh
+    fleet/systemd/install-user-service.test.sh
+
+# Godot Forward+ handle and synchronization probe, on the packaged engine.
 [working-directory("shared/gpu-bridge")]
 fleet-bridge-gpu:
-    ./gpu.sh ./godot-probe.sh
+    if [[ -z "${GODOT_BIN:-}" ]]; then \
+        exec nix develop --accept-flake-config ../..#fleet --command just fleet-bridge-gpu; \
+    fi; \
+    ./gpu.sh ./godot-probe.sh; \
     ./gpu.sh cargo test --locked --test gpu -- --ignored
+
+fleet action="default" *args:
+    @just "fleet-{{ action }}" {{ args }}
+
+_fleet *args:
+    nix run --accept-flake-config .#fleet -- {{ args }}
+
+# Build the pinned engine and check the scene in the Nix sandbox, without a GPU or display.
+fleet-headless:
+    nix build --accept-flake-config --no-link --print-build-logs .#fleet-headless
+
+# Run the fleet against a relay on http://127.0.0.1:4453. Watch it with `just fleet web`.
+fleet-dev:
+    @just _fleet --local
+
+# Run the fleet, publishing to $MOQ_URL.
+fleet-worker:
+    @just _fleet
+
+[working-directory("fleet/web")]
+fleet-web url='http://127.0.0.1:4453':
+    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
+
+# Pilot each kind of agent from headless Chromium, on a Linux GPU host.
+fleet-smoke:
+    just _fleet --local -- just _smoke fleet/web smoke
+
+# Measure 16 agents and 32 cameras, with a browser watching, on a Linux GPU host.
+fleet-acceptance *args:
+    FLEET_SCRIPT=acceptance just _fleet {{ args }} -- just _smoke fleet/web latency.ts
+
+# Load the appliance into Podman, then check the scene in it with no network, GPU or display.
+fleet-image:
+    $(nix build --accept-flake-config --no-link --print-out-paths .#fleet-image) | podman load
+    podman run --rm --network none --entrypoint fleet-sanity localhost/moq-fleet:latest
+
+fleet-service-install:
+    ./fleet/systemd/install-user-service.sh
+
+fleet-service-enable:
+    systemctl --user enable --now fleet-worker.service
+
+fleet-service-disable:
+    systemctl --user disable --now fleet-worker.service
+
+fleet-service-status:
+    systemctl --user status fleet-worker.service
+
+fleet-service-logs:
+    journalctl --user -u fleet-worker.service -f

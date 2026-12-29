@@ -14,3 +14,17 @@ pub mod status;
 pub mod teleop;
 pub mod video;
 pub mod worker;
+
+/// A fixed seed keeps `just ci` repeatable. PROPTEST_CASES and PROPTEST_RNG_SEED widen it.
+#[cfg(test)]
+fn proptest_config() -> proptest::prelude::ProptestConfig {
+	use proptest::{prelude::ProptestConfig, test_runner::RngSeed};
+	ProptestConfig {
+		failure_persistence: None,
+		rng_seed: match ProptestConfig::default().rng_seed {
+			RngSeed::Random => RngSeed::Fixed(1),
+			chosen => chosen,
+		},
+		..ProptestConfig::default()
+	}
+}

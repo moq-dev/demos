@@ -13,6 +13,7 @@ fail() { echo "fleet bridge preflight: $*" >&2; exit 1; }
 grep -q 'gpu_bridge.h' "$header" || fail "module does not include the shared v2 ABI"
 ! grep -R -n -E 'carla_bridge|fleet_bridge\.h|@moq/' "$here/module" || fail "module reintroduced a private bridge ABI"
 ! grep -R -n -E 'get_image[[:space:]]*\(|staging' "$here/module" || fail "CPU readback appeared on the capture path"
+grep -q 'camera_wanted' "$register" || fail "module does not expose camera demand polling"
 for symbol in gpu_bridge_open gpu_bridge_source_open gpu_bridge_source_wanted gpu_bridge_source_acquire gpu_bridge_source_submit gpu_bridge_source_cancel gpu_bridge_source_close gpu_bridge_close; do
     grep -R -q "$symbol" "$here/module" || fail "module does not use $symbol"
 done
@@ -32,7 +33,5 @@ grep -q 'initialize_fleet_bridge_module' "$register" "$register_header" || fail 
 grep -q 'modules/register_module_types.h' "$register_header" || fail "Godot module registration header is missing"
 grep -q 'ExternalCopy' "$patch" || fail "Godot submission boundary does not carry bridge completion"
 grep -q 'VK_IMAGE_LAYOUT_UNDEFINED' "$module" || fail "fresh slots are not transitioned before copy"
-grep -q 'bookworm-slim@sha256:' "$here/Containerfile" || fail "container base image is not digest pinned"
-grep -q 'ed1daf0bf001b61586d9930840f2f1394092c079' "$here/build.sh" || fail "Godot source commit is not pinned"
-grep -q 'a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481' "$here/build.sh" "$here/Containerfile" || fail "Godot source hash is not pinned"
+grep -q 'a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481' "$here/default.nix" || fail "Godot source hash is not pinned"
 echo "fleet bridge preflight: ok"

@@ -301,7 +301,7 @@ fn demand_wakes_the_encoder_thread_without_a_frame() {
 #[test]
 fn renewed_demand_reclaims_a_drained_slot_after_reconnect() {
 	let (stream, _) = stream();
-	let admission = Admission::new(Some(crate::EncoderCapacity { hd: 0, sd: 1 }));
+	let admission = Admission::new(crate::Capacity::Limited(crate::EncoderCapacity { hd: 0, sd: 1 }));
 	let mut session = stream.state.lock().session.clone().unwrap();
 	session.admission = admission.clone();
 	stream.open(session.clone());
@@ -350,7 +350,7 @@ fn renewed_hd_demand_upgrades_after_the_previous_camera_drains() {
 	let (first, _) = stream();
 	let (second, _) = stream();
 	let mut session = first.state.lock().session.clone().unwrap();
-	session.admission = Admission::new(Some(crate::EncoderCapacity { hd: 1, sd: 1 }));
+	session.admission = Admission::new(crate::Capacity::Limited(crate::EncoderCapacity { hd: 1, sd: 1 }));
 	first.open(session.clone());
 	session.key.id += 1;
 	second.open(session.clone());
@@ -385,7 +385,7 @@ fn no_capacity_setting_preserves_v1_but_explicit_zero_refuses() {
 		Admission::default().update(1, &tracks, &mut Permits::default(), 3),
 		(3, None)
 	);
-	let zero = Admission::new(Some(crate::EncoderCapacity { hd: 0, sd: 0 }));
+	let zero = Admission::new(crate::Capacity::Limited(crate::EncoderCapacity { hd: 0, sd: 0 }));
 	assert!(matches!(
 		zero.update(1, &tracks, &mut Permits::default(), 3),
 		(
@@ -412,7 +412,7 @@ fn config_contains_both_parameter_sets_and_no_picture() {
 fn last_detach_returns_capacity_and_reattach_rechecks_demand() {
 	let (stream, _work) = stream();
 	let mut session = stream.state.lock().session.clone().unwrap();
-	let admission = Admission::new(Some(crate::EncoderCapacity { hd: 1, sd: 1 }));
+	let admission = Admission::new(crate::Capacity::Limited(crate::EncoderCapacity { hd: 1, sd: 1 }));
 	session.admission = admission.clone();
 	let tracks = session.renditions.clone();
 	stream.open(session);

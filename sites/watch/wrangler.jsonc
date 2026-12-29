@@ -7,7 +7,7 @@
 	"compatibility_date": "2025-08-13",
 	"account_id": "dd618f5dbd5da77b8296f1613c301f5c",
 
-	"main": "../lib/worker.ts",
+	"main": "src/worker.ts",
 
 	"assets": {
 		"directory": "./dist",
@@ -22,6 +22,10 @@
 	"observability": {
 		"enabled": true
 	},
+
+	// The Deploy Sites workflow smokes each version through its own URL before any visitor gets it.
+	"workers_dev": false,
+	"preview_urls": true,
 
 	// Environment-specific configurations
 	"env": {

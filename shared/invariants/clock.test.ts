@@ -25,6 +25,7 @@ const locked = [
 	"shared/ui/src/control.ts",
 	"sites/lib/try.ts",
 	"sites/pub/src/main.ts",
+	"sites/watch/src/obs.ts",
 	...["camera", "embed", "renderer", "teleop-view", "video", "view"].map((name) => `stage/web/src/${name}.ts`),
 	"voice/src/session.ts",
 	"voice/worker/voice.ts",

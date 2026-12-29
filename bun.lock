@@ -59,6 +59,8 @@
       },
       "devDependencies": {
         "@types/bun": "^1.5.0",
+        "fast-check": "^5.0.1",
+        "playwright": "1.65.2",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
       },
@@ -91,6 +93,7 @@
         "@solidjs/vite-plugin": "^3.0.1",
         "@tailwindcss/vite": "^4.3.5",
         "@types/bun": "^1.5.0",
+        "fast-check": "^5.0.1",
         "playwright": "1.65.2",
         "tailwindcss": "^4.3.5",
         "typescript": "7.1.2",
@@ -111,6 +114,7 @@
       "devDependencies": {
         "@moq/clock": "^0.22.1",
         "@types/bun": "^1.5.0",
+        "fast-check": "^5.0.1",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
       },
@@ -142,8 +146,12 @@
         "uqr": "0.1.3",
       },
       "devDependencies": {
+        "@happy-dom/global-registrator": "21.0.4",
+        "@moq/clock": "^0.22.1",
         "@types/bun": "^1.5.0",
+        "fast-check": "^5.0.1",
         "jsqr": "1.4.0",
+        "playwright": "1.65.2",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
       },
@@ -166,6 +174,7 @@
         "@moq/publish": "^0.22.1",
         "@types/bun": "^1.5.0",
         "@types/three": "^0.188.0",
+        "fast-check": "^5.0.1",
         "playwright": "1.65.2",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
@@ -187,6 +196,7 @@
       "devDependencies": {
         "@moq/libav": "^0.22.0",
         "@types/bun": "^1.5.0",
+        "fast-check": "^5.0.1",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
       },
@@ -307,7 +317,7 @@
 
     "@moq/net": ["@moq/net@0.22.3", "", { "dependencies": { "@moq/clock": "^0.22.1", "@moq/qmux": "^0.4.1", "@moq/signals": "^0.22.1", "pako": "^3.0.3" } }, "sha512-M5Napfvr89FTzktmSmUUkl5hyW7niO2i1nKXsGu6zLNBVccZTIjYyBP+fZRFgLIKVBfyUg1zPiL1kwQQ8hG5fA=="],
 
-    "@moq/publish": ["@moq/publish@0.22.1", "", { "dependencies": { "@kixelated/libavjs-webcodecs-polyfill": "^0.5.6", "@moq/clock": "^0.22.1", "@moq/hang": "^0.22.1", "@moq/json": "^0.22.2", "@moq/libav": "^0.22.0", "@moq/net": "^0.22.2", "@moq/signals": "^0.22.1", "mediabunny": "^1.66.7" } }, "sha512-ABIiK7zKJnl3kGyiexLAtfyGyXoZ5muzJ5MJL/MF19oGjQXysor3ftmw3Ps8MYu1QJwM1XyWh8xDvmRPiH0ECQ=="],
+    "@moq/publish": ["@moq/publish@0.22.2", "", { "dependencies": { "@kixelated/libavjs-webcodecs-polyfill": "^0.5.6", "@moq/clock": "^0.22.1", "@moq/hang": "^0.22.2", "@moq/json": "^0.22.2", "@moq/libav": "^0.22.0", "@moq/net": "^0.22.3", "@moq/signals": "^0.22.1", "mediabunny": "^1.66.7" } }, "sha512-kWZmqbeffXWvlYvB90E4uFlAK9H5y8CtROf/Il8Lf26sW9B3EKLTuEXDif7/JRqv92G5q0qmEDD1IbnF5NOM2w=="],
 
     "@moq/qmux": ["@moq/qmux@0.4.1", "", { "dependencies": { "@moq/clock": "^0.22.1" } }, "sha512-tdhMi26FoaC5fXNoYudVf+08BmJ71MQhVrnsdBbdRYLSB59IFPCBfOLZ057O0qIr1oKOoO8HJO0gu03/XWreQA=="],
 
@@ -509,6 +519,8 @@
 
     "entities": ["entities@7.0.1", "", {}, "sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA=="],
 
+    "fast-check": ["fast-check@5.0.1", "", { "dependencies": { "pure-rand": "^8.0.0" } }, "sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA=="],
+
     "fdir": ["fdir@6.5.0", "", { "peerDependencies": { "picomatch": "^3 || ^4" }, "optionalPeers": ["picomatch"] }, "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="],
 
     "fflate": ["fflate@0.8.4", "", {}, "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="],
@@ -590,6 +602,8 @@
     "playwright-core": ["playwright-core@1.65.2", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA=="],
 
     "postcss": ["postcss@8.5.35", "", { "dependencies": { "nanoid": "^3.3.20", "picocolors": "^1.1.1", "source-map-js": "^1.3.0" } }, "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA=="],
+
+    "pure-rand": ["pure-rand@8.4.2", "", {}, "sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng=="],
 
     "rolldown": ["rolldown@1.6.0", "", { "dependencies": { "@oxc-project/types": "=0.164.0", "@rolldown/pluginutils": "^1.0.0" }, "optionalDependencies": { "@rolldown/binding-android-arm-eabi": "1.6.0", "@rolldown/binding-android-arm64": "1.6.0", "@rolldown/binding-darwin-arm64": "1.6.0", "@rolldown/binding-darwin-x64": "1.6.0", "@rolldown/binding-freebsd-x64": "1.6.0", "@rolldown/binding-linux-arm-gnueabihf": "1.6.0", "@rolldown/binding-linux-arm64-gnu": "1.6.0", "@rolldown/binding-linux-arm64-musl": "1.6.0", "@rolldown/binding-linux-ppc64-gnu": "1.6.0", "@rolldown/binding-linux-s390x-gnu": "1.6.0", "@rolldown/binding-linux-x64-gnu": "1.6.0", "@rolldown/binding-linux-x64-musl": "1.6.0", "@rolldown/binding-openharmony-arm64": "1.6.0", "@rolldown/binding-wasm32-wasi": "1.6.0", "@rolldown/binding-win32-arm64-msvc": "1.6.0", "@rolldown/binding-win32-x64-msvc": "1.6.0" }, "bin": { "rolldown": "./bin/cli.mjs" } }, "sha512-H0C5vEUKNnSf+RE2ZAx4VHMOX8taWVXwTaQTXVvluKxJyew/IBeyK+WzAIobk4CkV7RGkxb43SVnggpsk4O3MQ=="],
 

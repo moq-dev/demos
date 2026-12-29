@@ -1,13 +1,126 @@
-# Fleet bridge gate
+# Fleet
 
-This directory records the Godot 4 Forward+ handoff into the shared GPU bridge.
-The producer module in [`build/`](build/) runs on Godot's Vulkan device and calls
-only the v2 C ABI in [`shared/gpu-bridge/include/gpu_bridge.h`](../shared/gpu-bridge/include/gpu_bridge.h).
-The shared crate owns the Unix socket, source slot ring, published `moq-video`
-encoder, and measured encoder-capacity admission. No Fleet-specific Rust bridge
-or private `moq-video` implementation is copied into this repository.
+Sixteen cars, warehouse robots and drones share one Godot 4 Forward+ yard. Viewers watch any of
+them over MoQ and take one over without signing in. Nothing renders or encodes until someone
+watches.
 
-## Implemented handoff
+| Directory | Contents |
+| --- | --- |
+| [`sim/`](sim/) | Godot scene, autonomy, and the [license audit](sim/ASSETS.md) of its models |
+| [`build/`](build/) | Patched Godot engine and every Nix package |
+| [`worker/`](worker/) | Rust worker: relay, exclusive control leases, status |
+| [`web/`](web/) | `<moq-fleet>` player, `@moq/demo-fleet` |
+| [`run/`](run/) | Supervisor and acceptance benchmark |
+
+[`WIRE.md`](WIRE.md) is the contract between them.
+
+## Run
+
+Everything but the kernel driver comes from [`build/default.nix`](build/default.nix) and
+`flake.lock`. The first build compiles Godot. NVIDIA also needs the host's driver libraries.
+
+```bash
+just fleet headless      # build the engine and check the scene, without a GPU, display or network
+just fleet dev           # run everything against a private relay on http://127.0.0.1:4453
+just fleet web           # watch and drive it in a browser
+just fleet smoke         # pilot a car, a robot and a drone from headless Chromium
+just fleet acceptance    # the benchmark below, with a browser watching
+just fleet image         # the same closure as a container, checked with no network or GPU
+```
+
+`MOQ_URL=<relay> just fleet worker` publishes to another relay. To keep it running, use
+`just fleet service-install`, then `service-enable`, `service-status`, `service-logs` and
+`service-disable`.
+
+These commands need a Linux host with an AMD (RADV) or NVIDIA (NVENC) GPU, except `headless`,
+`image` and `web`. The user needs access to `/dev/dri/renderD*`, usually through the `render`
+group. To run the container on an AMD GPU, add
+`--device /dev/dri --group-add keep-groups` to `podman run`.
+
+**Sharing a GPU:** set `FLEET_ENCODER_PAIRS` to cap how many cameras encode at once. The bridge
+otherwise admits every camera whose encoder opens. It does not measure rendering, so a busy GPU
+can admit all 32 and then miss 30 fps, as [measured below](#nvidia).
+
+## Acceptance
+
+`just fleet acceptance` runs the same stages everywhere: no viewers, then a ramp to every agent.
+Each watched agent demands its `sd` and `hd` cameras, so 16 agents demand 32. An agent watched
+at both sizes renders once at 1280×720 and the GPU scales the smaller picture, so 32 cameras are
+16 rendered views and 32 encoders. Measured 2026-12-29.
+
+Triples are p50 / p95 / p99. *Encoded* is when the worker receives the H.264, and *subscriber* is
+when a client of the local relay does. Both start at the capture timestamp in Godot. CPU is
+percent of one thread. GPU, VRAM and power cover the whole card.
+
+### AMD
+
+Radeon RX 9070, Mesa 26.3.2, 24-thread desktop. Other builds were using its CPU. **Passed.**
+
+| Agents | HD + SD encoders | HD fps | HD interval ms | To encoded ms | To subscriber ms | CPU sim / worker / relay | GPU | VRAM | Power |
+| ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: | ---: |
+| 0 | 0 + 0 | — | — | — | — | 2% / 0% / 0% | 5% | 832 MiB | 14 W |
+| 1 | 1 + 1 | 30.0 | 33.4 / 36.0 / 37.5 | 6.0 / 6.9 / 7.5 | 7.7 / 9.1 / 9.9 | 18% / 7% / 6% | 7% | 884 MiB | 31 W |
+| 2 | 2 + 2 | 30.0 | 33.3 / 36.5 / 38.4 | 6.3 / 8.2 / 11.3 | 7.7 / 9.5 / 12.4 | 25% / 9% / 7% | 9% | 892 MiB | 34 W |
+| 4 | 4 + 4 | 30.0 | 33.4 / 35.4 / 37.6 | 10.3 / 13.7 / 14.9 | 10.7 / 14.1 / 15.3 | 38% / 6% / 5% | 13% | 908 MiB | 45 W |
+| 8 | 8 + 8 | 30.1 | 33.2 / 36.0 / 37.4 | 17.4 / 22.9 / 25.4 | 17.7 / 23.1 / 25.6 | 61% / 8% / 8% | 20% | 1261 MiB | 51 W |
+| 16 | 16 + 16 | 30.0 | 33.3 / 35.3 / 37.1 | 31.3 / 39.7 / 43.8 | 31.6 / 40.0 / 44.3 | 110% / 13% / 13% | 27% | 1713 MiB | 66 W |
+
+Capture to browser canvas with all 16 agents watched: **40.6 / 49.1 / 52.0 ms**. This ends when
+headless Chromium draws the picture, so it leaves out the display's own delay. No encoder limit
+was reached: the default ceiling is 16 + 16. The container passed the same stages without the
+browser. Tails move with the host's load: another run at 16 agents gave 29.7 fps, 32.6 / 49.5 /
+63.2 ms to the subscriber and 41.0 / 60.2 / 80.0 ms to the canvas.
+
+### NVIDIA
+
+RTX 3070 Ti, driver 580.196.07. The card was also running the live CARLA demo throughout, which by
+itself used 70–85% of the GPU, 5522 of 8192 MiB, about 150 W and 4 NVENC sessions. The GPU, VRAM and
+power columns include it. **There is no measurement of this card with the fleet alone.**
+
+With `FLEET_ENCODER_PAIRS=2`, **passed**. Past two agents, the bridge refuses the rest, their
+cameras report `unavailable`, and the admitted ones keep 30 fps:
+
+| Agents | HD + SD encoders | HD fps | HD interval ms | To encoded ms | To subscriber ms | CPU sim / worker / relay | GPU | VRAM | Power |
+| ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: | ---: |
+| 0 | 0 + 0 | — | — | — | — | 2% / 0% / 0% | 85% | 6355 MiB | 151 W |
+| 1 | 1 + 1 | 30.0 | 33.3 / 34.9 / 35.1 | 9.2 / 11.4 / 11.7 | 9.5 / 11.7 / 12.0 | 51% / 4% / 3% | 90% | 6563 MiB | 156 W |
+| 2 | 2 + 2 | 30.0 | 33.3 / 34.7 / 35.3 | 12.5 / 14.3 / 15.1 | 12.8 / 14.6 / 15.4 | 70% / 4% / 4% | 85% | 6606 MiB | 157 W |
+| 4 | 2 + 2 | 30.0 | 33.4 / 34.9 / 35.2 | 14.1 / 16.8 / 18.2 | 14.4 / 17.1 / 18.4 | 73% / 4% / 3% | 85% | 6606 MiB | 156 W |
+| 8 | 2 + 2 | 30.0 | 33.3 / 34.7 / 35.4 | 12.4 / 14.3 / 15.2 | 12.7 / 14.8 / 15.6 | 70% / 5% / 4% | 78% | 6608 MiB | 150 W |
+| 16 | 2 + 2 | 30.0 | 33.3 / 35.3 / 36.8 | 13.3 / 18.4 / 22.7 | 13.6 / 20.8 / 25.9 | 85% / 5% / 5% | 91% | 6608 MiB | 157 W |
+
+Capture to browser canvas: **21.8 / 31.9 / 35.6 ms**.
+
+Without a ceiling, **failed**: NVENC opened all 32 sessions beside CARLA's 4, but the GPU ran out.
+
+| Agents | HD + SD encoders | HD fps | HD interval ms | To encoded ms | To subscriber ms | CPU sim / worker / relay | GPU | VRAM | Power |
+| ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: | ---: |
+| 4 | 4 + 4 | 30.0 | 33.7 / 39.1 / 42.8 | 20.1 / 28.9 / 34.8 | 20.7 / 32.2 / 36.9 | 219% / 6% / 5% | 99% | 6687 MiB | 165 W |
+| 8 | 8 + 8 | 29.2 | 33.9 / 40.8 / 43.5 | 35.6 / 46.4 / 51.5 | 38.0 / 51.8 / 56.4 | 430% / 8% / 7% | 99% | 7090 MiB | 164 W |
+| 16 | 16 + 16 | **16.3** | 60.3 / 75.4 / 81.0 | 59.0 / 77.7 / 86.8 | 60.9 / 79.6 / 88.6 | 609% / 8% / 7% | 99% | 7749 MiB | 167 W |
+
+CARLA dropped to about 25 fps during that last stage. It stayed near 30 through most of the capped
+runs. It also dipped as low as 24 with no fleet running, so its dips cannot all be blamed on the
+fleet. Keep the ceiling at 2 on this host until CARLA retires, then measure again.
+
+### Teleoperation
+
+`just fleet smoke` drives the real page against the real stack, and passed on both hosts for a
+car, a robot and a drone: takeover, steering, refusing a second driver, `estop`, `respawn`,
+release, and a closed tab. It then kills the worker mid-drive, which releases the car, and leaves,
+which parks the yard until the next viewer.
+
+| Host | Watchdog handback | Control round trip |
+| --- | --- | --- |
+| AMD | 948–968 ms | 47–73 ms |
+| NVIDIA | 925–979 ms | 61–74 ms |
+
+## GPU handoff
+
+The module in [`build/module/`](build/module/) calls only the v2 C ABI in
+[`gpu_bridge.h`](../shared/gpu-bridge/include/gpu_bridge.h). `just fleet-bridge-gpu` proves the
+handoff on a GPU host: it encodes a color-changing scene through the packaged engine and decodes
+it from a relay.
 
 `fleet/build/module/fleet_bridge.cpp` allocates three dedicated, single-mip
 RGBA8/BGRA8 UNORM images with `TRANSFER_DST | SAMPLED | STORAGE` usage and one
@@ -34,91 +147,9 @@ requirements. It adds the private
 renderer submission boundary beside the Vulkan driver, so the extension never
 pretends that Godot's public main `RenderingDevice` is a local device.
 
-## Reproducible build
-
-Godot is pinned to the `4.7.2-stable` tag at commit
-`ed1daf0bf001b61586d9930840f2f1394092c079` and the source archive SHA-256 is
-`a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481`.
-Mesa 26.3.2 and Vulkan 1.4.363 are the AMD RADV reference environment. The root `.#fleet` shell supplies the matching Mesa ICD and published MoQ tools. The
-published bridge dependencies remain pinned to `moq-video` 0.22.11 and
-`moq-net` 0.22.6.
-
-Offline preflight and the C++ ABI syntax check run on every host:
-
-```text
-just fleet-bridge-check
-```
-
-A fresh Godot checkout is patched only after its tag and commit are verified.
-The script installs the module and the shared ABI header under
-`modules/fleet_bridge/`:
-
-```text
-nix develop .#fleet --command ./fleet/build/build.sh \
-  --source /path/to/godot-4.7.2 \
-  --bridge-library /path/to/shared/gpu-bridge/target/release/libgpu_bridge.a \
-  --build
-```
-
-Build the bridge archive first with `nix develop .#fleet --command cargo build
---release --manifest-path shared/gpu-bridge/Cargo.toml`. The script rejects any
-source commit or archive hash other than the pinned Godot 4.7.2 values above.
-
-`fleet/build/Containerfile` and the root `.#fleet` shell provide the pinned
-compiler, Vulkan headers, and source-hash contract. The live engine build and
-relay test require Linux with Weston and an AMD RADV or NVIDIA Vulkan encoder.
-
-## Encoder capacity and live proof
-
-The v2 ABI accepts `GPU_BRIDGE_CAPACITY_PROBE` (`capacity_mode = GPU_BRIDGE_CAPACITY_PROBE`). The
-first source registration measures real `moq-video` encoder sessions for 1280x720
-HD and 426x240 SD, drops all throwaway sessions, and publishes one immutable
-budget to `Admission`. Demand receives an exact `Status` event. HD falls back to
-an opened SD rendition, while negative capacity refuses cleanly without a
-crash. CARLA's frozen v1 adapter keeps its unlimited behavior.
-
-The GPU gate is intentionally separate from `just ci`:
-
-```text
-nix develop .#fleet --command env \
-  GODOT_BIN=/path/to/godot.linuxbsd.template_release.x86_64.llvm \
-  just fleet-bridge-gpu
-```
-
-On an AMD RADV host this runs the Forward+ probe and the native module smoke
-publisher. The acceptance harness starts a local `moq-relay`, sends the shared
-bridge's Annex-B packets to a standalone publisher, and verifies an IDR and
-subsequent decoded frames with the published `moq` import/export commands and
-ffmpeg.
-
-The spike supplied these published-backend reference measurements. They exclude
-Godot render submission and therefore are not presented as a capture-to-MoQ
-measurement:
-
-| Backend | Resolution | p50 | p95 | p99 |
-| --- | --- | ---: | ---: | ---: |
-| AMD RADV (`vulkan`) | 1280×720 | 1.424 ms | 3.816 ms | 5.193 ms |
-| AMD RADV (`vulkan`) | 426×240 | 0.933 ms | 2.598 ms | 6.348 ms |
-| NVIDIA RTX 3070 Ti (`nvenc`) | 1280×720 | 4.880 ms | 7.923 ms | 8.111 ms |
-| NVIDIA RTX 3070 Ti (`nvenc`) | 426×240 | 1.315 ms | 5.912 ms | 7.103 ms |
-
-The live gate was run on `desktop` with an AMD Radeon RX 9070, Mesa 26.3.2,
-and Vulkan 1.4.363. Startup probing reached its cap of four HD and four SD sessions.
-The patched Godot Forward+ scene produced 120 frames at each resolution. The
-Rust harness sent each Annex-B stream through the published `moq import` and
-`moq export` commands over a local `moq-relay`, then decoded the resulting H.264
-with ffmpeg. Both red and blue SubViewport transitions were present in both
-decoded tracks. The measurements below include the Godot capture timestamp.
-
-| Resolution | Capture to encoded packet p50 / p95 / p99 | Capture to MoQ subscriber p50 / p95 / p99 |
-| --- | --- | --- |
-| 426×240 | 2.297 / 3.213 / 3.454 ms | 36.361 / 38.075 / 38.513 ms |
-| 1280×720 | 4.734 / 5.797 / 6.123 ms | 38.725 / 40.828 / 41.247 ms |
-
-`fleet/build/build.sh --build` runs the pinned Godot SCons configuration with
-the module, Vulkan, and Wayland enabled. The module relies on the existing
-Godot render-target `CAN_COPY_FROM` usage, and refuses registration when that
-usage is absent. No CPU-readback fallback is permitted.
+The first camera to register makes the bridge open real encoder sessions, up to the ceiling, and
+admit only as many as opened. HD falls back to SD when only SD is left. Every refusal reaches the
+worker as a `Status` event.
 
 ## Relay worker
 
@@ -147,3 +178,18 @@ translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent
 granted, not its limits.
 
 `cargo test -p moq-fleet-worker` runs the worker against mock sockets, without a GPU.
+
+### Conformance
+
+[`fixtures/`](fixtures/) pins each JSON boundary with golden and hostile messages. Each side
+tests only what it really encodes or decodes:
+
+| Fixture | Encoded by | Decoded by |
+| --- | --- | --- |
+| [`ipc.json`](fixtures/ipc.json) `poses` | simulator | worker |
+| [`ipc.json`](fixtures/ipc.json) `commands` | worker | simulator |
+| [`control.json`](fixtures/control.json) | viewer | worker, which turns each input into the listed commands |
+| [`status.json`](fixtures/status.json) | worker | viewer |
+
+Lines are strings so they pin exact bytes and can hold invalid JSON. Property tests around
+them run in `just ci` with fixed seeds. `just fuzz-wire` searches further.

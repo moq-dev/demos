@@ -132,6 +132,7 @@ pub fn encode_state(frame: &StateFrame) -> Result<Vec<u8>> {
 			"invalid camera projection"
 		);
 		ensure!(camera.flags & !1 == 0, "invalid camera flags");
+		ensure!(usize::from(camera.index) < MAX_CAMERAS, "invalid camera index");
 		out.extend(camera.index.to_le_bytes());
 		out.extend(camera.flags.to_le_bytes());
 		put_pose(
@@ -275,10 +276,14 @@ impl StateEncoder {
 	pub fn encode(&mut self, input: &StateFrame) -> Result<Vec<u8>> {
 		let keyframe = input.keyframe
 			|| self.revision != Some(input.revision)
-			|| self.entities.is_empty()
 			|| self
 				.last_keyframe_us
 				.is_none_or(|last| input.timestamp_us.saturating_sub(last) >= 1_000_000);
+		if keyframe {
+			// Later deltas compare with this group alone, so forget what it leaves out.
+			self.entities.clear();
+			self.cameras.clear();
+		}
 		let entities = if keyframe {
 			input.entities.clone()
 		} else {
@@ -326,7 +331,7 @@ fn changed_entity(previous: Option<&EntityPose>, next: &EntityPose) -> bool {
 		.pos
 		.into_iter()
 		.zip(next.pose.pos)
-		.map(|(a, b)| f64::from(a - b).powi(2))
+		.map(|(a, b)| (f64::from(a) - f64::from(b)).powi(2))
 		.sum::<f64>()
 		.sqrt();
 	distance > 0.0005
@@ -341,7 +346,7 @@ fn changed_camera(previous: Option<&CameraPose>, next: &CameraPose) -> bool {
 		.pos
 		.into_iter()
 		.zip(next.pos)
-		.map(|(a, b)| f64::from(a - b).powi(2))
+		.map(|(a, b)| (f64::from(a) - f64::from(b)).powi(2))
 		.sum::<f64>()
 		.sqrt();
 	distance > 0.0005
@@ -364,7 +369,7 @@ fn rotation_degrees(first: [f32; 4], second: [f32; 4]) -> f64 {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
 	use super::*;
 
 	fn fixture(file: &str) -> Vec<u8> {
@@ -566,5 +571,199 @@ mod test {
 	fn quantization_uses_signed_ties_away_from_zero() {
 		assert_eq!(quantize(0.5 / 32767.0), 1);
 		assert_eq!(quantize(-0.5 / 32767.0), -1);
+	}
+
+	use proptest::prelude::*;
+	use proptest::test_runner::RngSeed;
+
+	/// A fixed seed keeps `just ci` repeatable. PROPTEST_CASES and PROPTEST_RNG_SEED widen it.
+	pub(crate) fn config() -> ProptestConfig {
+		ProptestConfig {
+			failure_persistence: None,
+			rng_seed: match ProptestConfig::default().rng_seed {
+				RngSeed::Random => RngSeed::Fixed(1),
+				chosen => chosen,
+			},
+			..ProptestConfig::default()
+		}
+	}
+
+	fn finite32() -> impl Strategy<Value = f32> {
+		any::<f32>().prop_filter("finite", |v| v.is_finite())
+	}
+
+	fn positive() -> impl Strategy<Value = f32> {
+		finite32().prop_map(f32::abs).prop_filter("positive", |v| *v > 0.0)
+	}
+
+	fn rotation() -> impl Strategy<Value = [f32; 4]> {
+		prop_oneof![
+			[-1f32..=1.0, -1f32..=1.0, -1f32..=1.0, -1f32..=1.0],
+			[finite32(), finite32(), finite32(), finite32()]
+		]
+		.prop_filter("nonzero", |quat| quat.iter().any(|v| *v != 0.0))
+	}
+
+	prop_compose! {
+		fn entity()(
+			id in any::<u32>(),
+			pos in [finite32(), finite32(), finite32()],
+			quat in rotation(),
+			uniform_scale in positive(),
+			flags in 0..=1u32,
+		) -> EntityPose {
+			EntityPose { id, pose: Pose { pos, quat, uniform_scale, flags } }
+		}
+	}
+
+	prop_compose! {
+		fn camera()(
+			index in 0..MAX_CAMERAS as u16,
+			pos in [finite32(), finite32(), finite32()],
+			quat in rotation(),
+			fov_deg in 1f32..179.0,
+			(near, far) in (positive(), positive())
+				.prop_map(|(a, b)| (a.min(b), a.max(b)))
+				.prop_filter("a clip range", |(near, far)| near < far),
+		) -> CameraPose {
+			CameraPose { index, flags: 0, pos, quat, fov_deg, near, far }
+		}
+	}
+
+	prop_compose! {
+		fn state()(
+			revision in 1..=u32::MAX,
+			timestamp_us in any::<u64>(),
+			keyframe in any::<bool>(),
+			mut entities in prop::collection::vec(entity(), 0..8),
+			mut cameras in prop::collection::vec(camera(), 0..8),
+			director in 0..16usize,
+		) -> StateFrame {
+			let (mut ids, mut indices) = (HashSet::new(), HashSet::new());
+			entities.retain(|e| ids.insert(e.id));
+			cameras.retain(|c| indices.insert(c.index));
+			if let Some(camera) = cameras.get_mut(director) {
+				camera.flags = 1;
+			}
+			StateFrame { revision, timestamp_us, keyframe, entities, cameras }
+		}
+	}
+
+	fn ids(frame: &StateFrame) -> HashSet<u32> {
+		frame.entities.iter().map(|e| e.id).collect()
+	}
+
+	/// The largest component error in the packed rotation of `quat`.
+	fn rotation_error(quat: [f32; 4], decoded: [f32; 4]) -> f64 {
+		let unit = quaternion(quat).unwrap();
+		let errors = unit.into_iter().zip(decoded).map(|(a, b)| (a - f64::from(b)).abs());
+		errors.fold(0.0, f64::max)
+	}
+
+	proptest! {
+		#![proptest_config(config())]
+
+		#[test]
+		fn any_valid_frame_round_trips(frame in state()) {
+			let bytes = encode_state(&frame).unwrap();
+			let mut decoded = decode_state(&bytes, &ids(&frame), MAX_CAMERAS).unwrap();
+			// Everything but the packed rotation is exact.
+			for (sent, read) in frame.entities.iter().zip(&mut decoded.entities) {
+				prop_assert!(rotation_error(sent.pose.quat, read.pose.quat) < 1.5 / 32767.0);
+				read.pose.quat = sent.pose.quat;
+			}
+			for (sent, read) in frame.cameras.iter().zip(&mut decoded.cameras) {
+				prop_assert!(rotation_error(sent.quat, read.quat) < 1.5 / 32767.0);
+				read.quat = sent.quat;
+			}
+			prop_assert_eq!(decoded, frame);
+		}
+
+		#[test]
+		fn negating_a_rotation_negates_its_components(quat in rotation()) {
+			let pack = |quat| quaternion(quat).unwrap().map(quantize);
+			prop_assert_eq!(pack(quat.map(|v| -v)), pack(quat).map(|v| -v));
+		}
+
+		#[test]
+		fn hostile_bytes_never_panic_and_accepted_ones_are_valid(
+			frame in state(),
+			edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
+			cut in prop::option::of(any::<prop::sample::Index>()),
+			tail in prop::collection::vec(any::<u8>(), 0..3),
+		) {
+			let mut bytes = encode_state(&frame).unwrap();
+			let length = bytes.len();
+			for (at, value) in edits {
+				bytes[at.index(length)] = value;
+			}
+			if let Some(cut) = cut {
+				bytes.truncate(cut.index(length));
+			}
+			bytes.extend(tail);
+			if let Ok(decoded) = decode_state(&bytes, &ids(&frame), MAX_CAMERAS) {
+				let again = encode_state(&decoded).unwrap();
+				prop_assert_eq!(again.len(), bytes.len());
+				prop_assert_eq!(&again[..HEADER_BYTES], &bytes[..HEADER_BYTES]);
+			}
+		}
+
+		#[test]
+		fn no_prefix_or_extension_of_a_frame_is_a_frame(
+			frame in state(), cut in any::<prop::sample::Index>(), extra in any::<u8>()
+		) {
+			let mut bytes = encode_state(&frame).unwrap();
+			prop_assert!(decode_state(&bytes[..cut.index(bytes.len())], &ids(&frame), MAX_CAMERAS).is_err());
+			bytes.push(extra);
+			prop_assert!(decode_state(&bytes, &ids(&frame), MAX_CAMERAS).is_err());
+		}
+
+		/// However small the steps, what a viewer holds never drifts past the send thresholds.
+		#[test]
+		fn deltas_never_drift(
+			steps in prop::collection::vec(([-0.0004f32..0.0004, -0.0004f32..0.0004], -0.03f64..0.03, any::<bool>()), 1..40)
+		) {
+			let mut encoder = StateEncoder::default();
+			let mut pose = Pose { pos: [0.0; 3], quat: [0.0, 0.0, 0.0, 1.0], uniform_scale: 1.0, flags: 1 };
+			let (mut held, mut degrees) = (pose, 0.0);
+			for (tick, ([dx, dz], turn, flip)) in steps.into_iter().enumerate() {
+				degrees += turn;
+				pose.pos = [pose.pos[0] + dx, 0.0, pose.pos[2] + dz];
+				let half = f64::to_radians(degrees / 2.0);
+				pose.quat = [0.0, half.sin() as f32, 0.0, half.cos() as f32].map(|v| if flip { -v } else { v });
+				let entities = vec![EntityPose { id: 7, pose }];
+				let input = StateFrame { revision: 1, timestamp_us: tick as u64, keyframe: false, entities, cameras: vec![] };
+				let bytes = encoder.encode(&input).unwrap();
+				let sent = decode_state(&bytes, &HashSet::from([7]), 0).unwrap();
+				prop_assert_eq!(sent.keyframe, tick == 0);
+				if let Some(entity) = sent.entities.first() {
+					held = entity.pose;
+				}
+				let distance = pose.pos.into_iter().zip(held.pos).map(|(a, b)| (f64::from(a) - f64::from(b)).powi(2));
+				prop_assert!(distance.sum::<f64>().sqrt() <= 0.0005);
+				// Allow the angle that packing itself loses.
+				prop_assert!(rotation_degrees(pose.quat, held.quat) <= 0.05 + 0.006);
+			}
+		}
+	}
+
+	#[test]
+	fn rejects_a_camera_no_manifest_can_hold() {
+		let mut frame = decode(&fixture("state-keyframe.bin")).unwrap();
+		frame.cameras[1].index = MAX_CAMERAS as u16;
+		assert!(encode_state(&frame).is_err());
+	}
+
+	#[test]
+	fn a_keyframe_forgets_what_it_leaves_out() {
+		let mut frame = decode(&fixture("state-keyframe.bin")).unwrap();
+		let mut encoder = StateEncoder::default();
+		encoder.encode(&frame).unwrap();
+		let all = std::mem::take(&mut frame.entities);
+		encoder.encode(&frame).unwrap();
+		(frame.entities, frame.keyframe) = (all.clone(), false);
+		let sent = decode(&encoder.encode(&frame).unwrap()).unwrap();
+		assert!(!sent.keyframe);
+		assert_eq!(sent.entities.len(), all.len());
 	}
 }

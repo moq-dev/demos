@@ -45,9 +45,11 @@
       perSystem =
         {
           pkgs,
+          rustToolchain,
           ...
         }:
         let
+          fleet = import ./fleet/build { inherit pkgs rustToolchain moqTools; };
           moqPackages = moq.packages.${pkgs.stdenv.hostPlatform.system};
           moqTools = [
             moqPackages.moq-relay
@@ -60,31 +62,37 @@
           }}";
         in
         {
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux fleet;
           shell = {
             packages = moqTools ++ [
               pkgs.nodejs_24
               pkgs.pkg-config
               pkgs.cmake
               pkgs.clang
+              # Replaces the preset interpreter of the same name to add hypothesis.
+              (pkgs.python3.withPackages (ps: [
+                ps.hypothesis
+                ps.pytest
+                ps.pytest-asyncio
+                ps.pytest-timeout
+              ]))
             ];
           };
+          # What `just fleet-bridge-gpu` needs, including the patched engine.
           devShells.fleet = pkgs.mkShell {
-            packages = moqTools ++ (with pkgs; [
-              scons
-              wayland-scanner
-              python3
-              clang
-              lld
-              pkg-config
-              weston
-              vulkan-tools
-              ffmpeg
-              just
-              rustc
-              cargo
-              cmake
-              git
-            ]);
+            packages =
+              moqTools
+              ++ (with pkgs; [
+                weston
+                ffmpeg
+                just
+                python3
+                clang
+                pkg-config
+                cmake
+              ])
+              ++ [ rustToolchain ];
+            GODOT_BIN = pkgs.lib.getExe fleet.fleet-godot;
             FLEET_RADV = "${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
             FLEET_EGL = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
@@ -94,9 +102,24 @@
               pkgs.libdecor
             ];
           };
+          # Miri ships only with nightly. Keep it out of the default shell's pinned toolchain.
+          devShells.miri = pkgs.mkShell {
+            packages = [
+              pkgs.just
+              pkgs.cmake
+              pkgs.clang
+              ((quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages).nightly."2026-12-01".minimal.override {
+                extensions = [
+                  "miri"
+                  "rust-src"
+                ];
+              })
+            ];
+          };
           devShells.web = pkgs.mkShellNoCC {
             packages = with pkgs; [
               bun
+              jq
               just
               # Keep the wrangler.jsonc schema URLs in sync when this version changes.
               wrangler

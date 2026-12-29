@@ -1,0 +1,5 @@
+# Local Godot import metadata and optional capture output.
+.godot/
+*.png
+# `nix build .#fleet-assets --out-link fleet/sim/assets` puts the models here for the editor.
+assets
