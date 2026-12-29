@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { version = "1", features = ["backtrace"] }
 kio = { version = "0.7.4", features = ["runtime"] }
+moq-demos-common = { path = "../../shared/rs" }
 moq-json = "0.22.6"
 moq-net = "0.22.6"
 moq-tokio = { version = "0.22.6", features = ["env-filter", "watch"] }

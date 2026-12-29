@@ -19,6 +19,7 @@ import type { Room } from "./room";
 import type { Canvas } from "./room/canvas";
 import { layout } from "./room/layout";
 import type { HangLocalSource, Local } from "./room/local";
+import { CHAT_MAX_LENGTH, limitChat } from "./room/metadata";
 import Settings, { Modal } from "./settings";
 import * as Speaker from "./speaker";
 import { onClickOutside, solid } from "./util/solid";
@@ -668,7 +669,7 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 	const submit = (e: SubmitEvent) => {
 		e.preventDefault();
 
-		const m = message();
+		const m = limitChat(message());
 		if (!m) return;
 
 		// Force it, so sending the same message twice replays it and restarts its expiry.
@@ -685,6 +686,7 @@ function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 					type="text"
 					autocomplete="off"
 					placeholder="chat"
+					maxlength={CHAT_MAX_LENGTH}
 					ref={setInput}
 					value={message()}
 					onInput={(e) => setMessage(e.currentTarget.value)}

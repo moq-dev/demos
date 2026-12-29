@@ -40,3 +40,16 @@ test("a participant's chosen path stays one literal shell argument", () => {
 	const { hls } = Stream.egress(external, "guest/a/'$(touch pwned)'/camera.hang");
 	expect(hls).toContain(`--broadcast 'guest/a/'\\''$(touch pwned)'\\''/camera.hang' export hls`);
 });
+
+test("command builders reject control characters before URL or shell escaping", () => {
+	for (const control of ["\0", "\t", "\n", "\r", "\u001b", "\u007f", "\u009b"]) {
+		const unsafe = `guest/a${control}b`;
+		const relay = external.relay + control;
+		for (const input of [{ relay }, { path: unsafe }, { publish: unsafe }]) {
+			expect(() => Stream.ingest({ ...external, ...input })).toThrow("control");
+		}
+		expect(() => Stream.egress({ ...external, relay }, "camera")).toThrow("control");
+		expect(() => Stream.egress({ ...external, subscribe: unsafe }, "camera")).toThrow("control");
+		expect(() => Stream.egress(external, unsafe)).toThrow("control");
+	}
+});

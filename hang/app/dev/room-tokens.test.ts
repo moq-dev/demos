@@ -49,7 +49,7 @@ test("join signs the submitted identity after the local key becomes available", 
 	const missing = await joinRoom();
 	expect(missing.status).toBe(503);
 	expect(missing.headers.get("content-type")).toStartWith("text/plain");
-	expect(await missing.text()).toContain("just dev auth-key");
+	expect(await missing.text()).toContain("just -f hang/dev/justfile auth-key");
 
 	const key = await Auth.Key.generate("HS256");
 	writeFileSync(keyPath, JSON.stringify(key));

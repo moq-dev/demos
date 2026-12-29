@@ -5,6 +5,8 @@ export default defineConfig({
 	root: "src",
 	envDir: resolve(import.meta.dirname),
 	build: {
+		outDir: "../dist",
+		emptyOutDir: true,
 		target: "esnext",
 		rollupOptions: {
 			input: {

@@ -23,12 +23,12 @@ From the repository root (inside `nix develop` or via `direnv`):
 
 ```bash
 just install
-just hang-dev
+just -f hang/dev/justfile
 ```
 
-`just hang-dev` starts the Vite dev server on the first free port starting at `1420` with local `/room/*` token signing middleware (`app/dev/room-tokens.ts`). By default (`app/wrangler.jsonc`), dev tokens target `http://localhost:4443` under prefix `demo` and sign with `hang/dev/root.jwk` (override via `RELAY_URL`, `RELAY_PREFIX`, and `RELAY_SECRET`).
+The default recipe runs the relay, auth verifier and `just hang-dev` together. The latter starts the Vite dev server on the first free port starting at `1420` with local `/room/*` token signing middleware (`app/dev/room-tokens.ts`). By default (`app/wrangler.jsonc`), dev tokens target `http://localhost:4443` under prefix `demo` and sign with `hang/dev/root.jwk` (override via `RELAY_URL`, `RELAY_PREFIX`, and `RELAY_SECRET`).
 
-To run a local relay and auth verifier alongside `just hang-dev` (requires `moq` and `moq-relay` on `PATH`):
+The Nix shell provides `moq` and `moq-relay`. To run the services separately:
 
 ```bash
 just -f hang/dev/justfile auth-key   # generates hang/dev/root.jwk
@@ -53,10 +53,13 @@ export RELAY_SECRET
 | `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` (`wrangler deploy --env live`) |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
 | `bun run --cwd hang/app test` | Worker, dev middleware, and happy-dom app unit tests |
-| `bun run --cwd hang/app test:media` | Playwright Chromium end-to-end media tests (requires `moq-relay` on `PATH`) |
+| `just hang-test-media` | Playwright Chromium end-to-end media tests |
+| `just hang-smoke` | Two guests join a local room using a temporary signing key and private services |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |
 
-Any push to `main` matching the paths in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) deploys `hang.live` (live) and `moq.pub` / `moq.watch` (staging).
+The local Playwright recipes enter `nix develop .#smoke` automatically. Use that shell for a direct `bun` smoke against a deployed origin.
+
+[Deploy Hang](../.github/workflows/deploy-hang.yml) publishes `hang.live` on pushes to `main` that change Hang, shared UI, root package files, or the workflow itself.
 
 ## License
 

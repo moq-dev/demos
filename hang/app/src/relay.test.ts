@@ -44,11 +44,7 @@ test("renews once half of each token's lifetime passed", async () => {
 });
 
 test("a failed renewal retries while the token still works", async () => {
-	const { calls, sign } = signer([
-		{ token: "a", lifetime: 600 },
-		new Error("offline"),
-		{ token: "b", lifetime: 600 },
-	]);
+	const { calls, sign } = signer([{ token: "a", lifetime: 600 }, new Error("offline"), { token: "b", lifetime: 600 }]);
 	const grants = renew(sign, new AbortController().signal);
 	await grants.next();
 	expect((await clock.drive(grants.next())).value?.token).toBe("b");
@@ -76,11 +72,7 @@ test("renewals outlasting the token back off until the API answers again", async
 });
 
 test("waking from a sleep past the renewal renews within seconds, retrying soon while the network returns", async () => {
-	const { calls, sign } = signer([
-		{ token: "a", lifetime: 600 },
-		new Error("offline"),
-		{ token: "b", lifetime: 600 },
-	]);
+	const { calls, sign } = signer([{ token: "a", lifetime: 600 }, new Error("offline"), { token: "b", lifetime: 600 }]);
 	const grants = renew(sign, new AbortController().signal);
 	await grants.next();
 	const next = grants.next();
@@ -190,4 +182,18 @@ test("aborting stops the renewals", async () => {
 	abort.abort();
 	expect((await next).done).toBe(true);
 	expect(calls).toEqual([0]);
+});
+
+test("invalid lifetimes fail before a grant is used, even on renewal", async () => {
+	for (const lifetime of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.MIN_VALUE]) {
+		for (const initial of [true, false]) {
+			const script = initial ? [] : [{ token: "first", lifetime: 10 }];
+			const { sign, calls } = signer([...script, { token: "bad", lifetime }]);
+			const start = Clock.now().since(Clock.Instant.ZERO).asSecs();
+			const grants = renew(sign, new AbortController().signal);
+			if (!initial) await grants.next();
+			await expect(clock.drive(grants.next())).rejects.toThrow("lifetime");
+			expect(calls).toEqual(initial ? [start] : [start, start + 5]);
+		}
+	}
 });
