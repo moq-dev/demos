@@ -530,6 +530,7 @@ func _respawn_agent(id: String) -> void:
 func _park_world() -> void:
     parked = true
     set_physics_process(false)
+    get_viewport().disable_3d = true
     for agent in agents:
         for rendition in ["sd", "hd"]:
             (agent["camera"][rendition]["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -547,6 +548,7 @@ func _wake_world() -> void:
             var camera: Dictionary = agent["camera"][rendition]
             if camera["active"]:
                 (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    get_viewport().disable_3d = false
     set_physics_process(true)
     _send_pose(true)
     print("Fleet active")
@@ -589,7 +591,7 @@ func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
     if agent["teleop"] and not control.is_empty():
         if kind == "car":
             var forward_speed := float(control["throttle"]) * CAR_SPEED * (1.0 - float(control["brake"]))
-            body.rotation.y -= float(control["steer"]) * 1.5 * delta * sign(forward_speed)
+            body.rotation.y += float(control["steer"]) * 1.5 * delta * sign(forward_speed)
             var drive := -body.global_transform.basis.z * forward_speed
             body.velocity = Vector3(drive.x, 0, drive.z)
         elif kind == "robot":
@@ -598,7 +600,8 @@ func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
             body.velocity = Vector3(drive_robot.x, 0, drive_robot.z)
         else:
             body.rotation.y += float(control["yaw_rate"]) * 1.8 * delta
-            body.velocity = Vector3(float(control["vx"]), float(control["vy"]), float(control["vz"])) * DRONE_SPEED
+            var local_velocity := Vector3(float(control["vx"]), float(control["vy"]), float(control["vz"])) * DRONE_SPEED
+            body.velocity = body.global_transform.basis * local_velocity
         _animate_rotors(agent, delta)
         if kind == "drone":
             body.position += body.velocity * delta

@@ -17,6 +17,14 @@ func _init() -> void:
     assert(car["teleop"] and car["cmd_seq"] == 7, "car teleop command was not accepted")
     simulator._release_agent("car-01")
     assert(not car["teleop"] and car["cmd_seq"] == null, "release did not return to autonomy")
+    var turned_drone := simulator._find_agent("drone-01")
+    var drone_body: CharacterBody3D = turned_drone["body"]
+    drone_body.position = Vector3.ZERO
+    drone_body.rotation.y = PI / 2.0
+    turned_drone["teleop"] = true
+    turned_drone["control"] = {"vx": 0.0, "vy": 0.0, "vz": -1.0, "yaw_rate": 0.0}
+    simulator._step_agent(turned_drone, 1.0 / 30.0, 0)
+    assert(drone_body.position.x < -0.01, "drone forward velocity ignored its yaw")
     simulator._set_estop("drone-01", true)
     assert(simulator._find_agent("drone-01")["estopped"], "drone estop was not latched")
     simulator._respawn_agent("drone-01")
