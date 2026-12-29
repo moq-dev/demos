@@ -298,7 +298,7 @@ fn demand_wakes_the_encoder_thread_without_a_frame() {
 }
 
 #[test]
-fn admission_retargets_the_camera_and_a_failed_session_returns_its_budget() {
+fn renewed_demand_reclaims_a_drained_slot_after_reconnect() {
 	let (stream, _) = stream();
 	let admission = Admission::new(Some(crate::EncoderCapacity { hd: 0, sd: 1 }));
 	let mut session = stream.state.lock().session.clone().unwrap();
@@ -331,11 +331,50 @@ fn admission_retargets_the_camera_and_a_failed_session_returns_its_budget() {
 			..
 		})
 	));
+	assert_eq!(stream.state.lock().target, None);
 	drop(plan);
-	assert_eq!(
-		admission.update(2, &session.renditions, &mut Permits::default(), 3).0,
-		1
-	);
+	assert!(matches!(
+		stream.demand(session.key, 1).unwrap(),
+		Some(Event::Status {
+			sd: true,
+			hd: false,
+			..
+		})
+	));
+	assert_eq!(stream.state.lock().target, Some(10));
+}
+
+#[test]
+fn renewed_hd_demand_upgrades_after_the_previous_camera_drains() {
+	let (first, _) = stream();
+	let (second, _) = stream();
+	let mut session = first.state.lock().session.clone().unwrap();
+	session.admission = Admission::new(Some(crate::EncoderCapacity { hd: 1, sd: 1 }));
+	first.open(session.clone());
+	session.key.id += 1;
+	second.open(session.clone());
+	first.demand(KEY, 2).unwrap();
+	let in_flight = first.plan(20, first.generation(), 1).unwrap();
+	first.demand(KEY, 0).unwrap();
+	assert!(matches!(
+		second.demand(session.key, 2).unwrap(),
+		Some(Event::Status {
+			sd: true,
+			hd: false,
+			..
+		})
+	));
+	assert_eq!(second.state.lock().target, Some(10));
+	drop(in_flight);
+	assert!(matches!(
+		second.demand(session.key, 2).unwrap(),
+		Some(Event::Status {
+			sd: false,
+			hd: true,
+			..
+		})
+	));
+	assert_eq!(second.state.lock().target, Some(20));
 }
 
 #[test]

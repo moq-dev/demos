@@ -82,7 +82,12 @@ for `Config`. The bridge extracts each track's Annex-B SPS/PPS from its
 first real keyframe and queues the config before that frame. CARLA v1 uses
 unlimited NVENC, gets configs at open, and never receives status events.
 A draining encoder still counts against capacity after a park or reconnect.
-A later demand can reclaim the slot once the encoder closes.
+Keep the subscriber's requested mask separate from the granted mask in
+`Status`. Until they match, renew outstanding requests on simulation pose
+updates, one camera per tick in round-robin order. Wait for that camera's
+previous reply before renewing it. Stop when admitted or unsubscribed,
+and send zero demand immediately on park. This lets an unchanged subscription
+recover from a refusal or SD downgrade when the previous encoder closes.
 
 The RX 9070 stand-in passed with Mesa 26.3.1 and Vulkan 1.4.363. Mesa
 26.0.8 on the same host lacked encode queue status queries. When multiple
