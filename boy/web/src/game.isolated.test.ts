@@ -72,6 +72,7 @@ test.each(["fails the schema", "errors"] as const)("status ends when the value %
 	const connection = new Moq.Connection({ enabled: false });
 	const origin = new Moq.Origin.Producer();
 	const publication = origin.route(Moq.Path.from("game", "test"));
+	publication.broadcast.createTrack("catalog.json");
 	const track = publication.broadcast.createTrack("status");
 	if (!track) throw new Error("the track already exists");
 

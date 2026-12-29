@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
 import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
@@ -116,7 +116,12 @@ test("an explicit disable while a path is refused survives the fix", async () =>
 // A lent relay with these games online, played by a compact element beside a page's own input.
 async function compact(...games: string[]) {
 	const { connection, origin } = lend();
-	for (const game of games) origin.route(Moq.Path.from("boy/game", game));
+	onTestFinished(() => origin.close());
+	for (const game of games) {
+		const { broadcast } = origin.route(Moq.Path.from("boy/game", game));
+		broadcast.createTrack("catalog.json");
+		broadcast.createTrack("status");
+	}
 	document.body.innerHTML = `<input><moq-boy compact></moq-boy>`;
 	const el = document.querySelector("moq-boy");
 	const input = document.querySelector("input");
