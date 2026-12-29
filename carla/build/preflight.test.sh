@@ -6,7 +6,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset BUILD_MEMORY NINJA_JOBS UE_JOBS
+unset BUILD_MEMORY BUILD_MEMORY_PERCENT NINJA_JOBS UE_JOBS
 
 fail() {
     echo "preflight.test: $*" >&2
@@ -32,17 +32,23 @@ limits() {
 }
 
 # MemTotal is what the kernel leaves of 16, 32, 64 and 128 GB.
-limits "11718m 3 3" 16000000 16
-limits "23437m 7 6" 32000000 16
-limits "36864m 12 10" 65000000 32
+limits "5156m 1 1" 16000000 16
+limits "10312m 3 2" 32000000 16
+limits "20947m 6 5" 65000000 32
 limits "36864m 12 10" 131000000 64
 # Cores bound the jobs when memory does not, and a tiny host still gets one.
-limits "36864m 4 4" 65000000 4
-limits "1464m 1 1" 2000000 2
+limits "20947m 4 4" 65000000 4
+limits "644m 1 1" 2000000 2
 # Each override wins, and jobs follow an overridden memory limit.
-limits "36864m 20 10" 65000000 32 NINJA_JOBS=20
-limits "36864m 12 24" 65000000 32 UE_JOBS=24
-limits "12g 4 3" 65000000 32 BUILD_MEMORY=12g
+limits "20947m 20 5" 65000000 32 NINJA_JOBS=20
+limits "20947m 6 24" 65000000 32 UE_JOBS=24
+limits "23437m 7 6" 32000000 16 BUILD_MEMORY_PERCENT=75
+limits "12g 4 3" 65000000 32 BUILD_MEMORY=12g BUILD_MEMORY_PERCENT=10
+for percent in 0 101 1.5; do
+    if BUILD_MEMORY_PERCENT="$percent" "$BASH" "$here/limits.sh" "$tmp/meminfo" 2>/dev/null; then
+        fail "accepted BUILD_MEMORY_PERCENT=$percent"
+    fi
+done
 limits "12288MiB 4 3" 65000000 32 BUILD_MEMORY=12288MiB
 if BUILD_MEMORY=lots "$BASH" "$here/limits.sh" "$tmp/meminfo" 2>"$tmp/err"; then
     fail "accepted BUILD_MEMORY=lots"
@@ -124,5 +130,73 @@ refused "https://www.epicgames.com/account/connections"
 grep -q 'Repository not found' "$tmp/err" || fail "git's error was hidden"
 mkdir "$work/engine"
 passes
+
+# Exercise build.sh itself. While a second full build holds the engine lock
+# and has written only part of its binary, build a bridge against the first.
+export CARLA_BUILD="$tmp/build" CARLA_TEST_SCRIPT="$here/build.sh"
+unset CARLA_BRIDGE_TARGET
+# shellcheck disable=SC2016 # Positional parameters belong to the git stub.
+stub git 'if [ "$1" = init ]; then mkdir -p "$3"; fi'
+disk 60 60 /dev/a
+cat >"$stubs/podman" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+work="${CARLA_BUILD:?}"
+case "$1" in
+    image) exit 0 ;;
+    info) echo "$work" ;;
+    run)
+        for arg in "$@"; do
+            case "$arg" in
+                *:/target) target="${arg%:/target}" ;;
+                *:/work/out) out="${arg%:/work/out}" ;;
+            esac
+        done
+        if [[ -n "${target:-}" ]]; then
+            mkdir -p "$target/release"
+            echo "$BUILD" >"$target/release/libcarla_bridge.so"
+            echo "$5" >"$work/$BUILD.container"
+            echo "$target" >"$work/$BUILD.target"
+        else
+            echo partial >"$out/CarlaUE4-Linux-Shipping"
+            if [[ "$BUILD" == second ]]; then
+                BUILD=bridge "$CARLA_TEST_SCRIPT" --bridge-only
+                [[ "$(<"$work/bridge.container")" != "$(<"$work/second.container")" ]]
+                [[ "$(<"$work/bridge.target")" != "$(<"$work/second.target")" ]]
+            fi
+            for file in CarlaUE4-Linux-Shipping CarlaUE4-Linux-Shipping.sym OptionalModules.ini CarlaUE4.uproject CarlaTools.uplugin Carla.uplugin; do
+                echo "$BUILD" >"$out/$file"
+            done
+        fi ;;
+    build)
+        [[ "$*" == *runtime.Containerfile* ]] || exit 0
+        out="${!#}"
+        [[ "$(<"$out/libcarla_bridge.so")" == "$BUILD" ]]
+        if [[ "$BUILD" == bridge ]]; then
+            [[ "$out" != "$work/out" && "$(<"$out/CarlaUE4-Linux-Shipping")" == first ]]
+        else
+            [[ "$(<"$out/CarlaUE4-Linux-Shipping")" == "$BUILD" ]]
+        fi ;;
+    *) exit 9 ;;
+esac
+STUB
+build() {
+    PATH="$stubs:$PATH" "$CARLA_TEST_SCRIPT" "$@" >"$tmp/tag" 2>"$tmp/log" || {
+        cat "$tmp/log" >&2
+        return 1
+    }
+}
+BUILD=first build
+rmdir "$CARLA_BUILD/carla" "$CARLA_BUILD/engine"
+BUILD=second build --force-carla
+[[ -e "$CARLA_BUILD/bridge.container" ]]
+for stage in "$CARLA_BUILD"/stage.*; do
+    if [[ -d "$stage" ]]; then fail "left a staging directory"; fi
+done
+echo broken >"$CARLA_BUILD/out/Carla.uplugin"
+if BUILD=stale build --bridge-only 2>"$tmp/err" || [[ -e "$CARLA_BUILD/stale.container" ]]; then
+    fail "built a bridge against an invalid stamp"
+fi
+grep -q -- '--bridge-only' "$tmp/err"
 
 echo "preflight.test.sh: ok"

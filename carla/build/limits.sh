@@ -4,7 +4,7 @@
 #
 # The ceilings are what the build has always used: 36 GiB for 12 ninja or 10
 # Unreal compilers. A smaller host runs fewer of them, keeping that much memory
-# for each, and a quarter of its RAM stays outside the build's cap.
+# for each. By default, split RAM between two builds and the rest of the host.
 set -euo pipefail
 
 meminfo="${1:-/proc/meminfo}"
@@ -33,7 +33,12 @@ else
         echo "limits: no MemTotal in $meminfo; set BUILD_MEMORY" >&2
         exit 1
     fi
-    mib="$(min $((36 * 1024)) $((kib * 3 / 4 / 1024)))"
+    percent="${BUILD_MEMORY_PERCENT:-33}"
+    if [[ ! "$percent" =~ ^([1-9][0-9]?|100)$ ]]; then
+        echo "limits: BUILD_MEMORY_PERCENT must be an integer from 1 to 100" >&2
+        exit 1
+    fi
+    mib="$(min $((36 * 1024)) $((kib * percent / 100 / 1024)))"
     memory="${mib}m"
 fi
 

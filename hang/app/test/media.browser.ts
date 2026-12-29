@@ -114,7 +114,7 @@ Test.beforeAll(async () => {
 
 Test.afterAll(async () => {
 	relay?.kill();
-	const cleanup = await Promise.allSettled([server?.close(), relay?.exited, relayOutput]);
+	const cleanup = await Promise.allSettled([active?.browser.close(), server?.close(), relay?.exited, relayOutput]);
 	const failures = cleanup.filter((result) => result.status === "rejected").map((result) => result.reason);
 	if (failures.length) throw new AggregateError(failures, "Browser test cleanup failed");
 });
@@ -127,8 +127,27 @@ const FAKE_MEDIA = [
 	"--autoplay-policy=no-user-gesture-required",
 ];
 
-function launch(args: string[]): Promise<Playwright.Browser> {
-	return Playwright.chromium.launch({ channel: "chromium", headless: true, args, env: chromiumEnvironment() });
+const SWIFTSHADER = [...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const DEFAULT: string[] = [];
+
+// These tests run serially, grouped by launch flags. Keep only one GPU process alive.
+let active: { args: string[]; browser: Playwright.Browser } | undefined;
+async function launch(args: string[]): Promise<Playwright.Browser> {
+	if (active?.args === args) return active.browser;
+	await active?.browser.close();
+	const browser = await Playwright.chromium.launch({
+		channel: "chromium",
+		headless: true,
+		args,
+		env: chromiumEnvironment(),
+	});
+	active = { args, browser };
+	return browser;
+}
+
+// Browser.newPage creates a fresh context for each peer, including peers with different touch settings.
+async function closeContexts(browser: Playwright.Browser) {
+	await Promise.all(browser.contexts().map((context) => context.close()));
 }
 
 Test.test(
@@ -374,14 +393,14 @@ Test.test(
 			console.error(relayLog);
 			throw error;
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	90_000,
 );
 
 // What a room page last saw, and what its camera delivers now. A page whose main thread is stuck never answers, so
-// give up after 3 s; the unanswered evaluate settles once its browser closes.
+// give up after 3 s; the unanswered evaluate settles once its context closes.
 async function report(page: Playwright.Page): Promise<unknown> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const silent = new Promise<string>((resolve) => {
@@ -401,7 +420,7 @@ async function report(page: Playwright.Page): Promise<unknown> {
 Test.test(
 	"room tiles draw each peer through WebGL and again after a lost context",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		const errors: string[] = [];
 		const pages: Playwright.Page[] = [];
 		try {
@@ -469,7 +488,7 @@ Test.test(
 			}
 			throw error;
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	// Above the waitForFunction timeouts (10 + 5 + 5 + 10 s) plus launch, page loads, and the 3 s
@@ -480,7 +499,7 @@ Test.test(
 Test.test(
 	"room closes every video frame as cameras, peers, and the GL context come and go",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		try {
 			const viewport = { width: 320, height: 240 };
 			const errors: string[] = [];
@@ -593,7 +612,7 @@ Test.test(
 			console.error(relayLog);
 			throw error;
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	90_000,
@@ -602,7 +621,7 @@ Test.test(
 Test.test(
 	"a tile says when its video froze or failed, and a retry plays it again",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		try {
 			const join = async (name: string, params: Record<string, string> = {}) => {
 				const page = await browser.newPage({ viewport: { width: 320, height: 240 } });
@@ -653,7 +672,7 @@ Test.test(
 			console.error(relayLog);
 			throw error;
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	60_000,
@@ -662,7 +681,7 @@ Test.test(
 Test.test(
 	"WebSocket peers see the cursor and dragged tile before release",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		try {
 			const viewport = { width: 320, height: 240 };
 			const alice = await browser.newPage({ viewport });
@@ -700,7 +719,7 @@ Test.test(
 			for (const page of [alice, bob]) await page.evaluate(() => window.roomTest.close());
 			Test.expect(errors).toEqual([]);
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	// Allow for Chromium startup and both room pages, as in the other two-peer tests.
@@ -711,7 +730,7 @@ Test.test(
 	"viewers label a screen share with its owner's name",
 	async () => {
 		// Fake UI also accepts the screen picker.
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		try {
 			const join = async (name: string) => {
 				const page = await browser.newPage({ viewport: { width: 320, height: 240 } });
@@ -735,7 +754,7 @@ Test.test(
 			console.error(relayLog);
 			throw error;
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	60_000,
@@ -756,7 +775,7 @@ function refusingRelay(onDial: () => void) {
 Test.test(
 	"the private preview hands live devices to the room without opening them again",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		try {
 			const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 			let joins = 0;
@@ -797,7 +816,7 @@ Test.test(
 			await page.getByRole("textbox", { name: "Room name" }).waitFor();
 			await page.waitForFunction((tracks) => tracks.every((track) => track.readyState === "ended"), tracks);
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	30_000,
@@ -806,7 +825,7 @@ Test.test(
 Test.test(
 	"Inspect MoQ stays below a wrapped room header and Retry redials with the same grant",
 	async () => {
-		const browser = await launch([...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+		const browser = await launch(SWIFTSHADER);
 		try {
 			let refused = Promise.withResolvers<void>();
 			await using refusing = refusingRelay(() => refused.resolve());
@@ -833,7 +852,7 @@ Test.test(
 			await banner.waitFor();
 			Test.expect(joins).toBe(1);
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	30_000,
@@ -852,7 +871,7 @@ Test.test(
 			await page.getByRole("heading", { name: "WebGL2 is required" }).waitFor();
 			Test.expect(errors).toEqual([]);
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	30_000,
@@ -868,7 +887,7 @@ const reloaded = () =>
 Test.test(
 	"a page whose entry bundle fails to load reloads once",
 	async () => {
-		const browser = await launch([]);
+		const browser = await launch(DEFAULT);
 		try {
 			const page = await browser.newPage();
 			const documents: string[] = [];
@@ -886,7 +905,7 @@ Test.test(
 				new URL("src/index.tsx", base).href,
 			);
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	30_000,
@@ -895,7 +914,7 @@ Test.test(
 Test.test(
 	"a lazy chunk failing to load reloads once per entry bundle",
 	async () => {
-		const browser = await launch([]);
+		const browser = await launch(DEFAULT);
 		try {
 			const page = await browser.newPage();
 			// A guard left by another entry bundle, as from the deploy before, must not block this page's reload.
@@ -916,7 +935,7 @@ Test.test(
 			await page.waitForFunction(reloaded);
 			Test.expect(await fail()).toBe(false);
 		} finally {
-			await browser.close();
+			await closeContexts(browser);
 		}
 	},
 	30_000,

@@ -62,10 +62,21 @@ test("join signs the submitted identity after the local key becomes available", 
 	expect((await Auth.Key.verify(key, grant.token)).root).toBe("demo/friends");
 });
 
+test("a session can use its own relay port and signing key without a key file", async () => {
+	const key = await Auth.Key.generate("HS256");
+	const { request } = await start({ RELAY_PORT: "5443", RELAY_SECRET: JSON.stringify(key) });
+	const response = await request("/room/tools/external", { method: "POST" });
+	expect(response.status).toBe(200);
+	const external: External = await response.json();
+	expect(external.relay).toBe("http://localhost:5443/demo/tools");
+	expect((await Auth.Key.verify(key, external.publish)).root).toBe("demo/tools");
+});
+
 test("a bodyless external POST uses the configured relay and signing key", async () => {
 	const key = await Auth.Key.generate("HS256");
 	const { request } = await start({
 		RELAY_URL: "https://relay.example",
+		RELAY_PORT: "4444",
 		RELAY_PREFIX: "custom",
 		RELAY_SECRET: JSON.stringify(key),
 	});

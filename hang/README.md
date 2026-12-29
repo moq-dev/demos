@@ -26,7 +26,7 @@ just install
 just hang-dev
 ```
 
-`just hang-dev` starts the Vite dev server on port `1420` with local `/room/*` token signing middleware (`app/dev/room-tokens.ts`). By default (`app/wrangler.jsonc`), dev tokens target `http://localhost:4443` under prefix `demo` and sign with `hang/dev/root.jwk` (override via `RELAY_URL`, `RELAY_PREFIX`, and `RELAY_SECRET`).
+`just hang-dev` starts the Vite dev server on the first free port starting at `1420` with local `/room/*` token signing middleware (`app/dev/room-tokens.ts`). By default (`app/wrangler.jsonc`), dev tokens target `http://localhost:4443` under prefix `demo` and sign with `hang/dev/root.jwk` (override via `RELAY_URL`, `RELAY_PREFIX`, and `RELAY_SECRET`).
 
 To run a local relay and auth verifier alongside `just hang-dev` (requires `moq` and `moq-relay` on `PATH`):
 
@@ -36,11 +36,19 @@ just -f hang/dev/justfile root       # moq-relay on :4443 using hang/dev/root.to
 just -f hang/dev/justfile auth       # moq auth verifier on 127.0.0.1:4440
 ```
 
+For a separate session, set these variables in the shell that launches the three commands. The app and auth verifier share the temporary key without writing it to the checkout. Omit `PORT` to allow Vite to pick a free port. An explicit `PORT` must be available. `RELAY_URL` takes precedence over `RELAY_PORT` in the app.
+
+```bash
+export PORT=1520 RELAY_PORT=5443 AUTH_PORT=5440
+RELAY_SECRET="$(moq auth generate --out -)"
+export RELAY_SECRET
+```
+
 ## Commands
 
 | Command | Description |
 | --- | --- |
-| `just hang-dev` | Run the Vite dev server on port 1420 (with `/room/*` token routes) |
+| `just hang-dev` | Run the Vite dev server (default port 1420) (with `/room/*` token routes) |
 | `just hang-build` | Build the app (`bun run --cwd hang/app build`) |
 | `just hang-deploy` | Build and deploy `@hang/live` to `hang.live` (`wrangler deploy --env live`) |
 | `bun run --cwd hang/app check` | TypeScript typecheck |
