@@ -10,15 +10,16 @@ Decided 2026-12-29 (maintainer, `/quest-plan` vision/verification audit):
 - ✅ Retire CARLA outright once `fleet/` passes acceptance and `moq.dev` cuts over (`moq-dev/moq.dev#455`), collapsing `shared/gpu-bridge` into the root Cargo workspace and deleting the v1 compat shim rather than carrying CARLA in indefinite appliance mode.
 
 Implementation guidance:
-- **Delete `carla/`:**
+- **Delete `carla/` (while preserving shared script checks):**
   - Remove the entire `carla/` directory (`carla/build/`, `carla/include/carla_bridge.h`, `carla/sim/`, `carla/web/`).
+  - Before deleting `check-carla` and `carla-sim-check` from `justfile`, move the shared-script checks that still apply after CARLA's removal—`shellcheck -x shared/python/*.sh shared/python/systemd/*.sh`, `shared/python/systemd/install-user-service.test.sh`, `shared/python/python.test.sh`, and `shared/gpu-bridge/gpu.test.sh`—into a surviving recipe run by `just check` (e.g., `check-shared` / `gpu-bridge-check`) so `stage-mujoco-venv` and `shared/gpu-bridge/gpu.sh` remain tested in `just ci`.
   - Remove `"carla/web"` from root `package.json`, `shared/build.sh`, `justfile` (`check-js`, `check-carla`, all `carla-*` recipes, and the `carla` job slot split in `check`), `biome.jsonc` (`!carla/build`), and the shared embed-contract matrix if `mechanical-guardrails.md` already landed.
   - Refresh `bun.lock` (`bun install`) after removing the `carla/web` workspace.
 - **Collapse `shared/gpu-bridge` into the root Cargo workspace:**
   - Delete `shared/gpu-bridge/src/ffi/carla.rs` and remove `mod carla;` + any v1-only helpers (`Source::import`, `Source::acquire`, `Source::submit`, `Source::cancel` if unused outside v1/standin—update `tests/standin` to use the v2 lease API if needed) and remove `"cdylib"` from `shared/gpu-bridge/Cargo.toml`'s `crate-type` (keeping `["rlib", "staticlib"]` for Godot Fleet and Rust tests).
-  - Remove `[workspace]` from `shared/gpu-bridge/Cargo.toml`, delete `shared/gpu-bridge/Cargo.lock`, move `"shared/gpu-bridge"` from `exclude` into `members` in root `Cargo.toml`, and update `.github/workflows/check.yml` (dropping `shared/gpu-bridge/target` cache path) and `justfile` (`check-rs` / `fix` no longer need separate `gpu-bridge` fmt/clippy/test calls once covered by `--workspace`).
+  - Remove `[workspace]` from `shared/gpu-bridge/Cargo.toml`, delete `shared/gpu-bridge/Cargo.lock`, move `"shared/gpu-bridge"` from `exclude` into `members` in root `Cargo.toml`, remove the obsolete `/shared/gpu-bridge` Cargo entry from `.github/dependabot.yml`, and update `.github/workflows/check.yml` (dropping `shared/gpu-bridge/target` cache path) and `justfile` (`check-rs` / `fix` no longer need separate `gpu-bridge` fmt/clippy/test calls once covered by `--workspace`).
 - **Prune docs & guidelines:**
-  - Update `AGENTS.md` (delete the temporary CARLA freeze bullet), `VISION.md` (remove `retiring carla/` and CARLA appliance note), `README.md`, `shared/README.md`, `shared/ui/EMBED.md`, and `flake.nix` (`description`).
+  - Update `AGENTS.md` (delete the temporary CARLA freeze bullet), `VISION.md` (remove `retiring carla/` and CARLA appliance note), `README.md`, `shared/README.md`, `shared/ui/EMBED.md`, `fleet/README.md:59-64` (updating the `libgpu_bridge.a` build path to root `target/release/libgpu_bridge.a`), and `flake.nix` (`description`).
 - **Verification:** Run `just ci` and (on Linux GPU host) `just fleet-bridge-gpu` to confirm Godot Fleet's v2 bridge builds and passes cleanly from the unified workspace.
 
 ## Required

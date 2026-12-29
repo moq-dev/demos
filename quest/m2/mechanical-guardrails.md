@@ -11,8 +11,8 @@ Decided 2026-12-29 (maintainer, `/quest-plan` vision/verification audit):
 
 Implementation guidance:
 - **Repo-wide `@moq/clock` enforcement (`biome.jsonc` + timed modules):**
-  - Migrate remaining raw `performance.now()`, `Date.now()`, `setTimeout`, and `setInterval` usage in core timed session/control/state logic (e.g., `voice/src/session.ts`, `stage/web/src/{embed,camera,renderer,video,view,teleop-view}.ts`, `sites/lib/try.ts`, `shared/ui/src/control.ts`, and any non-retiring demo controllers—skipping `carla/web` since `carla/` is retiring) onto `@moq/clock` so timed logic is testable with `Manual`.
-  - Expand `biome.jsonc`'s `noRestrictedGlobals` override (`Date`, `performance`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`) beyond `hang/app/src/room/**/*.ts` to cover those timed session/control/state paths across active packages (keeping pure `requestAnimationFrame`/DOM glue or `carla/web` cleanly scoped where appropriate).
+  - Migrate remaining raw `performance.now()`, `Date.now()`, `setTimeout`, and `setInterval` usage in core timed session/control/state logic (e.g., `voice/src/session.ts`, `stage/web/src/{embed,camera,renderer,video,view,teleop-view}.ts`, `sites/lib/try.ts`, and any remaining non-retiring demo controllers—skipping `carla/web` since `carla/` is retiring) onto `@moq/clock` so timed logic is testable with `Manual`.
+  - Expand `biome.jsonc`'s `noRestrictedGlobals` override (`Date`, `performance`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`) beyond `hang/app/src/room/**/*.ts` to lock in those timed session/control/state paths plus `shared/ui/src/control.ts` (already on `@moq/clock`), keeping pure `requestAnimationFrame`/DOM glue or `carla/web` cleanly scoped where appropriate.
 - **Mechanical published-`moq` dependency guard (`just check`):**
   - Add a fast `check-invariants` recipe (run inside `just check`) with unit tests verifying:
     1. No `.gitmodules` or `git ls-files --stage` mode `160000` gitlink pointing to `moq`.
