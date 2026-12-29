@@ -6,8 +6,8 @@ import type { StageRenderer } from "./renderer.ts";
 import type { Manifest } from "./wire.ts";
 
 export const MAX_VIDEO_DECODERS = 4;
-/** Metres from a camera to its billboard, within the camera's clip range. */
-const BILLBOARD_DISTANCE = 0.5;
+/** Metres from a camera to its billboard, within its clip range. A wrist view this near clears the bench while gripping. */
+const BILLBOARD_DISTANCE = 0.09;
 /** How long a stream outlives its mesh while a new manifest revision reloads geometry. */
 const RELOAD_GRACE_MS = 10_000;
 

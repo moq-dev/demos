@@ -330,10 +330,11 @@ test("a frustum billboard fills its camera's view and hides when looking through
 	await FakeFeed.open[0].push(new Frame());
 	renderer.update();
 	const board = renderer.scene.children.find((object) => object instanceof THREE.Mesh) as THREE.Mesh;
-	const height = 2 * 0.5 * Math.tan(Math.PI / 6);
+	// Clamped out to the camera's near plane.
+	const height = 2 * 0.125 * Math.tan(Math.PI / 6);
 	expect(board.scale.y).toBeCloseTo(height);
 	expect(board.scale.x).toBeCloseTo((height * 640) / 480);
-	expect(board.position.toArray()).toEqual([0, 0.25, -0.5]);
+	expect(board.position.toArray()).toEqual([0, 0.25, -0.125]);
 	renderer.controller.selectCamera("arm/wrist");
 	renderer.update();
 	expect(board.parent).toBeNull();
