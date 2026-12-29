@@ -57,19 +57,27 @@ def cube(b,name,size,mat,at=(0,0,0)):
     return b.mesh(name,verts,norms,inds,mat)
 
 def cylinder(b,name,r,h,mat,at=(0,0,0),segments=16):
+    # Centered cylinder. Placement belongs to the glTF node so animated rotors and wheels
+    # spin around their own hubs instead of orbiting the model origin.
     verts=[]; norms=[]; inds=[]
-    for side in range(2):
-        y=(-h/2 if side==0 else h/2)
+    for y, normal in ((-h/2,(0,-1,0)), (h/2,(0,1,0))):
         for i in range(segments):
-            a=2*math.pi*i/segments; verts += [r*math.cos(a)+at[0],y+at[1],r*math.sin(a)+at[2]]; norms += [0,-1 if side==0 else 1,0]
+            a=2*math.pi*i/segments
+            verts += [r*math.cos(a), y, r*math.sin(a)]
+            norms += list(normal)
     for i in range(segments):
-        a=2*math.pi*i/segments; verts += [r*math.cos(a)+at[0],-h/2+at[1],r*math.sin(a)+at[2]]; norms += [math.cos(a),0,math.sin(a)]
-        verts += [r*math.cos(a)+at[0],h/2+at[1],r*math.sin(a)+at[2]]; norms += [math.cos(a),0,math.sin(a)]
+        a=2*math.pi*i/segments
+        verts += [r*math.cos(a), -h/2, r*math.sin(a)]
+        norms += [math.cos(a),0,math.sin(a)]
+        verts += [r*math.cos(a), h/2, r*math.sin(a)]
+        norms += [math.cos(a),0,math.sin(a)]
     for i in range(segments):
         j=(i+1)%segments
-        inds += [i,j,segments+j,i,segments+j,segments+i]
-        a=2*segments+i; c=2*segments+j; d=3*segments+j; e=3*segments+i
-        inds += [a,c,d,a,d,e]
+        # Bottom and top caps.
+        inds += [0,j,i, segments,segments+i,segments+j]
+        # Side wall, using the final two rings.
+        a=2*segments+2*i; btm=2*segments+2*j; top=btm+1; atop=a+1
+        inds += [a,btm,top, a,top,atop]
     return b.mesh(name,verts,norms,inds,mat)
 
 def robot(out):
@@ -78,7 +86,7 @@ def robot(out):
     b.node('sensor mast',cylinder(b,'mast',0.10,0.55,dark,at=(0,0.86,0)))
     b.node('lidar',cylinder(b,'lidar',0.20,0.08,glass,at=(0,1.15,0)))
     for x in (-0.66,0.66):
-        for z in (-0.43,0.43): b.node('wheel',cylinder(b,'wheel',0.23,0.14,dark,at=(x,0.24,z)),rotation=(0.707,0,0,0.707))
+        for z in (-0.43,0.43): b.node('wheel',cylinder(b,'wheel',0.23,0.14,dark),translation=(x,0.24,z),rotation=(0,0,0.707,0.707))
     b.node('warning lamp',cylinder(b,'lamp',0.08,0.13,orange,at=(0,1.28,0)))
     b.save(out)
 
@@ -89,13 +97,25 @@ def drone(out):
     for x in (-0.78,0.78):
         for z in (-0.58,0.58):
             b.node('arm',cube(b,'arm',(1.25,0.075,0.075),arm,at=(x/2,0.39,z/2)))
-            b.node('motor',cylinder(b,'motor',0.10,0.16,arm,at=(x,0.44,z)))
-            b.node('rotor',cube(b,'rotor',(0.62,0.025,0.055),prop,at=(x,0.55,z)))
-            b.node('rotor blade',cube(b,'rotor blade',(0.055,0.025,0.62),prop,at=(x,0.56,z)))
+            b.node('motor',cylinder(b,'motor',0.10,0.16,arm),translation=(x,0.44,z))
+            b.node('rotor',cube(b,'rotor',(0.62,0.025,0.055),prop),translation=(x,0.55,z))
+            b.node('rotor blade',cube(b,'rotor blade',(0.055,0.025,0.62),prop),translation=(x,0.56,z))
     b.node('gimbal stem',cylinder(b,'gimbal stem',0.05,0.34,arm,at=(0,0.10,0)))
     b.node('gimbal camera',cube(b,'gimbal camera',(0.26,0.18,0.22),glass,at=(0,-0.07,0)))
     b.save(out)
 
+def van(out):
+    b=Builder(); body=b.material('van paint',(0.08,0.32,0.55),0.48,0.3); dark=b.material('rubber',(0.018,0.022,0.026),0.05,0.7); glass=b.material('window glass',(0.02,0.15,0.22),0.25,0.15); lamp=b.material('lamp',(1.0,0.78,0.26),0.05,0.25)
+    b.node('van chassis',cube(b,'van chassis',(1.65,0.38,3.2),body,at=(0,0.56,0)))
+    b.node('van cab',cube(b,'van cab',(1.5,0.78,1.18),body,at=(0,1.12,0.68)))
+    b.node('windshield',cube(b,'windshield',(1.25,0.43,0.04),glass,at=(0,1.20,0.10)))
+    for x in (-0.82,0.82):
+        for z in (-1.05,1.05):
+            b.node('wheel',cylinder(b,'wheel',0.28,0.18,dark),translation=(x,0.28,z),rotation=(0,0,0.707,0.707))
+    b.node('headlamp left',cube(b,'headlamp',(0.36,0.12,0.04),lamp,at=(-0.48,0.58,-1.61)))
+    b.node('headlamp right',cube(b,'headlamp',(0.36,0.12,0.04),lamp,at=(0.48,0.58,-1.61)))
+    b.save(out)
+
 if __name__=='__main__':
     root=Path(sys.argv[1] if len(sys.argv)>1 else '.')
-    robot(root/'warehouse_robot.glb'); drone(root/'quadcopter_drone.glb')
+    robot(root/'warehouse_robot.glb'); drone(root/'quadcopter_drone.glb'); van(root/'vehicle_delivery_van.glb')

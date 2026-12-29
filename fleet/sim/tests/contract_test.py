@@ -14,9 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
     "vehicle_cesium_milk_truck.glb": "2e7600185bbcfe771f0a69a82ebc70d214d75380f31d079891548538f8f5aa3a",
-    "vehicle_toy_car.glb": "9631414db26edc9a4e6dcca7bdedac03c3aa6ba7926b35c6a6125e7d235a5605",
-    "warehouse_robot.glb": "2278d114492ab768be8e927e4194d84c1f7aeafe5f7fa99d4ba5061f465e485d",
-    "quadcopter_drone.glb": "fa3299c9523af9841f1cf064d3bfb20b0aa458932260fa9610a8568db4683b2b",
+    "vehicle_delivery_van.glb": "af12ea2ba4ab8e27957558d2edcd4b40bec82f0852050bad6d55e930585bd263",
+    "warehouse_robot.glb": "f906e631c49fcb101ba39a58364817418cb658fce27521813725116d32027181",
+    "quadcopter_drone.glb": "b970f1c76e5752e623666cb3ebd6b9d8f87a9ee36c320e316d66cfaf29860e88",
 }
 
 def check_assets() -> None:
@@ -32,9 +32,11 @@ def check_assets() -> None:
 def check_scene_contract() -> None:
     scene = (ROOT / "fleet_simulator.gd").read_text()
     assert "Engine.physics_ticks_per_second = SIM_HZ" in scene
-    assert "FLEET_BRIDGE_SOCKET" in scene and "path_get_base_dir" not in scene
+    assert "FLEET_BRIDGE_SOCKET" in scene and "bridge.sock" in scene
     assert "const SIM_HZ := 30" in scene
-    assert scene.count('"kind": "car"') >= 0  # kinds are emitted from the 18-agent table
+    assert scene.count('_spawn_agent("car-') >= 1
+    assert scene.count('_spawn_agent("robot-') >= 1
+    assert scene.count('_spawn_agent("drone-') >= 1
     for token in ("pose", "timestamp_us", "cmd_seq", "estopped", "park", "respawn", "release", "FleetBridge", "UPDATE_DISABLED"):
         assert token in scene, f"missing contract feature {token}"
     assert scene.count("_spawn_agent(") >= 4, "agent families are not explicitly constructed"

@@ -32,6 +32,7 @@ var simulation_us: int = 0
 var sequence: int = 0
 var telemetry_sequence: int = 0
 var capture_done := false
+var gpu_bridge_ready := false
 var _materials: Dictionary = {}
 
 func _ready() -> void:
@@ -49,9 +50,10 @@ func _ready() -> void:
     _build_yard()
     _build_agents()
     _build_overview_camera()
+    _sync_cameras()
     _start_ipc()
-    _open_gpu_bridge()
     set_physics_process(false)
+    call_deferred("_open_gpu_bridge")
     print("Fleet scene ready agents=%d hz=%d socket=%s" % [agents.size(), SIM_HZ, socket_path])
 
 func _argument(name: String, fallback: String) -> String:
@@ -212,7 +214,7 @@ func _build_yard() -> void:
     body.add_child(shape)
     add_child(body)
 
-func _load_visual(path: String, parent: Node3D, scale: float) -> Node3D:
+func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 0.0) -> Node3D:
     # GLTFDocument keeps headless/server builds independent of editor import caches.
     var document := GLTFDocument.new()
     var state := GLTFState.new()
@@ -225,7 +227,8 @@ func _load_visual(path: String, parent: Node3D, scale: float) -> Node3D:
         push_error("Could not instantiate PBR glTF %s" % path)
         return _fallback_visual(parent, path)
     visual.scale = Vector3.ONE * scale
-    visual.position = Vector3(0, 0.15, 0)
+    visual.position = Vector3(0, -0.10 if path.ends_with("warehouse_robot.glb") else -0.38, 0)
+    visual.rotation.y = yaw_correction
     parent.add_child(visual)
     return visual
 
@@ -248,20 +251,20 @@ func _route(points: Array[Vector3]) -> Array[Vector3]:
 func _build_agents() -> void:
     var car_routes := [
         _route([Vector3(-34, 0.55, -4), Vector3(34, 0.55, -4), Vector3(34, 0.55, 4), Vector3(-34, 0.55, 4)]),
-        _route([Vector3(34, 0.55, 4), Vector3(-34, 0.55, 4), Vector3(-34, 0.55, -4), Vector3(34, 0.55, -4)]),
-        _route([Vector3(-24, 0.55, -4), Vector3(-24, 0.55, 4), Vector3(20, 0.55, 4), Vector3(20, 0.55, -4)]),
+        _route([Vector3(-30, 0.55, 6), Vector3(30, 0.55, 6), Vector3(30, 0.55, 10), Vector3(-30, 0.55, 10)]),
+        _route([Vector3(-24, 0.55, -4), Vector3(24, 0.55, -4), Vector3(24, 0.55, 4), Vector3(-24, 0.55, 4)]),
         _route([Vector3(16, 0.55, 4), Vector3(-16, 0.55, 4), Vector3(-16, 0.55, -4), Vector3(16, 0.55, -4)]),
         _route([Vector3(-5, 0.55, -4), Vector3(5, 0.55, -4), Vector3(5, 0.55, 4), Vector3(-5, 0.55, 4)]),
         _route([Vector3(29, 0.55, -4), Vector3(29, 0.55, 4), Vector3(-29, 0.55, 4), Vector3(-29, 0.55, -4)])
     ]
     for index in car_routes.size():
-        _spawn_agent("car-%02d" % (index + 1), "car", car_routes[index][0] + Vector3(0, 0.15, float(index) * 0.4), car_routes[index], "res://assets/vehicle_cesium_milk_truck.glb" if index % 2 == 0 else "res://assets/vehicle_toy_car.glb", 0.42 if index % 2 == 0 else 0.9)
+        _spawn_agent("car-%02d" % (index + 1), "car", car_routes[index][0] + Vector3(0, 0.0, float(index) * 0.4), car_routes[index], "res://assets/vehicle_cesium_milk_truck.glb" if index % 2 == 0 else "res://assets/vehicle_delivery_van.glb", 0.42 if index % 2 == 0 else 1.0, PI if index % 2 == 0 else 0.0)
 
     var robot_routes := [
-        _route([Vector3(-27, 0.46, -18), Vector3(-27, 0.46, 15), Vector3(-15, 0.46, 15), Vector3(-15, 0.46, -18)]),
-        _route([Vector3(-9, 0.46, -18), Vector3(-9, 0.46, 15), Vector3(3, 0.46, 15), Vector3(3, 0.46, -18)]),
-        _route([Vector3(9, 0.46, 15), Vector3(9, 0.46, -18), Vector3(27, 0.46, -18), Vector3(27, 0.46, 15)]),
-        _route([Vector3(-33, 0.46, 15), Vector3(-33, 0.46, -18), Vector3(33, 0.46, -18), Vector3(33, 0.46, 15)]),
+        _route([Vector3(-15, 0.46, -18), Vector3(-15, 0.46, 15), Vector3(-9, 0.46, 15), Vector3(-9, 0.46, -18)]),
+        _route([Vector3(-5, 0.46, -18), Vector3(-5, 0.46, 15), Vector3(3, 0.46, 15), Vector3(3, 0.46, -18)]),
+        _route([Vector3(9, 0.46, 15), Vector3(9, 0.46, -18), Vector3(15, 0.46, -18), Vector3(15, 0.46, 15)]),
+        _route([Vector3(20, 0.46, 15), Vector3(20, 0.46, -18), Vector3(28, 0.46, -18), Vector3(28, 0.46, 15)]),
         _route([Vector3(-4, 0.46, 15), Vector3(28, 0.46, 15), Vector3(28, 0.46, 20), Vector3(-4, 0.46, 20)])
     ]
     for index in robot_routes.size():
@@ -277,7 +280,7 @@ func _build_agents() -> void:
     for index in drone_routes.size():
         _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_drone.glb", 1.0)
 
-func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], asset: String, visual_scale: float) -> void:
+func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], asset: String, visual_scale: float, yaw_correction := 0.0) -> void:
     var body := CharacterBody3D.new()
     body.name = id
     body.position = at
@@ -295,7 +298,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], 
         collision.shape = capsule
     collision.position.y = 0.55
     body.add_child(collision)
-    var visual := _load_visual(asset, body, visual_scale)
+    var visual := _load_visual(asset, body, visual_scale, yaw_correction)
     add_child(body)
     var camera := _make_agent_camera(body, id, kind)
     var rotor_nodes: Array[Node] = []
@@ -327,7 +330,7 @@ func _make_agent_camera(body: Node3D, id: String, kind: String) -> Dictionary:
         camera.rotation_degrees = Vector3(-5.0 if kind != "drone" else -18.0, 0, 0)
         viewport.add_child(camera)
         add_child(viewport)
-        result[rendition] = {"viewport": viewport, "camera": camera, "active": false}
+        result[rendition] = {"viewport": viewport, "camera": camera, "mount": camera.transform, "active": false}
     return result
 
 func _build_overview_camera() -> void:
@@ -351,6 +354,7 @@ func _start_ipc() -> void:
     ipc_stdio = result["stdio"] as FileAccess
 
 func _open_gpu_bridge() -> void:
+    await RenderingServer.frame_post_draw
     if bridge_socket.is_empty() or not Engine.has_singleton("FleetBridge"):
         return
     bridge = Engine.get_singleton("FleetBridge")
@@ -363,22 +367,34 @@ func _open_gpu_bridge() -> void:
             var camera: Dictionary = agent["camera"][rendition]
             if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), "%s/%s" % [agent["id"], rendition]):
                 push_error("FleetBridge rejected camera %s/%s" % [agent["id"], rendition])
+    gpu_bridge_ready = true
 
 func _process(_delta: float) -> void:
     _poll_ipc()
+    _poll_bridge_demand()
     if not capture_dir.is_empty() and not capture_done and not Engine.is_editor_hint():
         if Engine.get_process_frames() > 30:
             _capture_demo_views()
 
+func _poll_bridge_demand() -> void:
+    if not gpu_bridge_ready or bridge == null:
+        return
+    for agent in agents:
+        for rendition in ["sd", "hd"]:
+            var camera: Dictionary = agent["camera"][rendition]
+            var wanted := int(bridge.call("camera_wanted", "%s/%s" % [agent["id"], rendition]))
+            if wanted < 0:
+                continue
+            camera["active"] = wanted > 0
+            (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS if wanted > 0 and not parked else SubViewport.UPDATE_DISABLED
+
 func _poll_ipc() -> void:
     if ipc_stdio == null:
         return
-    var available: int = maxi(0, int(ipc_stdio.get_length() - ipc_stdio.get_position()))
-    if available <= 0:
-        return
-    var packet := ipc_stdio.get_buffer(min(available, IPC_MAX_LINE * 2))
+    var packet := ipc_stdio.get_buffer(IPC_MAX_LINE)
     if packet.is_empty():
-        _disconnect_safety()
+        if ipc_stdio.get_error() == ERR_FILE_EOF:
+            _disconnect_safety()
         return
     ipc_buffer.append_array(packet)
     if ipc_buffer.size() > IPC_MAX_LINE * 2:
@@ -407,11 +423,12 @@ func _send_json(message: Dictionary) -> void:
         push_error("Refusing oversized IPC frame")
         return
     ipc_stdio.store_buffer(line)
+    ipc_stdio.flush()
     if ipc_stdio.get_error() != OK:
         _disconnect_safety()
 
 func _send_error(message: String) -> void:
-    _send_json({"type": "error", "error": message})
+    push_warning("Fleet IPC: " + message)
 
 func _handle_message(message: Dictionary) -> void:
     var message_type := str(message.get("type", ""))
@@ -430,9 +447,6 @@ func _handle_message(message: Dictionary) -> void:
         else:
             _wake_world()
         return
-    if message_type == "camera":
-        _set_camera_demand(str(message.get("agent", "")), str(message.get("camera", "hd")), bool(message.get("active", false)))
-        return
     if message_type == "release":
         _release_agent(str(message.get("agent", "")))
         return
@@ -445,13 +459,13 @@ func _handle_message(message: Dictionary) -> void:
     if message_type == "control":
         _control_agent(message)
         return
-    # Friendly aliases are accepted for local diagnostics. Worker traffic uses control.
+    # Local callers may use the user-facing drive/twist verbs. The worker uses control.
     if message_type == "drive" or message_type == "twist":
         var alias := message.duplicate(true)
         alias["type"] = "control"
         _control_agent(alias)
         return
-    _send_error("unknown command type %s" % message_type)
+    push_warning("unknown fleet IPC command type %s" % message_type)
 
 func _find_agent(id: String) -> Dictionary:
     for agent in agents:
@@ -495,7 +509,7 @@ func _set_estop(id: String, active: bool) -> void:
     if agent.is_empty(): return
     agent["estopped"] = active
     if not active:
-        agent["teleop"] = true
+        agent["control"] = {}
 
 func _respawn_agent(id: String) -> void:
     var agent := _find_agent(id)
@@ -513,17 +527,12 @@ func _respawn_agent(id: String) -> void:
     agent["cmd_seq"] = null
     agent["respawns"] += 1
 
-func _set_camera_demand(id: String, rendition: String, active: bool) -> void:
-    var agent := _find_agent(id)
-    if agent.is_empty() or not agent["camera"].has(rendition): return
-    var camera: Dictionary = agent["camera"][rendition]
-    camera["active"] = active
-    var viewport: SubViewport = camera["viewport"]
-    viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
-
 func _park_world() -> void:
     parked = true
     set_physics_process(false)
+    for agent in agents:
+        for rendition in ["sd", "hd"]:
+            (agent["camera"][rendition]["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
     if not park_snapshot_sent:
         _send_pose(true)
         park_snapshot_sent = true
@@ -533,6 +542,11 @@ func _wake_world() -> void:
     if not parked: return
     parked = false
     park_snapshot_sent = false
+    for agent in agents:
+        for rendition in ["sd", "hd"]:
+            var camera: Dictionary = agent["camera"][rendition]
+            if camera["active"]:
+                (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
     set_physics_process(true)
     _send_pose(true)
     print("Fleet active")
@@ -547,18 +561,23 @@ func _disconnect_safety() -> void:
     if not parked:
         _park_world()
 
+func _sync_cameras() -> void:
+    for agent in agents:
+        var body: Node3D = agent["body"]
+        for rendition in ["sd", "hd"]:
+            var camera: Dictionary = agent["camera"][rendition]
+            var target: Camera3D = camera["camera"]
+            target.global_transform = body.global_transform * camera["mount"]
+
 func _physics_process(delta: float) -> void:
     # Engine.physics_ticks_per_second is fixed above. Do not use wall-clock delta for autonomy.
     simulation_seconds += STEP
     simulation_us += 33333
     for index in agents.size():
         _step_agent(agents[index], STEP, index)
+    _sync_cameras()
     sequence += 1
     _send_pose(false)
-    telemetry_sequence += 1
-    if telemetry_sequence >= SIM_HZ:
-        telemetry_sequence = 0
-        _send_json({"type": "telemetry", "seq": sequence, "timestamp_us": simulation_us, "tick_hz": SIM_HZ, "agent_count": agents.size(), "parked": parked})
 
 func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
     var body: CharacterBody3D = agent["body"]
@@ -569,8 +588,9 @@ func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
     var control: Dictionary = agent["control"]
     if agent["teleop"] and not control.is_empty():
         if kind == "car":
-            body.rotation.y += float(control["steer"]) * 1.5 * delta
-            var drive := -body.global_transform.basis.z * float(control["throttle"]) * CAR_SPEED * (1.0 - float(control["brake"]))
+            var forward_speed := float(control["throttle"]) * CAR_SPEED * (1.0 - float(control["brake"]))
+            body.rotation.y -= float(control["steer"]) * 1.5 * delta * sign(forward_speed)
+            var drive := -body.global_transform.basis.z * forward_speed
             body.velocity = Vector3(drive.x, 0, drive.z)
         elif kind == "robot":
             body.rotation.y += float(control["angular"]) * 2.4 * delta
@@ -579,6 +599,7 @@ func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
         else:
             body.rotation.y += float(control["yaw_rate"]) * 1.8 * delta
             body.velocity = Vector3(float(control["vx"]), float(control["vy"]), float(control["vz"])) * DRONE_SPEED
+        _animate_rotors(agent, delta)
         if kind == "drone":
             body.position += body.velocity * delta
         else:
@@ -656,6 +677,9 @@ func _send_pose(force: bool) -> void:
 
 func _capture_demo_views() -> void:
     capture_done = true
+    if parked:
+        _wake_world()
+    _sync_cameras()
     var directory := capture_dir
     DirAccess.make_dir_recursive_absolute(directory)
     var chosen := {"car": "car-01", "drone": "drone-01", "robot": "robot-01"}
