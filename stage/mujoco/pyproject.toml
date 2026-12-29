@@ -2,12 +2,13 @@
 name = "moq-stage-mujoco"
 version = "0.1.0"
 description = "Headless MuJoCo robotics bay published over the Stage v1 MoQ contract."
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12"
 dependencies = [
-    "mujoco>=3.2",
+    "mujoco>=4.2,<5",
+    "numpy>=2",
     "moq-rs>=0.22.1,<0.23",
 ]
-optional-dependencies.video = ["av>=12"]
+optional-dependencies.video = ["av>=14"]
 
 [project.scripts]
 moq-stage-mujoco = "moq_stage_mujoco.__main__:main"
@@ -18,6 +19,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["moq_stage_mujoco"]
+
+[tool.setuptools.package-data]
+moq_stage_mujoco = ["bay.xml", "py.typed"]
 
 [tool.ruff]
 line-length = 120

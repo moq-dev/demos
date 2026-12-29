@@ -1,162 +1,157 @@
-"""Offline stage runtime and optional MoQ publication adapter."""
+"""A state group begins on wake and at least once per second while watched."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
-from dataclasses import dataclass
-from typing import Any, Callable
+from datetime import timedelta
+from math import dist, radians
+from typing import Any
 
-from .control import AgentConfig, ControlCommand, LeaseManager
-from .demand import DemandParking
-from .geometry import Transform
+from .assets import CHUNK
+from .control import Lease
+from .geometry import Transform, rotation_angle
 from .scene import Scene
-from .wire import StateFrame, encode_state
+from .wire import CameraPose, EntityPose, StateFrame, encode_state
 
+MICRO = 1_000_000
 log = logging.getLogger(__name__)
 
 
-@dataclass
-class RuntimeStats:
-    tick_hz: float = 0.0
-    equivalent_video_kbps: int = 0
-    last_timestamp_us: int = 0
+def moved(a: Transform, b: Transform) -> bool:
+    return (
+        a.uniform_scale != b.uniform_scale
+        or dist(a.pos, b.pos) > 0.0005
+        or rotation_angle(a.quat, b.quat) > radians(0.05)
+    )
 
 
-class StageRuntime:
-    """Small deterministic kinematic fallback and demand-aware state source.
+class Stream:
+    """Retain the last sent value, so sub-threshold motion accumulates."""
 
-    When MuJoCo is installed, :meth:`with_mujoco` can be used by the CLI to
-    replace the fallback stepper. The wire and lease behavior intentionally do
-    not depend on the native simulator.
-    """
+    def __init__(self) -> None:
+        self.entities: dict[int, EntityPose] = {}
+        self.cameras: dict[int, CameraPose] = {}
+        self.start: int | None = None
+        self.revision: int | None = None
 
-    def __init__(self, scene: Scene, *, clock: Callable[[], float] = time.monotonic) -> None:
-        self.scene = scene
-        self.clock = clock
-        self.demand = DemandParking()
-        self.leases = LeaseManager.from_configs(
-            [
-                AgentConfig("arm", "ik_target", ((-1.2, 0.8, -1.0), (1.2, 2.6, 1.0)), (0.0, 1.2, 0.0)),
-                AgentConfig("rover", "drive", None, (-2.0, 0.1, 2.0)),
-            ]
-        )
-        self.rover = Transform((-2.0, 0.1, 2.0))
-        self.arm = Transform((0.0, 1.2, 0.0))
-        self.stats = RuntimeStats()
-        self._last_tick: float | None = None
-        self._last_keyframe = -1.0
-        self._revision = scene.revision
-
-    def set_watched(self, track: str, watched: bool) -> None:
-        self.demand.set_watched(track, watched)
-
-    def control(
-        self,
-        agent_id: str,
-        pilot_id: str,
-        publisher_identity: str,
-        command: ControlCommand,
-        *,
-        now: float | None = None,
-    ) -> bool:
-        return self.leases.accept(
-            agent_id, pilot_id, publisher_identity, command, now=self.clock() if now is None else now
-        )
-
-    def step(self, *, now: float | None = None) -> StateFrame | None:
-        current = self.clock() if now is None else now
-        self.leases.tick(now=current)
-        if not self.demand.should_step():
-            self.stats.tick_hz = 0.0
-            return None
-        if self._last_tick is None:
-            delta = 1.0 / self.scene.target_hz
-        else:
-            delta = max(0.0, min(0.25, current - self._last_tick))
-        self._last_tick = current
-        rover_lease = self.leases.agents["rover"]
-        if rover_lease.piloted and not rover_lease.estopped:
-            # Stage +Z is forward for the fallback rover. Real MuJoCo uses the
-            # same command values after the model's body-frame conversion.
-            distance = rover_lease.linear * 1.5 * delta
-            x, y, z = self.rover.pos
-            self.rover = Transform((x, y, z - distance))
-        arm_lease = self.leases.agents["arm"]
-        if arm_lease.piloted and not arm_lease.estopped and arm_lease.target is not None:
-            ratio = min(1.0, delta * 8.0)
-            x, y, z = self.arm.pos
-            tx, ty, tz = arm_lease.target
-            self.arm = Transform((x + (tx - x) * ratio, y + (ty - y) * ratio, z + (tz - z) * ratio))
-        elapsed = current - (self._last_keyframe if self._last_keyframe >= 0 else current)
-        keyframe = self._last_keyframe < 0 or elapsed >= 1.0 or self.demand.wake_generation > 0
-        if keyframe:
-            self._last_keyframe = current
-            self.demand.wake_generation = 0
-        timestamp_us = int(current * 1_000_000)
-        self.stats.last_timestamp_us = timestamp_us
-        self.stats.tick_hz = self.scene.target_hz
-        return self.scene.state(timestamp_us, keyframe=keyframe, rover=self.rover, arm=self.arm)
-
-    def status(self) -> dict[str, Any]:
-        return {
-            "tickHz": round(self.stats.tick_hz, 2),
-            "demand": self.demand.demand,
-            "parked": self.demand.parked,
-            "equivalentVideoKbps": self.stats.equivalent_video_kbps,
-            "agents": self.leases.status(),
-        }
+    def filter(self, frame: StateFrame) -> StateFrame:
+        if frame.keyframe:
+            self.start = frame.timestamp_us
+            self.revision = frame.manifest_revision
+            self.entities.clear()
+            self.cameras.clear()
+        entities = []
+        for entity in frame.entities:
+            old = self.entities.get(entity.entity_id)
+            if not old or old.visible != entity.visible or moved(old.transform, entity.transform):
+                self.entities[entity.entity_id] = entity
+                entities.append(entity)
+        cameras = []
+        for camera in frame.cameras:
+            prev = self.cameras.get(camera.camera_index)
+            if (
+                not prev
+                or moved(prev.transform, camera.transform)
+                or camera.fov_deg != prev.fov_deg
+                or camera.near != prev.near
+                or camera.far != prev.far
+                or camera.director_active != prev.director_active
+            ):
+                self.cameras[camera.camera_index] = camera
+                cameras.append(camera)
+        return StateFrame(frame.manifest_revision, frame.timestamp_us, tuple(entities), tuple(cameras), frame.keyframe)
 
 
-class MoqStagePublisher:
-    """Thin adapter around moq-rs, loaded only when the runtime is used."""
+def publish_asset(track: Any, data: bytes) -> None:
+    import moq  # type: ignore[import-not-found]
 
-    def __init__(self, broadcast: Any, runtime: StageRuntime, assets: dict[str, bytes]) -> None:
-        self.broadcast = broadcast
-        self.runtime = runtime
-        self.assets = assets
-        self._tracks: dict[str, Any] = {}
-        self._snapshot: Any = None
-        self._status_snapshot: Any = None
-        self._catalog: Any = None
+    group = track.append_group(data[:CHUNK], moq.Timestamp(0, MICRO))
+    for offset in range(CHUNK, len(data), CHUNK):
+        group.write_frame(data[offset : offset + CHUNK], moq.Timestamp(offset // CHUNK, MICRO))
+    group.finish()
 
-    def open(self) -> None:
+
+class Publisher:
+    def __init__(self, broadcast: Any, scene: Scene, camera: Any | None = None) -> None:
         import moq  # type: ignore[import-not-found]
 
-        self._catalog = moq.media.CatalogProducer(self.broadcast)
-        info = moq.TrackInfo(timescale=1_000_000, compression=moq.Compression.deflate())
-        for name in ("manifest", "state", "status"):
-            self._tracks[name] = self.broadcast.publish_track(name, info)
-        self._snapshot = moq.json.SnapshotProducer(self.broadcast, self._tracks["manifest"])
-        self._status_snapshot = moq.json.SnapshotProducer(self.broadcast, self._tracks["status"])
-        # Immutable geometry is retained in one finished group and is written
-        # before any state can reference it. Late subscribers can therefore
-        # request only the LODs they do not already have.
-        for digest, data in self.assets.items():
-            track = self.broadcast.publish_track(f"assets/{digest}", moq.TrackInfo(timescale=1, max_age=None))
-            self._tracks[f"assets/{digest}"] = track
-            for offset in range(0, len(data), 65_536):
-                track.write_frame(data[offset : offset + 65_536], self._catalog.now())
+        self.scene = scene
+        self.leases = {"arm": Lease(), "rover": Lease()}
+        self.catalog = moq.media.CatalogProducer(broadcast)
+        self.stream = Stream()
+        self.state = broadcast.publish_track("state", moq.TrackInfo(timescale=MICRO, max_age=timedelta(seconds=1)))
+        self.state_demand = self.state.demand()
+        self.group: Any = None
+        info = moq.TrackInfo(timescale=MICRO, compression=moq.Compression.deflate())
+        self.manifest = moq.json.SnapshotProducer(broadcast, broadcast.publish_track("manifest", info), deltas=False)
+        self.status = moq.json.SnapshotProducer(broadcast, broadcast.publish_track("status", info), deltas=False)
+        self.status_demand = self.status.demand()
+        self.assets = []
+        for name, data in scene.assets.tracks.items():
+            track = broadcast.publish_track(name, moq.TrackInfo(timescale=MICRO, max_age=None))
+            publish_asset(track, data)
+            self.assets.append(track)
+        self.wrist = None
+        if camera is not None:
+            from .video import Wrist
 
-    def publish(self, frame: StateFrame | None) -> None:
-        if frame is not None and "state" in self._tracks:
-            self._tracks["state"].write_frame(encode_state(frame))
-        if self._snapshot is not None and self.runtime.scene.manifest is not None:
-            now = self._catalog.now()
-            self._snapshot.update(self.runtime.scene.manifest, now)
-            self._status_snapshot.update(self.runtime.status(), now)
+            self.wrist = Wrist(camera, scene.simulation.model)
+        self.manifest.update(scene.manifest, self.catalog.now())
+        self.window = 0.0
+        self.count = 0
+        self.rate = 0.0
+        self.last_status = None
 
+    def tick(self, now: float) -> None:
+        import moq  # type: ignore[import-not-found]
 
-async def run_for(runtime: StageRuntime, seconds: float) -> list[StateFrame]:
-    """Run an offline deterministic loop, useful for relay smoke tests."""
-
-    runtime.set_watched("state", True)
-    frames: list[StateFrame] = []
-    end = runtime.clock() + seconds
-    while runtime.clock() < end:
-        frame = runtime.step()
-        if frame is not None:
-            frames.append(frame)
-        await asyncio.sleep(1 / runtime.scene.target_hz)
-    return frames
+        for lease in self.leases.values():
+            lease.expire(now)
+        watching = (
+            self.state_demand.wanted() or self.status_demand.wanted() or bool(self.wrist and self.wrist.demand.wanted())
+        )
+        if watching:
+            stamp = self.catalog.now()
+            us = stamp.to_timedelta() // timedelta(microseconds=1)
+            timestamp = moq.Timestamp(us, MICRO)
+            if self.group is None:
+                log.info("waking stage")
+                self.window, self.count = now, 0
+            elif now - self.window >= 1.0:
+                self.rate = round(self.count / (now - self.window), 1)
+                self.window, self.count = now, 0
+            self.count += 1
+            keyframe = (
+                self.group is None
+                or self.stream.start is None
+                or us - self.stream.start >= MICRO - 33333
+                or self.stream.revision != self.scene.manifest["revision"]
+            )
+            frame = self.stream.filter(self.scene.advance(self.leases, us, keyframe))
+            data = encode_state(frame)
+            if keyframe:
+                if self.group is not None:
+                    self.group.finish()
+                self.group = self.state.append_group(data, timestamp)
+            else:
+                assert self.group is not None
+                self.group.write_frame(data, timestamp)
+            if self.wrist:
+                self.wrist.publish(self.scene.simulation, timestamp)
+        elif self.group is not None:
+            log.info("parking stage")
+            self.group.finish()
+            self.group = None
+            self.rate = 0.0
+            if self.wrist:
+                self.wrist.next_tick = 0
+        status = {
+            "tickHz": self.rate,
+            "demand": watching,
+            "parked": not watching,
+            "equivalentVideoKbps": 6000,
+            "agents": {name: lease.status() for name, lease in self.leases.items()},
+        }
+        if status != self.last_status:
+            self.status.update(status, self.catalog.now())
+            self.last_status = status

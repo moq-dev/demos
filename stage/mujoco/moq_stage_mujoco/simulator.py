@@ -1,86 +1,135 @@
-"""Optional MuJoCo physics and software camera adapter.
-
-Importing this module never imports MuJoCo. A deployment that has the native
-wheel installed can construct :class:`MujocoSimulation`, while offline tests
-continue to use :class:`StageRuntime`'s deterministic kinematic fallback.
-"""
+"""Native workcell with task-space arm controls and differential drive."""
 
 from __future__ import annotations
 
-import math
+from math import acos, atan2, cos, dist, hypot, pi, sin
 from pathlib import Path
-from typing import Any
 
-from .geometry import Transform, quat_zup_to_yup, yup_to_zup, zup_to_yup
+from .control import Lease
+from .geometry import Transform, Vec3, clamp, quat_multiply, quat_zup_to_yup, zup_to_yup
 
-DEFAULT_MODEL = """<mujoco model="moq-stage-mujoco">
-  <compiler angle="radian" coordinate="local"/>
-  <option timestep="0.002" gravity="0 0 -9.81"/>
-  <worldbody>
-    <geom name="floor" type="plane" size="8 8 .1"/>
-    <body name="arm" pos="0 0 0.8"><joint name="arm_hinge" type="hinge" axis="0 0 1"/>
-      <geom type="capsule" fromto="0 0 0 0 0 1" size=".12"/>
-      <body name="arm_tool" pos="0 0 1"><joint name="arm_tool_hinge" type="hinge" axis="0 1 0"/>
-        <geom type="sphere" size=".16"/>
-      </body>
-    </body>
-    <body name="rover" pos="-2 2 .12"><freejoint name="rover_free"/><geom type="box" size=".35 .45 .12"/>
-      <camera name="rover_front" pos="0 -.45 .25" quat="1 0 0 0"/>
-    </body>
-  </worldbody>
-</mujoco>"""
+HZ = 30
+HOME: Vec3 = (0, -0.265, 1.12)
+RADIUS = 1.85
 
 
-class MujocoSimulation:
-    """Run model substeps at MuJoCo's native timestep and expose Stage poses."""
+def ik(point: Vec3, grip: float) -> tuple[float, ...]:
+    # Two 0.5 m links, pivot at (-.58,0,1.04), tool centre .16 below wrist.
+    x, y, z = point
+    r, h = hypot(x + 0.58, y), z + 0.16 - 1.04
+    yaw = atan2(y, x + 0.58)
+    elbow = -acos(2 * (r * r + h * h) - 1)
+    shoulder = atan2(h, r) - elbow / 2
+    # Keep jaws vertical and aligned with the parcel. Full grip includes 4 mm preload.
+    return yaw, shoulder, elbow, -shoulder - elbow, 0.0, -yaw, 0.038 * grip, 0.038 * grip
 
-    def __init__(self, model: str | Path | None = None, *, target_hz: float = 30.0) -> None:
-        try:
-            import mujoco  # type: ignore[import-not-found]
-        except ImportError as error:
-            raise RuntimeError("MuJoCo is not installed, use the offline fallback or install stage/mujoco") from error
+
+def routine(t: float) -> tuple[Vec3, float]:
+    # Alternate the pickup end every transfer. Dwell for closure and release.
+    start = -0.265 if int(t // 6) % 2 == 0 else 0.265
+    phase = t % 6
+    for end, duration, y0, y1, z0, z1, grip in (
+        (1.2, 1.2, start, start, 1.12, 0.834, 0),
+        (1.8, 0.6, start, start, 0.834, 0.834, 1),
+        (3.0, 1.2, start, start, 0.834, 1.12, 1),
+        (4.3, 1.3, start, -start, 1.12, 1.12, 1),
+        (5.3, 1.0, -start, -start, 1.12, 0.834, 1),
+        (5.6, 0.3, -start, -start, 0.834, 0.834, 0),
+        (6.0, 0.4, -start, -start, 0.834, 1.12, 0),
+    ):
+        if phase < end:
+            u = (1 + cos(pi * (end - phase) / duration)) / 2
+            return (0, y0 + (y1 - y0) * u, z0 + (z1 - z0) * u), float(grip)
+    raise AssertionError("invalid cycle")
+
+
+class Simulation:
+    def __init__(self) -> None:
+        import mujoco  # type: ignore[import-not-found]
+
         self.mujoco = mujoco
-        source = (
-            Path(model).read_text()
-            if model is not None and Path(model).exists()
-            else (str(model) if model else DEFAULT_MODEL)
-        )
-        self.model = mujoco.MjModel.from_xml_string(source)
+        self.model = mujoco.MjModel.from_xml_path(str(Path(__file__).with_name("bay.xml")))
         self.data = mujoco.MjData(self.model)
-        self.target_hz = float(target_hz)
-        self._accumulator = 0.0
-        self._renderer: Any = None
+        self.ticks = 0
+        self.respawn("arm")
+        self.respawn("rover")
+        mujoco.mj_forward(self.model, self.data)
 
-    def step(self, elapsed: float) -> None:
-        self._accumulator += max(0.0, elapsed)
-        period = 1.0 / self.target_hz
-        while self._accumulator >= period:
-            substeps = max(1, math.ceil(period / float(self.model.opt.timestep)))
-            for _ in range(substeps):
-                self.mujoco.mj_step(self.model, self.data)
-            self._accumulator -= period
+    def respawn(self, agent: str) -> None:
+        d = self.data
+        if agent == "arm":
+            self.phase = 0.0
+            self.point = HOME
+            self.grip = 0.0
+            d.qpos[:8] = d.ctrl[:] = ik(HOME, 0)
+            d.qvel[:8] = 0
+            for name in ("parcel", "spare"):
+                joint = int(self.model.body(name).jntadr[0])
+                offset = self.model.jnt_qposadr[joint]
+                d.qpos[offset : offset + 7] = self.model.qpos0[offset : offset + 7]
+                velocity = self.model.jnt_dofadr[joint]
+                d.qvel[velocity : velocity + 6] = 0
+        else:
+            # Last seven scalar joints are the rover's planar base and four wheels.
+            d.qpos[-7:] = (0, -RADIUS, 0, 0, 0, 0, 0)
+            d.qvel[-7:] = 0
+            self.speed = self.spin = 0.0
 
-    def body_transform(self, body: str) -> Transform:
-        index = self.mujoco.mj_name2id(self.model, self.mujoco.mjtObj.mjOBJ_BODY, body)
-        if index < 0:
-            raise KeyError(body)
-        pos = tuple(float(value) for value in self.data.xpos[index])
-        matrix = self.data.xmat[index].reshape(3, 3)
-        quat = [0.0, 0.0, 0.0, 1.0]
-        self.mujoco.mju_mat2Quat(quat, matrix)
-        return Transform(zup_to_yup(pos), quat_zup_to_yup((quat[1], quat[2], quat[3], quat[0])))
+    def _drive(self, lease: Lease, dt: float) -> None:
+        x, y, yaw = self.data.qpos[-7:-4]
+        if lease.owner:
+            if not lease.motion:
+                self.speed = self.spin = 0.0
+                self.data.qvel[-7:] = 0
+                return
+            speed, spin = lease.motion.linear, lease.motion.angular * 2
+        else:
+            # Tangent plus radial error steers back to the lane after handback.
+            direction = atan2(y, x) + pi / 2 + atan2(hypot(x, y) - RADIUS, 0.5)
+            error = (direction - yaw + pi) % (2 * pi) - pi
+            speed = 0.8 * max(0.0, cos(error))
+            spin = clamp(3 * error + speed / RADIUS, -2, 2)
+        self.speed += clamp(speed - self.speed, -2 * dt, 2 * dt)
+        self.spin += clamp(spin - self.spin, -5 * dt, 5 * dt)
+        vx, vy = self.speed * cos(yaw), self.speed * sin(yaw)
+        if not 1.51 <= hypot(x + vx * dt, y + vy * dt) <= 2.8:
+            self.speed = vx = vy = 0.0
+        left, right = ((self.speed + s * 0.254 * self.spin) / 0.125 for s in (-1, 1))
+        self.data.qvel[-7:] = (vx, vy, self.spin, left, right, left, right)
 
-    def set_ik_target(self, target_yup: tuple[float, float, float]) -> None:
-        # The fallback uses a direct body target. Full deployments can replace
-        # this method with a Jacobian IK controller without changing the wire.
-        body = self.mujoco.mj_name2id(self.model, self.mujoco.mjtObj.mjOBJ_BODY, "arm_tool")
-        if body >= 0:
-            self.data.mocap_pos[0] = yup_to_zup(target_yup) if self.model.nmocap else self.data.mocap_pos[0]
+    def step(self, leases: dict[str, Lease]) -> None:
+        # Absolute deadlines give 17,16,17 substeps, exactly 500 per simulated second.
+        self.ticks += 1
+        dt = self.model.opt.timestep
+        arm = leases["arm"]
+        while self.data.time + dt / 2 < self.ticks / HZ:
+            if not arm.owner:
+                goal, grip = routine(self.phase)
+                self.phase += dt
+            elif arm.motion and arm.motion.target:
+                goal, grip = arm.motion.target, arm.motion.gripper
+            else:
+                goal, grip = self.point, self.grip
+            fraction = min(1.0, dt * 0.75 / max(1e-10, dist(self.point, goal)))
+            x, y, z = (v + (w - v) * fraction for v, w in zip(self.point, goal, strict=True))
+            self.point = x, y, z
+            self.grip += clamp(grip - self.grip, -dt * 6, dt * 6)
+            self.data.ctrl[:] = ik(self.point, self.grip)
+            self._drive(leases["rover"], dt)
+            self.mujoco.mj_step(self.model, self.data)
+        self.mujoco.mj_forward(self.model, self.data)
 
-    def render(self, camera: str = "rover_front", width: int = 320, height: int = 240) -> bytes:
-        """Render an RGB frame for the optional software H.264 pipeline."""
+    def body_transform(self, name: str) -> Transform:
+        body = self.data.body(name)
+        w, x, y, z = map(float, body.xquat)
+        return Transform(zup_to_yup(body.xpos), quat_zup_to_yup((x, y, z, w)))
 
-        if self._renderer is None:
-            self._renderer = self.mujoco.Renderer(self.model, height=height, width=width)
-        self._renderer.update_scene(self.data, camera=camera)
-        return bytes(self._renderer.render())
+    def camera_transform(self, name: str) -> Transform:
+        import numpy as np  # type: ignore[import-not-found]
+
+        camera = self.data.camera(name)
+        q = np.empty(4)
+        self.mujoco.mju_mat2Quat(q, camera.xmat)
+        # Camera axes are already local -Z forward, +Y up. Rotate the world axes only.
+        s = 0.5**0.5
+        return Transform(zup_to_yup(camera.xpos), quat_multiply((-s, 0, 0, s), (q[1], q[2], q[3], q[0])))

@@ -31,8 +31,11 @@ check-stage:
     PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
     PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
 
+stage-mujoco-venv *args:
+    shared/python/venv.sh stage/mujoco {{ args }}
+
 stage-mujoco *args:
-    PYTHONPATH=stage/mujoco python -m moq_stage_mujoco {{ args }}
+    shared/python/python.sh stage/mujoco stage-mujoco -m moq_stage_mujoco {{ args }}
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci:

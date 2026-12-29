@@ -1,146 +1,113 @@
-"""Deterministic robotics-bay manifest and state model."""
+"""Bind the model's local meshes, world body poses and cameras to Stage v1."""
 
 from __future__ import annotations
 
-import hashlib
-import json
-from dataclasses import dataclass
+from math import atan2, cos, hypot, sin
 from typing import Any
 
-from .assets import Asset
-from .geometry import Transform
+from .assets import Assets, bay_spz, glb
+from .control import Lease, bounds
+from .geometry import Transform, quat_multiply
+from .simulator import HZ, Simulation
 from .wire import CameraPose, EntityPose, StateFrame
 
+CAMERAS = (("director", "Director"), ("arm/wrist", "Wrist"), ("rover/front", "Front"), ("bay/overview", "Overview"))
+STATIC = {"bench", "display", "screen"}
+ROVER = {"rover", "fl", "fr", "bl", "br"}
 
-def _ref(asset: Asset) -> dict[str, Any]:
-    return {"track": asset.track, "sha256": asset.sha256, "bytes": asset.bytes}
+
+def director(time: float, target: tuple[float, float, float]) -> Transform:
+    # Arc across the open side of the hangar. Keep the back wall in the shot.
+    angle = 0.45 + 0.62 * sin(time * 0.17)
+    x, y, z = 3.65 * sin(angle), 2.45 + 0.28 * cos(time * 0.23), 3.65 * cos(angle)
+    dx, dy, dz = x - target[0], y - target[1], z - target[2]
+    yaw = atan2(dx, dz) / 2
+    pitch = -atan2(dy, hypot(dx, dz)) / 2
+    return Transform((x, y, z), quat_multiply((0, sin(yaw), 0, cos(yaw)), (sin(pitch), 0, 0, cos(pitch))))
 
 
-@dataclass
 class Scene:
-    name: str = "bay"
-    revision: int = 1
-    target_hz: float = 30.0
-    assets: dict[str, dict[str, Any]] | None = None
-    manifest: dict[str, Any] | None = None
-
-    def build_manifest(self, coarse_glb: Asset, fine_glb: Asset, coarse_spz: Asset, fine_spz: Asset) -> dict[str, Any]:
-        assets = {
-            "arm": {"kind": "glb", "lods": {"coarse": _ref(coarse_glb), "fine": _ref(fine_glb)}},
-            "rover": {"kind": "glb", "lods": {"coarse": _ref(coarse_glb), "fine": _ref(fine_glb)}},
-            "bay": {"kind": "spz", "lods": {"coarse": _ref(coarse_spz), "fine": _ref(fine_spz)}},
-        }
-        identity = {"pos": [0, 0, 0], "quat": [0, 0, 0, 1], "uniformScale": 1}
-        manifest: dict[str, Any] = {
+    def __init__(self, simulation: Simulation, video: str | None = None, *, wrist: bool = False) -> None:
+        self.simulation = simulation
+        self.assets = Assets()
+        self.assets.add("bay", "spz", bay_spz(False), bay_spz(True))
+        model = simulation.model
+        self.dynamic: dict[int, str] = {}
+        self.target = (0.0, 0.85, 0.0)
+        entities = []
+        for i in range(1, model.nbody):
+            body = model.body(i)
+            name = body.name
+            self.assets.add(name, "glb", glb(model, body, fine=False), glb(model, body, fine=True))
+            pose = simulation.body_transform(name)
+            entity: dict[str, Any] = {
+                "id": i,
+                "name": name,
+                "assetId": name,
+                "initialTransform": {"pos": pose.pos, "quat": pose.quat, "uniformScale": 1},
+            }
+            if name in STATIC:
+                entity["kind"] = "screen" if name == "screen" else "static"
+            else:
+                self.dynamic[i] = name
+                if name in ("parcel", "spare"):
+                    entity["kind"] = "dynamic"
+                else:
+                    entity["kind"] = "robot"
+                    entity["controllable"] = (
+                        {"agentId": "rover", "kind": "drive"}
+                        if name in ROVER
+                        else {"agentId": "arm", "kind": "ik_target", "bounds": bounds()}
+                    )
+            entities.append(entity)
+        self.fovs = [58.0, *(float(model.camera(name).fovy[0]) for name in ("wrist", "front", "overview"))]
+        cameras = [
+            {"id": ident, "label": label, "fovDeg": self.fovs[i], "near": 0.01, "far": 30}
+            for i, (ident, label) in enumerate(CAMERAS)
+        ]
+        textures = []
+        if video:
+            texture: dict[str, Any] = {
+                "id": "monitor",
+                "targetEntityId": model.body("screen").id,
+                "meshName": "screen",
+                "broadcast": video,
+            }
+            if wrist:
+                texture.update(aspect=4 / 3, rendition="main", frustumCameraId="arm/wrist")
+            textures.append(texture)
+        box = {"min": [-4, 0, -4], "max": [4, 4, 4]}
+        self.manifest = {
             "version": 1,
-            "revision": self.revision,
-            "bounds": {"min": [-5, 0, -5], "max": [5, 4, 5]},
-            "targetHz": self.target_hz,
-            "cameraPolicy": {
-                "defaultCamera": "director",
-                "allowFreeCam": True,
-                "freeCamBounds": {"min": [-5, 0, -5], "max": [5, 4, 5]},
-            },
-            "assets": assets,
+            "revision": 1,
+            "targetHz": HZ,
+            "bounds": box,
+            "cameraPolicy": {"defaultCamera": "director", "allowFreeCam": True, "freeCamBounds": box},
+            "assets": self.assets.manifest,
+            "entities": entities,
+            "cameras": cameras,
+            "videoTextures": textures,
             "environment": {
                 "splatAssetId": "bay",
-                "transform": identity,
-                "skyColor": [0.08, 0.12, 0.18],
-                "ambientIntensity": 0.6,
-                "directionalLight": {"direction": [-0.4, -1, -0.2], "color": [1, 0.95, 0.9], "intensity": 1},
+                "skyColor": [0.04, 0.08, 0.14],
+                "ambientIntensity": 0.85,
+                "directionalLight": {"direction": [-0.4, -1, -0.3], "color": [1, 0.95, 0.89], "intensity": 1.7},
             },
-            "entities": [
-                {
-                    "id": 1,
-                    "name": "Workbench",
-                    "kind": "static",
-                    "initialTransform": {"pos": [0, 0.8, 0], "quat": [0, 0, 0, 1], "uniformScale": 1},
-                    "proxyBox": {"min": [-1.5, 0, -0.8], "max": [1.5, 1.6, 0.8]},
-                },
-                {
-                    "id": 2,
-                    "name": "Arm",
-                    "kind": "robot",
-                    "assetId": "arm",
-                    "initialTransform": {"pos": [0, 0.8, 0], "quat": [0, 0, 0, 1], "uniformScale": 1},
-                    "controllable": {
-                        "agentId": "arm",
-                        "kind": "ik_target",
-                        "bounds": {"min": [-1.2, 0.8, -1.0], "max": [1.2, 2.6, 1.0]},
-                    },
-                },
-                {
-                    "id": 3,
-                    "name": "Rover",
-                    "kind": "robot",
-                    "assetId": "rover",
-                    "initialTransform": {"pos": [-2, 0.1, 2], "quat": [0, 0, 0, 1], "uniformScale": 1},
-                    "controllable": {"agentId": "rover", "kind": "drive"},
-                },
-                {
-                    "id": 4,
-                    "name": "Monitor",
-                    "kind": "screen",
-                    "assetId": "arm",
-                    "initialTransform": {"pos": [0, 2.5, -3], "quat": [0, 0, 0, 1], "uniformScale": 1},
-                },
-            ],
-            "cameras": [
-                {"id": "director", "label": "Director", "fovDeg": 60, "near": 0.1, "far": 100},
-                {
-                    "id": "arm/wrist",
-                    "label": "Arm wrist",
-                    "entityId": 2,
-                    "localOffset": {"pos": [0, 0.6, 0], "quat": [0, 0, 0, 1], "uniformScale": 1},
-                    "fovDeg": 65,
-                    "near": 0.05,
-                    "far": 50,
-                },
-                {
-                    "id": "rover/front",
-                    "label": "Rover front",
-                    "entityId": 3,
-                    "localOffset": {"pos": [0, 0.3, -0.35], "quat": [0, 0, 0, 1], "uniformScale": 1},
-                    "fovDeg": 70,
-                    "near": 0.05,
-                    "far": 50,
-                },
-            ],
-            "videoTextures": [
-                {
-                    "id": "monitor",
-                    "targetEntityId": 4,
-                    "meshName": "screen",
-                    "broadcast": f"stage/{self.name}/cam/wrist.hang",
-                    "rendition": "main",
-                    "aspect": 4 / 3,
-                    "frustumCameraId": "arm/wrist",
-                }
-            ],
         }
-        self.assets = assets
-        self.manifest = manifest
-        return manifest
 
-    def manifest_json(self) -> bytes:
-        if self.manifest is None:
-            raise RuntimeError("manifest has not been built")
-        return json.dumps(self.manifest, separators=(",", ":"), sort_keys=True).encode()
-
-    def state(
-        self, timestamp_us: int, *, keyframe: bool = True, rover: Transform | None = None, arm: Transform | None = None
-    ) -> StateFrame:
-        identity = Transform()
-        entities = [
-            EntityPose(2, arm or Transform((0, 0.8, 0), identity.quat)),
-            EntityPose(3, rover or Transform((-2, 0.1, 2), identity.quat)),
+    def advance(self, leases: dict[str, Lease], timestamp_us: int, keyframe: bool) -> StateFrame:
+        sim = self.simulation
+        sim.step(leases)
+        entities = tuple(EntityPose(i, sim.body_transform(name)) for i, name in self.dynamic.items())
+        # Ease the focus towards active pilots without jumping at lease boundaries.
+        x, y, z = sim.body_transform("rover").pos
+        weight = 0.55 if leases["rover"].owner and not leases["arm"].owner else 0.24
+        goal = (weight * x, (1 - weight) * 1.05 + weight * y, weight * z)
+        x, y, z = (a + 0.07 * (b - a) for a, b in zip(self.target, goal, strict=True))
+        self.target = (x, y, z)
+        poses = [
+            director(sim.ticks / HZ, self.target),
+            *(sim.camera_transform(n) for n in ("wrist", "front", "overview")),
         ]
-        cameras = [
-            CameraPose(0, Transform((0, 3, 6)), 60, 0.1, 100, True),
-            CameraPose(2, Transform((-2, 0.4, 1.65)), 70, 0.05, 50),
-        ]
-        return StateFrame(self.revision, timestamp_us, tuple(entities), tuple(cameras), keyframe)
-
-    @staticmethod
-    def asset_id(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()
+        cameras = tuple(CameraPose(i, pose, self.fovs[i], 0.01, 30, i == 0) for i, pose in enumerate(poses))
+        return StateFrame(self.manifest["revision"], timestamp_us, entities, cameras, keyframe)
