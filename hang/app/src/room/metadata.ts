@@ -265,7 +265,6 @@ export function serveExtras(
 			window: {
 				position: effect.get(location.window.position),
 				handle: movable ? effect.get(location.window.handle) : undefined,
-				// Present even when empty, so peers know to wait for the echo instead of matching positions.
 				applied: movable ? (effect.get(location.window.applied) ?? []) : undefined,
 			},
 			peers: {

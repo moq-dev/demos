@@ -2,8 +2,8 @@ import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 import type { Room } from "../room";
 import type { HangLocalSource } from "../room/local";
-import { chatKey } from "./keys";
 import { CHAT_MAX_LENGTH, limitChat } from "../room/metadata";
+import { chatKey } from "./keys";
 
 export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
 	const [input, setInput] = createSignal<HTMLInputElement | undefined>(undefined);
