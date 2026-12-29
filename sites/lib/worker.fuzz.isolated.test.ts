@@ -4,11 +4,14 @@
 import { expect, spyOn, test } from "bun:test";
 import * as fc from "fast-check";
 import * as Broadcast from "./broadcast";
-import worker from "./worker";
+import { isObs } from "./obs";
+import worker, { createWorker } from "./worker";
 
 fc.configureGlobal({ seed: Number(process.env.FUZZ_SEED ?? 1), numRuns: Number(process.env.FUZZ_CASES ?? 1000) });
 
 const ORIGIN = "https://moq.watch";
+// moq.pub deploys the shared Worker, and moq.watch the one that also serves the OBS page.
+const WORKERS = { pub: worker, watch: createWorker({ obs: true }) };
 const CANARY = "canary-token-never-echo";
 
 const text = fc.oneof(
@@ -35,12 +38,15 @@ const path = fc.oneof(
 		arbitrary: fc.array(text, { maxLength: 4 }).map((parts) => `/${parts.join("/").replaceAll(/[?#]/g, "")}`),
 	},
 );
-const query = fc.record({ project: text, name: text, source: text }, { requiredKeys: [] });
+const query = fc.record(
+	{ project: text, name: text, source: text, obs: fc.oneof(fc.constantFrom("1", "", " TRUE ", "0", "false"), text) },
+	{ requiredKeys: [] },
+);
 
 test("tokens leave only in an uncached same-origin redirect", async () => {
-	const seen = { redirected: 0, served: 0 };
+	const seen = { redirected: 0, served: 0, obs: 0 };
 	await fc.assert(
-		fc.asyncProperty(path, query, fc.boolean(), async (path, query, NOINDEX) => {
+		fc.asyncProperty(path, query, fc.boolean(), fc.constantFrom("pub", "watch"), async (path, query, NOINDEX, site) => {
 			const params = new URLSearchParams();
 			// URLSearchParams stores USVStrings, as any real query would.
 			for (const [name, value] of Object.entries(query)) params.set(name, value.toWellFormed());
@@ -53,15 +59,15 @@ test("tokens leave only in an uncached same-origin redirect", async () => {
 				ASSETS: {
 					fetch: async (request: Request) => {
 						assets.push(request);
-						const found = new URL(request.url).pathname === "/";
-						return new Response(found ? "player" : "not found", { status: found ? 200 : 404 });
+						const page = { "/": "player", "/obs": "obs player" }[new URL(request.url).pathname];
+						return new Response(page ?? "not found", { status: page ? 200 : 404 });
 					},
 				},
 			};
 			using error = spyOn(console, "error").mockImplementation(() => {});
 			using warn = spyOn(console, "warn").mockImplementation(() => {});
 			using log = spyOn(console, "log").mockImplementation(() => {});
-			const response = await worker.fetch(new Request(url), env);
+			const response = await WORKERS[site].fetch(new Request(url), env);
 			const body = await response.text();
 			for (const spy of [error, warn, log]) expect(spy).not.toHaveBeenCalled();
 
@@ -69,13 +75,20 @@ test("tokens leave only in an uncached same-origin redirect", async () => {
 			const headers = [...response.headers].filter(([name]) => name !== "location");
 			expect(`${body}${JSON.stringify(headers)}`).not.toContain(CANARY);
 
+			// An OBS page's URL holds its token, so it must never become a referrer.
+			const obs = site === "watch" && isObs(url);
+			expect(response.headers.get("Referrer-Policy")).toBe(obs ? "no-referrer" : null);
+
 			const { project, name } = Object.fromEntries(params);
 			if (Broadcast.parse(url.pathname) || !project || !name) {
 				seen.served++;
-				expect([response.status, body, location]).toEqual([200, "player", null]);
+				if (obs) seen.obs++;
+				// A path that names a real asset is served as itself.
+				const player = obs || url.pathname === "/obs" ? "obs player" : "player";
+				expect([response.status, body, location]).toEqual([200, player, null]);
 				// The fallback page is fetched without the visitor's query.
-				const page = assets.at(-1);
-				if (assets.length > 1) expect(page?.url).toBe(`${ORIGIN}/`);
+				if (assets.length > 1 || (obs && url.pathname === "/"))
+					expect(assets.at(-1)?.url).toBe(`${ORIGIN}${obs ? "/obs" : "/"}`);
 				return;
 			}
 			seen.redirected++;
@@ -91,6 +104,6 @@ test("tokens leave only in an uncached same-origin redirect", async () => {
 			expect([target.searchParams.has("project"), target.searchParams.has("name")]).toEqual([false, false]);
 		}),
 	);
-	// A generator that stopped reaching either outcome would prove nothing.
+	// A generator that stopped reaching any outcome would prove nothing.
 	for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
 });

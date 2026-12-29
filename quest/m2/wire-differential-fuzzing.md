@@ -7,7 +7,7 @@ Prove byte-for-byte wire agreement and hostile-input rejection across every mult
 ## Plan
 
 Decided 2026-12-29 (maintainer, `/quest-plan` vision/verification audit):
-- ✅ Split property/fuzz verification into two parallel `[M]` quests—this quest for cross-language wire differential/property tests and [`state-machine-ffi-fuzzing.md`](/quest/m2/state-machine-ffi-fuzzing.md) for lease/demand state machines, C-FFI, and Worker security oracles—rather than one `[L]` monolith.
+- ✅ Split property/fuzz verification into two parallel `[M]` quests—this quest for cross-language wire differential/property tests and [PR #94](https://github.com/moq-dev/demos/pull/94) for lease/demand state machines, C-FFI, and Worker security oracles—rather than one `[L]` monolith.
 
 Implementation guidance:
 - **`stage/` 3-language differential property suite (`stage/godot/rs`, `stage/mujoco`, `stage/web`):**
@@ -27,5 +27,5 @@ Implementation guidance:
 
 ## Related
 
-- [Add property-based state-machine, C-FFI, and Worker security oracles](/quest/m2/state-machine-ffi-fuzzing.md) - companion property/fuzz suite for stateful leases, FFI, and Workers
+- [Add property-based state-machine, C-FFI, and Worker security oracles](https://github.com/moq-dev/demos/pull/94) - companion property/fuzz suite for stateful leases, FFI, and Workers
 - [Build realistic Godot 4 PBR fleet scene with 16+ cars, drones, and robots](/quest/m2/fleet/scene.md) - owns `fleet/sim` NDJSON producer side
