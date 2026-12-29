@@ -3,13 +3,23 @@
 set fallback
 
 # Start the local app and both services after generating their shared key.
-default: auth-key _servers
-
-[parallel]
-_servers: app root auth
-
-app:
-	cd ../.. && just hang-dev
+default: auth-key
+	#!/usr/bin/env bash
+	# Give each job its own process group so we stop its descendants as well.
+	set -em
+	stop() {
+		for pid in $(jobs -pr); do
+			kill -TERM -- "-$pid" 2>/dev/null || true
+		done
+		wait
+	}
+	trap stop EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	just auth &
+	just root &
+	(cd ../.. && exec just hang-dev) &
+	wait -n
 
 # Run a localhost root relay server with authentication.
 root: auth-key

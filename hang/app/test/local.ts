@@ -38,10 +38,11 @@ try {
 	process.env.RELAY_SECRET = readFileSync(key, "utf8");
 
 	// In standalone mode Vite handles SIGTERM by exiting before the other services can shut down.
-	const vite = await createViteServer({ server: { middlewareMode: true, open: false } });
+	const web = createServer();
+	const vite = await createViteServer({ server: { middlewareMode: true, open: false, ws: { server: web } } });
 	cleanup.defer(() => vite.close());
-	const web = createServer(vite.middlewares).listen(0, "127.0.0.1");
 	cleanup.use(web);
+	web.on("request", vite.middlewares).listen(0, "127.0.0.1");
 	await once(web, "listening");
 	const address = web.address();
 	if (!address || typeof address === "string") throw new Error("Missing local HTTP address");
