@@ -92,7 +92,7 @@ function makePlayer(connection: Watch.Net.Connection, broadcast: Broadcast.Broad
 	});
 }
 async function mount(config: ReturnType<typeof parse>): Promise<() => void> {
-	const api: Try.Api = { url: import.meta.env.PUBLIC_API_URL, shape: import.meta.env.PUBLIC_TRY_API };
+	const api: Try.Api = import.meta.env.PUBLIC_API_URL;
 	let relayUrl = relay(config, import.meta.env.PUBLIC_RELAY_URL, Boolean(config.jwt || config.needsTryToken));
 	if (config.needsTryToken) {
 		const minted = await mint(api, config.broadcast);

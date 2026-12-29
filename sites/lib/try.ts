@@ -19,13 +19,15 @@ const SHAPES = {
 	legacy: { routes: "/try", expires: (value: unknown) => (typeof value === "number" ? value * 1000 : Number.NaN) },
 };
 
-/** The try API a build uses, from its `.env.<mode>`. */
-export interface Api {
-	/** PUBLIC_API_URL */
-	url: string;
-	/** PUBLIC_TRY_API: the wire shape that URL serves. */
-	shape: keyof typeof SHAPES;
-}
+/** The try API a build uses, from its `.env.<mode>`. Current builds pass the API URL directly. */
+export type Api =
+	| string
+	| {
+			/** PUBLIC_API_URL */
+			url: string;
+			/** An older deployment's wire shape. */
+			shape: keyof typeof SHAPES;
+	  };
 
 const BROADCAST = /^[0123456789abcdefghjkmnpqrstvwxyz]{10}\.hang$/;
 
@@ -38,9 +40,11 @@ async function request(
 	broadcast?: string,
 	signal?: AbortSignal,
 ): Promise<TryToken | TryWatch> {
-	if (!Object.hasOwn(SHAPES, api.shape)) throw new Error(`Unknown try API ${api.shape}: expected v1 or legacy.`);
-	const { routes, expires } = SHAPES[api.shape];
-	const url = new URL(`${routes}/${route}`, api.url);
+	const shape = typeof api === "string" ? "v1" : api.shape;
+	const base = typeof api === "string" ? api : api.url;
+	if (!Object.hasOwn(SHAPES, shape)) throw new Error(`Unknown try API ${shape}: expected v1 or legacy.`);
+	const { routes, expires } = SHAPES[shape];
+	const url = new URL(`${routes}/${route}`, base);
 	const response = await fetch(url, {
 		signal,
 		method: "POST",
