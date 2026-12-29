@@ -1,0 +1,7 @@
+# Local Godot import metadata and optional capture output.
+.godot/
+*.png
+# Models are reproducibly generated or downloaded by fetch_assets.sh.
+assets/*.glb
+assets/*.gltf
+assets/*.bin

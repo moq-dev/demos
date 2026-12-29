@@ -25,6 +25,7 @@ check: _check-js-deps
     js=$((JOBS - carla - 1))
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
+    run_job fleet just fleet-sim-check
     run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
     run_job stage just check-stage
     finish_jobs
@@ -325,6 +326,9 @@ sites-deploy mode="staging": (sites-build mode)
 # Godot or GPU dependency, so it remains part of just ci on every host.
 fleet-bridge-check:
     ./fleet/build/preflight.test.sh
+
+fleet-sim-check:
+    ./fleet/sim/check.sh
 
 # Godot Forward+ handle and synchronization probe.
 [working-directory("shared/gpu-bridge")]
