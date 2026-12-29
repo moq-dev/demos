@@ -27,8 +27,8 @@ With a MoQ relay listening on `http://localhost:4443`:
 just install
 just world-producer                             # reference world against http://localhost:4443
 just world-web                                  # web player against http://localhost:4443
-just world-producer https://cdn.moq.dev/demo    # producer against another relay
-just world-web https://cdn.moq.dev/demo         # player against another relay
+just world-producer https://cdn.kixel.ai/demo    # producer against another relay
+just world-web https://cdn.kixel.ai/demo         # player against another relay
 ```
 
 Click the picture, then move with WASD and look with the arrow keys or by

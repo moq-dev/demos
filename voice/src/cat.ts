@@ -1,4 +1,4 @@
-// The moq.pro cat, lip-syncing to whatever `voice` plays, with mouths on twos like a cartoon.
+// The voice demo cat, lip-syncing to whatever `voice` plays, with mouths on twos like a cartoon.
 //
 // Mouths are separate files so they can be redrawn by hand: public/voice/mouth/<shape>.svg, one
 // per name in SHAPES. Each is a 200x120 box whose point (100,50) is the center of the mouth, and
@@ -14,7 +14,7 @@ import smallO from "../public/voice/mouth/small-o.svg?no-inline";
 import { isStill } from "./motion";
 import { centroid, ease, follow, level, pick, SHAPES, type Shape } from "./mouth";
 
-// moq.pro's favicon (app/static/favicon.svg), in its own upside-down tenths.
+// The original cat favicon, in its own upside-down tenths.
 const M =
 	"M1051 3668c-57-38-76-94-141-404-33-159-79-372-101-474-22-102-69-322-104-490-109-521-163-769-200-930-64-277-96-443-102-532l-6-87 31-31c25-24 37-30 54-25 57 17 111 103 163 258 87 260 535 2103 535 2200 0 47 25 10 90-136 165-368 249-517 338-598 98-89 99-90 471-60 130 10 266 18 302 18 111-1 141 20 267 188 116 154 182 261 264 425 63 126 57 114 63 108 3-3 23-120 45-259 56-366 85-537 170-989 16-91 46-259 66-375 58-349 87-447 208-705l81-174 6 54c4 30 17 118 30 195 18 109 22 178 22 310-1 211-12 288-148 1010-19 99-55 299-80 445-82 469-122 639-192 815-46 115-76 159-121 181-45 21-79 11-107-33-11-18-32-37-47-44-42-17-103-90-141-166-74-146-230-503-264-603-20-58-39-108-42-112-4-4-35-3-70 3-94 17-284-2-456-45-76-20-140-34-140-33-23 36-163 316-239 477-116 247-204 415-251 481-18 25-35 55-39 65-3 11-22 35-41 54-47 45-123 54-174 18z";
 const EYES = [
