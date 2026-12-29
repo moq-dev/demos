@@ -103,7 +103,7 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 ### Use a git submodule
 
-Hosts such as moq.dev, moq.pro, and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
+Hosts such as moq.dev and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
 
 ```sh
 git submodule add https://github.com/moq-dev/demos.git demos

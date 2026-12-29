@@ -2,7 +2,7 @@
 
 ## Goal
 
-Replace CARLA/UE4.26 with a fast, realistic, open-source Godot 4 Forward+ fleet teleoperation simulator (`fleet/`) supporting 16+ simultaneously simulated vehicles, wheeled robots, and quadcopter drones that anonymous visitors on `moq.pro`, `moq.dev`, and `kixel.ai` can monitor on a live map/grid and remotely take over with zero login.
+Replace CARLA/UE4.26 with a fast, realistic, open-source Godot 4 Forward+ fleet teleoperation simulator (`fleet/`) supporting 16+ simultaneously simulated vehicles, wheeled robots, and quadcopter drones that anonymous visitors on `moq.dev` and `kixel.ai` can monitor on a live map/grid and remotely take over with zero login.
 
 ## Plan
 
