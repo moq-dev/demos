@@ -112,7 +112,9 @@ async def run(args: argparse.Namespace) -> None:
             deadline = time.monotonic()
             while True:
                 publisher.tick(time.monotonic())
-                deadline = max(deadline + 1 / HZ, time.monotonic())
+                # A render can use part of the following tick. Preserve the 30 Hz
+                # schedule across that tick, but never catch up a long stall.
+                deadline = max(deadline + 1 / HZ, time.monotonic() - 1 / HZ)
                 await asyncio.sleep(deadline - time.monotonic())
 
 

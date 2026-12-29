@@ -6,7 +6,7 @@ Prove the Stage v1 wire contract is genuinely engine-agnostic by shipping a stoc
 
 ## Plan
 
-Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`mujoco.md`](/quest/m3/stage/mujoco.md) (live browser integration against `<moq-stage>` and `stage/README.md` bitrate tables run in [`acceptance.md`](/quest/m3/stage/acceptance.md)). Deliberately contrasts with [`quest/m2/fleet/bridge-gate.md`](/quest/m2/fleet/bridge-gate.md): because the viewer renders the scene client-side, stock `godot --headless` runs on CPU with zero GPU, zero Weston compositor, zero custom engine build, and zero server-side H.264 encoding.
+Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and the MuJoCo producer (live browser integration against `<moq-stage>` and `stage/README.md` bitrate tables run in [`acceptance.md`](/quest/m3/stage/acceptance.md)). Deliberately contrasts with [`quest/m2/fleet/bridge-gate.md`](/quest/m2/fleet/bridge-gate.md): because the viewer renders the scene client-side, stock `godot --headless` runs on CPU with zero GPU, zero Weston compositor, zero custom engine build, and zero server-side H.264 encoding.
 
 Implementation guidance:
 - **Thin Rust MoQ publisher (`stage/godot/rs/`, added to root `Cargo.toml` as `moq-stage-godot`):**
@@ -27,6 +27,5 @@ Implementation guidance:
 ## Related
 
 - [Build core @moq/demo-stage WebGL2 3DGS, glTF, and camera viewer](/quest/m3/stage/viewer.md) - parallel browser viewer targeting the same Stage v1 contract
-- [Build MuJoCo robotics stage producer with 3DGS bay, teleop, and live camera feed](/quest/m3/stage/mujoco.md) - parallel robotics producer proving the same wire contract from Python/MuJoCo
 - [Run end-to-end Stage 3D browser acceptance and publish bitrate benchmarks](/quest/m3/stage/acceptance.md) - integrates and benchmarks stock Godot 4 + `<moq-stage>` in a real browser
 - [Godot 4 multi-robot, drone, and vehicle fleet simulator](/quest/m2/fleet/README.md) - complementary server-rendered H.264 video Godot simulator
