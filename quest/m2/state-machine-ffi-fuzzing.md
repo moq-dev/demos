@@ -25,4 +25,4 @@ Implementation guidance:
 
 ## Related
 
-- [Add transparent, control-free OBS Browser Source mode to moq.watch](/quest/m2/moq-watch-obs-source.md) - adds strict `#jwt=` fragment auth and secret-redaction paths in `sites/`
+- [OBS Browser Source mode for moq.watch](https://github.com/moq-dev/demos/pull/77) - adds strict `#jwt=` fragment auth and secret-redaction paths in `sites/`

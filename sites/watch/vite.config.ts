@@ -9,11 +9,14 @@ export default defineConfig({
 	// PUBLIC_ prefix rather than Vite's default VITE_.
 	envDir: "..",
 	envPrefix: "PUBLIC_",
-	plugins: [routing(), media("@moq/watch")],
+	plugins: [routing({ obs: true }), media("@moq/watch")],
 	build: {
 		target: "esnext",
 		outDir: "dist",
 		emptyOutDir: true,
+		rollupOptions: {
+			input: { index: "index.html", obs: "obs.html" },
+		},
 	},
 	server: {
 		port: Number(process.env.PORT || 5173),
