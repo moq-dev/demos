@@ -119,3 +119,31 @@ decoded tracks. The measurements below include the Godot capture timestamp.
 the module, Vulkan, and Wayland enabled. The module relies on the existing
 Godot render-target `CAN_COPY_FROM` usage, and refuses registration when that
 usage is absent. No CPU-readback fallback is permitted.
+
+## Relay worker
+
+[`worker/`](worker/) publishes the fleet over MoQ and drives it. It connects to two
+local sockets, and exits when either closes so a supervisor restarts it:
+
+- `--sim-socket` (`FLEET_SIM_SOCKET`, default `$XDG_RUNTIME_DIR/fleet-sim/sim.sock`): the
+  simulator's newline-delimited JSON poses and commands. The first pose fixes the agents.
+- `--bridge-socket` (`FLEET_BRIDGE_SOCKET`, default `$XDG_RUNTIME_DIR/fleet-sim/bridge.sock`):
+  the GPU bridge's demand and H.264. The simulator registers each camera as stream
+  `{agentId}/{camera}`, for every agent and every `--cameras` name (default `front`).
+
+```text
+cargo run --release -p moq-fleet-worker -- --connect https://relay.example \
+  --encoder vulkan --device-uuid <deviceUUID> --driver-uuid <driverUUID>
+```
+
+Both UUIDs come from `vulkaninfo` for the GPU the simulator renders on. At startup the
+worker opens one encoder per rendition there to learn the exact catalog entries, because
+the bridge encodes nothing until a viewer picks a track. A camera whose first IDR does
+not match its entry is reported as `unavailable` rather than published.
+
+The worker numbers the commands it sends the simulator itself, and `fleet/status`
+translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent_ms`.
+`capacity.hd_max` and `capacity.sd_max` are `null` because the bridge reports what it
+granted, not its limits.
+
+`cargo test -p moq-fleet-worker` runs the worker against mock sockets, without a GPU.

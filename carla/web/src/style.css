@@ -594,7 +594,7 @@ summary {
 .truck[data-collision="recent"] .card {
 	border-color: var(--danger);
 }
-footer {
+.hints {
 	padding-top: 0.75rem;
 	color: var(--muted);
 	font-size: 0.8rem;
@@ -843,7 +843,7 @@ kbd {
  * The compact stage. The map or one truck's camera fills it, and everything positioned against the
  * viewport in the full player is positioned against the stage instead.
  */
-:host([compact]) main,
+:host([compact]) .board,
 :host([compact]) .map-panel,
 :host([compact]) #map {
 	width: 100%;
@@ -853,7 +853,7 @@ kbd {
 	border: 0;
 	border-radius: 0;
 }
-:host([compact]) footer,
+:host([compact]) .hints,
 :host([compact]) #backdrop {
 	display: none;
 }
