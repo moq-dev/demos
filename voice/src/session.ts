@@ -20,20 +20,14 @@ type Message = {
 };
 
 // Snapshot published on the status broadcast.
-export type AgentStatus = {
-	active: number;
-	max: number;
-	busy: boolean;
-	budget_exhausted: boolean;
-	max_duration_secs: number;
-};
+export type AgentStatus = Voice.AgentStatus;
 
 // The agent subscribes to this fixed-name track on our broadcast and publishes its own beside
 // its audio. Neither is in the catalog.
-const RTVI_TRACK = "transcript.json.z";
+const RTVI_TRACK = Voice.RTVI_TRACK;
 // The agent's own measurements of the call, a window of records.
-const TIMELINE_TRACK = "voice.json";
-const RTVI_VERSION = "2.1.0";
+const TIMELINE_TRACK = Voice.TIMELINE_TRACK;
+const RTVI_VERSION = Voice.RTVI_VERSION;
 
 const DEFAULT_MAX_DURATION_SECS = 300;
 // How long to wait for the worker to announce our reply broadcast after we start publishing.
@@ -49,43 +43,6 @@ const STATUS_RETRY_MS = 1_000;
 const STATUS_RETRY_MAX_MS = 30_000;
 // Keep the visual scale in line with the watcher's maximum lookahead.
 export const BUFFER_LEAD_WINDOW_SECS = 30;
-
-function parseAgentStatus(raw: unknown): AgentStatus | undefined {
-	if (!raw || typeof raw !== "object") return undefined;
-	const obj = raw as Record<string, unknown>;
-	if (
-		typeof obj.active !== "number" ||
-		typeof obj.max !== "number" ||
-		typeof obj.busy !== "boolean" ||
-		typeof obj.budget_exhausted !== "boolean" ||
-		typeof obj.max_duration_secs !== "number"
-	) {
-		return undefined;
-	}
-	return {
-		active: obj.active,
-		max: obj.max,
-		busy: obj.busy,
-		budget_exhausted: obj.budget_exhausted,
-		max_duration_secs: obj.max_duration_secs,
-	};
-}
-
-// What POST /voice/token answered, checked before its token goes anywhere.
-function parseTicket(raw: unknown, project: string | undefined): Voice.Ticket {
-	const ticket = raw as Partial<Voice.Ticket> | undefined;
-	if (
-		!ticket ||
-		!project ||
-		ticket.project !== project ||
-		typeof ticket.id !== "string" ||
-		!Voice.SESSION_ID.test(ticket.id) ||
-		typeof ticket.token !== "string" ||
-		!ticket.token
-	)
-		throw new Error("Invalid voice ticket.");
-	return ticket as Voice.Ticket;
-}
 
 export type Outcome =
 	| "unavailable"
@@ -129,7 +86,7 @@ async function probeMicrophone(): Promise<Outcome | undefined> {
 }
 
 function refusal(body: unknown): Outcome {
-	const error = (body as { error?: unknown } | undefined)?.error;
+	const error = Voice.parseRefusal(body);
 	return error === "challenge" || error === "rate_limited" ? error : "unavailable";
 }
 
@@ -192,7 +149,15 @@ export class VoiceSession {
 	constructor(props: VoiceSessionProps) {
 		this.#props = props;
 		this.#challenge = getter(props.challenge);
-		this.configured = new Derived([props.connection.url, this.#challenge], (url, challenge) => !!url && !!challenge);
+		this.configured = new Derived([props.connection.url, this.#challenge], (url, challenge) => {
+			if (!url || !challenge) return false;
+			try {
+				Voice.parseRelayProject(url);
+				return true;
+			} catch {
+				return false;
+			}
+		});
 		this.connected = new Derived([props.connection.status], (status) => status === "connected");
 		const status = new Watch.Broadcast({
 			origin: props.connection.origin,
@@ -215,7 +180,7 @@ export class VoiceSession {
 							const next = await consumer.latest();
 							if (effect.abort.aborted) return;
 							if (!next) return this.#agent.set(undefined);
-							this.#agent.set(parseAgentStatus(next.value));
+							this.#agent.set(Voice.parseAgentStatus(next.value));
 							backoff = STATUS_RETRY_MS;
 						}
 					} catch {
@@ -245,6 +210,12 @@ export class VoiceSession {
 		const busy = unavailable(this.agent.peek());
 		if (busy) return this.#finish(busy);
 		if (!relay || !challenge) return this.#finish("unavailable");
+		let project: string;
+		try {
+			project = Voice.parseRelayProject(relay);
+		} catch {
+			return this.#finish("unavailable");
+		}
 		if (!supported()) return this.#finish("unsupported");
 
 		const call = new Effect();
@@ -278,12 +249,11 @@ export class VoiceSession {
 			const body: unknown = await res.json().catch(() => undefined);
 			if (call.abort.aborted) return;
 			if (!res.ok) return this.#finish(refusal(body));
-			const ticket = parseTicket(body, relay.pathname.slice(1));
+			const ticket = Voice.parseTicket(body, project);
 			const latest = this.agent.peek();
 			const reason = unavailable(latest);
 			if (reason) return this.#finish(reason);
-			const url = new URL(relay);
-			url.searchParams.set("jwt", ticket.token);
+			const url = Voice.callRelayUrl(relay, ticket);
 			this.#dial(call, url, ticket.id, latest?.max_duration_secs || DEFAULT_MAX_DURATION_SECS);
 		} catch (error) {
 			if (call.abort.aborted) return;
@@ -311,7 +281,7 @@ export class VoiceSession {
 		this.#state.set("idle");
 	}
 
-	#dial(call: Effect, url: URL, id: string, limit: number) {
+	#dial(call: Effect, url: URL, id: Voice.SessionId, limit: number) {
 		this.#state.set("dialing");
 		const log = new CallLog();
 		this.#log.set(log);
@@ -348,7 +318,7 @@ export class VoiceSession {
 		this.#listen(call, player, log, limit, cancelPickup);
 	}
 
-	#publish(call: Effect, connection: Net.Connection, id: string) {
+	#publish(call: Effect, connection: Net.Connection, id: Voice.SessionId) {
 		const microphone = new Publish.Source.Microphone();
 		call.cleanup(() => microphone.close());
 		const source = call.computed((effect) => effect.get(microphone.out.source)?.audio);

@@ -137,6 +137,7 @@
         "@moq/auth": "^0.22.1",
         "@moq/clock": "^0.22.1",
         "@moq/json": "^0.22.2",
+        "@moq/net": "^0.22.3",
         "@moq/publish": "^0.22.1",
         "@moq/signals": "^0.22.1",
         "@moq/watch": "^0.22.1",

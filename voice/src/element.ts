@@ -3,6 +3,7 @@ import { Net } from "@moq/publish";
 import { Derived } from "@moq/signals";
 import { create } from "@moq-demos/ui/dom";
 import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import { parseSameOriginUrl } from "./lib";
 import { VoiceSession } from "./session";
 import { mountStage } from "./stage";
 import css from "./stage.css?inline";
@@ -78,7 +79,19 @@ async function verify(container: HTMLElement, sitekey: string, signal: AbortSign
 	});
 }
 
-const attributes = { "site-key": Attr.string(), "token-url": Attr.string() };
+const tokenUrlAttribute = Attr.string((value) => {
+	if (window.location.origin === "null" && value.startsWith("/") && value[1] !== "/" && value[1] !== "\\") return;
+	parseSameOriginUrl(value, window.location.origin);
+});
+
+const attributes = {
+	"site-key": Attr.string(),
+	"token-url": (value: string | null) => {
+		const raw = tokenUrlAttribute(value);
+		if (raw === undefined || (window.location.origin === "null" && raw.startsWith("/"))) return raw;
+		return parseSameOriginUrl(raw, window.location.origin).href;
+	},
+};
 
 /** A compact voice stage by default. Set full to add the packet transcript and legend. */
 export default class MoqVoice extends EmbedElement<typeof attributes> {
