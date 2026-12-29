@@ -1,0 +1,245 @@
+# Stage v1 wire contract
+
+A producer publishes a scene at `stage/{name}`. A viewer subscribes to the scene
+description and live poses, downloads immutable geometry once, then renders locally.
+For example, open `stage/bay`, read [its manifest](fixtures/manifest.json), and
+apply [this keyframe](fixtures/state-keyframe.bin) followed by [this delta](fixtures/state-delta.bin).
+
+| Track | MoQ payload | When to read it |
+| --- | --- | --- |
+| `manifest` | Complete moq-json snapshot | Join and scene changes |
+| `assets/{sha256}` | One finished group of raw chunks | Missing geometry and LOD upgrades |
+| `state` | Binary frames, keyframe first in each group | Live poses, normally 30 Hz |
+| `status` | Complete moq-json snapshot | Telemetry and control acknowledgement |
+
+Use `Timescale::MICRO` (microseconds). Both snapshots use deflate and
+`with_deltas(false)`. The JSON examples show decoded values. All numbers must be
+finite, all IDs unique within their collection and all references resolved.
+`?` marks an optional field, omitted when absent. Stage names, agent IDs and
+pilot IDs are nonempty single MoQ path segments. Camera IDs such as `arm/wrist`
+are opaque strings.
+
+## Manifest
+
+Use right-handed Y-up metres throughout, including geometry, poses and IK targets.
+Cameras look along local −Z with +Y up. For a right-handed Z-up source map
+`(x,y,z)` to `(x,z,-y)` and change rotation basis accordingly.
+`Vec3` is an XYZ triple, `Box` is `{ min: Vec3, max: Vec3 }` with ordered
+corners. A `Transform` is `{ pos: Vec3, quat: [x,y,z,w], uniformScale: number }`
+with a unit quaternion and positive scale. Apply scale, then rotation, then translation.
+The identity is `{"pos":[0,0,0],"quat":[0,0,0,1],"uniformScale":1}`.
+
+```ts
+Manifest = {
+  version: 1
+  revision: u32
+  bounds: Box
+  targetHz: number
+  cameraPolicy: { defaultCamera: string, allowFreeCam: boolean, freeCamBounds?: Box }
+  assets: { [assetId: string]: { kind: "glb" | "spz", lods: { coarse?: AssetRef, fine: AssetRef } } }
+  environment: {
+    splatAssetId?: string, transform?: Transform, skyColor?: Vec3, ambientIntensity?: number
+    directionalLight?: { direction: Vec3, color: Vec3, intensity: number }
+  }
+  entities: Array<{
+    id: u32, name: string, parentId?: u32, assetId?: string
+    kind: "static" | "dynamic" | "robot" | "screen"
+    proxyBox?: Box, initialTransform: Transform
+    controllable?: { agentId: string, kind: "ik_target" | "drive", bounds?: Box }
+  }>
+  cameras: Array<{
+    id: string, label: string, entityId?: u32, localOffset?: Transform
+    fovDeg: number, near: number, far: number
+  }>
+  videoTextures: Array<{
+    id: string, targetEntityId: u32, meshName?: string, broadcast: string
+    rendition?: string, aspect?: number, frustumCameraId?: string
+  }>
+}
+AssetRef = { track: string, sha256: string, bytes: number }
+```
+
+- Start at revision 1 and increase on each change within the broadcast session.
+  `bounds` encloses the stage. `targetHz` is the positive state rate, normally 30.
+- Allow up to 256 assets, 4096 entities and 1–64 cameras. Entities reference GLB
+  meshes. Their optional local `proxyBox` can stand in while geometry loads.
+  Parents form an acyclic hierarchy. Parts sharing an agent ID share one robot,
+  command kind, workspace and lease. IK bounds are in stage space.
+- The environment references an SPZ asset with an optional world transform
+  (default identity). Colors are linear RGB triples in [0,1]. Light direction
+  points along the rays and intensities are nonnegative.
+- Start on `defaultCamera` (a camera ID). Only allow orbit/fly when
+  `allowFreeCam` is true, clamped to `freeCamBounds` if supplied. Camera
+  projection uses vertical FOV in degrees (0 < FOV < 180) and clip distances
+  in metres (0 < near < far).
+- Bind a live `.hang` broadcast path on the same connection to a target's named
+  mesh or default screen material. With `frustumCameraId`, use a billboard on
+  that camera's frustum. Optional `rendition` selects a video rendition and
+  `aspect` gives width/height, otherwise use the source aspect. Limit active
+  video decoders to four and close them when idle.
+
+## Asset transfer
+
+`sha256` is the 64 lowercase hex digits of SHA-256 over the exact file bytes.
+`track` must equal `assets/` followed by that digest. `bytes` is a positive
+integer, at most 4 MiB for coarse or 24 MiB for fine. Serve each track on
+demand or retain its one finished group. Use no publisher age limit
+(`max_age: None`) for immutable assets. Each frame carries 1–65536 raw bytes.
+Concatenate in frame order with no prefixes. Stop on excess bytes, require
+group completion and exact length, then verify the digest **before decoding**.
+
+Subscribe to coarse before fine and give coarse higher priority. Replace proxies
+as each LOD becomes ready. GLB files must be self-contained glTF 2.0 binaries
+with embedded buffers and images. Reject external URIs before any resource
+fetch. SPZ files contain baked Gaussian splats.
+
+## State
+
+Each MoQ frame is one packed little-endian message. Use `max_age: 1 s`.
+Offsets below are relative to each structure. All floats are IEEE 754 binary32.
+Flags use bit 0 only, with all other bits zero.
+
+| Structure | Offset | Type | Field |
+| --- | ---: | --- | --- |
+| Header (20 bytes) | 0 | u8 | version = 1 |
+| | 1 | u8 | flags (keyframe) |
+| | 2 | u16 | reserved = 0 |
+| | 4 | u32 | manifestRevision |
+| | 8 | u64 | timestampUs, monotonic producer session time |
+| | 16 | u16 | entityCount |
+| | 18 | u16 | cameraCount |
+| Entity (32 bytes) | 0 | u32 | entityId |
+| | 4 | f32[3] | pos |
+| | 16 | i16[4] | quat |
+| | 24 | f32 | uniformScale |
+| | 28 | u32 | flags (visible) |
+| Camera (36 bytes) | 0 | u16 | cameraIndex, zero-based in manifest order |
+| | 2 | u16 | flags (directorActive) |
+| | 4 | f32[3] | pos |
+| | 16 | i16[4] | quat |
+| | 24 | f32 | fovDeg |
+| | 28 | f32 | near |
+| | 32 | f32 | far |
+
+Read the header, then all entities, then all cameras. Before allocating records,
+reject wrong versions, counts above 4096 or 64 respectively, and lengths other
+than `20 + 32 * entityCount + 36 * cameraCount` bytes (including trailing data).
+Reject invalid reserved bits, duplicate or unknown IDs/indices and invalid values.
+
+Normalize XYZW before encoding. Multiply each component by 32767 and round to
+nearest integer, ties away from zero. Decode by dividing by 32767 and
+renormalizing the four components together. Reject −32768 and the zero vector.
+Rotations q and −q are equivalent. For interpolation, choose the closer sign.
+
+1. Start each group with a full keyframe, at least once per second and on wake
+   or revision change. Include every dynamic entity and robot, plus every other
+   streamed entity and every independently streamed camera. The keyframe
+   defines the streamed sets for that group. Only apply a group with the matching
+   manifest revision. Buffer at most the current group while waiting or skip it.
+   After loss, a revision change or a malformed frame, wait for a matching keyframe.
+2. Every streamed record is an absolute **world** pose. Never compound a parent
+   or camera offset onto it. For unstreamed entities compose the parent's current
+   world transform with `initialTransform`. For cameras absent from the keyframe
+   compose the attached entity's world transform with `localOffset`. Missing
+   parents, attachments and offsets act as identity.
+3. Deltas replace only included records. Keep all omitted values until replaced
+   or the next keyframe. Send a record when displacement exceeds 0.0005 m or
+   rotation exceeds 0.05° **since its last sent value**, so small movements
+   accumulate. Use Euclidean distance and the shortest rotation angle
+   `2 acos(min(1, abs(dot(q1,q2))))` in radians, converted to degrees.
+   Normalize and compute this angle in float64 to resolve the threshold.
+   Also send changes to scale, visibility, projection or director selection.
+   At most one camera is director-active. Send both changed flags for a cut
+   and snap to the new view when following the director. To cut to a camera
+   outside the streamed set, start a new group with that camera active in
+   the keyframe.
+
+## Status and control
+
+[Status](fixtures/status.json) reports the observed tick rate (zero when parked),
+whether live demand exists, parking state, an estimated equivalent 1080p30 H.264
+rate in decimal kilobits/s, and a lease per controllable agent.
+
+```ts
+Status = {
+  tickHz: number, demand: boolean, parked: boolean, equivalentVideoKbps: number
+  agents: { [agentId: string]: {
+    mode: "autonomous" | "piloted", pilotId?: string, estopped?: boolean
+    sequence?: number, timestamps?: [Timestamp], workspaceClamped?: boolean
+  } }
+}
+Timestamp = { label: "sent", ts: number }
+```
+
+For stage `bay`, Alice controls the arm by publishing
+`viewer/stage/bay/arm/alice`. Generally use
+`viewer/stage/{stageName}/{agentId}/{pilotId}`, track `control`, maximum age
+250 ms. Send **one UTF-8 JSON object in one frame per finished group**.
+Each [command](fixtures/control.json) has `type`, `sequence` (increasing positive
+JSON safe integer per publication) and `timestamps`, exactly
+one entry like `[{"label":"sent","ts":1250000}]`. Use the viewer's monotonic
+clock in microseconds (nonnegative JSON safe integer). Reject extra entries,
+fields or other labels before echoing the timestamp.
+
+| Type | Additional fields and effect |
+| --- | --- |
+| `ik_target` | Numeric `x,y,z` in stage metres and `gripper` from 0 (open) to 1 (closed). Clamp to the safe workspace and report `workspaceClamped`. |
+| `drive` | Numeric `linear` (forward positive) and `angular` (positive about +Y). Clamp normalized axes to [−1,1]. |
+| `estop` | Hold zero motion and set `estopped`. Ignore movement while stopped. |
+| `reset_estop` | Clear the stop. Require fresh movement input. |
+| `respawn` | Reset the robot and clear the stop. |
+
+- The first valid command for an available agent takes its exclusive lease.
+  Reject malformed, stale, duplicate and wrong-kind commands. Bind ownership to
+  **(pilotId, publisher identity)** using the actual publishing instance.
+  A second publisher copying a visible pilot ID cannot command, renew or release
+  that lease. Spectators read status. While piloted, include the pilot ID and
+  echo the latest accepted sequence and timestamps unchanged. Measure RTT on
+  the viewer's own clock. Omitted booleans mean false.
+- Repeat current input every 250 ms with a fresh sequence and timestamps.
+  While stopping, send `estop` on every heartbeat until status confirms
+  `estopped` for this lease. Keep heartbeating with `estop` while stopped.
+  Send reset or respawn once, then heartbeat with the current safe input.
+  Time out after 1 s without a valid heartbeat or 30 s of unchanged input
+  (ignore sequence and timestamps). Measure both deadlines on the producer's
+  monotonic clock. Stop publishing on idle, pause, hide or teardown.
+- Release immediately when the owning publication closes. There is no release
+  message. On release or expiry, clear the stop, pending input and pilot fields,
+  return smoothly to autonomy and prevent unchanged heartbeats from reclaiming
+  an idle lease.
+
+## Demand
+
+Step physics and publish state while anyone subscribes to `state`, `status`
+or any producer-owned camera video track such as `stage/bay/cam/wrist.hang`.
+Render camera video only while that feed is watched. Park with zero such
+subscriptions, even if manifest, assets or control are in use. Keep lease
+deadlines running. Resume with a fresh keyframe when demand returns.
+
+## Offline conformance
+
+Run `bun test stage/fixtures/verify.test.ts` from the repository root or run
+`just ci`. All fixtures are local. The JSON files contain decoded snapshots
+and an array of separate commands. The status sample follows Alice's IK target
+and Bob's drive and stop, before his reset and respawn.
+
+- [State vectors](fixtures/state-vectors.json) pair each binary filename and
+  exact byte count with the decoded header, records, signed `quatI16` and
+  normalized `quat`. Compare normalized components with floating-point tolerance.
+  Each invalid row provides a complete message to reject as inline `hex`
+  or a binary `file`. The overflow messages have the exact declared length.
+- [Chunk lengths](fixtures/chunks.json) split each `{lod}.{kind}` fixture in
+  order. The manifest supplies its digest and total. The synthetic GLBs contain
+  a triangle and a quad. Padded JSON places the fine GLB's vertex bytes in the
+  second frame. The SPZs contain one and two synthetic splats.
+
+## Live results
+
+Measured bitrate savings (pending live acceptance, excluding one-time assets)
+
+| Scene | Steady state kbps | Active video kbps | Coarse / fine MB | Equivalent 1080p30 H.264 kbps | Savings |
+| --- | --- | --- | --- | --- | --- |
+| MuJoCo | — | — | — | — | — |
+| Godot 4 | — | — | — | — | — |
+
+Demo screenshots of both scenes are pending live acceptance.

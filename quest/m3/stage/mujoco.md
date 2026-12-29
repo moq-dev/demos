@@ -6,7 +6,7 @@ Ship a headless CPU MuJoCo robotics producer (`stage/mujoco/`, `moq-stage-mujoco
 
 ## Plan
 
-Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`godot.md`](/quest/m3/stage/godot.md) once [`contract.md`](/quest/m3/stage/contract.md) lands; live browser verification against `<moq-stage>`, review screenshots, measured bitrate tables, and root `README.md` linking run in [`acceptance.md`](/quest/m3/stage/acceptance.md).
+Runs in parallel with [`viewer.md`](/quest/m3/stage/viewer.md) and [`godot.md`](/quest/m3/stage/godot.md). Live browser verification against `<moq-stage>`, review screenshots, measured bitrate tables, and root `README.md` linking run in [`acceptance.md`](/quest/m3/stage/acceptance.md).
 
 Implementation guidance:
 - **Package & runtime (`stage/mujoco/`):**
@@ -31,12 +31,8 @@ Implementation guidance:
   - `--video-broadcast <path>`: declare an existing live `.hang` broadcast (e.g. a webcam via `moq.pub` or synthetic test stream) in `manifest.videoTextures` bound to the bay's 3D monitor mesh—requires zero OpenGL/EGL or video encoder inside MuJoCo.
   - `--camera-video`: render the robot's wrist/front camera offscreen at 320×240 @ 15 fps strictly while watched (`track.demand()`), encode Annex-B H.264 in software (`av` / libx264 zerolatency), publish via `moq.media.TrackProducer.video` on `stage/{name}/cam/wrist.hang`, and bind it in `manifest.videoTextures` onto the bay monitor and wrist frustum.
 - **Checks, dev recipes & relay smoke verification:**
-  - Wire offline Python checks (`ruff`, `pyright`, `pytest` covering bidirectional coordinate conversion, binary `state` and JSON compatibility with `stage/fixtures/` golden vectors from [`contract.md`](/quest/m3/stage/contract.md), lease arbitration/hijack prevention/idle timeout/estop-clear/watchdog handback, and demand parking including camera video demand) into `justfile` (`just check-stage`, called from `just check`, plus `just stage-mujoco`). Follow `carla/sim/tests/conftest.py` by stubbing `moq` and `mujoco` in unit tests so `just ci` runs offline without the MuJoCo/MoQ venv.
+  - Wire offline Python checks (`ruff`, `pyright`, `pytest` covering bidirectional coordinate conversion, binary `state` and JSON compatibility with `stage/fixtures/` golden vectors from [the Stage v1 contract](/stage/README.md), lease arbitration/hijack prevention/idle timeout/estop-clear/watchdog handback, and demand parking including camera video demand) into `justfile` (`just check-stage`, called from `just check`, plus `just stage-mujoco`). Follow `carla/sim/tests/conftest.py` by stubbing `moq` and `mujoco` in unit tests so `just ci` runs offline without the MuJoCo/MoQ venv.
   - Exercise `moq-stage-mujoco` against a local `moq-relay` verifying live `manifest`, SHA-256 `assets/{sha256}`, 30 Hz binary `state` keyframes/deltas, `status`, demand park/wake, exclusive teleop lease round-trips, and both `--video-broadcast` and `--camera-video` tracks cleanly (real browser `<moq-stage>` visual verification, screenshots, and `stage/README.md` bitrate benchmarks run in [`acceptance.md`](/quest/m3/stage/acceptance.md)).
-
-## Required
-
-- [Define Stage v1 wire specification and golden binary/JSON test vectors](/quest/m3/stage/contract.md) - defines the Stage v1 wire contract and `stage/fixtures/` golden vectors targeted here
 
 ## Related
 
