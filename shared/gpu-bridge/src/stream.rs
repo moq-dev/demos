@@ -113,6 +113,10 @@ struct Planned {
 
 impl Stream {
 	pub fn spawn(name: String, output: Arc<Output>) -> Result<Arc<Self>> {
+		// No C producer can register one, and naming the thread after it would panic.
+		if name.contains('\0') {
+			bail!("stream name {name:?} contains NUL");
+		}
 		let (work, receiver) = mpsc::channel();
 		let stream = Arc::new(Self {
 			name,

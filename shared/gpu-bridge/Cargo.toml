@@ -49,6 +49,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 ash = "0.38"
 # Decode RADV test packets on hosts without NVDEC. Never linked by the appliance.
 moq-video = { version = "0.22.11", default-features = false, features = ["openh264"] }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 # Each test owns the directory its socket and lock file live in.
 tempfile = "3"
 

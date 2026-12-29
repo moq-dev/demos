@@ -263,6 +263,9 @@ impl Teleop {
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use serde_json::{Value, json};

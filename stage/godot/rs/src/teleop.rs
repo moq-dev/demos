@@ -223,6 +223,9 @@ pub fn release(agent: &str) -> Value {
 }
 
 #[cfg(test)]
+mod model;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	fn viewer(identity: &str) -> Viewer {

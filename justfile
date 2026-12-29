@@ -117,6 +117,13 @@ gpu-bridge-check:
     cargo clippy --all-targets -- -D warnings
     cargo test
 
+# Check the pure-Rust FFI config, lease and protocol tests for undefined behavior. Not part of just ci.
+[working-directory("shared/gpu-bridge")]
+gpu-bridge-miri:
+    MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" CARGO_TARGET_DIR=target/miri \
+        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
+        protocol:: capacity:: ffi::model:: --skip ffi::model::lifecycle_matches_its_model
+
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-gpu:
     ./gpu.sh cargo test --locked --test gpu -- --ignored
