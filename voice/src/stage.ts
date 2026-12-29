@@ -116,8 +116,12 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		button.disabled = idle && (!session.configured.peek() || !agent || agent.busy || agent.budget_exhausted);
 		const log = session.log.peek();
 		const lead = log?.bufferLead ?? 0;
+		freeze.hidden = state !== "live";
 		freeze.disabled =
-			state !== "live" || !log || !freezeEnabled(log.isReplying, lead) || session.freezeRemaining.peek() !== undefined;
+			state !== "live" ||
+			!log ||
+			!freezeEnabled(log.isReplying, lead, log.replyFinished) ||
+			session.freezeRemaining.peek() !== undefined;
 		freeze.textContent =
 			session.freezeRemaining.peek() === undefined
 				? "Freeze network 3s"
@@ -175,6 +179,7 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		value.textContent = `+${lead.toFixed(1)}s buffered ahead`;
 		progress.value = Math.min(BUFFER_LEAD_WINDOW_SECS, lead);
 		progress.setAttribute("aria-valuetext", `${lead.toFixed(1)} seconds buffered ahead`);
+		controls();
 		transcript?.(session.transcript.peek(), log, live);
 	};
 	draw();

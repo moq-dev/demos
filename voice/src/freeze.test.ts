@@ -8,6 +8,7 @@ describe("network freeze gate", () => {
 		expect(freezeEnabled(true, 2.99)).toBe(false);
 		expect(freezeEnabled(true, 3)).toBe(true);
 		expect(freezeEnabled(true, 8)).toBe(true);
+		expect(freezeEnabled(false, 0.5, true)).toBe(true);
 	});
 
 	test("rejects invalid or repeated durations", () => {

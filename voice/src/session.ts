@@ -341,6 +341,9 @@ export class VoiceSession {
 		this.#forwarder = forwarder;
 		if (forwarder) {
 			call.watch(forwarder.remaining, (remaining) => this.#freezeRemaining.set(remaining));
+			call.watch(forwarder.finished, (finished) => {
+				if (finished) log.replyFinished = true;
+			});
 			call.cleanup(() => {
 				this.#forwarder = undefined;
 				this.#freezeRemaining.set(undefined);
@@ -453,6 +456,7 @@ export class VoiceSession {
 			}
 			if (liveAt === undefined) {
 				cancelPickup();
+				log.replyFinished = false;
 				const start = performance.now();
 				liveAt = start;
 				this.#state.set("live");

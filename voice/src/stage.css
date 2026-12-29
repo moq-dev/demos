@@ -146,6 +146,7 @@ p {
 	display: flex;
 	flex: none;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: 1rem;
 }
 
@@ -180,6 +181,10 @@ p {
 	border-color: transparent;
 	opacity: 0.5;
 	cursor: not-allowed;
+}
+
+.voice__freeze {
+	padding-inline: 1rem;
 }
 
 .voice__clock {
