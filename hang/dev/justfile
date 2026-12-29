@@ -18,7 +18,7 @@ default: auth-key
 	trap 'exit 143' TERM
 	just auth &
 	just root &
-	(cd ../.. && exec just hang-dev) &
+	(cd ../.. && exec just hang-dev </dev/null) &
 	wait -n
 
 # Run a localhost root relay server with authentication.
