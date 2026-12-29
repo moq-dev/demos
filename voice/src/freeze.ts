@@ -80,6 +80,7 @@ export class ReplyForwarder {
 	async #mirror(scope: Effect, remote: Net.Broadcast.Consumer): Promise<void> {
 		const route = this.#origin.route(this.#name, { hidden: true });
 		const producers = new Map<string, Net.Track.Producer>();
+		let currentMedia: string | undefined;
 		const tracks = remote.tracks();
 		scope.cleanup(() => {
 			tracks.close();
@@ -110,14 +111,11 @@ export class ReplyForwarder {
 					event.type === "track" &&
 					!CONTROL_TRACKS.has(event.name) &&
 					event.name !== "catalog.json"
-				)
+				) {
+					currentMedia = event.name;
 					this.#finished.set(false);
-				if (
-					event.kind === "finished" &&
-					event.type === "track" &&
-					!CONTROL_TRACKS.has(event.name) &&
-					event.name !== "catalog.json"
-				)
+				}
+				if (event.kind === "finished" && event.type === "track" && event.name === currentMedia)
 					this.#finished.set(true);
 				// Wait until all initial tracks are mirrored before making the local route visible. This
 				// prevents the player from racing a later catalog event and losing a control track.
@@ -135,7 +133,7 @@ export class ReplyForwarder {
 		source: Net.Track.Consumer,
 		target: Net.Track.Producer,
 	): Promise<void> {
-		const subscriber = source.subscribe({ ranges: [{}] }).ordered();
+		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
 		try {
 			for (;;) {
 				if (scope.abort.aborted || this.#closed) return;

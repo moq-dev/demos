@@ -341,9 +341,7 @@ export class VoiceSession {
 		this.#forwarder = forwarder;
 		if (forwarder) {
 			call.watch(forwarder.remaining, (remaining) => this.#freezeRemaining.set(remaining));
-			call.watch(forwarder.finished, (finished) => {
-				if (finished) log.replyFinished = true;
-			});
+			call.watch(forwarder.finished, (finished) => (log.replyFinished = finished));
 			call.cleanup(() => {
 				this.#forwarder = undefined;
 				this.#freezeRemaining.set(undefined);
