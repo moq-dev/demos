@@ -3,6 +3,7 @@
 import { parseArgs } from "node:util";
 import * as Playwright from "playwright";
 import { chromiumEnvironment } from "../shared/test/chromium.ts";
+import { awaitPropagation } from "../shared/test/propagation.ts";
 import * as Broadcast from "./lib/broadcast.ts";
 
 const usage = `usage: bun smoke.ts <pub-origin> <watch-origin> [options], such as https://new.moq.pub https://new.moq.watch
@@ -79,8 +80,10 @@ async function open(browser: Playwright.Browser, name: string, url: URL): Promis
 	});
 	page.on("console", (message) => {
 		const text = redact(message.text());
-		if (message.type() === "error" && text !== UNLOAD)
-			errors.push(`${name}: ${text} (${redact(message.location().url)})`);
+		const source = message.location().url;
+		// Chromium asks for this on a page that names no icon, and Vite has none to serve.
+		const icon = URL.canParse(source) && new URL(source).pathname === "/favicon.ico";
+		if (message.type() === "error" && text !== UNLOAD && !icon) errors.push(`${name}: ${text} (${redact(source)})`);
 		log.push(`${message.type()}: ${text}`);
 		if (log.length > 100) log.shift();
 	});
@@ -94,6 +97,7 @@ async function open(browser: Playwright.Browser, name: string, url: URL): Promis
 			loaded.push(new URL(url, location.href).href);
 		};
 	});
+	await awaitPropagation(page, url.origin);
 	await page.goto(url.href);
 	return page;
 }

@@ -3,6 +3,7 @@
 // B opens its link, as a second tab would. Run locally with `just hang-smoke` or pass a deployed origin.
 import * as Playwright from "playwright";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
+import { awaitPropagation } from "../../../shared/test/propagation.ts";
 import { isRenderError } from "./console.ts";
 
 const target = process.argv[2];
@@ -55,6 +56,7 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 		// A returning guest's saved name, so the other page can tell this one apart.
 		localStorage.setItem("settings.account.name", name);
 	}, name);
+	await awaitPropagation(page, target.origin);
 	let stale: Error | undefined;
 	if (expected !== undefined) {
 		// A location can serve either build until the deploy reaches all of its machines, so refetch the page
