@@ -98,7 +98,9 @@ export class ReplyForwarder {
 			route.broadcast.removeTrack(name);
 		};
 		const forward = (name: string, producer: Net.Track.Producer) => {
-			scope.run((child) => child.spawn(() => this.#forwardTrack(child, name, remote.track(name), producer)));
+			scope.run((child) =>
+				child.spawn(() => this.#forwardTrack(child, name, remote.track(name), producer, () => cleanup(name, producer))),
+			);
 		};
 		const ensure = async (name: string, info?: Net.Track.Info) => {
 			if (this.#closed || scope.abort.aborted || producers.has(name) || pending.has(name)) return;
@@ -163,6 +165,7 @@ export class ReplyForwarder {
 		name: string,
 		source: Net.Track.Consumer,
 		target: Net.Track.Producer,
+		onEnd: () => void,
 	): Promise<void> {
 		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
 		try {
@@ -177,11 +180,13 @@ export class ReplyForwarder {
 					} catch {
 						/* already closed */
 					}
+					onEnd();
 					return;
 				}
 				if (!group) {
 					target.finish();
 					if (!CONTROL_TRACKS.has(name)) this.#finished.set(true);
+					onEnd();
 					return;
 				}
 				let output: Net.Group.Producer | undefined;
