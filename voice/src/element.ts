@@ -3,9 +3,9 @@ import { Net } from "@moq/publish";
 import { Derived, Signal } from "@moq/signals";
 import { create } from "@moq-demos/ui/dom";
 import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
+import { parseSameOriginUrl } from "./lib";
 import { VoiceSession } from "./session";
 import { mountStage } from "./stage";
-import { parseSameOriginUrl } from "./lib";
 import css from "./stage.css?inline";
 
 type Turnstile = {
@@ -123,7 +123,10 @@ export default class MoqVoice extends EmbedElement {
 				this.#tokenUrl.set(
 					newValue === null
 						? undefined
-						: window.location.origin === "null" && newValue.startsWith("/")
+						: window.location.origin === "null" &&
+								newValue.startsWith("/") &&
+								newValue[1] !== "/" &&
+								newValue[1] !== "\\"
 							? newValue
 							: parseSameOriginUrl(newValue, window.location.origin).href,
 				);
@@ -132,8 +135,7 @@ export default class MoqVoice extends EmbedElement {
 				throw error;
 			}
 			this.refuse(name, false);
-		}
-		else if (name === "full") this.compact = newValue === null;
+		} else if (name === "full") this.compact = newValue === null;
 	}
 }
 

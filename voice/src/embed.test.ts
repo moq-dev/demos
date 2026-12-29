@@ -10,16 +10,10 @@ test("the embed entry is headless: it loads without a DOM and registers nothing"
 	expect(Object.keys(pkg.exports)).toEqual([".", "./element", "./embed", "./cat", "./lib", "./worker"]);
 	expect(typeof HTMLElement).toBe("undefined");
 	const embed = await import("@moq/demo-voice/embed");
-	expect(Object.keys(embed).sort()).toEqual([
-		"CallLog",
-		"SESSION_ID",
-		"STATUS",
-		"Timeline",
-		"VoiceSession",
-		"agent",
-		"align",
-		"caller",
-	]);
+	const lib = await import("@moq/demo-voice/lib");
+	expect(Object.keys(embed).sort()).toEqual(
+		["CallLog", "Timeline", "VoiceSession", "align", ...Object.keys(lib)].sort(),
+	);
 });
 
 const at = Net.Time.Timestamp.unscaled(0n);
