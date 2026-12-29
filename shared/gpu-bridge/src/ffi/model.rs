@@ -382,7 +382,7 @@ enum Fd {
 enum Op {
 	OpenBridge(BridgeFlaw, Option<(u32, u32)>),
 	/// Measuring needs a GPU once a camera opens, so only open and close it.
-	OpenProbe,
+	OpenProbe(u32, u32),
 	CloseBridge,
 	OpenCamera {
 		flaw: CameraFlaw,
@@ -413,7 +413,7 @@ fn op() -> impl Strategy<Value = Op> {
 		1 => prop_oneof![
 			(Just(0), 1..=u32::MAX, any::<u32>()),
 			(Just(0), any::<u32>(), 1..=u32::MAX),
-			(Just(2), 1..=u32::MAX, any::<u32>()),
+			(Just(2), Just(0), Just(0)),
 			(3..=u32::MAX, any::<u32>(), any::<u32>()),
 		].prop_map(|(mode, hd, sd)| BridgeFlaw::Capacity(mode, hd, sd)),
 	];
@@ -444,7 +444,7 @@ fn op() -> impl Strategy<Value = Op> {
 	};
 	prop_oneof![
 		4 => (bridge, any::<Option<(u32, u32)>>()).prop_map(|(flaw, capacity)| Op::OpenBridge(flaw, capacity)),
-		1 => Just(Op::OpenProbe),
+		1 => (0..3u32, 0..3u32).prop_map(|(hd, sd)| Op::OpenProbe(hd, sd)),
 		1 => Just(Op::CloseBridge),
 		8 => (camera, 0..2usize, prop_oneof![6 => Just(1u8), 1 => Just(2u8)], prop::collection::vec((fd(), fd()), 1..5))
 			.prop_map(|(flaw, stream, device, slots)| Op::OpenCamera { flaw, stream, device, slots }),
@@ -467,9 +467,9 @@ impl Harness {
 	fn step(&mut self, op: Op) -> Result<(), TestCaseError> {
 		match op {
 			Op::OpenBridge(flaw, capacity) => self.open_bridge(flaw, capacity),
-			Op::OpenProbe => {
+			Op::OpenProbe(hd, sd) => {
 				if self.bridge.is_null() {
-					self.open_bridge(BridgeFlaw::Capacity(2, 0, 0), None)?;
+					self.open_bridge(BridgeFlaw::Capacity(2, hd, sd), None)?;
 					self.close_bridge()?;
 				}
 				Ok(())
@@ -553,7 +553,8 @@ impl Harness {
 			BridgeFlaw::LongSocket => cfg.socket = long.as_ptr(),
 			BridgeFlaw::Capacity(mode, hd, sd) => {
 				(cfg.capacity_mode, cfg.hd, cfg.sd) = (mode, hd, sd);
-				valid = (mode, hd, sd) == (2, 0, 0);
+				// A probe needs a ceiling. `OpenProbe` is what gives it one.
+				valid = mode == 2 && (hd, sd) != (0, 0);
 			}
 		}
 		let ptr = if null { std::ptr::null() } else { &raw const cfg };
