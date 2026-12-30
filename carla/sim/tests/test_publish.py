@@ -193,60 +193,49 @@ def test_status_omits_only_the_collision_a_truck_has_not_had() -> None:
     assert "motion" in payload
 
 
-def test_a_closed_status_track_fails_the_session() -> None:
+@pytest.fixture
+def publisher() -> publish.StatusPublisher:
+    def publish_track(name, info):
+        assert name == "status"
+        assert info.timescale == 1_000_000
+        return SimpleNamespace(demand=SimpleNamespace)
+
+    return publish.StatusPublisher(SimpleNamespace(publish_track=publish_track))
+
+
+def test_status_ticks_increase_across_a_snapshot_group_boundary(publisher) -> None:
+    # The stub clock stays at zero for more than 256 distinct updates.
+    for sequence in range(300):
+        publisher.publish({"sequence": sequence})
+
+    assert publisher._producer.timestamps == [moq.Timestamp(tick, 1_000_000) for tick in range(300)]
+
+
+def test_status_preserves_submillisecond_clock_progress_after_a_tie(publisher) -> None:
+    clock = iter(
+        [
+            moq.Timestamp(7, 1_000),
+            moq.Timestamp(7_000, 1_000_000),
+            moq.Timestamp(7_042, 1_000_000),
+            moq.Timestamp(7_123_999, 1_000_000_000),
+        ]
+    )
+    publisher._catalog.now = lambda: next(clock)
+    for sequence in range(4):
+        publisher.publish({"sequence": sequence})
+
+    assert publisher._producer.timestamps == [moq.Timestamp(tick, 1_000_000) for tick in (7_000, 7_001, 7_042, 7_123)]
+
+
+def test_a_closed_status_track_fails_the_session(publisher) -> None:
     """Status republishes on a timer, so a swallowed failure would spin forever."""
 
     def closed(_payload: object, _timestamp: object) -> None:
         raise moq.Error("track closed")
 
-    publisher = publish.StatusPublisher.__new__(publish.StatusPublisher)
-    publisher._catalog = SimpleNamespace(now=lambda: SimpleNamespace(value=0, scale=1_000))
-    publisher._producer = SimpleNamespace(update=closed)
-
+    publisher._producer.update = closed
     with pytest.raises(moq.Error):
         publisher.publish({})
-
-
-class RecordingProducer:
-    def __init__(self) -> None:
-        self.updates: list[tuple[object, object]] = []
-
-    def update(self, payload: object, timestamp: object) -> None:
-        self.updates.append((payload, timestamp))
-
-
-def publisher_with_clock(*timestamps: object) -> tuple[publish.StatusPublisher, RecordingProducer]:
-    producer = RecordingProducer()
-    clock = iter(timestamps)
-    publisher = publish.StatusPublisher.__new__(publish.StatusPublisher)
-    publisher._catalog = SimpleNamespace(now=lambda: next(clock))
-    publisher._producer = producer
-    return publisher, producer
-
-
-def test_status_timestamps_strictly_increase_for_frozen_clock() -> None:
-    publisher, producer = publisher_with_clock(*[SimpleNamespace(value=42, scale=1_000_000)] * 300)
-
-    for _ in range(300):
-        publisher.publish({})
-
-    ticks = [timestamp.value for _, timestamp in producer.updates]
-    assert [timestamp.scale for _, timestamp in producer.updates] == [1_000_000] * 300
-    assert ticks == list(range(42, 342))
-
-
-def test_status_timestamps_convert_scale_and_survive_submillisecond_bursts() -> None:
-    publisher, producer = publisher_with_clock(
-        SimpleNamespace(value=7, scale=1_000),
-        SimpleNamespace(value=7, scale=1_000),
-        SimpleNamespace(value=7, scale=1_000),
-    )
-
-    for _ in range(3):
-        publisher.publish({})
-
-    assert [timestamp.value for _, timestamp in producer.updates] == [7_000, 7_001, 7_002]
-    assert [timestamp.scale for _, timestamp in producer.updates] == [1_000_000] * 3
 
 
 class Scripted:

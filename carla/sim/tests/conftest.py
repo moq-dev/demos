@@ -31,12 +31,14 @@ class SnapshotProducer:
     def __init__(self, broadcast: object, track: SimpleNamespace) -> None:
         self.track = track
         self.values: list[object] = []
+        self.timestamps: list[object] = []
 
     def demand(self) -> object:
         return self.track.demand()
 
     def update(self, value: object, timestamp: object) -> None:
         self.values.append(value)
+        self.timestamps.append(timestamp)
 
 
 moq = ModuleType("moq")
