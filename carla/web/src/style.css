@@ -25,7 +25,10 @@
 	--scrim: var(--_scrim);
 	font-family: var(--_font-sans);
 	color: var(--text);
-	min-width: 320px;
+	box-sizing: border-box;
+	min-inline-size: 0;
+	width: 100%;
+	max-inline-size: 100%;
 	display: flex;
 	flex-direction: column;
 }
@@ -99,6 +102,11 @@ button:disabled {
 	border-color: var(--accent);
 	color: var(--accent);
 }
+.board,
+.map-panel {
+	min-inline-size: 0;
+	width: 100%;
+}
 .map-panel {
 	border: 1px solid var(--line);
 	border-radius: 8px;
@@ -109,7 +117,7 @@ button:disabled {
 	/* The aerial's aspect ratio, so the image fills the map with no bare bands. */
 	aspect-ratio: 16 / 9;
 	width: 100%;
-	min-height: 320px;
+	min-height: min(320px, 65dvh);
 	max-height: calc(100dvh - 8rem);
 	background-color: var(--map-bg);
 	background-image:
@@ -474,10 +482,92 @@ button:disabled {
 	background: var(--accent);
 	border: 1px solid var(--accent);
 }
+.truck[data-active="true"] .control-btn {
+	color: var(--_ink);
+	background: color-mix(in srgb, var(--danger) 20%, var(--panel));
+	border-color: var(--danger);
+}
 .respawn-btn {
 	background: transparent;
 	color: var(--text);
 	border: 1px solid var(--line);
+}
+.touch-controls {
+	display: none;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+}
+.touch-steer,
+.touch-pedals {
+	display: grid;
+	gap: 6px;
+	touch-action: none;
+}
+.touch-steer {
+	grid-template-columns: repeat(2, minmax(56px, 1fr));
+	align-self: end;
+}
+.touch-pedals {
+	grid-template-columns: repeat(2, minmax(56px, 1fr));
+}
+.touch-gas {
+	grid-column: 1 / -1;
+}
+.touch-btn {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2px;
+	min-width: 56px;
+	min-height: 56px;
+	padding: 6px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--_surface-2);
+	color: var(--_ink);
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	transition:
+		background-color 60ms ease,
+		border-color 60ms ease;
+}
+.touch-glyph {
+	font-size: 16px;
+	line-height: 1;
+}
+.touch-label {
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	line-height: 1.1;
+}
+.touch-gas {
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.touch-brake {
+	border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.touch-btn[data-pressed="true"] {
+	background: var(--accent);
+	color: var(--on-accent);
+	border-color: var(--accent);
+}
+.touch-brake[data-pressed="true"] {
+	background: var(--danger);
+	color: var(--_bg);
+	border-color: var(--danger);
+}
+.telemetry-pedal-row {
+	display: none;
+}
+.hints-touch {
+	display: none;
 }
 .telemetry {
 	margin-top: 0;
@@ -577,6 +667,7 @@ summary {
 .truck:not([data-focused="true"]) .telemetry,
 .truck:not([data-focused="true"]) .hint,
 .truck:not([data-focused="true"]) .actions,
+.truck:not([data-focused="true"]) .touch-controls,
 .truck:not([data-focused="true"]) .close-btn {
 	display: none;
 }
@@ -662,30 +753,6 @@ kbd {
 		--preview-width: 220px;
 	}
 }
-@media (max-width: 700px) {
-	.body {
-		padding: 16px;
-	}
-	.name-row {
-		flex-wrap: wrap;
-	}
-	.actions {
-		width: 100%;
-		margin: 6px 0 0;
-	}
-	.actions button {
-		flex: 1;
-	}
-
-	.metric:nth-child(-n + 2) {
-		border-bottom: 1px solid var(--line);
-	}
-	.guide-key {
-		flex-wrap: wrap;
-		gap: 10px;
-	}
-}
-
 .pedal-track {
 	position: relative;
 	display: block;
@@ -791,51 +858,164 @@ kbd {
 .truck:not([data-focused="true"]) .name {
 	font-size: 13px;
 }
+
 @media (max-width: 700px) {
+	.body {
+		padding: 12px 14px;
+	}
+	.name-row {
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.mode {
+		font-size: 13px;
+		color: var(--text);
+	}
+	.truck[data-active="true"] .mode {
+		color: var(--accent);
+	}
+	.actions {
+		width: 100%;
+		margin: 4px 0 0;
+	}
+	.actions button {
+		flex: 1;
+		padding-inline: 8px;
+		min-height: 40px;
+		white-space: nowrap;
+	}
 	.hud-title {
-		top: 14px;
-		left: 14px;
+		top: 12px;
+		left: 12px;
+		gap: 4px;
 	}
 	.name {
-		font-size: 17px;
+		font-size: 16px;
 	}
-	.hud-pedals {
-		bottom: 16px;
-		left: 14px;
-		width: 95px;
-		gap: 8px;
+	.badge {
+		font-size: 12px;
 	}
-	.metric strong {
-		font-size: 11px;
+	.hud-pedals,
+	.guide-key {
+		display: none;
 	}
-	.metric > span:not(.pedal-track) {
-		font-size: 8px;
+	.telemetry-pedal-row {
+		display: flex;
 	}
 	.hud-motion {
-		bottom: 14px;
-		right: 14px;
-		gap: 8px;
-	}
-	.speed-value {
-		font-size: 38px;
-	}
-	/* biome-ignore lint/style/noDescendingSpecificity: Existing rule order is intentional; newly flagged by Biome 2.6.9. */
-	.speed > span {
-		font-size: 8px;
-	}
-	.gear {
-		width: 28px;
-		height: 34px;
-		font-size: 20px;
-	}
-	.guide-key {
-		bottom: 2px;
-		width: max-content;
-		font-size: 8px;
+		bottom: 12px;
+		right: 12px;
 		gap: 10px;
 	}
-	.body {
-		padding: 12px;
+	.speed-value {
+		font-size: 34px;
+	}
+	.speed > span {
+		font-size: 12px;
+	}
+	.gear {
+		width: 32px;
+		height: 36px;
+		font-size: 20px;
+	}
+	.hint {
+		font-size: 12px;
+		margin-top: 10px;
+	}
+	.diagnostics,
+	.row {
+		font-size: 12px;
+	}
+	.compass,
+	#scale {
+		font-size: 12px;
+	}
+}
+
+@media (max-width: 420px) {
+	.compass {
+		display: none;
+	}
+}
+
+@media (pointer: coarse) {
+	:host(:not([compact])) .close-btn {
+		width: 44px;
+		height: 44px;
+	}
+	.badge,
+	.speed > span,
+	.metric > span:not(.pedal-track),
+	.guide-key,
+	.hint,
+	.diagnostics,
+	.row,
+	.actions button {
+		font-size: 12px;
+	}
+	.hints-keyboard {
+		display: none;
+	}
+	.hints-touch {
+		display: block;
+	}
+	.truck[data-focused="true"] .touch-controls {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 10px;
+		margin-top: 12px;
+	}
+	.actions button {
+		min-height: 44px;
+	}
+}
+
+@media (pointer: coarse) and (min-width: 480px) {
+	.touch-pedals {
+		grid-template-columns: repeat(3, minmax(56px, 1fr));
+	}
+	.touch-gas {
+		grid-column: auto;
+		order: 3;
+	}
+	.touch-brake {
+		order: 2;
+	}
+	.touch-rev {
+		order: 1;
+	}
+}
+
+@media (pointer: coarse) and (max-height: 500px) {
+	:host(:not([compact])) .truck[data-focused="true"] .card {
+		width: min(96vw, 660px);
+		max-height: 96dvh;
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .video-wrap {
+		aspect-ratio: auto;
+		height: clamp(136px, calc(96dvh - 172px), 220px);
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .body {
+		padding: 8px 12px 10px;
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .name-row {
+		flex-wrap: nowrap;
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .actions {
+		width: auto;
+		margin: 0 0 0 auto;
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .actions button {
+		flex: 0 0 auto;
+		min-height: 36px;
+		padding: 6px 12px;
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .touch-controls {
+		margin-top: 8px;
+	}
+	:host(:not([compact])) .truck[data-focused="true"] .hint {
+		margin-top: 6px;
 	}
 }
 
@@ -921,50 +1101,158 @@ kbd {
 	text-align: center;
 	text-shadow: 0 1px 4px #000;
 }
+:host([compact]) .truck[data-focused="true"] .touch-controls {
+	display: none;
+}
+@media (pointer: coarse) {
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .body {
+		inset: 0;
+		left: 0;
+		width: 100%;
+		padding: 6px 8px;
+		gap: 0;
+		transform: none;
+		flex-direction: column;
+		justify-content: flex-end;
+		align-items: stretch;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .name-row {
+		position: absolute;
+		top: 32px;
+		left: 8px;
+		width: auto;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .actions {
+		margin: 0;
+		width: auto;
+	}
+	:host([compact]) .actions button {
+		min-height: 40px;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .name {
+		font-size: 14px;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .touch-controls {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 8px;
+		margin-top: 0;
+		pointer-events: none;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .touch-btn {
+		pointer-events: auto;
+		background: color-mix(in srgb, var(--_bg) 74%, transparent);
+		backdrop-filter: blur(6px);
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .touch-btn[data-pressed="true"] {
+		background: var(--accent);
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .touch-brake[data-pressed="true"] {
+		background: var(--danger);
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .hud-title {
+		top: 6px;
+		left: 8px;
+		flex-direction: row;
+		align-items: center;
+		gap: 6px;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .hud-pedals,
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .hint {
+		display: none;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .close-btn {
+		top: 6px;
+		right: 6px;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .hud-motion {
+		top: 6px;
+		right: 44px;
+		bottom: auto;
+		gap: 6px;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .speed-value {
+		font-size: 20px;
+	}
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .gear {
+		width: 24px;
+		height: 24px;
+		font-size: 14px;
+	}
+}
 @container embed (max-width: 640px) {
 	.truck[data-focused="true"] .hud-title {
-		top: 12px;
-		left: 12px;
-		gap: 3px;
+		top: 10px;
+		left: 10px;
+		gap: 2px;
 	}
 	.truck[data-focused="true"] .name {
 		font-size: 14px;
 	}
+	.truck[data-focused="true"] .badge {
+		font-size: 12px;
+	}
 	.truck[data-focused="true"] .hud-pedals {
-		bottom: 12px;
-		left: 12px;
-		width: 22%;
-		gap: 6px;
-	}
-	.truck[data-focused="true"] .metric > span:not(.pedal-track) {
-		font-size: 8px;
-	}
-	.truck[data-focused="true"] .metric strong {
-		font-size: 11px;
+		display: none;
 	}
 	.truck[data-focused="true"] .hud-motion {
-		right: 12px;
-		bottom: 12px;
+		right: 10px;
+		bottom: 10px;
 		gap: 8px;
 	}
 	.truck[data-focused="true"] .speed-value {
-		font-size: 30px;
+		font-size: 28px;
+	}
+	.truck[data-focused="true"] .speed > span {
+		font-size: 12px;
 	}
 	.truck[data-focused="true"] .gear {
-		width: 24px;
+		width: 26px;
 		height: 30px;
-		font-size: 17px;
+		font-size: 16px;
 	}
 	.truck[data-focused="true"] .close-btn {
-		top: 8px;
-		right: 8px;
+		top: 6px;
+		right: 6px;
 		width: 28px;
 		height: 28px;
 	}
 	.truck[data-focused="true"] .hint {
-		font-size: 10px;
+		font-size: 12px;
+	}
+	.truck[data-focused="true"] .actions button {
+		font-size: 12px;
 	}
 	:is(.compass, #scale) {
 		display: none;
+	}
+}
+@container embed (max-width: 480px) {
+	/* Leaves room beside it for a three-digit speed. */
+	:host([compact]) .truck[data-focused="true"][data-active="true"] .name {
+		font-size: 12px;
+	}
+	:host([compact]) .truck[data-focused="true"]:not([data-active="true"]) .body {
+		left: 10px;
+		width: auto;
+		align-items: flex-start;
+		padding: 0 0 10px;
+		transform: none;
+	}
+	:host([compact]) .truck[data-focused="true"]:not([data-active="true"]) .hint,
+	.truck[data-focused="true"][data-active="true"] .badge {
+		display: none;
+	}
+	.truck[data-focused="true"] .touch-pedals {
+		grid-template-columns: repeat(2, minmax(56px, 1fr));
+	}
+	.truck[data-focused="true"] .touch-gas {
+		grid-column: 1 / -1;
+		order: 0;
+	}
+	.truck[data-focused="true"] .touch-brake,
+	.truck[data-focused="true"] .touch-rev {
+		order: 0;
 	}
 }

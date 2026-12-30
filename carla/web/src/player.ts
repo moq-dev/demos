@@ -37,6 +37,7 @@ import { CAMERAS, parseCamera } from "./paths.ts";
 import template from "./player.html?raw";
 import { presence } from "./presence.ts";
 import type { Collision, Gear, Pose, TruckStatus } from "./schemas.ts";
+import { TouchDrive } from "./touch.ts";
 import { shiftGear, Truck } from "./truck.ts";
 import {
 	applyWheel,
@@ -496,17 +497,41 @@ export function mount({ root, connection, compact }: Stage): () => void {
 		window.addEventListener("hashchange", () => applyFocus(focusFromHash(window.location.hash)), listen);
 	}
 
-	// --- Keyboard steering for the active truck. ---
+	// --- Keyboard and touch steering for the active truck. ---
+	const keyboardHeld = new Set<string>();
+	const touchHeld = new Set<string>();
 	const held = new Set<string>();
 	let lastInput = 0;
 	const shiftBlocked = new Moq.Signals.Signal<string | undefined>(undefined);
 	let shiftBlockedTimer: number | undefined;
 	signals.cleanup(() => window.clearTimeout(shiftBlockedTimer));
+	const coarseMedia = window.matchMedia("(pointer: coarse)");
+	const coarse = new Moq.Signals.Signal(coarseMedia.matches);
+	coarseMedia.addEventListener("change", (event) => coarse.set(event.matches), listen);
 	const KEY = (e: KeyboardEvent) => e.key.toLowerCase();
 	const DRIVE_KEYS = ["w", "a", "s", "d", " ", "arrowup", "arrowdown", "arrowleft", "arrowright"];
 
-	function clearKeys() {
+	function syncHeld() {
 		held.clear();
+		for (const k of keyboardHeld) held.add(k);
+		for (const k of touchHeld) held.add(k);
+	}
+
+	function setTouchKeys(keys: ReadonlySet<string>) {
+		touchHeld.clear();
+		for (const k of keys) touchHeld.add(k);
+		syncHeld();
+		if (touchHeld.size > 0) {
+			source.set("keyboard");
+			lastInput = performance.now();
+		}
+	}
+
+	function clearKeys() {
+		keyboardHeld.clear();
+		touchHeld.clear();
+		held.clear();
+		for (const tile of tiles.values()) tile.clearTouch();
 	}
 
 	signals.run((effect) => {
@@ -560,7 +585,8 @@ export function mount({ root, connection, compact }: Stage): () => void {
 				e.preventDefault();
 				// A held key must not reclaim a truck after Reset, Esc or lease loss.
 				if (e.repeat || !intentTruck()) return;
-				held.add(k);
+				keyboardHeld.add(k);
+				syncHeld();
 				// Reaching for the keyboard takes the axes back from the wheel, which
 				// otherwise holds them at wherever the rim and pedals happen to sit.
 				source.set("keyboard");
@@ -568,8 +594,16 @@ export function mount({ root, connection, compact }: Stage): () => void {
 		},
 		listen,
 	);
-	window.addEventListener("keyup", (e) => held.delete(KEY(e)), listen);
+	window.addEventListener(
+		"keyup",
+		(e) => {
+			if (keyboardHeld.delete(KEY(e))) syncHeld();
+		},
+		listen,
+	);
 	window.addEventListener("blur", clearKeys, listen);
+	// Switching apps on a phone hides the page without always blurring it.
+	document.addEventListener("visibilitychange", () => document.hidden && clearKeys(), listen);
 
 	function activeTruck(): Truck | undefined {
 		return truckById(driving.peek());
@@ -795,6 +829,7 @@ export function mount({ root, connection, compact }: Stage): () => void {
 		readonly #others = new Moq.Signals.Signal<RemoteDriver[]>([]);
 		readonly #card: HTMLDivElement;
 		readonly #panel = document.createElement("div");
+		readonly #touch: TouchDrive;
 		// The last collision the truck reported, held across a status dropout.
 		#collision?: Collision;
 
@@ -810,7 +845,7 @@ export function mount({ root, connection, compact }: Stage): () => void {
 						<div class="hud-title"><div class="name"></div><span class="badge">Connecting</span></div>
 						<button class="close-btn" type="button" aria-label="Back to map" title="Back to map · Esc">×</button>
 						<span class="driver-badge" hidden></span>
- <span class="video-state">Waiting for camera</span>
+						<span class="video-state">Waiting for camera</span>
 						<div class="hud-pedals">
 							<div class="metric"><span>Throttle</span><strong class="throttle"></strong><span class="pedal-track"><meter class="throttle-meter" min="0" max="1" aria-label="Measured throttle"></meter><i class="throttle-request request-position" aria-label="Throttle input" hidden></i></span></div>
 							<div class="metric"><span>Brake</span><strong class="brake"></strong><span class="pedal-track"><meter class="brake-meter" min="0" max="1" aria-label="Measured brake"></meter><i class="brake-request request-position" aria-label="Brake input" hidden></i></span></div>
@@ -820,7 +855,7 @@ export function mount({ root, connection, compact }: Stage): () => void {
 					</div>
 					<div class="body">
 						<div class="remote-inputs" aria-label="Other drivers"></div>
- <div class="name-row">
+						<div class="name-row">
 							<strong class="mode"></strong>
 							<div class="actions">
 								<button class="control-btn" type="button">Take control</button>
@@ -828,11 +863,22 @@ export function mount({ root, connection, compact }: Stage): () => void {
 								<button class="clear-btn" type="button" hidden>Clear stop</button>
 							</div>
 						</div>
-						<div class="telemetry">
-							<div class="row collision-row" hidden><span>Collision</span><span class="collision"></span></div>
-							<details class="diagnostics"><summary>Diagnostics</summary><div class="row"><span>Control round trip</span><span class="rtt"></span></div><div class="row"><span>Camera pipeline</span><span class="lat"></span></div></details>
+						<div class="touch-controls" role="group" aria-label="Touch driving controls">
+							<div class="touch-steer" role="group" aria-label="Steering">
+								<button class="touch-btn touch-left" type="button" data-key="a" aria-label="Steer left" aria-pressed="false"><span class="touch-glyph" aria-hidden="true">◀</span><span class="touch-label">Left</span></button>
+								<button class="touch-btn touch-right" type="button" data-key="d" aria-label="Steer right" aria-pressed="false"><span class="touch-glyph" aria-hidden="true">▶</span><span class="touch-label">Right</span></button>
+							</div>
+							<div class="touch-pedals" role="group" aria-label="Pedals">
+								<button class="touch-btn touch-gas" type="button" data-key="w" aria-label="Forward throttle" aria-pressed="false"><span class="touch-glyph" aria-hidden="true">▲</span><span class="touch-label">Gas</span></button>
+								<button class="touch-btn touch-brake" type="button" data-key=" " aria-label="Brake" aria-pressed="false"><span class="touch-glyph" aria-hidden="true">■</span><span class="touch-label">Brake</span></button>
+								<button class="touch-btn touch-rev" type="button" data-key="s" aria-label="Reverse" aria-pressed="false"><span class="touch-glyph" aria-hidden="true">▼</span><span class="touch-label">Rev</span></button>
+							</div>
 						</div>
 						<div class="hint"></div>
+						<div class="telemetry">
+							<div class="row collision-row" hidden><span>Collision</span><span class="collision"></span></div>
+							<details class="diagnostics"><summary>Telemetry &amp; diagnostics</summary><div class="row telemetry-pedal-row"><span>Throttle</span><span class="throttle-summary"></span></div><div class="row telemetry-pedal-row"><span>Brake</span><span class="brake-summary"></span></div><div class="row"><span>Control round trip</span><span class="rtt"></span></div><div class="row"><span>Camera pipeline</span><span class="lat"></span></div></details>
+						</div>
 					</div>
 				</div>`;
 			this.root.hidden = true;
@@ -842,6 +888,13 @@ export function mount({ root, connection, compact }: Stage): () => void {
 			if (compact) this.#card.tabIndex = 0;
 			this.#panel.className = "truck";
 			els.inspector.appendChild(this.#panel);
+			this.#touch = new TouchDrive({
+				container: required(".touch-controls", this.#card),
+				canDrive: () => focused.peek() === this.truck.id && intentTruck() === this.truck,
+				onChange: (keys) => {
+					if (focused.peek() === this.truck.id) setTouchKeys(keys);
+				},
+			});
 
 			const canvas = this.root.querySelector("canvas:not(.overlay)") as HTMLCanvasElement;
 			truck.setCanvas(canvas);
@@ -990,9 +1043,12 @@ export function mount({ root, connection, compact }: Stage): () => void {
 						? "Join drivers"
 						: "Take control";
 				controlButton.disabled = !active && (!status || estopped || occupied);
+				const respawning = effect.get(this.truck.respawning);
 				const respawnButton = q(".respawn-btn") as HTMLButtonElement;
 				respawnButton.hidden = !isFocused || !active;
-				respawnButton.disabled = effect.get(this.truck.respawning) || !self || estopped;
+				respawnButton.disabled = respawning || !self || estopped;
+				const canOperate = isFocused && (active ? !estopped && !respawning : !!status && !estopped && !occupied);
+				this.#touch.setDisabled(!canOperate);
 				q(".clear-btn").hidden = !estopped;
 				q(".hint").textContent =
 					effect.get(shiftBlocked) === this.truck.id && active && effect.get(source) === "wheel"
@@ -1004,6 +1060,7 @@ export function mount({ root, connection, compact }: Stage): () => void {
 								occupied,
 								status: effect.get(this.truck.statusState),
 								wheel: effect.get(source) === "wheel",
+								touch: effect.get(coarse),
 							});
 				if (isFocused) this.#renderDrivers(others);
 			});
@@ -1027,7 +1084,9 @@ export function mount({ root, connection, compact }: Stage): () => void {
 				const input = effect.get(this.truck.drive);
 				const active = effect.get(this.truck.active);
 				for (const pedal of ["throttle", "brake"] as const) {
-					q(`.${pedal}`).textContent = measured ? `${Math.round(measured[pedal] * 100)}%` : "–";
+					const pct = measured ? `${Math.round(measured[pedal] * 100)}%` : "–";
+					q(`.${pedal}`).textContent = pct;
+					q(`.${pedal}-summary`).textContent = pct;
 					const meter = q(`.${pedal}-meter`) as HTMLMeterElement;
 					meter.hidden = !measured;
 					meter.value = measured?.[pedal] ?? 0;
@@ -1183,11 +1242,16 @@ export function mount({ root, connection, compact }: Stage): () => void {
 			if (measured || driving) drawDriveHud(ctx, cssW, cssH, driving ? requested : undefined, measured);
 		}
 
+		clearTouch() {
+			this.#touch.clear();
+		}
+
 		focusMarker() {
 			required<HTMLButtonElement>(".pin", this.root).focus();
 		}
 
 		dispose() {
+			this.#touch.dispose();
 			closeCameraChooser();
 			this.#signals.close();
 			this.truck.close();
