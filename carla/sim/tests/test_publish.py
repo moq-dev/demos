@@ -207,6 +207,48 @@ def test_a_closed_status_track_fails_the_session() -> None:
         publisher.publish({})
 
 
+class RecordingProducer:
+    def __init__(self) -> None:
+        self.updates: list[tuple[object, object]] = []
+
+    def update(self, payload: object, timestamp: object) -> None:
+        self.updates.append((payload, timestamp))
+
+
+def publisher_with_clock(*timestamps: object) -> tuple[publish.StatusPublisher, RecordingProducer]:
+    producer = RecordingProducer()
+    clock = iter(timestamps)
+    publisher = publish.StatusPublisher.__new__(publish.StatusPublisher)
+    publisher._catalog = SimpleNamespace(now=lambda: next(clock))
+    publisher._producer = producer
+    return publisher, producer
+
+
+def test_status_timestamps_strictly_increase_for_frozen_clock() -> None:
+    publisher, producer = publisher_with_clock(*[SimpleNamespace(value=42, scale=1_000_000)] * 300)
+
+    for _ in range(300):
+        publisher.publish({})
+
+    ticks = [timestamp.value for _, timestamp in producer.updates]
+    assert [timestamp.scale for _, timestamp in producer.updates] == [1_000_000] * 300
+    assert ticks == list(range(42, 342))
+
+
+def test_status_timestamps_convert_scale_and_survive_submillisecond_bursts() -> None:
+    publisher, producer = publisher_with_clock(
+        SimpleNamespace(value=7, scale=1_000),
+        SimpleNamespace(value=7, scale=1_000),
+        SimpleNamespace(value=7, scale=1_000),
+    )
+
+    for _ in range(3):
+        publisher.publish({})
+
+    assert [timestamp.value for _, timestamp in producer.updates] == [7_000, 7_001, 7_002]
+    assert [timestamp.scale for _, timestamp in producer.updates] == [1_000_000] * 3
+
+
 class Scripted:
     """A scripted async source. `send` returns once the reader has handled the
     item and come back for the next one."""

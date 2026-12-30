@@ -191,10 +191,16 @@ class StatusPublisher:
     the catalog never reads the JSON track's timeline as a delay.
     """
 
+    _TIMESCALE = 1_000_000
+    _last_tick: int | None = None
+
     def __init__(self, broadcast: moq.BroadcastProducer) -> None:
-        track = broadcast.publish_track("status", moq.TrackInfo(timescale=1_000, compression=moq.Compression.deflate()))
+        track = broadcast.publish_track(
+            "status", moq.TrackInfo(timescale=self._TIMESCALE, compression=moq.Compression.deflate())
+        )
         self._catalog = moq.media.CatalogProducer(broadcast)
         self._producer = moq.json.SnapshotProducer(broadcast, track)
+        self._last_tick = None
         # Weak: watching demand neither keeps the track open nor locks it.
         self._demand = self._producer.demand()
 
@@ -208,7 +214,13 @@ class StatusPublisher:
         truck that cannot answer is not one anybody should be steering: let it
         reach the session, exactly as the video pump does with its own track.
         """
-        self._producer.update(payload, self._catalog.now())
+        now = self._catalog.now()
+        tick = (now.value * self._TIMESCALE) // now.scale if now.scale != self._TIMESCALE else now.value
+        last_tick = getattr(self, "_last_tick", None)
+        if last_tick is not None:
+            tick = max(tick, last_tick + 1)
+        self._last_tick = tick
+        self._producer.update(payload, moq.Timestamp(value=tick, scale=self._TIMESCALE))
 
     async def used(self) -> None:
         while await self._demand.wanted_changed() is None:
