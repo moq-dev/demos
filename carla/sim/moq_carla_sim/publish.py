@@ -225,11 +225,11 @@ class StatusPublisher:
         self._producer.update(payload, moq.Timestamp(value=tick, scale=self._TIMESCALE))
 
     async def used(self) -> None:
-        while await self._demand.wanted_changed() is None:
+        while not await self._demand.wanted_changed():
             pass
 
     async def unused(self) -> None:
-        while await self._demand.wanted_changed() is not None:
+        while await self._demand.wanted_changed():
             pass
 
 
