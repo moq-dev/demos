@@ -6,8 +6,8 @@
  * @module
  */
 
-export { type AgentRecord, align, CallLog, type Packet, Timeline, type Word } from "./call";
-export * from "./lib";
+export { type AgentRecord, align, CallLog, type Packet, Timeline, type Word } from "./call.ts";
+export * from "./lib.ts";
 export {
 	type AgentStatus,
 	type Outcome,
@@ -15,4 +15,4 @@ export {
 	VoiceSession,
 	type VoiceSessionProps,
 	type VoiceState,
-} from "./session";
+} from "./session.ts";

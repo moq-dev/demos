@@ -6,8 +6,8 @@
  * @module
  */
 
+import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import css from "./style.css?inline";
 import { mount } from "./view.ts";
 import { World } from "./world.ts";

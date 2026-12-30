@@ -11,8 +11,8 @@
  */
 
 import { Duration } from "@moq/clock";
+import type { Stage } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import type { Stage } from "@moq-demos/ui/embed";
 import { chips, partition, type RemoteDriver } from "./drivers.ts";
 import { COLLISION_ALERT_MS, collisionAge, collisionLabel, diverged, divergence } from "./feedback.ts";
 import { drawDivergence, drawDriveHud, drawGuide, drawRemoteGuides } from "./guides.ts";

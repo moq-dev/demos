@@ -3,11 +3,11 @@
 // recognized yet; its words land in your buffer well ahead of the playhead and turn solid as you
 // hear them. Reply delivery between decoder samples is estimated from the playhead.
 
+import { create } from "@moq/demo-ui/dom";
 import { MediaClock } from "@moq/publish";
 import type { Effect } from "@moq/signals";
-import { create } from "@moq-demos/ui/dom";
-import { align, type CallLog, FRAME_MS, type Packet, type Word } from "./call";
-import type { Turn } from "./session";
+import { align, type CallLog, FRAME_MS, type Packet, type Word } from "./call.ts";
+import type { Turn } from "./session.ts";
 
 const LEGEND: [Packet, string][] = [
 	["delivered", "delivered"],

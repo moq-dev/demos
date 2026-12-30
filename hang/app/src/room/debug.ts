@@ -1,9 +1,9 @@
 import { Duration, Instant, now } from "@moq/clock";
+import { formatBitrate, formatFps, formatMillis, graph } from "@moq/demo-ui";
+import * as DOM from "@moq/demo-ui/dom";
 import type { Health } from "@moq/hang";
 import type * as Moq from "@moq/net";
 import { Effect, type Getter, Signal } from "@moq/signals";
-import { formatBitrate, formatFps, formatMillis, graph } from "@moq-demos/ui";
-import * as DOM from "@moq-demos/ui/dom";
 import Settings from "../settings";
 import type { Broadcast } from "./broadcast";
 import { passDrags } from "./canvas";

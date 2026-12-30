@@ -4,7 +4,7 @@ import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
 import { Signal } from "@moq/signals";
-import { stubGlobals } from "@moq-demos/ui/test";
+import { stubGlobals } from "../../shared/test/test.ts";
 import pkg from "../package.json";
 import { agent, parseSessionId, STATUS, VoiceSession } from "./embed";
 

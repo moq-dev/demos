@@ -1,6 +1,6 @@
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { Camera } from "./camera.ts";
 import { Tiles } from "./tiles.ts";
 import { manifestSchema } from "./wire.ts";

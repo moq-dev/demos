@@ -2,7 +2,7 @@ import { expect, onTestFinished, test } from "bun:test";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
 import { Effect, Signal } from "@moq/signals";
-import { stubGlobals } from "@moq-demos/ui/test";
+import { stubGlobals } from "../../../../../shared/test/test.ts";
 
 /** The element features the card builds its markup from. */
 class FakeNode extends EventTarget {

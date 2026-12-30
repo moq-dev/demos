@@ -24,5 +24,4 @@ requires cloud and relay credentials that are not available in this checkout.
 
 ## Related
 
-- [Prepare active embed packages and @moq/demo-ui for npm publishing](/quest/m2/npm-embed-packaging.md)
 - [moq-dev/moq.dev#460](https://github.com/moq-dev/moq.dev/issues/460)

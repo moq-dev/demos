@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
-import { lend, scroll } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "../../shared/test/test-dom.ts";
 import { STATUS } from "./lib";
 
 const page = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;

@@ -1,6 +1,6 @@
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
-import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import * as THREE from "three";
 import type { StageRenderer } from "./renderer.ts";
 import { nowMs } from "./time.ts";

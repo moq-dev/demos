@@ -1,6 +1,6 @@
 import { Duration } from "@moq/clock";
+import { LeaseClient, type Stamp } from "@moq/demo-ui/control";
 import * as Moq from "@moq/net";
-import { LeaseClient, type Stamp } from "@moq-demos/ui/control";
 import type { AgentKind, ControlInput } from "./schemas.ts";
 /** What the pilot asks for. Positive is forward, right, up, and clockwise. */
 export interface HeldControls {

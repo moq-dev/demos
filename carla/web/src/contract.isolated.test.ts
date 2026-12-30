@@ -1,5 +1,5 @@
 import { mock } from "bun:test";
-import { testEmbedContract } from "@moq-demos/ui/test-dom";
+import { testEmbedContract } from "../../../shared/test/test-dom.ts";
 
 // Vite's `import.meta.glob` finds the baked maps, which these tests do not draw.
 mock.module("./maps/index.ts", () => ({ preloadAerials: () => {}, loadRoadMap: async () => undefined }));

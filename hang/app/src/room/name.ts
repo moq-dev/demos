@@ -1,7 +1,7 @@
+import * as DOM from "@moq/demo-ui/dom";
 import * as Moq from "@moq/net";
 import { Paths } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { Broadcast } from "./broadcast";
 
 /** A short label from a broadcast path: each identity segment cut to 8 characters, so a UUID stays readable. */

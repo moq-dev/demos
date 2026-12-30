@@ -1,7 +1,7 @@
+import * as DOM from "@moq/demo-ui/dom";
 import type * as Moq from "@moq/net";
 import { Paths } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { Broadcast } from "./broadcast";
 import { fallbackName } from "./name";
 import type { WatchBroadcast } from "./watch";

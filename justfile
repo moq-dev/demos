@@ -96,6 +96,7 @@ ci:
     status=$(git status --porcelain --untracked-files=all)
     just check
     just build
+    just check-pack
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
@@ -112,6 +113,16 @@ fix:
 # Build all web apps and components.
 build: _check-js-deps
     bun run build
+
+# Inspect the five npm tarballs offline. Pass --tarballs DIR to verify an existing release set.
+[positional-arguments]
+check-pack *args: _check-js-deps
+    bun shared/pack-smoke.ts "$@"
+
+# Install those tarballs in a fresh npm project and exercise the browser, Vite and Worker entries.
+[positional-arguments]
+check-pack-consumer *args: _check-js-deps
+    bun shared/pack-smoke.ts --consumer "$@"
 
 # Rust workspace + shared GPU bridge checks.
 check-rs:
@@ -133,6 +144,10 @@ check-js: _check-js-deps
     set -euo pipefail
     source shared/jobs.sh
     run_job biome bunx biome check .
+    run_job package-typecheck bunx tsc -p shared/tsconfig.json
+    run_job package-test bun test --only-failures shared/package.test.ts
+    run_job shared-typecheck bunx tsc -p shared/test/tsconfig.json
+    run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
     for pkg in shared/ui boy/web carla/web world/web pointcloud/web fleet/web stage/web hang/app sites voice; do
