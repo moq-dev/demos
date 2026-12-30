@@ -10,6 +10,7 @@ Non-goals: dropping the `demos` submodule inside `moq-dev/moq.dev` (tracked in `
 
 Decided 2026-12-30 (maintainer, `/quest-plan` 24h audit):
 - ✅ Publish `@moq/demo-ui` and the four active embeds (`@moq/demo-{boy,voice,fleet,stage}`) in a dedicated follow-up quest after packaging and standalone tarball verification land (skipping retiring `@moq/demo-carla`).
+- ✅ Configured and verified the GitHub `npm` environment restricted to `release` and the protected `release` branch on 2026-12-30, using the `Release branch` ruleset (`id: 30930187`).
 
 ### 1. OIDC release workflow (`.github/workflows/release-js.yml`), `shared/release.ts`, and alerting
 
@@ -49,7 +50,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 ## Waiting
 
-- Maintainer (action): Configure the GitHub `npm` Environment (deployment branch restricted to `release`) and protected `release` branch in `moq-dev/demos`, and register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: `gh api repos/moq-dev/demos/environments/npm` returns the `npm` environment restricted to `release`, `gh api repos/moq-dev/demos/branches/release/protection` (or `gh api repos/moq-dev/demos/rulesets`) confirms `release` is protected, and npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
+- Maintainer (action): Register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
 
 ## Closes
 
