@@ -51,6 +51,10 @@ normally sufficient), then check the host with `vulkaninfo --summary` before dep
 Build and load the exact pinned appliance from the checkout on the host.
 
 ```bash
+# Preserve the currently running image before replacing :latest. Skip this on first deploy.
+if podman image exists localhost/moq-fleet:latest; then
+  podman tag localhost/moq-fleet:latest localhost/moq-fleet:previous
+fi
 just fleet image
 ```
 
@@ -93,8 +97,6 @@ To roll back, stop the container unit, load the previously verified image tag, a
 unit. Keep the env file unchanged so the relay permissions do not change during a rollback.
 
 ```bash
-podman tag localhost/moq-fleet:latest localhost/moq-fleet:previous
-just fleet image
 systemctl --user stop fleet-container.service
 podman tag localhost/moq-fleet:previous localhost/moq-fleet:latest
 systemctl --user start fleet-container.service

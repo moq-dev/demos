@@ -39,10 +39,10 @@ export async function openViewer(browser: Browser, site: string, relay: string):
 export const hud = (page: Page) => page.locator(".fleet-hud");
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-export async function select(page: Page, id: string): Promise<void> {
+export async function select(page: Page, id: string, allowSd = false): Promise<void> {
 	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
 	await hud(page)
-		.filter({ hasText: /· (HD|SD) ·/ })
+		.filter({ hasText: allowSd ? /· (HD|SD) ·/ : "· HD ·" })
 		.waitFor();
 }
 

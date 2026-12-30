@@ -23,7 +23,7 @@ await withBrowser(async (browser, site, relay) => {
 
 		const pilot = await openViewer(browser, site, relay);
 		try {
-			await select(pilot, id);
+			await select(pilot, id, true);
 			await plays(pilot);
 			assert.equal((await now(monitor, id)).lease.mode, "autonomous");
 
