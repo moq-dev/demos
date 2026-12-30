@@ -11,6 +11,7 @@ import types
 from datetime import timedelta
 
 import av
+import moq as _real_moq
 
 
 class Timestamp:
@@ -50,6 +51,18 @@ class Track:
         self.groups.append(group)
         return group
 
+    def write_frame(self, _data, _timestamp):
+        pass
+
+
+class VideoTrack(Track):
+    def __init__(self):
+        super().__init__()
+        self.frames = 0
+
+    def write_frame(self, _data, _timestamp):
+        self.frames += 1
+
 
 class Snapshot:
     def __init__(self, track):
@@ -80,11 +93,31 @@ class Broadcast:
         return track
 
 
+class VideoFormats:
+    @staticmethod
+    def h264():
+        return "h264"
+
+
+class VideoTrackProducer:
+    @staticmethod
+    def video(_broadcast, _init, target):
+        return VideoTrack()
+
+
 moq = types.SimpleNamespace(
     Timestamp=Timestamp,
     TrackInfo=lambda **kwargs: kwargs,
     Compression=types.SimpleNamespace(deflate=lambda: "deflate"),
-    media=types.SimpleNamespace(CatalogProducer=Catalog),
+    media=types.SimpleNamespace(
+        CatalogProducer=Catalog,
+        VideoInit=lambda *args, **kwargs: (args, kwargs),
+        VideoFormat=VideoFormats,
+        VideoHint=lambda **kwargs: kwargs,
+        Dimensions=lambda **kwargs: kwargs,
+        Named=lambda name: name,
+        TrackProducer=VideoTrackProducer,
+    ),
     json=types.SimpleNamespace(SnapshotProducer=lambda _broadcast, track, deltas: Snapshot(track)),
 )
 sys.modules["moq"] = moq
@@ -95,11 +128,16 @@ from moq_stage_mujoco.simulator import Simulation
 
 simulation = Simulation()
 scene = Scene(simulation)
-publisher = Publisher(Broadcast(), scene)
+publisher = Publisher(Broadcast(), scene, Broadcast())
 publisher.tick(0.0)
 assert simulation.ticks == 0, simulation.ticks
 assert publisher.last_status["parked"] is True
 assert publisher.last_status["tickHz"] == 0
+
+publisher.wrist.demand.wanted_value = True if publisher.wrist else False
+publisher.tick(2 / 30)
+assert publisher.wrist and publisher.wrist.track.frames > 0, "wrist camera did not encode"
+publisher.wrist.demand.wanted_value = False
 
 publisher.state_demand.wanted_value = True
 publisher.tick(1 / 30)

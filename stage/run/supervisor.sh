@@ -19,12 +19,16 @@ delay=1
 stopping=0
 signal_status=143
 child=0
+backoff=0
 
 forward_signal() {
   stopping=1
   signal_status="$1"
   if (( child > 0 )); then
     kill -TERM "$child" 2>/dev/null || true
+  fi
+  if (( backoff > 0 )); then
+    kill -TERM "$backoff" 2>/dev/null || true
   fi
 }
 
@@ -39,14 +43,26 @@ while :; do
   child=$!
   wait "$child"
   status=$?
+  if (( stopping )); then
+    while kill -0 "$child" 2>/dev/null; do
+      wait "$child" || true
+    done
+    child=0
+    exit "$signal_status"
+  fi
   child=0
   set -e
-  (( stopping )) && exit "$signal_status"
   (( status == 0 )) && exit 0
   elapsed=$(( $(date +%s) - started ))
   (( elapsed >= 300 )) && delay=1
   echo "stage-supervisor: producer exited with $status, restarting in ${delay}s" >&2
-  sleep "$delay"
+  sleep "$delay" &
+  backoff=$!
+  set +e
+  wait "$backoff"
+  set -e
+  backoff=0
+  (( stopping )) && exit "$signal_status"
   delay=$((delay * 2))
   (( delay > 60 )) && delay=60
 done

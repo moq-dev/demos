@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import os
+import signal
 import time
 from contextlib import AsyncExitStack
 from datetime import timedelta
@@ -147,6 +148,11 @@ def main() -> None:
     if not args.name or "/" in args.name or "\\" in args.name:
         parser.error("--name must be a single path segment")
     logging.basicConfig(level=logging.INFO)
+
+    def terminate(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, terminate)
     try:
         asyncio.run(run(args))
     except KeyboardInterrupt:
