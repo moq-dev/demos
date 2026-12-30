@@ -69,8 +69,9 @@ stage-mujoco *args:
 
 # --- Live CPU Stage ---
 
+[positional-arguments]
 stage action="default" *args:
-    @just "stage-{{ action }}" {{ args }}
+    @just "stage-{{ action }}" "${@:2}"
 
 # Build and execute the pinned OCI closure without network, GPU, or display.
 stage-image:

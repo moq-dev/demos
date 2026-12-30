@@ -15,6 +15,9 @@ let
       hash = "sha256-dBK7V6Z8f+qOLmq5zcNnoDBfaYfy05JNVoORCnLEo/4=";
     };
     format = "wheel";
+    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+    buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.stdenv.cc.libc ];
+    pythonImportsCheck = [ "moq_ffi" ];
     dontCheck = true;
   };
 

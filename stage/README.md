@@ -288,8 +288,10 @@ digest. Start with 2 vCPU, 4 GiB memory, one replica, and min/max replicas of
 one. Set `MOQ_URL` as a Container Apps secret-backed environment variable and
 keep ingress disabled because the producer makes an outbound relay connection.
 The revision's restart policy is handled by `stage-supervisor` with a bounded
-one-to-sixty-second backoff. Roll back by shifting traffic to the previous
-revision, then revoke the replaced JWT.
+one-to-sixty-second backoff. With ingress disabled, roll back by deactivating
+the bad revision and activating or redeploying the previous image digest. Keep
+the previous token valid until its producer is serving again, then revoke the
+replaced JWT.
 
 ### Azure VM
 

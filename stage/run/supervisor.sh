@@ -16,15 +16,37 @@ fi
 [[ "$MOQ_URL" != *$'\n'* && "$MOQ_URL" != *$'\r'* ]] || { echo "stage-supervisor: invalid MOQ_URL" >&2; exit 64; }
 
 delay=1
+stopping=0
+signal_status=143
+child=0
+
+forward_signal() {
+  stopping=1
+  signal_status="$1"
+  if (( child > 0 )); then
+    kill -TERM "$child" 2>/dev/null || true
+  fi
+}
+
+trap 'forward_signal 143' TERM
+trap 'forward_signal 130' INT
+
 while :; do
   # The URL is inherited by the producer and never appears in argv.
-  if moq-stage-mujoco --camera-video; then
-    status=0
-  else
-    status=$?
-  fi
+  started=$(date +%s)
+  set +e
+  moq-stage-mujoco --camera-video &
+  child=$!
+  wait "$child"
+  status=$?
+  child=0
+  set -e
+  (( stopping )) && exit "$signal_status"
   (( status == 0 )) && exit 0
+  elapsed=$(( $(date +%s) - started ))
+  (( elapsed >= 300 )) && delay=1
   echo "stage-supervisor: producer exited with $status, restarting in ${delay}s" >&2
   sleep "$delay"
-  (( delay < 60 )) && delay=$((delay * 2))
+  delay=$((delay * 2))
+  (( delay > 60 )) && delay=60
 done

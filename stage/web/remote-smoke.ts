@@ -23,9 +23,7 @@ try {
 	await viewer.waitFor();
 	await page.waitForFunction(() => {
 		const stage = document.querySelector("moq-stage")?.stage;
-		return (
-			stage?.ready && stage.renderer?.levels.get("panel") === "fine" && stage.renderer.levels.get("bay") === "fine"
-		);
+		return stage?.ready && stage.renderer?.levels.get("arm") === "fine" && stage.renderer.levels.get("bay") === "fine";
 	});
 	await page.waitForFunction(() => {
 		const stage = document.querySelector("moq-stage")?.stage;
@@ -44,7 +42,7 @@ try {
 
 	const lease = viewer.locator("#lease");
 	const button = (name: string) => viewer.getByRole("button", { name, exact: true });
-	await viewer.getByLabel("Robot", { exact: true }).selectOption("spare");
+	await viewer.getByLabel("Robot", { exact: true }).selectOption("arm");
 	await button("Take control").click();
 	await lease.filter({ hasText: "You are piloting" }).waitFor();
 
@@ -54,7 +52,7 @@ try {
 	await page.waitForTimeout(250);
 	await viewer.evaluate((element) => element.removeAttribute("paused"));
 	await page.waitForFunction(() => document.querySelector("moq-stage")?.stage?.ready === true);
-	await viewer.getByLabel("Robot", { exact: true }).selectOption("spare");
+	await viewer.getByLabel("Robot", { exact: true }).selectOption("arm");
 	await lease.filter({ hasText: "Free to pilot" }).waitFor();
 	assert.deepEqual(errors, []);
 	console.log("Remote Stage smoke passed: bay, coarse→fine GLB/SPZ, wrist video, lease release, and embed landmarks.");

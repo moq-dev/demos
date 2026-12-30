@@ -19,6 +19,15 @@ from .simulator import HZ, Simulation
 log = logging.getLogger(__name__)
 
 
+async def session_health(client: Any) -> None:
+    """Fail the process when the relay session closes so supervision restarts it."""
+    session = client.session
+    if session is None:
+        raise RuntimeError("relay session is not connected")
+    await session.closed()
+    raise RuntimeError("relay session closed")
+
+
 async def controls(publisher: Publisher, broadcast: Any, agent: str, publication: Publication) -> None:
     import moq  # type: ignore[import-not-found]
 
@@ -116,6 +125,7 @@ async def run(args: argparse.Namespace) -> None:
         route.announce()
         log.info("published %s", path)
         async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(session_health(client))
             tasks.create_task(discover(client, publisher, args.name))
             deadline = time.monotonic()
             while True:
