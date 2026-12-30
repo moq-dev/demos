@@ -23,6 +23,18 @@ test("controls reflect the active device", () => {
 	const mine = { ...active, status: "available" as const, confirmed: true };
 	expect(controlHint(mine)).toContain("Hold Space to brake");
 	expect(controlHint({ ...mine, wheel: true })).toContain("Brake before shifting");
+	const touchDriving = controlHint({ ...mine, touch: true });
+	expect(touchDriving).toContain("Left/Right");
+	expect(touchDriving).toContain("Release control");
+	expect(touchDriving).not.toContain("Hold Space");
+	expect(touchDriving).not.toContain("Esc");
+
+	const touchIdle = controlHint({ ...mine, active: false, confirmed: false, touch: true });
+	expect(touchIdle).toContain("Take control");
+	expect(touchIdle).not.toContain("W forward");
+
+	expect(controlHint({ ...active, active: false, status: "unavailable", touch: true })).toBe("Control unavailable");
+	expect(controlHint({ ...mine, wheel: true, touch: true })).toContain("Brake before shifting");
 });
 
 test("driving labels describe participation and count other players", () => {

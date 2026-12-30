@@ -120,4 +120,30 @@ await smoke(async (t) => {
 		await page.keyboard.up("ArrowRight");
 		await Promise.all([holds(), plays("red")]);
 	});
+	await t.step("a phone fits the screen between or above two thumbs", async () => {
+		const box = async (selector: string) => {
+			const rect = await page.locator(`moq-boy ${selector}`).boundingBox();
+			if (!rect) throw new Error(`${selector} is not shown`);
+			return { ...rect, right: rect.x + rect.width, bottom: rect.y + rect.height };
+		};
+		for (const [width, height] of [
+			[320, 568],
+			[375, 667],
+			[667, 375],
+		]) {
+			await page.setViewportSize({ width, height });
+			// The page's own header may scroll away, but the game must then fit.
+			await page.locator("moq-boy").evaluate((boy) => boy.scrollIntoView());
+			const [screen, dpad, ab] = [await box("canvas"), await box(".boy__dpad"), await box(".boy__ab-buttons")];
+			const start = await box('[data-button="start"]');
+			const placed =
+				width < height
+					? screen.bottom <= dpad.y && dpad.right <= ab.x && ab.y < dpad.bottom && dpad.y < ab.bottom
+					: dpad.right <= screen.x && screen.right <= ab.x;
+			const fits = screen.y >= -1 && Math.max(screen.bottom, dpad.bottom, ab.bottom, start.bottom) <= height;
+			if (!placed || !fits || screen.width < width * 0.4 || start.height < 44) {
+				throw new Error(`${width}x${height}: ${JSON.stringify({ screen, dpad, ab, start })}`);
+			}
+		}
+	});
 });

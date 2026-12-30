@@ -1,11 +1,11 @@
 import * as DOM from "@moq/demo-ui/dom";
-import type { Effect } from "@moq/signals";
+import { type Effect, Signal } from "@moq/signals";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
 import { Gamepads } from "../../gamepad.ts";
 import { type CardState, cardState } from "../state.ts";
 import { controls } from "./controls.ts";
-import { statsPanel } from "./stats-panel.ts";
+import { DETAILS_ID, statsPanel } from "./stats-panel.ts";
 
 /**
  * One game: its screen and players, plus the side panels while expanded.
@@ -38,9 +38,15 @@ export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLE
 		card.classList.toggle("boy__card--expanded", expanded);
 		if (!expanded) return;
 
+		// Folded again each time the game expands. Only the narrow layouts fold it.
+		const details = new Signal(false);
+		effect.run((nested) => {
+			card.classList.toggle("boy__card--details-open", nested.get(details));
+		});
+
 		DOM.render(effect, card, [
-			DOM.create("div", { className: "boy__panel boy__panel--left" }, controls(effect, state)),
-			DOM.create("div", { className: "boy__panel boy__panel--right" }, statsPanel(effect, state)),
+			DOM.create("div", { className: "boy__panel boy__panel--left" }, controls(effect, state, details)),
+			DOM.create("div", { id: DETAILS_ID, className: "boy__panel boy__panel--right" }, statsPanel(effect, state)),
 		]);
 	});
 
