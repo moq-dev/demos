@@ -271,22 +271,34 @@ _smoke directory script:
     fi
 
 # Run every live smoke: headless Chromium against real producers and private relays. JOBS caps how many run at once.
-smoke: _check-js-deps (_smoke-build "moq-world" "moq-pointcloud" "moq-boy")
-    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then just _smoke-all; else nix develop .#smoke --command just _smoke-all; fi
+smoke: (_smoke-suite "all")
+
+# CI runs hang-test-media on a separate runner.
+smoke-fast: (_smoke-suite "fast")
+
+_smoke-suite suite: _check-js-deps (_smoke-build "moq-world" "moq-pointcloud" "moq-boy")
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
+        just _smoke-pool {{ quote(suite) }}; \
+    else \
+        nix develop .#smoke --command just _smoke-pool {{ quote(suite) }}; \
+    fi
 
 # Build producers with the default Rust toolchain before entering the Chromium shell.
 _smoke-build +bins:
     cargo build --features openh264 {{ prepend("--bin ", bins) }}
 
-_smoke-all:
+_smoke-pool suite:
     #!/usr/bin/env bash
     set -euo pipefail
     source shared/jobs.sh
     # Every relay, producer and Vite server otherwise starts a worker per core, which on a large host
     # adds up to thousands of threads and exhausts a session's task limit.
     export TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-4} RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-4}
-    # The longest first, so it overlaps the rest.
-    run_job hang-media just hang-test-media
+    if [[ {{ quote(suite) }} == all ]]; then
+        run_job hang-media just hang-test-media
+        # On small hosts, give SwiftShader and the codecs the whole CPU budget.
+        if ((JOBS <= 2)); then wait_job; fi
+    fi
     run_job world just _smoke world/web smoke
     run_job stage just stage-smoke
     run_job hang just hang-smoke
