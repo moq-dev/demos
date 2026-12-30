@@ -313,7 +313,7 @@ async fn run(config: &Config) -> Result<()> {
 	let video_track = video_encoder.demand.clone();
 	let audio_track = audio_encoder.demand();
 
-	let status_publisher = status::StatusPublisher::new(&mut route.broadcast().clone())?;
+	let status_publisher = status::StatusPublisher::new(&mut route.broadcast().clone(), route.identity().clone())?;
 
 	tracing::info!(url = %moq_tokio::RedactedUrl::new(&url), %name, broadcast = %broadcast_path, viewers = %viewer_path, "connecting to relay");
 

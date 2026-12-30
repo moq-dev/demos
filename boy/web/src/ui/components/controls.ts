@@ -1,18 +1,19 @@
 import * as DOM from "@moq/demo-ui/dom";
-import type { Effect } from "@moq/signals";
+import type { Effect, Signal } from "@moq/signals";
 import type { CardState } from "../state.ts";
+import { DETAILS_ID } from "./stats-panel.ts";
 
 // Listeners here let events bubble: the game resumes audio on the first gesture that reaches the document.
 
-/** All game controls: controller picker, D-pad, A/B, Start/Select, Mute, Volume, Reset, Key hints. */
-export function controls(parent: Effect, state: CardState): HTMLElement {
+/** All game controls: controller picker, D-pad, A/B, Start/Select, Mute, Reset, Disclosure, Key hints. */
+export function controls(parent: Effect, state: CardState, details: Signal<boolean>): HTMLElement {
 	const { game } = state;
 
 	const back = DOM.create(
 		"button",
-		{ type: "button", className: "boy__back-btn" },
+		{ type: "button", className: "boy__back-btn", attributes: { "aria-label": "Back" } },
 		DOM.create("span", { attributes: { "aria-hidden": "true" } }, "←"),
-		" Back",
+		DOM.create("span", { className: "boy__back-label" }, " Back"),
 	);
 	parent.event(back, "click", () => game.expanded.set(undefined));
 
@@ -36,6 +37,29 @@ export function controls(parent: Effect, state: CardState): HTMLElement {
 	});
 	parent.run((effect) => {
 		reset.title = effect.get(game.controllers) > 1 ? "Resets once most players ask to" : "";
+	});
+
+	const disclosureLabel = DOM.create("span", { className: "boy__disclosure-label" }, "Audio & stats");
+	const disclosureChevron = DOM.create(
+		"span",
+		{ className: "boy__disclosure-chevron", attributes: { "aria-hidden": "true" } },
+		"\u25BE",
+	);
+	const disclosure = DOM.create(
+		"button",
+		{
+			type: "button",
+			className: "boy__disclosure-btn",
+			attributes: { "aria-controls": DETAILS_ID, "aria-expanded": "false" },
+		},
+		disclosureLabel,
+		disclosureChevron,
+	);
+	parent.event(disclosure, "click", () => details.update((open) => !open));
+	parent.run((effect) => {
+		const open = effect.get(details);
+		disclosure.setAttribute("aria-expanded", `${open}`);
+		disclosure.classList.toggle("boy__disclosure-btn--open", open);
 	});
 
 	return DOM.create(
@@ -63,8 +87,8 @@ export function controls(parent: Effect, state: CardState): HTMLElement {
 			button("boy__meta-btn", "Select", "select"),
 			button("boy__meta-btn", "Start", "start"),
 		),
-		volume(parent, state),
 		DOM.create("div", { className: "boy__util-buttons" }, mute, reset),
+		disclosure,
 		DOM.create(
 			"div",
 			{ className: "boy__key-hints" },
@@ -109,25 +133,6 @@ function controllerPicker(parent: Effect, { game, players }: CardState): HTMLEle
 	});
 
 	return root;
-}
-
-function volume(parent: Effect, { game }: CardState): HTMLElement {
-	const label = DOM.create("span", { className: "boy__volume-label" });
-	const slider = DOM.create("input", {
-		type: "range",
-		className: "boy__volume-slider",
-		min: "0",
-		max: "100",
-		attributes: { "aria-label": "Volume" },
-	});
-	parent.event(slider, "input", () => game.volume.set(slider.valueAsNumber / 100));
-	parent.run((effect) => {
-		const percent = Math.round(effect.get(game.volume) * 100);
-		label.textContent = `Vol ${percent}`;
-		slider.value = `${percent}`;
-	});
-
-	return DOM.create("div", { className: "boy__volume" }, label, slider);
 }
 
 /** A local press fills the key. A remote press adds a ring and a count. */
