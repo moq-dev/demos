@@ -34,8 +34,13 @@ class FakeNode extends EventTarget {
 		return null;
 	}
 
-	setAttribute() {}
-	removeAttribute() {}
+	readonly attributes = new Map<string, string>();
+	setAttribute(name: string, value: string) {
+		this.attributes.set(name, value);
+	}
+	removeAttribute(name: string) {
+		this.attributes.delete(name);
+	}
 
 	appendChild(node: FakeNode) {
 		node.parent = this;
@@ -230,11 +235,26 @@ test("a card keeps its nodes while other games come and go, and releases its but
 		expect(element.find("boy__card")[0]).toBe(card);
 		expect(element.find("boy__ab-btn")[0]).toBe(press);
 
+		// The narrow layouts fold the audio and stats behind a button.
+		const unfolded = () => [
+			element.find("boy__disclosure-btn")[0].attributes.get("aria-expanded"),
+			card.className.includes("boy__card--details-open"),
+		];
+		expect(unfolded()).toEqual(["false", false]);
+		element.find("boy__disclosure-btn")[0].dispatchEvent(new Event("click"));
+		await settle();
+		expect(unfolded()).toEqual(["true", true]);
+
 		// Closing drops the panels and lets go of the button, whose mouse-up will never arrive.
 		element.find("boy__back-btn")[0].dispatchEvent(new Event("click"));
 		await settle();
 		expect(element.find("boy__controls")).toHaveLength(0);
 		expect(b.localButtons.peek()).toEqual([]);
+
+		// Expanding it again starts folded.
+		expanded.set("b");
+		await settle();
+		expect(unfolded()).toEqual(["false", false]);
 
 		effect.close();
 		expect(element.children).toHaveLength(0);

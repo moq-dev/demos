@@ -63,6 +63,7 @@
 
 :host([compact]) .boy__panel--right,
 :host([compact]) .boy__back-btn,
+:host([compact]) .boy__disclosure-btn,
 :host([compact]) .boy__volume,
 :host([compact]) .boy__key-hints,
 :host([compact]) .boy__util-btn--reset,

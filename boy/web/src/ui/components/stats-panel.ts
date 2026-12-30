@@ -3,13 +3,17 @@ import type { Effect } from "@moq/signals";
 import * as DOM from "@moq-demos/ui/dom";
 import type { CardState } from "../state.ts";
 
-/** Right-side panel showing location, encoding stats, buffer slider, and per-viewer latency. */
+/** The panel's id, for the button that unfolds it. Only the expanded game has one. */
+export const DETAILS_ID = "boy-details";
+
+/** Right-side panel (and mobile disclosure content) showing volume, buffer, location, encoding stats, and latency. */
 export function statsPanel(parent: Effect, state: CardState): HTMLElement {
 	return DOM.create(
 		"div",
 		{ className: "boy__stats" },
-		location(parent, state),
+		volume(parent, state),
 		buffer(parent, state),
+		location(parent, state),
 		encoding(parent, state),
 		DOM.create(
 			"div",
@@ -18,6 +22,25 @@ export function statsPanel(parent: Effect, state: CardState): HTMLElement {
 		),
 		latency(parent, state),
 	);
+}
+
+function volume(parent: Effect, { game }: CardState): HTMLElement {
+	const label = DOM.create("span", { className: "boy__volume-label" });
+	const slider = DOM.create("input", {
+		type: "range",
+		className: "boy__volume-slider",
+		min: "0",
+		max: "100",
+		attributes: { "aria-label": "Volume" },
+	});
+	parent.event(slider, "input", () => game.volume.set(slider.valueAsNumber / 100));
+	parent.run((effect) => {
+		const percent = Math.round(effect.get(game.volume) * 100);
+		label.textContent = `Vol ${percent}`;
+		slider.value = `${percent}`;
+	});
+
+	return DOM.create("div", { className: "boy__volume" }, label, slider);
 }
 
 function location(parent: Effect, { game }: CardState): HTMLElement {
