@@ -302,6 +302,28 @@ and no inbound producer port. Roll back by stopping the unit, restoring the
 previous image digest, and restarting it. Keep the previous digest until a
 remote smoke has passed.
 
+### Current live deployment (2026-12-30)
+
+The verified live CPU-only producer runs on Azure VM `stage-mujoco` in resource
+group `kixel-demos`, region `westus`, using `Standard_D2as_v6` (2 vCPU, 8 GiB,
+x86_64, Ubuntu 24.04 LTS, Podman 4.9.3). Its NSG has no inbound rules and
+allows outbound UDP/TCP only. The VM runs the image built from
+`moq-dev/demos@1777a49`, loaded as
+`localhost/moq-stage-mujoco@sha256:cd9aef0a59db69eaaa4975ec5faadd1c1c2dda822934803cd73dfb3f776e9314`.
+The root systemd unit uses that digest and a root-owned mode-600 env file. The
+relay token was signed by the dedicated `stage-mujoco-publisher` key with
+`kid` `76ad4b66ca2c2050` and the scoped `stage/bay` publish and viewer subscribe
+grants described above. No token or private key is stored in this repository.
+
+`https://cdn.kixel.ai/announced/demo` lists `stage/bay` and
+`stage/bay/cam/wrist.hang`; the live manifest and status endpoints return HTTP
+200, with idle status reporting `parked: true` and `tickHz: 0`. `just
+stage-remote-smoke` using the `stage/web` viewer pointed at the relay
+`https://cdn.kixel.ai/demo` passed before and after a rollback drill that
+stopped the service, restored the previous image digest, and restarted the unit.
+The previous image remains available locally as
+`localhost/moq-stage-mujoco:previous`.
+
 ### Cloudflare Containers
 
 Use one 2-vCPU, 4-GiB container instance in the relay's region and bind the
