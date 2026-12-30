@@ -3,13 +3,14 @@
 import { type Net, assets as publishAssets } from "@moq/publish";
 import { assets as watchAssets } from "@moq/watch";
 
-import MoqVoice from "./element";
+import MoqVoice from "./element.ts";
 
 publishAssets("/assets/");
 watchAssets("/assets/");
 
 export interface VoiceProps {
 	connection?: Net.Connection;
+	url?: string | URL;
 	siteKey?: string;
 	tokenUrl?: string;
 }
@@ -18,10 +19,13 @@ export interface VoiceProps {
 export default function VoiceDemo(props: VoiceProps = {}): MoqVoice {
 	const voice = new MoqVoice();
 	voice.setAttribute("full", "");
-	const project = import.meta.env.PUBLIC_VOICE_PROJECT;
-	const relay = import.meta.env.PUBLIC_VOICE_RELAY_URL;
 	if (props.connection) voice.connection = props.connection;
-	else if (project && relay) voice.url = new URL(`/${project}`, relay);
+	else if (props.url !== undefined) voice.url = props.url;
+	else {
+		const project = import.meta.env.PUBLIC_VOICE_PROJECT;
+		const relay = import.meta.env.PUBLIC_VOICE_RELAY_URL;
+		if (project && relay) voice.url = new URL(`/${project}`, relay);
+	}
 	const key = props.siteKey ?? import.meta.env.PUBLIC_TURNSTILE_SITE_KEY;
 	if (key) voice.setAttribute("site-key", key);
 	if (props.tokenUrl) voice.setAttribute("token-url", props.tokenUrl);

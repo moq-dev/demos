@@ -2,7 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { yieldNow } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { hideTab, lend, scroll } from "@moq-demos/ui/test-dom";
+import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
 
 // happy-dom has no GPU. Run the real controller, view and track reads on a manual display tick.
 let repaint: FrameRequestCallback | undefined;

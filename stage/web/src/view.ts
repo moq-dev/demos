@@ -1,6 +1,6 @@
 import { Duration } from "@moq/clock";
+import type { Stage as Embed } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import type { Stage as Embed } from "@moq-demos/ui/embed";
 import type { CameraController } from "./camera.ts";
 import { Stage } from "./embed.ts";
 import { mountTeleop, option } from "./teleop-view.ts";

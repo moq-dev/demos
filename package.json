@@ -21,7 +21,13 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.12",
+		"@happy-dom/global-registrator": "21.0.4",
+		"@moq/clock": "^0.22.1",
+		"@moq/net": "^0.22.3",
 		"@types/bun": "^1.5.0",
-		"typescript": "7.1.2"
+		"publint": "^0.3.25",
+		"rolldown": "^1.6.0",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6"
 	}
 }

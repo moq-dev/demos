@@ -1,11 +1,15 @@
-import type { Dispose, Effect } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
-import type MoqBoy from "../../element.ts";
+import * as DOM from "@moq/demo-ui/dom";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import type { Dispose, Effect, Getter, Signal } from "@moq/signals";
 import type { Game } from "../../game.ts";
 import { gameCard } from "./game-card.ts";
 
 /** What the grid reads from the element. */
-export type GridSource = Pick<MoqBoy, "games" | "expanded"> & { connection: Pick<MoqBoy["connection"], "status"> };
+export interface GridSource {
+	games: Getter<ReadonlyMap<string, Game>>;
+	expanded: Signal<string | undefined>;
+	connection: Pick<BorrowedConnection, "status">;
+}
 
 /** Every discovered game, or why there is none. When `compact`, it takes focus and the game's keys. */
 export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElement {

@@ -7,8 +7,8 @@
  * @module
  */
 
+import { EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import { EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { mount, PREVIEW } from "./player.ts";
 import css from "./style.css?inline";
 

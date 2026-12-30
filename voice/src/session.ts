@@ -4,9 +4,9 @@ import * as Publish from "@moq/publish";
 import { Clock, MediaClock, Net } from "@moq/publish";
 import { Derived, Effect, type Getter, type GetterInit, getter, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
-import { type AgentRecord, CallLog, Timeline } from "./call";
-import { ReplyForwarder } from "./freeze";
-import * as Voice from "./lib";
+import { type AgentRecord, CallLog, Timeline } from "./call.ts";
+import { ReplyForwarder } from "./freeze.ts";
+import * as Voice from "./lib.ts";
 
 // An RTVI message as it travels on a transcript track. A reconnect on either side replays the
 // whole log, so each side numbers its records (`seq`, per publisher `epoch`) and the reader drops

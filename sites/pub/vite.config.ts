@@ -1,4 +1,4 @@
-import { media } from "@moq-demos/ui/vite-plugin-moq-assets";
+import { media } from "@moq/demo-ui/vite-plugin-moq-assets";
 import { defineConfig } from "vite";
 import { routing } from "../lib/dev";
 

@@ -1,6 +1,6 @@
 import { Duration } from "@moq/clock";
+import * as DOM from "@moq/demo-ui/dom";
 import type { Effect } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { CardState } from "../state.ts";
 
 /** Right-side panel showing location, encoding stats, buffer slider, and per-viewer latency. */

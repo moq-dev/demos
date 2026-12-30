@@ -2,6 +2,7 @@
 /target
 shared/gpu-bridge/target
 dist
+pkg
 .astro
 .wrangler
 

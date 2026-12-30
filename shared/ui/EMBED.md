@@ -105,7 +105,7 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 ### Use a git submodule
 
-Hosts such as moq.dev and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline`, `?raw`, and `?no-inline` imports.
+Hosts such as moq.dev and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline` and `?raw` imports.
 
 ```sh
 git submodule add https://github.com/moq-dev/demos.git demos
@@ -119,7 +119,7 @@ Add `shared/ui` and the demos you use to the host's workspace. For example, merg
 {
   "workspaces": ["demos/shared/ui", "demos/boy/web"],
   "dependencies": {
-    "@moq-demos/ui": "workspace:*",
+    "@moq/demo-ui": "workspace:*",
     "@moq/demo-boy": "workspace:*"
   }
 }
@@ -135,7 +135,7 @@ For a page that disallows `blob:` worklets, add the media packages the page uses
 
 ```ts
 // vite.config.ts
-import { media } from "@moq-demos/ui/vite-plugin-moq-assets";
+import { media } from "@moq/demo-ui/vite-plugin-moq-assets";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -181,11 +181,11 @@ session.close();
 
 ## Adding a demo
 
-1. Extend `EmbedElement` from `@moq-demos/ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. Use the stage's borrowed connection. If mounting throws, the base disables its own connection before rethrowing.
+1. Extend `EmbedElement` from `@moq/demo-ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. Use the stage's borrowed connection. If mounting throws, the base disables its own connection before rethrowing.
 2. Declare demo attributes with `Attr.path(defaultPath?)`, `Attr.flag()`, or `Attr.string(validate?)`. A validator throws to refuse a value. Pass the descriptor map as `attributes` and include every key alongside `EMBED_ATTRIBUTES` in `static observedAttributes`. Construction fails if any are missing. Read the parsed signals from `this.values` and route property setters through `this.setValue`. The base owns `attributeChangedCallback` and handles refusal and recovery.
 3. Choose a `layout`. The default, `full-default`, fills a page unless `compact` is set. Use `compact-only` for a stage with no full layout. Use `compact-default` to start compact and let hosts select the full layout with `full` or `el.compact = false`.
 4. Pass only the demo's CSS. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
-5. Export `./element` and `./embed`, and run `testEmbedContract` from `@moq-demos/ui/test-dom` over both in `src/contract.isolated.test.ts`. It checks this page's promises: idling, the lent connection, and the theme.
+5. Export `./element` and `./embed`, and run `testEmbedContract` from [`shared/test/test-dom.ts`](../test/test-dom.ts) (import it by relative path) over both in `src/contract.isolated.test.ts`. It checks this page's promises: idling, the lent connection, and the theme.
 
 For example, a player can subscribe to `this.values.broadcast` for the lifetime of a stage.
 

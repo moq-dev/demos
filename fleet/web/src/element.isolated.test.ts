@@ -3,7 +3,7 @@ import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { lend, scroll } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "../../../shared/test/test-dom.ts";
 import { FleetController } from "./fleet.ts";
 import type { ControlInput, FleetAgent, FleetStatus } from "./schemas.ts";
 
@@ -98,16 +98,22 @@ function claims(origin: Moq.Origin.Producer, id: string) {
 test("the element registers and stays idle while paused or off screen", async () => {
 	expect(customElements.get("moq-fleet")).toBe(MoqFleet);
 	const { el } = await fleet("paused");
-	expect(el.shadowRoot?.querySelector("main")).toBeNull();
+	expect(el.shadowRoot?.querySelector(".board")).toBeNull();
 	el.paused = false;
-	expect(el.shadowRoot?.querySelector("main")).not.toBeNull();
+	expect(el.shadowRoot?.querySelector(".board")).not.toBeNull();
 
 	el.compact = true;
-	expect(el.shadowRoot?.querySelector("main")).toBeNull();
+	expect(el.shadowRoot?.querySelector(".board")).toBeNull();
 	scroll(el, true);
-	expect(el.shadowRoot?.querySelector("main")).not.toBeNull();
+	expect(el.shadowRoot?.querySelector(".board")).not.toBeNull();
 	scroll(el, false);
-	expect(el.shadowRoot?.querySelector("main")).toBeNull();
+	expect(el.shadowRoot?.querySelector(".board")).toBeNull();
+});
+
+test("a mounted fleet leaves the main landmark to its host page", async () => {
+	const { el, find } = await fleet();
+	expect(find(".board").localName).toBe("div");
+	expect(el.shadowRoot?.querySelector("main, [role=main]")).toBeNull();
 });
 
 test("the element plays a lent connection and leaves it open", async () => {

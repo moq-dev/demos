@@ -48,7 +48,7 @@ test("package.json may not reach a moq checkout", () => {
 	for (const workspaces of [["moq/js/*"], ["../../../moq/js/net"], { packages: ["../../moq/js/net"] }])
 		expect(npm(file, JSON.stringify({ workspaces }))).toHaveLength(1);
 	expect(npm(file, JSON.stringify({ name: "@moq/net" }))).toHaveLength(1);
-	const allowed = { "@moq/net": "^0.22.3", "@moq/demo-boy": "workspace:*", "@moq-demos/ui": "file:../../shared/ui" };
+	const allowed = { "@moq/net": "^0.22.3", "@moq/demo-boy": "workspace:*", "@moq/demo-ui": "file:../../shared/ui" };
 	expect(npm(file, JSON.stringify({ dependencies: allowed, workspaces: ["shared/ui"] }))).toEqual([]);
 });
 

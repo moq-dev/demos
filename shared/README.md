@@ -5,8 +5,8 @@ Code shared across multiple demos in this repository.
 ```text
 ├── gpu-bridge/  # Rust Vulkan image slots, hardware H.264 encoding and Unix socket for CARLA and Fleet
 ├── rs/      # moq-demos-common — viewer discovery, control leases, and demand parking
-├── test/    # Private relay, teardown, and Chromium launch options for the live smokes (`just smoke`)
-├── ui/      # @moq-demos/ui — EmbedElement base, Midnight Tide theme, DOM/formatting/sparkline/Vite/test helpers
+├── test/    # Embed contract, DOM harness, private relay, teardown, and Chromium launch options for the live smokes (`just smoke`)
+├── ui/      # @moq/demo-ui — EmbedElement base, Midnight Tide theme, DOM/formatting/sparkline/Vite helpers
 └── python/  # Shared Python virtualenv, loader wrapper, and rootless systemd user-service installer
 ```
 
@@ -26,9 +26,9 @@ Lease readers should read the `control` track in order with `moq_json::snapshot:
 
 Run `cargo test -p moq-demos-common` to check the crate.
 
-## Web UI (`@moq-demos/ui`)
+## Web UI (`@moq/demo-ui`)
 
-[`@moq-demos/ui/control`](ui/src/control.ts) exports `ControlPublisher` for input snapshots on a borrowed origin and `LeaseClient` for exclusive control with 250 ms heartbeats. Keep an emergency stop in the continuous snapshot until the server confirms it.
+[`@moq/demo-ui/control`](ui/src/control.ts) exports `ControlPublisher` for input snapshots on a borrowed origin and `LeaseClient` for exclusive control with 250 ms heartbeats. Keep an emergency stop in the continuous snapshot until the server confirms it.
 
 See [`ui/EMBED.md`](ui/EMBED.md) for the custom-element embed contract, shared CSS tokens, connection lending, and how to add a new embeddable demo.
 

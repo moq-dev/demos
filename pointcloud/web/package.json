@@ -20,7 +20,7 @@
 		"smoke": "bun run smoke.ts"
 	},
 	"dependencies": {
-		"@moq-demos/ui": "workspace:*",
+		"@moq/demo-ui": "workspace:*",
 		"@moq/json": "^0.22.2",
 		"@moq/net": "^0.22.3",
 		"gl-matrix": "^3.4.4",

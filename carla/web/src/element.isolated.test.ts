@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
-import { lend, scroll } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "../../../shared/test/test-dom.ts";
 
 // Vite's `import.meta.glob` finds the baked maps, which these tests do not draw.
 mock.module("./maps/index.ts", () => ({ preloadAerials: () => {}, loadRoadMap: async () => undefined }));
