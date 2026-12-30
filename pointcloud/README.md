@@ -38,6 +38,8 @@ viewer pulls. On a fast network, try more:
 just pointcloud-producer http://localhost:4443 --hz 20 --coarse-points 2048 --fine-points 16384
 ```
 
+`just pointcloud-smoke` runs the producer, a private relay and the viewer in headless Chromium.
+
 Nothing is computed for a tile nobody watches, and the producer sleeps while nobody watches any.
 
 ## Viewer

@@ -4,11 +4,11 @@ import * as Util from "node:util";
 import * as Playwright from "playwright";
 import * as Vite from "vite";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
+import { relayAddress, startRelay } from "../../../shared/test/servers.ts";
 import { parseGrant } from "../src/protocol";
 import { LIFETIME } from "../worker/room";
 import { isRenderError } from "./console.ts";
 import type { Progress } from "./media.tsx";
-import { relayAddress, startRelay } from "./servers.ts";
 
 type Kind = "camera" | "microphone";
 const app = Path.resolve(import.meta.dir, "..");
