@@ -47,11 +47,13 @@ pub struct Status {
 /// Manages the status track, publishing snapshots and deltas via [`moq_json`].
 pub struct StatusPublisher {
 	producer: moq_json::snapshot::Producer<Status>,
+	track: moq_net::track::Producer,
+	last_tick: Option<u64>,
 }
 
 impl StatusPublisher {
 	pub fn new(broadcast: &mut moq_net::broadcast::Producer) -> anyhow::Result<Self> {
-		let producer = broadcast
+		let track = broadcast
 			.create_track(
 				"status",
 				moq_net::track::Info::default()
@@ -62,7 +64,9 @@ impl StatusPublisher {
 			.ok_or_else(|| anyhow::anyhow!("the status track already exists"))?;
 
 		Ok(Self {
-			producer: moq_json::snapshot::Producer::new(producer, moq_json::snapshot::Config::default()),
+			producer: moq_json::snapshot::Producer::new(track.clone(), moq_json::snapshot::Config::default()),
+			track,
+			last_tick: None,
 		})
 	}
 
@@ -71,22 +75,39 @@ impl StatusPublisher {
 	/// Also restates the status in a fresh group when a joiner wants one. Status is published every
 	/// frame, so checking here answers a joiner within a frame without a task of its own.
 	pub fn publish(&mut self, status: &Status) {
-		if let std::task::Poll::Ready(Err(err)) = self.producer.poll_refresh(&kio::Waiter::noop()) {
-			tracing::warn!(%err, "failed to refresh status");
+		let elapsed = kio::clock::now().saturating_duration_since(kio::clock::origin().0);
+		self.publish_at(status, elapsed.as_millis().try_into().unwrap_or(u64::MAX));
+	}
+
+	fn publish_at(&mut self, status: &Status, raw_ms: u64) {
+		// Refresh can open a group past the last edit. Conversely, a delta advances the
+		// edit timestamp without changing the group start reported by largest().
+		let refresh = self.producer.poll_refresh(&kio::Waiter::noop());
+		let largest = self.track.largest();
+		let last_tick = self.last_tick;
+		let previous = last_tick.max(largest.map(|position| position.group));
+		let tick = previous.map_or(Some(raw_ms), |p| p.checked_add(1).map(|next| raw_ms.max(next)));
+		let generation = &self.track.broadcast().identity;
+		if let std::task::Poll::Ready(Err(err)) = refresh {
+			tracing::warn!(%err, ?generation, ?tick, ?last_tick, ?largest, "failed to refresh status");
 		}
-		if let Err(err) = self.producer.update(status, now()) {
-			tracing::warn!(%err, "failed to publish status");
+		let Some(at) = tick.and_then(|ms| moq_net::Timestamp::from_millis(ms).ok()) else {
+			tracing::warn!(
+				?generation,
+				raw_ms,
+				?tick,
+				?last_tick,
+				?largest,
+				"status timestamp overflow"
+			);
+			return;
+		};
+		match self.producer.update(status, at) {
+			Ok(Some(_)) => self.last_tick = tick,
+			Ok(None) => {}
+			Err(err) => tracing::warn!(%err, ?generation, ?tick, ?last_tick, ?largest, "failed to publish status"),
 		}
 	}
-}
-
-/// Milliseconds on this process's monotonic clock since its origin: the status track's timescale.
-fn now() -> moq_net::Timestamp {
-	let elapsed = kio::clock::now().saturating_duration_since(kio::clock::origin().0);
-	u64::try_from(elapsed.as_millis())
-		.ok()
-		.and_then(|millis| moq_net::Timestamp::from_millis(millis).ok())
-		.expect("a process's uptime fits a timestamp")
 }
 
 #[cfg(test)]

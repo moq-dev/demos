@@ -115,12 +115,16 @@ test.each(["fails the schema", "errors"] as const)("status ends when the value %
 });
 
 // The viewer's command broadcast at {viewerPrefix}/{game}/{viewerId}, read as the emulator does.
-async function commands(origin: Moq.Origin.Producer, viewerId: string) {
+async function commandTrack(origin: Moq.Origin.Producer, viewerId: string) {
 	const request = origin.consume().request(Moq.Path.from("viewer", "test", viewerId));
 	await settle();
 	const broadcast = request.active.peek();
 	if (!broadcast) throw new Error("no command broadcast");
-	return new Json.Snapshot.Consumer<Record<string, unknown>>({ track: broadcast.track("command") });
+	return broadcast.track("command");
+}
+
+async function commands(origin: Moq.Origin.Producer, viewerId: string) {
+	return new Json.Snapshot.Consumer<Record<string, unknown>>({ track: await commandTrack(origin, viewerId) });
 }
 
 test("input publishes a command broadcast until the idle timer or deactivation closes it", async () => {
@@ -180,6 +184,64 @@ test("input publishes a command broadcast until the idle timer or deactivation c
 		await settle();
 		expect(game.viewerId.peek()).toBeUndefined();
 		expect(await again.next()).toBeUndefined();
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
+
+test("same-millisecond commands roll over after 256 frames and reconnect with a fresh clock", async () => {
+	onTestFinished(new Manual().install().close);
+
+	const connection = new Moq.Connection({ enabled: false });
+	const status = new Moq.Signals.Signal<string>("connected");
+	Object.defineProperty(connection, "status", { value: status });
+	const origin = new Moq.Origin.Producer();
+	const game = new Game({
+		sessionId: "test",
+		connection,
+		origin,
+		expanded: new Moq.Signals.Signal<string | undefined>(undefined),
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+
+	try {
+		game.hovered.set(true);
+		game.sendCommand({ type: "reset" });
+		await settle();
+
+		const first = game.viewerId.peek() as string;
+		const track = await commandTrack(origin, first);
+		const groups = track.subscribe();
+		const reader = new Json.Snapshot.Consumer<Record<string, unknown>>({ track });
+		const start = Moq.Time.Timestamp.now().asMillis();
+		expect((await groups.largest())?.group).toBe(BigInt(start));
+		expect((await reader.next())?.at.asMillis()).toBe(start);
+
+		// Reading each edit yields to the signal effect so commands cannot coalesce.
+		for (let seq = 2; seq <= 257; seq++) {
+			game.sendCommand({ type: "reset" });
+			const command = await reader.next();
+			expect(command?.value.seq).toBe(seq);
+			expect(command?.at.asMillis()).toBe(start + seq - 1);
+		}
+		expect((await groups.largest())?.group).toBe(BigInt(start + 256));
+		groups.close();
+		reader.close();
+
+		status.set("connecting");
+		await settle();
+		status.set("connected");
+		await settle();
+		game.sendCommand({ type: "reset" });
+		await settle();
+		const second = game.viewerId.peek() as string;
+		expect(second).not.toBe(first);
+		const again = await commands(origin, second);
+		expect((await again.next())?.at.asMillis()).toBe(start);
+		again.close();
 	} finally {
 		game.close();
 		origin.close();

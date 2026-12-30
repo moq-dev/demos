@@ -101,6 +101,8 @@ class Publisher:
         self.count = 0
         self.rate = 0.0
         self.last_status = None
+        self._last_state_us: int | None = None
+        self._last_status_us: int | None = None
 
     def tick(self, now: float) -> None:
         import moq  # type: ignore[import-not-found]
@@ -113,6 +115,8 @@ class Publisher:
         if watching:
             stamp = self.catalog.now()
             us = stamp.to_timedelta() // timedelta(microseconds=1)
+            if self._last_state_us is not None:
+                us = max(us, self._last_state_us + 1)
             timestamp = moq.Timestamp(us, MICRO)
             if self.group is None:
                 log.info("waking stage")
@@ -136,6 +140,7 @@ class Publisher:
             else:
                 assert self.group is not None
                 self.group.write_frame(data, timestamp)
+            self._last_state_us = us
             if self.wrist:
                 self.wrist.publish(self.scene.simulation, timestamp)
         elif self.group is not None:
@@ -153,5 +158,9 @@ class Publisher:
             "agents": {name: lease.status() for name, lease in self.leases.items()},
         }
         if status != self.last_status:
-            self.status.update(status, self.catalog.now())
+            status_us = self.catalog.now().to_timedelta() // timedelta(microseconds=1)
+            if self._last_status_us is not None:
+                status_us = max(status_us, self._last_status_us + 1)
+            self.status.update(status, moq.Timestamp(status_us, MICRO))
+            self._last_status_us = status_us
             self.last_status = status

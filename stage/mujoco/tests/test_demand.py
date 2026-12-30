@@ -28,7 +28,7 @@ def test_deltas_accumulate_and_include_flags():
     assert sample(0.0007, True, key=True).entities
 
 
-def test_publisher_parking_groups_and_timestamp(monkeypatch):
+def setup_publisher(monkeypatch):
     moq = MagicMock()
     monkeypatch.setitem(sys.modules, "moq", moq)
     moq.Timestamp.side_effect = lambda value, scale: (value, scale)
@@ -42,6 +42,11 @@ def test_publisher_parking_groups_and_timestamp(monkeypatch):
     scene.manifest = {"revision": 1}
     scene.assets.tracks = {"assets/test": b"x" * (CHUNK + 1)}
     scene.advance.side_effect = lambda leases, us, key: StateFrame(1, us, (), (), key)
+    return moq, broadcast, scene, tracks, now
+
+
+def test_publisher_parking_groups_and_timestamp(monkeypatch):
+    moq, broadcast, scene, tracks, now = setup_publisher(monkeypatch)
     pub = Publisher(broadcast, scene)
     asset = tracks["assets/test"]
     asset.append_group.assert_called_once_with(b"x" * CHUNK, (0, MICRO))
@@ -76,3 +81,35 @@ def test_publisher_parking_groups_and_timestamp(monkeypatch):
     tick(3.2, state=True)
     assert tracks["state"].append_group.call_count == 3
     assert scene.advance.call_count == 4
+
+
+def test_frozen_clock_across_park_wake_and_new_publisher(monkeypatch):
+    _, broadcast, scene, tracks, now = setup_publisher(monkeypatch)
+    now.to_timedelta.return_value = timedelta(0)
+    pub = Publisher(broadcast, scene)
+    pub.wrist = MagicMock()
+    pub.wrist.demand.wanted.return_value = False
+    pub.status_demand.wanted.return_value = False
+    for watching in (True, True, True, False, True):
+        pub.state_demand.wanted.return_value = watching
+        pub.tick(0)
+
+    # Two deltas advance state alone. Parking advances status alone, then wake opens a new group.
+    first, wake = tracks["state"].append_group.call_args_list
+    deltas = tracks["state"].append_group.return_value.write_frame.call_args_list
+    assert len(deltas) == 2
+    for us, write in enumerate([first, *deltas, wake]):
+        data, stamp = write.args
+        assert stamp == (us, MICRO)
+        assert decode_state(data).timestamp_us == us
+        assert pub.wrist.publish.call_args_list[us].args == (scene.simulation, stamp)
+    assert pub.wrist.publish.call_count == 4
+    assert [call.args[1] for call in tracks["status"].update.call_args_list] == [(0, MICRO), (1, MICRO), (2, MICRO)]
+
+    _, broadcast, scene, tracks, now = setup_publisher(monkeypatch)
+    now.to_timedelta.return_value = timedelta(0)
+    fresh = Publisher(broadcast, scene)
+    fresh.state_demand.wanted.return_value = True
+    fresh.tick(0)
+    assert tracks["state"].append_group.call_args.args[1] == (0, MICRO)
+    assert tracks["status"].update.call_args.args[1] == (0, MICRO)
