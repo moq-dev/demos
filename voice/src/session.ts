@@ -5,6 +5,7 @@ import { Clock, MediaClock, Net } from "@moq/publish";
 import { Derived, Effect, type Getter, type GetterInit, getter, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
 import { type AgentRecord, CallLog, Timeline } from "./call";
+import { ReplyForwarder } from "./freeze";
 import * as Voice from "./lib";
 
 // An RTVI message as it travels on a transcript track. A reconnect on either side replays the
@@ -118,6 +119,20 @@ export interface VoiceSessionProps {
 	) => NonNullable<Watch.PlayerProps["origin"]>;
 }
 
+/** Subscribe to a track once it exists, since the local mirror adds one that answers slowly after it announces. */
+async function subscribeWhenReady(effect: Effect, broadcast: Watch.Net.Broadcast.Consumer, name: string) {
+	for (let backoff = 100; !effect.abort.aborted; backoff = Math.min(backoff * 2, 5_000)) {
+		const track = broadcast.track(name);
+		try {
+			await track.info({ signal: effect.abort });
+			if (!effect.abort.aborted) return track.subscribe();
+		} catch {
+			await Clock.sleep(Clock.Duration.millis(backoff), { signal: effect.abort }).catch(() => {});
+		}
+	}
+	return undefined;
+}
+
 /** Follow the agent's capacity immediately. Only start() requests microphone access. */
 export class VoiceSession {
 	readonly #props: VoiceSessionProps;
@@ -131,6 +146,9 @@ export class VoiceSession {
 	readonly #voice = new Signal<AudioNode | undefined>(undefined);
 	readonly #log = new Signal<CallLog | undefined>(undefined);
 	readonly #remaining = new Signal<number | undefined>(undefined);
+	readonly #freezeRemaining = new Signal<number | undefined>(undefined);
+	readonly #freezeAvailable = new Signal(false);
+	#forwarder?: ReplyForwarder;
 
 	readonly agent: Getter<AgentStatus | undefined> = this.#agent;
 	readonly state: Getter<VoiceState> = this.#state;
@@ -142,6 +160,8 @@ export class VoiceSession {
 	readonly log: Getter<CallLog | undefined> = this.#log;
 	/** Seconds left while live. */
 	readonly remaining: Getter<number | undefined> = this.#remaining;
+	readonly freezeRemaining: Getter<number | undefined> = this.#freezeRemaining;
+	readonly freezeAvailable: Getter<boolean> = this.#freezeAvailable;
 	readonly configured: Getter<boolean>;
 	readonly connected: Getter<boolean>;
 	readonly #challenge: Getter<((signal: AbortSignal) => Promise<string>) | undefined>;
@@ -264,7 +284,13 @@ export class VoiceSession {
 
 	/** Hang up or cancel an in-progress attempt. The session may be started again. */
 	stop(): void {
+		this.#forwarder?.resume(true);
 		if (this.#call) this.#finish();
+	}
+
+	/** Pause forwarding while already-buffered reply audio continues playing. */
+	freeze(durationMs = 3000): boolean {
+		return this.#forwarder?.freeze(durationMs) ?? false;
 	}
 
 	/** Hang up and stop following capacity. Never closes the borrowed connection. */
@@ -274,6 +300,7 @@ export class VoiceSession {
 	}
 
 	#finish(outcome?: Outcome) {
+		this.#forwarder?.resume(true);
 		this.#call?.close();
 		this.#call = undefined;
 		this.#remaining.set(undefined);
@@ -296,8 +323,28 @@ export class VoiceSession {
 		});
 
 		const name = Net.Path.from(Voice.agent(id));
+		const forwarder = this.#props.replyOrigin ? undefined : new ReplyForwarder(call, connection, name);
+		this.#forwarder = forwarder;
+		this.#freezeAvailable.set(!!forwarder);
+		if (forwarder) {
+			call.watch(forwarder.remaining, (remaining) => this.#freezeRemaining.set(remaining));
+			call.watch(forwarder.finished, (finished) => {
+				log.replyFinished = finished;
+			});
+			call.cleanup(() => {
+				this.#forwarder = undefined;
+				this.#freezeAvailable.set(false);
+				this.#freezeRemaining.set(undefined);
+			});
+		}
+		const playbackOrigin = this.#props.replyOrigin
+			? this.#props.replyOrigin(call, connection, name)
+			: (() => {
+					if (!forwarder) throw new Error("reply forwarding unavailable");
+					return forwarder.origin;
+				})();
 		const player = new Watch.Player({
-			origin: this.#props.replyOrigin ? this.#props.replyOrigin(call, connection, name) : connection.origin,
+			origin: playbackOrigin,
 			name,
 			audio: { volume: 1 },
 			delay: Clock.Duration.millis(100),
@@ -379,6 +426,7 @@ export class VoiceSession {
 
 	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number, cancelPickup: () => void) {
 		let liveAt: Clock.Instant | undefined;
+		let previousActive: Watch.Net.Broadcast.Consumer | undefined;
 		const hangup = () => {
 			const elapsed = liveAt === undefined ? 0 : Clock.now().since(liveAt).asSecs();
 			this.#finish(liveAt !== undefined && elapsed >= limit - LIMIT_SLACK_SECS ? "time_up" : "dropped");
@@ -391,6 +439,10 @@ export class VoiceSession {
 		const timeline = new Timeline();
 		call.run((effect) => {
 			const active = effect.get(player.broadcast.out.active);
+			if (active && active !== previousActive) {
+				previousActive = active;
+				log.replyFinished = false;
+			}
 			if (!active) {
 				if (liveAt !== undefined) effect.timer(hangup, Clock.Duration.millis(RECONNECT_GRACE_MS));
 				return;
@@ -406,17 +458,21 @@ export class VoiceSession {
 					this.#remaining.set(Math.max(0, Math.ceil(limit - Clock.now().since(start).asSecs())));
 				}, Clock.Duration.secs(1));
 			}
-			const records = new Json.Window.Consumer<AgentRecord>({ track: active.track(TIMELINE_TRACK).subscribe() });
-			effect.cleanup(() => records.close());
 			effect.spawn(async () => {
+				const track = await subscribeWhenReady(effect, active, TIMELINE_TRACK);
+				if (!track) return;
+				const records = new Json.Window.Consumer<AgentRecord>({ track });
+				effect.cleanup(() => records.close());
 				for await (const { value } of records) {
 					if (effect.abort.aborted) return;
 					if ("push" in value && timeline.accept(value.push.index, value.push.value)) log.agent(value.push.value);
 				}
 			});
-			const messages = new Json.Stream.Consumer<Message>({ track: active.track(RTVI_TRACK).subscribe() });
-			effect.cleanup(() => messages.close());
 			effect.spawn(async () => {
+				const track = await subscribeWhenReady(effect, active, RTVI_TRACK);
+				if (!track) return;
+				const messages = new Json.Stream.Consumer<Message>({ track });
+				effect.cleanup(() => messages.close());
 				for await (const { value } of messages) {
 					if (effect.abort.aborted) return;
 					if (typeof value.seq === "number") {
@@ -435,6 +491,7 @@ export class VoiceSession {
 					const text = data?.text;
 					switch (type) {
 						case "user-started-speaking":
+							this.#forwarder?.resume(true);
 							player.reset();
 							log.reset();
 							break;
