@@ -2,7 +2,10 @@
 
 ## Goal
 
-Close the final gap between locally-accepted Godot 4 Fleet (PR #97, closing #21) and a live `fleet` broadcast on `cdn.kixel.ai` mounted on `moq.dev`: add a non-disruptive remote-relay live smoke (`just fleet remote-smoke <url>`), finalize production cloud/GPU-host deployment config and runbook, and verify the live `cdn.kixel.ai` stream so `moq-dev/moq.dev#455` can cut over and unblock CARLA retirement.
+The repository side of the Fleet cutover is complete. `just fleet remote-smoke <url>` now checks a
+running relay without disrupting its supervisor, and the cloud GPU container, systemd unit and
+runbook are ready. The remaining work is the outside live deployment and the verified handoff to
+`moq-dev/moq.dev#455`.
 
 ## Plan
 
@@ -17,6 +20,15 @@ Implementation guidance:
 - **Production deployment package & runbook:** Document and verify the cloud/Linux GPU-host container + systemd cutover path in `fleet/README.md` (env-file JWT scoping for `publish fleet` / `subscribe viewer/fleet`, `FLEET_ENCODER_PAIRS` guidance, health checks, rollback, and re-measuring NVIDIA solo once CARLA stops; target cloud GPU hosting such as Azure/YC-credit GPU VMs rather than new home-machine hosting).
 - **Cutover handoff:** Update `README.md` once the live `fleet` endpoint is publishing and post the verified live endpoint + remote-smoke results on [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) so `moq.dev` can swap `<moq-carla>` → `<moq-fleet>` and unblock `/quest/m2/retire-carla.md`.
 - Run `just ci` and (on a Linux GPU host) `just fleet smoke`.
+
+## Waiting
+
+- Maintainer (action): deploy `fleet-container.service` on an approved Azure or YC-credit Linux
+  GPU VM with a scoped JWT, then verify `just fleet remote-smoke https://cdn.kixel.ai/demo` and
+  post the endpoint and results on [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455).
+- Maintainer (action): once CARLA is retired from the NVIDIA host, run `just fleet acceptance`
+  with Fleet alone and record the new solo NVIDIA encoder measurement before raising
+  `FLEET_ENCODER_PAIRS`.
 
 ## Hosts
 
