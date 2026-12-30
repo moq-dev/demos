@@ -378,7 +378,10 @@ export class Game {
 		const command = effect.get(this.#command);
 		if (!command) return;
 
-		producer.update({ ...command.cmd, timestamps: command.timestamps, seq: command.seq }, Moq.Time.Timestamp.now());
+		producer.update(
+			{ ...command.cmd, timestamps: command.timestamps, seq: command.seq },
+			Json.next(track, Moq.Time.Timestamp.now()),
+		);
 	}
 }
 
