@@ -18,6 +18,7 @@ jobs:
     uses: kixel-ai/quest/.github/workflows/ci-alert.yml@e23109528a6149c357fb540a6ae709befda4f883 # v0.39.35
     permissions:
       actions: read
+      checks: read
       contents: read
     with:
       run_id: ${{ github.event.workflow_run.id }}

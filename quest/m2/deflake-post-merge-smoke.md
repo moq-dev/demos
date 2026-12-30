@@ -18,7 +18,3 @@ Implementation guidance:
 - Audit `justfile`'s `_smoke-all` so local `just smoke` with low `JOBS` (e.g. `JOBS <= 2`) also avoids starving `hang-media` alongside software-encoded video smokes.
 - Keep every frame-leak, timeout, drag, and screen-share assertion intact in `hang/app/test/media.browser.ts` (do not mask leaks with bloated timeouts or skipped tests).
 - Verify locally with repeated `just hang-test-media` and `just smoke` runs plus `just ci`.
-
-## Related
-
-- [Restore CI alert workflow permissions for ci-alert.yml v0.39.35](/quest/m2/fix-ci-alert-permissions.md) - restores failure alerts on `Check` runs
