@@ -70,6 +70,7 @@ itself can start at `16`, then lower it if the health checks miss 30 fps. Enable
 loading the image.
 
 ```bash
+sudo loginctl enable-linger "$USER"
 systemctl --user enable --now fleet-container.service
 systemctl --user status fleet-container.service
 journalctl --user -u fleet-container.service -f
@@ -92,8 +93,10 @@ To roll back, stop the container unit, load the previously verified image tag, a
 unit. Keep the env file unchanged so the relay permissions do not change during a rollback.
 
 ```bash
+podman tag localhost/moq-fleet:latest localhost/moq-fleet:previous
+just fleet image
 systemctl --user stop fleet-container.service
-podman tag localhost/moq-fleet:<previous> localhost/moq-fleet:latest
+podman tag localhost/moq-fleet:previous localhost/moq-fleet:latest
 systemctl --user start fleet-container.service
 just fleet remote-smoke https://cdn.kixel.ai/demo
 ```

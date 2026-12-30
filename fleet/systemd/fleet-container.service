@@ -1,6 +1,7 @@
 [Unit]
 Description=Fleet simulator and MoQ worker (Podman appliance)
 Documentation=file://@FLEET_REPO@/fleet/README.md
+Conflicts=fleet-worker.service
 Wants=network-online.target
 After=network-online.target
 

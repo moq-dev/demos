@@ -10,4 +10,8 @@ viewer/fleet. FLEET_ENCODER_PAIRS is optional: it caps how many cameras
 encode at once on a GPU that runs anything else.
 
 Run `just fleet headless` first, so the unit does not build the engine as it starts.
+
+The installer includes both alternative publishers. `just fleet service-enable` starts the Nix
+unit. After loading `localhost/moq-fleet:latest`, start the container unit with
+`systemctl --user enable --now fleet-container.service` instead.
 EOT

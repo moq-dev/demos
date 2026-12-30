@@ -14,14 +14,20 @@ await withBrowser(async (browser, site, relay) => {
 			status.agents.every((agent) => agent.id && agent.pose && agent.lease),
 			"fleet/status is incomplete",
 		);
+		const candidate = status.agents.find(
+			(agent) =>
+				agent.lease.mode === "autonomous" && agent.cameras.some((camera) => camera.video_state !== "unavailable"),
+		);
+		assert(candidate, "live Fleet has no autonomous agent with an available camera");
+		const id = candidate.id;
 
 		const pilot = await openViewer(browser, site, relay);
 		try {
-			await select(pilot, "car-01");
+			await select(pilot, id);
 			await plays(pilot);
-			assert.equal((await now(monitor, "car-01")).lease.mode, "autonomous");
+			assert.equal((await now(monitor, id)).lease.mode, "autonomous");
 
-			await takeoverAndRelease(pilot, monitor, "car-01");
+			await takeoverAndRelease(pilot, monitor, id);
 		} finally {
 			await pilot.close();
 		}

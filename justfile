@@ -427,7 +427,7 @@ fleet-smoke:
 
 # Check a running Fleet relay without killing or parking its supervisor.
 fleet-remote-smoke url:
-    FLEET_URL={{ quote(url) }} bun --cwd fleet/web run remote-smoke.ts
+    FLEET_URL={{ quote(url) }} just _smoke fleet/web remote-smoke.ts
 
 # Measure 16 agents and 32 cameras, with a browser watching, on a Linux GPU host.
 fleet-acceptance *args:

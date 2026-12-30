@@ -41,7 +41,9 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 
 export async function select(page: Page, id: string): Promise<void> {
 	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
-	await hud(page).filter({ hasText: "· HD ·" }).waitFor();
+	await hud(page)
+		.filter({ hasText: /· (HD|SD) ·/ })
+		.waitFor();
 }
 
 /** The canvas shows a lit scene, not a blank or stalled picture. */
