@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
+import signal
 import time
 from contextlib import AsyncExitStack
 from datetime import timedelta
@@ -16,6 +18,15 @@ from .scene import Scene
 from .simulator import HZ, Simulation
 
 log = logging.getLogger(__name__)
+
+
+async def session_health(client: Any) -> None:
+    """Fail the process when the relay session closes so supervision restarts it."""
+    session = client.session
+    if session is None:
+        raise RuntimeError("relay session is not connected")
+    await session.closed()
+    raise RuntimeError("relay session closed")
 
 
 async def controls(publisher: Publisher, broadcast: Any, agent: str, publication: Publication) -> None:
@@ -99,10 +110,13 @@ async def discover(client: Any, publisher: Publisher, name: str) -> None:
 async def run(args: argparse.Namespace) -> None:
     import moq  # type: ignore[import-not-found]
 
+    connect = args.connect or os.environ.get("MOQ_URL")
+    if not connect:
+        raise SystemExit("set MOQ_URL or pass --connect for local development")
     path = f"stage/{args.name}"
     wrist = f"{path}/cam/wrist.hang" if args.camera_video else None
     scene = Scene(Simulation(), wrist or args.video_broadcast, wrist=bool(wrist))
-    async with moq.connect(args.connect) as client, AsyncExitStack() as routes:
+    async with moq.connect(connect) as client, AsyncExitStack() as routes:
         route = await routes.enter_async_context(client.route(path, hidden=True))
         camera = await routes.enter_async_context(client.route(wrist, hidden=True)) if wrist else None
         publisher = Publisher(route.broadcast, scene, camera.broadcast if camera else None)
@@ -112,6 +126,7 @@ async def run(args: argparse.Namespace) -> None:
         route.announce()
         log.info("published %s", path)
         async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(session_health(client))
             tasks.create_task(discover(client, publisher, args.name))
             deadline = time.monotonic()
             while True:
@@ -124,7 +139,7 @@ async def run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="moq-stage-mujoco", description=__doc__)
-    parser.add_argument("--connect", default="http://localhost:4443", help="MoQ relay URL")
+    parser.add_argument("--connect", help="MoQ relay URL (prefer MOQ_URL so credentials stay out of argv)")
     parser.add_argument("--name", default="bay", help="stage path segment")
     video = parser.add_mutually_exclusive_group()
     video.add_argument("--video-broadcast", help="existing .hang broadcast path for the monitor")
@@ -133,6 +148,11 @@ def main() -> None:
     if not args.name or "/" in args.name or "\\" in args.name:
         parser.error("--name must be a single path segment")
     logging.basicConfig(level=logging.INFO)
+
+    def terminate(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, terminate)
     try:
         asyncio.run(run(args))
     except KeyboardInterrupt:

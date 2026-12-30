@@ -49,12 +49,13 @@
           ...
         }:
         let
-          fleet = import ./fleet/build { inherit pkgs rustToolchain moqTools; };
           moqPackages = moq.packages.${pkgs.stdenv.hostPlatform.system};
           moqTools = [
             moqPackages.moq-relay
             moqPackages.moq
           ];
+          fleet = import ./fleet/build { inherit pkgs rustToolchain moqTools; };
+          stage = import ./stage/build { inherit pkgs moqTools; };
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
             withFirefox = false;
             withWebkit = false;
@@ -62,7 +63,7 @@
           }}";
         in
         {
-          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux fleet;
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (fleet // stage);
           shell = {
             packages = moqTools ++ [
               pkgs.nodejs_24
