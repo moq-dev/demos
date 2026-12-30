@@ -98,9 +98,8 @@ test("the homepage cat embeds the five drawings and rests with reduced motion", 
 		expect(root.querySelector("image, title")).toBeNull();
 		const groups = [...root.querySelectorAll("g[data-mouth]")];
 		expect(groups.map((group) => group.getAttribute("data-mouth"))).toEqual([...SHAPES]);
-		expect(groups.filter((group) => group.getAttribute("visibility") === "visible")).toEqual([
-			root.querySelector('[data-mouth="rest"]'),
-		]);
+		const visible = groups.filter((group) => group.getAttribute("visibility") === "visible");
+		expect(visible.map((group) => group.getAttribute("data-mouth"))).toEqual(["rest"]);
 	} finally {
 		cat.remove();
 		document.documentElement.classList.remove("still");
