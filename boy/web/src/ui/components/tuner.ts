@@ -1,7 +1,7 @@
 import { Duration } from "@moq/clock";
 import * as DOM from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
-import type MoqBoy from "../../element.ts";
+import type { GridSource } from "./grid.ts";
 
 /**
  * How long a chosen game may take to appear. Games are discovered one at a time, on every mount and
@@ -15,7 +15,7 @@ const GRACE = Duration.secs(1);
  * The chosen game stays until it leaves, so another coming online never interrupts play. Sound
  * starts off, since nobody asked a front page for it, and then follows the viewer across games.
  */
-export function tuner(parent: Effect, { games, expanded }: Pick<MoqBoy, "games" | "expanded">): HTMLElement {
+export function tuner(parent: Effect, { games, expanded }: Pick<GridSource, "games" | "expanded">): HTMLElement {
 	const muted = new Signal(true);
 
 	const tune = (id: string) => {

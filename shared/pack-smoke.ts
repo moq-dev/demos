@@ -85,8 +85,8 @@ function consumer(cwd: string, tarballs: Record<string, string>) {
 		assert(!lock.packages[path].link && lstatSync(join(cwd, path)).isDirectory(), `Linked ${name}`);
 	}
 
-	function typecheck(file: string, lib: string[], types: string[] = []) {
-		console.log(`Checking ${file} under NodeNext`);
+	function typecheck(files: string[], lib: string[], types: string[] = []) {
+		console.log(`Checking ${files[0]} under NodeNext`);
 		write("tsconfig.json", {
 			compilerOptions: {
 				strict: true,
@@ -98,13 +98,16 @@ function consumer(cwd: string, tarballs: Record<string, string>) {
 				lib: ["ESNext", ...lib],
 				types,
 			},
-			files: [file],
+			files,
 		});
 		run("node_modules/.bin/tsc", "-p", "tsconfig.json");
 	}
-	typecheck("browser.ts", ["DOM", "DOM.Iterable"]);
-	typecheck("vite.config.ts", [], ["node"]);
-	typecheck("worker.ts", ["WebWorker"]);
+	// Also check internal declarations left behind by stripInternal, even when no export reaches them.
+	const declarations = [...new Bun.Glob("node_modules/@moq/demo-*/src/**/*.d.ts").scanSync(cwd)];
+	const browser = declarations.filter((path) => !path.endsWith("/vite-plugin-moq-assets.d.ts"));
+	typecheck(["browser.ts", ...browser], ["DOM", "DOM.Iterable"]);
+	typecheck(["vite.config.ts"], [], ["node"]);
+	typecheck(["worker.ts"], ["WebWorker"]);
 
 	run("node_modules/.bin/vite", "build");
 	const assets = readdirSync(join(cwd, "dist/assets"));
