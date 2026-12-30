@@ -56,7 +56,9 @@ function mount(broadcast: Broadcast.Broadcast, params: URLSearchParams) {
 	const ui = document.createElement("moq-publish-ui");
 	ui.appendChild(publish);
 
-	document.body.replaceChildren(ui);
+	const main = document.createElement("main");
+	main.appendChild(ui);
+	document.body.replaceChildren(main);
 
 	// Only here does moq.watch mint its own subscribe token. Share the bare path:
 	// this page's ?jwt= is a publish token, and would let anyone publish.

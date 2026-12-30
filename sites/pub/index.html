@@ -31,24 +31,39 @@
 				justify-content: center;
 			}
 
+			/* Measure the space left after the share row wraps or opens its QR code. */
+			main {
+				flex: 1;
+				align-self: stretch;
+				container-type: size;
+				display: grid;
+				place-items: center;
+			}
+
+			/* Keep room for the source buttons beside the QR code on landscape phones. */
+			@media (min-width: 40rem) and (max-height: 26rem) {
+				body:has(.qr:not([hidden])) {
+					flex-direction: row;
+				}
+
+				.share:has(.qr:not([hidden])) {
+					max-width: 45%;
+				}
+			}
+
 			moq-publish-ui {
-				display: block;
+				display: flex;
+				flex-direction: column;
 				width: 100%;
-				max-width: 1280px;
-				aspect-ratio: 16 / 9;
-				min-height: 0;
-				max-height: calc(100dvh - 4rem);
+				max-width: min(1280px, 100cqh * 16 / 9);
+				max-height: 100cqh;
 			}
 
-			moq-publish {
-				display: block;
-				width: 100%;
-				height: 100%;
-			}
-
+			/* The UI observes moq-publish for zero height when the preview is hidden. */
 			moq-publish video {
 				width: 100%;
-				height: 100%;
+				height: auto;
+				max-height: 100cqh;
 				object-fit: contain;
 			}
 
@@ -86,11 +101,6 @@
 
 			.qr[hidden] {
 				display: none;
-			}
-
-			/* The player's height follows its width, so narrow it to keep the controls on screen under an open QR code. */
-			.share:has(.qr:not([hidden])) ~ moq-publish-ui {
-				max-width: min(1280px, max(20rem, (100dvh - 12.25rem) * 16 / 9));
 			}
 
 			.qr svg {
