@@ -193,16 +193,47 @@ def test_status_omits_only_the_collision_a_truck_has_not_had() -> None:
     assert "motion" in payload
 
 
-def test_a_closed_status_track_fails_the_session() -> None:
+@pytest.fixture
+def publisher() -> publish.StatusPublisher:
+    def publish_track(name, info):
+        assert name == "status"
+        assert info.timescale == 1_000_000
+        return SimpleNamespace(demand=SimpleNamespace)
+
+    return publish.StatusPublisher(SimpleNamespace(publish_track=publish_track))
+
+
+def test_status_ticks_increase_across_a_snapshot_group_boundary(publisher) -> None:
+    # The stub clock stays at zero for more than 256 distinct updates.
+    for sequence in range(300):
+        publisher.publish({"sequence": sequence})
+
+    assert publisher._producer.timestamps == [moq.Timestamp(tick, 1_000_000) for tick in range(300)]
+
+
+def test_status_preserves_submillisecond_clock_progress_after_a_tie(publisher) -> None:
+    clock = iter(
+        [
+            moq.Timestamp(7, 1_000),
+            moq.Timestamp(7_000, 1_000_000),
+            moq.Timestamp(7_042, 1_000_000),
+            moq.Timestamp(7_123_999, 1_000_000_000),
+        ]
+    )
+    publisher._catalog.now = lambda: next(clock)
+    for sequence in range(4):
+        publisher.publish({"sequence": sequence})
+
+    assert publisher._producer.timestamps == [moq.Timestamp(tick, 1_000_000) for tick in (7_000, 7_001, 7_042, 7_123)]
+
+
+def test_a_closed_status_track_fails_the_session(publisher) -> None:
     """Status republishes on a timer, so a swallowed failure would spin forever."""
 
     def closed(_payload: object, _timestamp: object) -> None:
         raise moq.Error("track closed")
 
-    publisher = publish.StatusPublisher.__new__(publish.StatusPublisher)
-    publisher._catalog = SimpleNamespace(now=lambda: SimpleNamespace(value=0, scale=1_000))
-    publisher._producer = SimpleNamespace(update=closed)
-
+    publisher._producer.update = closed
     with pytest.raises(moq.Error):
         publisher.publish({})
 
