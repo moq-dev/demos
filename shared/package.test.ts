@@ -22,7 +22,7 @@ function fixture() {
 		files.set(entry.types.slice(2), "export {};");
 	}
 	files.set("worker/voice.js", 'export { ticket } from "../src/lib.js";');
-	files.set("src/lib.js", 'export const ticket = () => import("./chunk.js");');
+	files.set("src/lib.js", 'export const ticket = () => import("../chunk.js");');
 	files.set("chunk.js", 'import "@moq/auth";');
 	return files;
 }
