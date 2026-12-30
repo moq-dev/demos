@@ -14,6 +14,8 @@ import * as Moq from "@moq/net";
 import type { BorrowedConnection } from "./embed.ts";
 import { findShadowedTokens } from "./theme.ts";
 
+export { type EmbedContract, embedChecks, testEmbedContract } from "./embed-contract.ts";
+
 GlobalRegistrator.register();
 
 /** A stylesheet with its `@import`s in place, as Vite's `?inline` gives it. */

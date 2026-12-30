@@ -1,4 +1,6 @@
 import { expect, mock, spyOn, test } from "bun:test";
+import { Duration } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
 import { Signal } from "@moq/signals";
@@ -76,6 +78,8 @@ for (const end of ["stop", "close"] as const) {
 		expect(typeof document).toBe("undefined");
 		using host = relay();
 		using browser = inputs();
+		const clock = new Manual();
+		const installed = clock.install();
 		const origin = new Net.Origin.Producer();
 		const reply = origin.route(Net.Path.from(agent(ticket.id))).broadcast;
 		reply.createTrack("catalog.json");
@@ -112,6 +116,8 @@ for (const end of ["stop", "close"] as const) {
 			expect(connection?.url.peek()?.searchParams.get("jwt")).toBe(ticket.token);
 			while (session.state.peek() !== "live") await session.state.changed();
 			expect(session.remaining.peek()).toBe(300);
+			await clock.advance(Duration.secs(2));
+			expect(session.remaining.peek()).toBe(298);
 			expect(states).toEqual(["checking", "challenge", "minting", "dialing", "live"]);
 			records.push(
 				{ version: 2, type: "word", speaker: "agent", text: "Hello", timescale: 1000, start_ticks: 0, end_ticks: 20 },
@@ -163,6 +169,7 @@ for (const end of ["stop", "close"] as const) {
 			messages.finish();
 			records.finish();
 			origin.close();
+			installed.close();
 		}
 	});
 }

@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from "three";
+import { nowMs } from "./time.ts";
 import type { Box, Manifest, StateCamera, StateEntity, StateFrame } from "./wire.ts";
 
 export type Vec3 = [number, number, number];
@@ -136,7 +137,7 @@ export class CameraController {
 	}
 
 	/** Treat an entire invalid delta as a gap. No mutation until all references and flags agree. */
-	apply(frame: StateFrame, at = performance.now()) {
+	apply(frame: StateFrame, at = nowMs()) {
 		if (frame.manifestRevision !== this.manifest.revision || (!frame.keyframe && !this.#ready)) return false;
 		if (this.#timestamp !== undefined && frame.timestampUs <= this.#timestamp) return false;
 		const wasReady = this.#ready;
@@ -188,7 +189,7 @@ export class CameraController {
 		return true;
 	}
 
-	update(at = performance.now()): CameraView {
+	update(at = nowMs()): CameraView {
 		this.#factor = Math.max(0, Math.min(1, ((at - this.#lastAt) * this.manifest.targetHz) / 1000));
 		this.#world.clear();
 		return this.view;

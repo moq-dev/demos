@@ -183,7 +183,7 @@ session.close();
 2. Declare demo attributes with `Attr.path(defaultPath?)`, `Attr.flag()`, or `Attr.string(validate?)`. A validator throws to refuse a value. Pass the descriptor map as `attributes` and include every key alongside `EMBED_ATTRIBUTES` in `static observedAttributes`. Construction fails if any are missing. Read the parsed signals from `this.values` and route property setters through `this.setValue`. The base owns `attributeChangedCallback` and handles refusal and recovery.
 3. Choose a `layout`. The default, `full-default`, fills a page unless `compact` is set. Use `compact-only` for a stage with no full layout. Use `compact-default` to start compact and let hosts select the full layout with `full` or `el.compact = false`.
 4. Pass only the demo's CSS. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
-5. Export `./element` and `./embed`. Test with `@moq-demos/ui/test-dom` that the exports work, page tokens win inside the shadow root, and a lent connection stays under host control.
+5. Export `./element` and `./embed`, and run `testEmbedContract` from `@moq-demos/ui/test-dom` over both in `src/contract.isolated.test.ts`. It checks this page's promises: idling, the lent connection, and the theme.
 
 For example, a player can subscribe to `this.values.broadcast` for the lifetime of a stage.
 

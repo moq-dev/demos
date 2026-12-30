@@ -97,6 +97,47 @@
 			}
 		},
 		{
+			// Timed code reads @moq/clock so tests can drive it with Manual. Skipped: the retiring
+			// carla/web, and hang.live's UI components outside its room, relay and join logic.
+			"includes": [
+				"boy/web/src/**/*.ts",
+				"fleet/web/src/**/*.ts",
+				"pointcloud/web/src/**/*.ts",
+				"stage/web/src/**/*.ts",
+				"world/web/src/**/*.ts",
+				"voice/src/**/*.ts",
+				"voice/worker/**/*.ts",
+				"sites/lib/**/*.ts",
+				"sites/pub/src/**/*.ts",
+				"sites/watch/src/**/*.ts",
+				"shared/ui/src/**/*.ts",
+				"hang/app/src/room/**/*.ts",
+				"hang/app/src/relay.ts",
+				"hang/app/src/join.ts",
+				"!**/*.test.ts"
+			],
+			"plugins": ["./shared/invariants/no-raw-timers.grit"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedGlobals": {
+							"level": "error",
+							"options": {
+								"deniedGlobals": {
+									"Date": "Use @moq/clock.",
+									"performance": "Use @moq/clock.",
+									"setTimeout": "Use @moq/clock.",
+									"setInterval": "Use @moq/clock.",
+									"clearTimeout": "Use @moq/clock.",
+									"clearInterval": "Use @moq/clock."
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		{
 			"includes": ["hang/app/worker/**/*.ts"],
 			"linter": {
 				"rules": {

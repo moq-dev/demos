@@ -2,7 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { yieldNow } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { hideTab, lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { hideTab, lend, scroll } from "@moq-demos/ui/test-dom";
 
 // happy-dom has no GPU. Run the real controller, view and track reads on a manual display tick.
 let repaint: FrameRequestCallback | undefined;
@@ -31,16 +31,6 @@ const { default: PointCloudElement } = await import("@moq/demo-pointcloud/elemen
 afterEach(() => {
 	document.body.replaceChildren();
 	hideTab(false);
-});
-
-test("registers the element and inherits the site theme with Midnight Tide fallbacks", () => {
-	expect(customElements.get("moq-pointcloud")).toBe(PointCloudElement);
-	document.body.innerHTML =
-		'<moq-pointcloud></moq-pointcloud><div style="--color-bg:#0f172a;--color-accent:#22c55e"><moq-pointcloud></moq-pointcloud></div>';
-	const [alone, branded] = document.querySelectorAll("moq-pointcloud");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });
 
 test("invalid attributes suspend an attached element until repaired", () => {

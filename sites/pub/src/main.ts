@@ -1,4 +1,5 @@
 // Publish an explicit broadcast, or mint a private try broadcast on a bare URL.
+import { Duration, sleep } from "@moq/clock";
 import { assets } from "@moq/publish";
 import "@moq/publish/element";
 import "@moq/publish/ui";
@@ -72,18 +73,23 @@ function mount(broadcast: Broadcast.Broadcast, params: URLSearchParams) {
 		copy.type = "button";
 		copy.textContent = "Copy link";
 		copy.setAttribute("aria-live", "polite");
-		let reset: number | undefined;
+		let reset = new AbortController();
 		copy.addEventListener("click", async () => {
-			window.clearTimeout(reset);
+			reset.abort();
+			reset = new AbortController();
+			const { signal } = reset;
 			try {
 				await navigator.clipboard.writeText(link.href);
 				copy.textContent = "Copied";
 			} catch {
 				copy.textContent = "Copy failed";
 			}
-			reset = window.setTimeout(() => {
-				copy.textContent = "Copy link";
-			}, 2000);
+			sleep(Duration.secs(2), { signal }).then(
+				() => {
+					copy.textContent = "Copy link";
+				},
+				() => {},
+			);
 		});
 
 		const qr = document.createElement("div");

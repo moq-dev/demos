@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { yieldNow } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { hideTab, lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { hideTab, lend, scroll } from "@moq-demos/ui/test-dom";
 import manifest from "../../fixtures/manifest.json";
 import { decodeState, encodeState } from "./wire.ts";
 
@@ -13,15 +13,6 @@ const { Stage } = await import("@moq/demo-stage/embed");
 afterEach(() => {
 	document.body.replaceChildren();
 	hideTab(false);
-});
-
-test("inherits the page theme and supplies Midnight Tide defaults", () => {
-	expect(customElements.get("moq-stage")).toBe(MoqStage);
-	document.body.innerHTML = '<moq-stage></moq-stage><div style="--color-accent:#22c55e"><moq-stage></moq-stage></div>';
-	const [alone, branded] = document.querySelectorAll("moq-stage");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)["--color-accent"]).toBe("#22c55e");
 });
 
 test("a visible compact stage borrows the relay and releases all subscriptions on idle", async () => {

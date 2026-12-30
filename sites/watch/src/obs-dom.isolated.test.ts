@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { Duration } from "@moq/clock";
+import { Duration, wall } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Watch from "@moq/watch";
 import * as Try from "../../lib/try";
@@ -79,7 +79,7 @@ function setup(
 		project: "try",
 		broadcast: "stha344ew9.hang",
 		watchToken: "safe-test-token",
-		expiresAt: new Date(Date.now() + 5000),
+		expiresAt: wall().add(Duration.millis(5000)),
 	}),
 ) {
 	document.body.innerHTML = '<canvas></canvas><div id="message"></div>';
@@ -191,7 +191,7 @@ test("try tokens renew proactively, reactively, and retry transient startup mint
 			project: "try" as const,
 			broadcast: "stha344ew9.hang",
 			watchToken: `safe-test-token-${calls}`,
-			expiresAt: new Date(Date.now() + 500),
+			expiresAt: wall().add(Duration.millis(500)),
 		};
 	};
 	const state = setup(page(), watchToken);

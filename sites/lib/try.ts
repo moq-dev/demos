@@ -1,10 +1,11 @@
+import { Wall, wall } from "@moq/clock";
 import type { Broadcast } from "./broadcast";
 
 export interface TryWatch {
 	project: "try";
 	broadcast: string;
 	watchToken: string;
-	expiresAt: Date;
+	expiresAt: Wall;
 }
 
 export interface TryToken extends TryWatch {
@@ -42,6 +43,7 @@ async function request(
 		throw new Unavailable("Try service returned invalid credentials.");
 	}
 	const token = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+	// biome-ignore lint/style/noRestrictedGlobals: parses a timestamp without reading the time
 	const expiresAt = typeof token?.expiresAt === "string" ? Date.parse(token.expiresAt) : Number.NaN;
 	if (
 		token?.project !== "try" ||
@@ -51,11 +53,11 @@ async function request(
 		typeof token.watchToken !== "string" ||
 		!token.watchToken.trim() ||
 		!Number.isFinite(expiresAt) ||
-		expiresAt <= Date.now() ||
+		expiresAt <= wall().asUnixMillis() ||
 		(route === "token" && (typeof token.publishToken !== "string" || !token.publishToken))
 	)
 		throw new Error("Invalid try credentials.");
-	return { ...token, expiresAt: new Date(expiresAt) } as TryToken | TryWatch;
+	return { ...token, expiresAt: Wall.unixMillis(expiresAt) } as TryToken | TryWatch;
 }
 
 export async function publish(api: string): Promise<TryToken> {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
-import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "@moq-demos/ui/test-dom";
 
 // Vite's `import.meta.glob` finds the baked maps, which these tests do not draw.
 mock.module("./maps/index.ts", () => ({ preloadAerials: () => {}, loadRoadMap: async () => undefined }));
@@ -103,12 +103,4 @@ test("the element leaves the page's landmarks to its host", () => {
 	const root = document.querySelector("moq-carla")?.shadowRoot;
 	expect(root?.querySelector(".map-panel")).not.toBeNull();
 	expect(root?.querySelector("main, header, footer, [role=main], [role=banner], [role=contentinfo]")).toBeNull();
-});
-
-test("the element takes the page's tokens and shadows none", () => {
-	document.body.innerHTML = `<moq-carla></moq-carla><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-carla></moq-carla></div>`;
-	const [alone, branded] = document.querySelectorAll("moq-carla");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });

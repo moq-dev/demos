@@ -378,9 +378,9 @@ export class VoiceSession {
 	}
 
 	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number, cancelPickup: () => void) {
-		let liveAt: number | undefined;
+		let liveAt: Clock.Instant | undefined;
 		const hangup = () => {
-			const elapsed = liveAt === undefined ? 0 : (performance.now() - liveAt) / 1000;
+			const elapsed = liveAt === undefined ? 0 : Clock.now().since(liveAt).asSecs();
 			this.#finish(liveAt !== undefined && elapsed >= limit - LIMIT_SLACK_SECS ? "time_up" : "dropped");
 		};
 
@@ -397,13 +397,13 @@ export class VoiceSession {
 			}
 			if (liveAt === undefined) {
 				cancelPickup();
-				const start = performance.now();
+				const start = Clock.now();
 				liveAt = start;
 				this.#state.set("live");
 				this.#remaining.set(limit);
 				call.timer(() => this.#finish("time_up"), Clock.Duration.secs(limit));
 				call.interval(() => {
-					this.#remaining.set(Math.max(0, Math.ceil(limit - (performance.now() - start) / 1000)));
+					this.#remaining.set(Math.max(0, Math.ceil(limit - Clock.now().since(start).asSecs())));
 				}, Clock.Duration.secs(1));
 			}
 			const records = new Json.Window.Consumer<AgentRecord>({ track: active.track(TIMELINE_TRACK).subscribe() });

@@ -1,9 +1,11 @@
+import { Duration, timeoutSignal } from "@moq/clock";
 import type { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import type { AssetLevel, LoadedAsset } from "./assets.ts";
 import type { CameraController, Pose } from "./camera.ts";
+import { nowMs } from "./time.ts";
 import type { VideoTextures } from "./video.ts";
 
 function transform(object: THREE.Object3D, pose: Pose) {
@@ -26,8 +28,8 @@ function dispose(object: THREE.Object3D) {
 
 /** Bound a worker-backed decode. Its worker may never start, such as under a CSP without `blob:`,
  * and neither Spark nor DRACOLoader reports that. */
-export function decoded<T>(work: Promise<T>, closed: AbortSignal, timeoutMs = 30_000): Promise<T> {
-	const signal = AbortSignal.any([closed, AbortSignal.timeout(timeoutMs)]);
+export function decoded<T>(work: Promise<T>, closed: AbortSignal, limit = Duration.secs(30)): Promise<T> {
+	const signal = timeoutSignal(limit, { signal: closed, ref: false });
 	return new Promise((resolve, reject) => {
 		if (signal.aborted) reject(signal.reason);
 		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -50,7 +52,7 @@ export class StageRenderer {
 	#splats?: SplatMesh;
 	#controls?: OrbitControls;
 	#orbitEnabled = true;
-	#last = performance.now();
+	#last = nowMs();
 	#raf?: number;
 	/** Drawn onto this scene each frame. Its owner closes it. */
 	videos?: VideoTextures;
@@ -226,7 +228,7 @@ export class StageRenderer {
 		this.#renderer?.setSize(width, height, false);
 	}
 
-	update(now = performance.now()) {
+	update(now = nowMs()) {
 		const view = this.controller.update(now);
 
 		const camera = this.camera;
