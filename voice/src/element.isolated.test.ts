@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
-import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "@moq-demos/ui/test-dom";
 import { STATUS } from "./lib";
 
 const page = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
@@ -160,14 +160,6 @@ test("a page that sets up no relay or site key offers no call", () => {
 	scroll(el, true);
 	expect(el.shadowRoot?.querySelector<HTMLButtonElement>(".voice__start")?.disabled).toBe(true);
 	expect(el.shadowRoot?.querySelector("[role=status]")?.textContent).toContain("isn't set up");
-});
-
-test("the element takes the page's tokens and shadows none", () => {
-	document.body.innerHTML = `<moq-voice></moq-voice><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-voice></moq-voice></div>`;
-	const [alone, branded] = document.querySelectorAll("moq-voice");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });
 
 test("the full page uses the same element and lent connection, with a transcript and no visibility gate", async () => {

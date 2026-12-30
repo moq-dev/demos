@@ -1,3 +1,5 @@
+import { Duration, type Wall, wall } from "@moq/clock";
+
 export type ObsStatus = "live" | "offline" | "connecting" | "loading" | "error" | "unsupported";
 
 export interface MediaErrorState {
@@ -43,6 +45,6 @@ export function connectionRetryDelay(attempt: number): number {
 	return Math.min(200 * 2 ** Math.max(0, attempt), 5000);
 }
 
-export function renewalDelay(expiresAt: number, now = Date.now()): number {
-	return Math.max(100, Math.floor((expiresAt - now) / 2));
+export function renewalDelay(expiresAt: Wall, at = wall()): Duration {
+	return expiresAt.since(at).div(2).max(Duration.millis(100));
 }

@@ -1,3 +1,4 @@
+import { type Wall, wall } from "@moq/clock";
 import * as Watch from "@moq/watch";
 import { assets } from "@moq/watch";
 import type * as Broadcast from "../../lib/broadcast";
@@ -133,7 +134,7 @@ export async function mount(
 	const enabled = new Watch.Signals.Signal(true);
 	const playerEnabled = new Watch.Signals.Signal(true);
 	const tokens = new Watch.Signals.Signal<readonly string[]>([]);
-	const expiry = new Watch.Signals.Signal<number | undefined>(undefined);
+	const expiry = new Watch.Signals.Signal<Wall | undefined>(undefined);
 	const playerSignal = new Watch.Signals.Signal<Watch.Player | undefined>(undefined);
 	const terminalError = new Watch.Signals.Signal<string | undefined>(undefined);
 	const operatorError = new Watch.Signals.Signal<string | undefined>(undefined);
@@ -145,7 +146,7 @@ export async function mount(
 		const minted = await mint(view, deps.api, config.broadcast, undefined, watchToken);
 		relayUrl = relay(config, deps.relay, true);
 		tokens.set([minted.watchToken]);
-		expiry.set(minted.expiresAt.getTime());
+		expiry.set(minted.expiresAt);
 	} else if (config.jwt) tokens.set([config.jwt]);
 	const connection = connectionFactory({
 		url: relayUrl,
@@ -182,14 +183,14 @@ export async function mount(
 			const minted = await mint(view, deps.api, config.broadcast, controller.signal, watchToken);
 			if (closed) return;
 			tokens.set([minted.watchToken]);
-			expiry.set(minted.expiresAt.getTime());
+			expiry.set(minted.expiresAt);
 			renewalRetries = 0;
 			if (restart) enabled.set(true);
 			operatorError.set(undefined);
 		} catch (error) {
 			if (closed) return;
 			const at = expiry.peek();
-			const expired = at === undefined || at <= Date.now();
+			const expired = at === undefined || at.le(wall());
 			if (!isRetryable(error) && (restart || reactive || expired)) {
 				terminalError.set("The try relay refused its watch credentials.");
 				enabled.set(false);
@@ -199,7 +200,7 @@ export async function mount(
 				void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay)).then(
 					() => {
 						const at = expiry.peek();
-						if (!closed && at !== undefined && at > Date.now()) void renew();
+						if (!closed && at !== undefined && at.gt(wall())) void renew();
 					},
 					() => {},
 				);
@@ -369,7 +370,7 @@ export async function mount(
 	const expiryEffect = new Watch.Signals.Effect((effect) => {
 		const at = effect.get(expiry);
 		if (!config.needsTryToken || at === undefined) return;
-		effect.timer(() => void renew(), Watch.Clock.Duration.millis(renewalDelay(at)));
+		effect.timer(() => void renew(), renewalDelay(at));
 	});
 	const pagehide = () => {
 		expiryEffect.close();

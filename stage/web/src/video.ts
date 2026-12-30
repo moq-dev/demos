@@ -3,6 +3,7 @@ import * as Watch from "@moq/watch";
 import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import * as THREE from "three";
 import type { StageRenderer } from "./renderer.ts";
+import { nowMs } from "./time.ts";
 import type { Manifest } from "./wire.ts";
 
 export const MAX_VIDEO_DECODERS = 4;
@@ -322,7 +323,7 @@ export class VideoTextures {
 	}
 
 	/** Reconcile streams and surfaces before a draw. */
-	update(renderer: StageRenderer, now = performance.now()) {
+	update(renderer: StageRenderer, now = nowMs()) {
 		if (this.#events.signal.aborted || this.#hidden || !this.#onScreen) return;
 		if (renderer !== this.#renderer) {
 			this.unbind();

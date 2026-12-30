@@ -50,6 +50,8 @@ bun run --cwd sites test
 nix develop .#smoke --command bun run --cwd sites smoke https://new.moq.pub https://new.moq.watch --noindex
 ```
 
+`just sites-smoke` runs it against private dev servers and a private relay, under a CSP that refuses `blob:` worklets.
+
 Pass `--relay <url>` to use a relay that allows anonymous `/anon` access instead of the try API, such as with local dev
 servers, or `--read-only` to publish nothing.
 

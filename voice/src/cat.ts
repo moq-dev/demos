@@ -4,6 +4,7 @@
 // per name in SHAPES. Each is a 200x120 box whose point (100,50) is the center of the mouth, and
 // the box sits at (108,265) in the cat's 420x420 favicon box, just under the eyes. Draw on
 // transparent: the cat's slate shows through.
+import { now as clock, Instant } from "@moq/clock";
 import { Effect, type GetterInit, getter } from "@moq/signals";
 import theme from "@moq-demos/ui/theme.css?inline";
 import bigD from "../public/voice/mouth/big-d.svg?no-inline";
@@ -121,7 +122,7 @@ export function mountCat(
 		// The voice's brightness now and on average, in Hz, to tell its dark sounds from its bright.
 		let bright = 0;
 		let usual = 0;
-		let last = performance.now();
+		let last = clock().since(Instant.ZERO).asMillis();
 		let mouthAt = 0;
 		let blinkAt = last + 2500;
 		let frame = 0;

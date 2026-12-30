@@ -47,4 +47,5 @@ bun run --cwd voice dev      # local dev page; accepts ?full&url=&site-key=&toke
 bun run --cwd voice check
 bun run --cwd voice test
 bun run --cwd voice build
+just voice-smoke             # call a synthetic agent through a private relay in headless Chromium
 ```

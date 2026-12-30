@@ -1,12 +1,21 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { type Installed, Wall } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import { isRetryable, publish, Unavailable, watch, watchToken } from "./try";
 
 const originalFetch = globalThis.fetch;
+let clock: Manual;
+let installed: Installed;
+beforeEach(() => {
+	clock = new Manual();
+	installed = clock.install();
+});
 afterEach(() => {
+	installed.close();
 	globalThis.fetch = originalFetch;
 });
 const broadcast = { project: "try", name: "0123456789.hang" };
-const expires = Math.floor(Date.now() / 1000) + 3600;
+const expires = Manual.WALL_START.asUnixMillis() / 1000 + 3600;
 const minted = {
 	project: "try",
 	broadcast: broadcast.name,
@@ -24,7 +33,7 @@ function response(value: unknown = token, status = 200) {
 
 test("publish mints cookie-less credentials from the API", async () => {
 	const fetch = response(token);
-	expect(await publish(api)).toEqual({ ...minted, expiresAt: new Date(expires * 1000) });
+	expect(await publish(api)).toEqual({ ...minted, expiresAt: Wall.unixMillis(expires * 1000) });
 	const args = fetch.mock.calls[0] as unknown as [URL, RequestInit];
 	expect(args[0].toString()).toBe("https://api.example/v1/try/token");
 	expect(args[1].credentials).toBe("omit");
@@ -47,6 +56,14 @@ test("an expired, invalid or numeric expiresAt is refused without trying another
 		await expect(publish(api)).rejects.toThrow("Invalid try credentials.");
 		expect(fetch).toHaveBeenCalledTimes(1);
 	}
+});
+
+test("credentials are refused once the clock reaches their expiry", async () => {
+	response();
+	clock.stepWall(Wall.unixMillis(expires * 1000 - 1));
+	await publish(api);
+	clock.stepWall(Wall.unixMillis(expires * 1000));
+	await expect(publish(api)).rejects.toThrow("Invalid try credentials.");
 });
 
 test("live builds use the Kixel API and relay together", async () => {
@@ -91,7 +108,7 @@ test("watchToken returns expiry metadata and aborts without retry classification
 	const fetch = response(token);
 	const minted = await watchToken(api, broadcast);
 	expect(minted.watchToken).toBe("watch-secret");
-	expect(minted.expiresAt).toEqual(new Date(expires * 1000));
+	expect(minted.expiresAt).toEqual(Wall.unixMillis(expires * 1000));
 	expect(fetch).toHaveBeenCalledTimes(1);
 	const controller = new AbortController();
 	controller.abort();

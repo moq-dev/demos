@@ -1,4 +1,4 @@
-import { Duration } from "@moq/clock";
+import { Duration, Instant, now } from "@moq/clock";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Publish from "@moq/publish";
@@ -24,22 +24,25 @@ function wrist(origin: Moq.Origin.Producer) {
 	const canvas = new OffscreenCanvas(320, 240);
 	const context = canvas.getContext("2d");
 	if (!context) throw new Error("Canvas2D unavailable");
-	let timer: number | undefined;
+	const effects = new Moq.Signals.Effect();
 	const frames = new ReadableStream<VideoFrame>({
 		start(controller) {
 			let tick = 0;
-			timer = window.setInterval(() => {
-				context.fillStyle = "#e01020";
-				context.fillRect(0, 0, 160, 240);
-				context.fillStyle = "#1030e0";
-				context.fillRect(160, 0, 160, 240);
-				context.fillStyle = "#fff";
-				context.fillRect(160 + ((tick++ * 4) % 140), 100, 20, 40);
-				const timestamp = Publish.MediaClock.now().asMicros();
-				controller.enqueue(new VideoFrame(canvas, { timestamp }));
-			}, 1000 / 15);
+			effects.interval(
+				() => {
+					context.fillStyle = "#e01020";
+					context.fillRect(0, 0, 160, 240);
+					context.fillStyle = "#1030e0";
+					context.fillRect(160, 0, 160, 240);
+					context.fillStyle = "#fff";
+					context.fillRect(160 + ((tick++ * 4) % 140), 100, 20, 40);
+					const timestamp = Publish.MediaClock.now().asMicros();
+					controller.enqueue(new VideoFrame(canvas, { timestamp }));
+				},
+				Duration.secs(1 / 15),
+			);
 		},
-		cancel: () => window.clearInterval(timer),
+		cancel: () => effects.close(),
 	});
 	const capture = new Publish.Video.Capture({ source: { frames, frameRate: 15 } });
 	const broadcast = new Publish.Broadcast({
@@ -52,7 +55,7 @@ function wrist(origin: Moq.Origin.Producer) {
 		encoder.close();
 		broadcast.close();
 		capture.close();
-		window.clearInterval(timer);
+		effects.close();
 	};
 }
 
@@ -74,7 +77,7 @@ export async function fixture() {
 	// Bob keeps the rover. The arm and the spare are free, and answer any visitor.
 	const agents: Status["agents"] = { ...(status as Status).agents, arm: { mode: "autonomous" } };
 	const publish = () =>
-		statuses.update({ ...status, agents } as Status, time(1 + Math.round(performance.now() * 1000)));
+		statuses.update({ ...status, agents } as Status, time(1 + Math.round(now().since(Instant.ZERO).asMicros())));
 	publish();
 	const commands: Control[] = [];
 	const pilots = origin.announced(Moq.Path.from("viewer/stage/bay"));
@@ -143,7 +146,8 @@ export async function fixture() {
 	};
 	step();
 	const stopWrist = wrist(origin);
-	const timer = window.setInterval(step, 1000 / manifest.targetHz);
+	const effects = new Moq.Signals.Effect();
+	effects.interval(step, Duration.secs(1 / manifest.targetHz));
 	const connection = Object.assign(new Moq.Connection({ enabled: false }), {
 		origin: new Moq.Signals.Signal<Moq.Origin.Table | undefined>(origin),
 		status: new Moq.Signals.Signal<Moq.Connection.Status>("connected"),
@@ -154,7 +158,7 @@ export async function fixture() {
 		/** Every command accepted from a visitor. */
 		commands,
 		close() {
-			window.clearInterval(timer);
+			effects.close();
 			stopWrist();
 			group?.finish();
 			pilots.close();

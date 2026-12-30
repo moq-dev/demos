@@ -23,6 +23,7 @@ check: _check-js-deps
     # slots the pool also serializes groups as needed.
     carla=$((JOBS >= 5 ? 2 : 1))
     js=$((JOBS - carla - 1))
+    run_job invariants just check-invariants
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job fleet just fleet-sim-check
@@ -100,6 +101,12 @@ check-rs:
     cargo test --workspace --features openh264
     just gpu-bridge-check
     just fleet-bridge-check
+
+# Published-moq dependency guard, and proof that it and the clock lint refuse violations.
+check-invariants: _check-js-deps
+    bun shared/invariants/published.ts
+    bunx tsc -p shared/invariants/tsconfig.json
+    bun test --only-failures shared/invariants
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js: _check-js-deps
@@ -236,6 +243,10 @@ boy-start rom url='http://localhost:4443' *args:
 boy-deploy:
     nix develop .#web --command wrangler deploy --cwd boy/web
 
+# Play a generated test ROM from headless Chromium through a private relay.
+boy-smoke: (_smoke-build "moq-boy")
+    just _smoke boy/web smoke
+
 # Run browser tests in the Chromium shell when the build shell omits it.
 _smoke directory script:
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
@@ -244,11 +255,35 @@ _smoke directory script:
         nix develop .#smoke --command bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
     fi
 
+# Run every live smoke: headless Chromium against real producers and private relays. JOBS caps how many run at once.
+smoke: _check-js-deps (_smoke-build "moq-world" "moq-pointcloud" "moq-boy")
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then just _smoke-all; else nix develop .#smoke --command just _smoke-all; fi
+
+# Build producers with the default Rust toolchain before entering the Chromium shell.
+_smoke-build +bins:
+    cargo build --features openh264 {{ prepend("--bin ", bins) }}
+
+_smoke-all:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source shared/jobs.sh
+    # Every relay, producer and Vite server otherwise starts a worker per core, which on a large host
+    # adds up to thousands of threads and exhausts a session's task limit.
+    export TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-4} RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-4}
+    # The longest first, so it overlaps the rest.
+    run_job hang-media just hang-test-media
+    run_job world just _smoke world/web smoke
+    run_job stage just stage-smoke
+    run_job hang just hang-smoke
+    run_job voice just voice-smoke
+    run_job pointcloud just _smoke pointcloud/web smoke
+    run_job boy just _smoke boy/web smoke
+    run_job sites just sites-smoke
+    finish_jobs
+
 # --- MoQ World ---
 
-# Build the producer with the default Rust toolchain before entering the Chromium shell.
-world-smoke:
-    cargo build --bin moq-world --features openh264
+world-smoke: (_smoke-build "moq-world")
     just _smoke world/web smoke
 
 world-producer url='http://localhost:4443' *args:
@@ -262,6 +297,10 @@ world-web url='http://localhost:4443':
 
 pointcloud-producer url='http://localhost:4443' *args:
     cargo run --release --bin moq-pointcloud -- --connect "{{ url }}" {{ args }}
+
+# Explore a live scene from headless Chromium through a private relay.
+pointcloud-smoke: (_smoke-build "moq-pointcloud")
+    just _smoke pointcloud/web smoke
 
 # --- Stage Godot ---
 
@@ -309,7 +348,17 @@ hang-build:
 hang-deploy: hang-build
     nix develop .#web --command wrangler deploy --cwd hang/app --env live
 
+# --- Voice AI ---
+
+# Call a synthetic agent from headless Chromium through a private authenticated relay.
+voice-smoke:
+    just _smoke voice smoke
+
 # --- moq.pub & moq.watch ---
+
+# Publish from a local moq.pub and play it on a local moq.watch through a private relay.
+sites-smoke:
+    just _smoke sites smoke:local
 
 [working-directory("sites")]
 pub-dev:

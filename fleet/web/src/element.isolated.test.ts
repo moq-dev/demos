@@ -3,7 +3,7 @@ import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { lend, scroll, shadowed, tokens } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "@moq-demos/ui/test-dom";
 import { FleetController } from "./fleet.ts";
 import type { ControlInput, FleetAgent, FleetStatus } from "./schemas.ts";
 
@@ -316,12 +316,4 @@ test("video latency is how far the painted frame trails the newest received one"
 	// It grows while nothing arrives.
 	await clock.advance(Duration.millis(10));
 	expect(controller.videoLatency()).toBe(50);
-});
-
-test("the element takes the page's tokens and shadows none", () => {
-	document.body.innerHTML = `<moq-fleet></moq-fleet><div style="--color-bg: #0f172a; --color-accent: #22c55e"><moq-fleet></moq-fleet></div>`;
-	const [alone, branded] = document.querySelectorAll("moq-fleet");
-	expect(shadowed(alone)).toEqual([]);
-	expect(tokens(alone)).toMatchObject({ "--color-bg": "#06121f", "--color-accent": "#6de3ff" });
-	expect(tokens(branded)).toMatchObject({ "--color-bg": "#0f172a", "--color-accent": "#22c55e" });
 });

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Duration, Wall } from "@moq/clock";
 import {
 	canvasVisibility,
 	connectionRetryDelay,
@@ -46,6 +47,6 @@ test("connection and renderer recovery budgets are bounded", () => {
 });
 
 test("try renewal waits for half the remaining lifetime with a floor", () => {
-	expect(renewalDelay(10_000, 0)).toBe(5000);
-	expect(renewalDelay(50, 0)).toBe(100);
+	expect(renewalDelay(Wall.unixMillis(10_000), Wall.UNIX_EPOCH)).toEqual(Duration.millis(5000));
+	expect(renewalDelay(Wall.unixMillis(50), Wall.UNIX_EPOCH)).toEqual(Duration.millis(100));
 });
