@@ -22,11 +22,11 @@ const ahead = (from: Pose, to: Pose) => (from.x - to.x) * Math.sin(from.yaw) + (
 /** The signed turn, positive to the left. */
 const turned = (from: Pose, to: Pose) => Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw));
 
-const piloted = (agent: FleetAgent) => agent.lease.mode === "piloted";
-const autonomous = (agent: FleetAgent) => agent.lease.mode === "autonomous";
-const patrolling = (agent: FleetAgent) => agent.lease.mode === "autonomous" && agent.pose.speed > 0.5;
+export const piloted = (agent: FleetAgent) => agent.lease.mode === "piloted";
+export const autonomous = (agent: FleetAgent) => agent.lease.mode === "autonomous";
+export const patrolling = (agent: FleetAgent) => agent.lease.mode === "autonomous" && agent.pose.speed > 0.5;
 
-async function openViewer(browser: Browser, site: string, relay: string): Promise<Page> {
+export async function openViewer(browser: Browser, site: string, relay: string): Promise<Page> {
 	const page = await openPage(browser, site);
 	await page.evaluate((relay) => {
 		const element = document.querySelector("moq-fleet");
@@ -36,16 +36,16 @@ async function openViewer(browser: Browser, site: string, relay: string): Promis
 	return page;
 }
 
-const hud = (page: Page) => page.locator(".fleet-hud");
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+export const hud = (page: Page) => page.locator(".fleet-hud");
+export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-async function select(page: Page, id: string): Promise<void> {
+export async function select(page: Page, id: string): Promise<void> {
 	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
 	await hud(page).filter({ hasText: "· HD ·" }).waitFor();
 }
 
 /** The canvas shows a lit scene, not a blank or stalled picture. */
-async function plays(page: Page): Promise<void> {
+export async function plays(page: Page): Promise<void> {
 	await page.waitForFunction(() => {
 		const canvas = document.querySelector("moq-fleet")?.shadowRoot?.querySelector("canvas");
 		const pixels = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -58,6 +58,15 @@ async function plays(page: Page): Promise<void> {
 		state.last = [...colors].join();
 		return colors.size > 20 && last !== undefined && last !== state.last;
 	});
+}
+
+/** Exercise the reversible control path used by the remote relay smoke. */
+export async function takeoverAndRelease(page: Page, monitor: Page, id: string): Promise<void> {
+	await page.keyboard.down("KeyW");
+	await until(monitor, id, "was taken over", piloted);
+	await page.keyboard.up("KeyW");
+	await button(page, "Release").click();
+	await until(monitor, id, "returned to autonomy", autonomous);
 }
 
 async function hold(page: Page, keys: readonly string[], ms: number): Promise<void> {
@@ -206,13 +215,17 @@ async function park(browser: Browser, site: string, relay: string, monitor: Page
 	console.log(`An unwatched fleet parked after ${Math.max(ran, 0).toFixed(1)} s and woke for a viewer.`);
 }
 
-await withBrowser(async (browser, site, relay) => {
-	const monitor = await openMonitor(browser, site, relay);
-	const kinds = await monitor.evaluate(() => window.monitor.controller.status.peek()?.agents.map((a) => a.kind));
-	assert.equal(kinds?.length, 16);
-	// Different agents, so the pilots do not disturb each other.
-	await Promise.all(AGENTS.map((agent) => drive(browser, site, relay, monitor, agent)));
-	await loseWorker(browser, site, relay, monitor);
-	await park(browser, site, relay, monitor);
-	console.log("Fleet smoke passed");
-});
+export async function runLocalSmoke(): Promise<void> {
+	await withBrowser(async (browser, site, relay) => {
+		const monitor = await openMonitor(browser, site, relay);
+		const kinds = await monitor.evaluate(() => window.monitor.controller.status.peek()?.agents.map((a) => a.kind));
+		assert.equal(kinds?.length, 16);
+		// Different agents, so the pilots do not disturb each other.
+		await Promise.all(AGENTS.map((agent) => drive(browser, site, relay, monitor, agent)));
+		await loseWorker(browser, site, relay, monitor);
+		await park(browser, site, relay, monitor);
+		console.log("Fleet smoke passed");
+	});
+}
+
+if (import.meta.main) await runLocalSmoke();

@@ -425,6 +425,10 @@ fleet-web url='http://127.0.0.1:4453':
 fleet-smoke:
     just _fleet --local -- just _smoke fleet/web smoke
 
+# Check a running Fleet relay without killing or parking its supervisor.
+fleet-remote-smoke url:
+    FLEET_URL={{ quote(url) }} bun --cwd fleet/web run remote-smoke.ts
+
 # Measure 16 agents and 32 cameras, with a browser watching, on a Linux GPU host.
 fleet-acceptance *args:
     FLEET_SCRIPT=acceptance just _fleet {{ args }} -- just _smoke fleet/web latency.ts

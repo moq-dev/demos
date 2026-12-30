@@ -1,0 +1,32 @@
+// Verify a live Fleet relay without touching its supervisor or stopping its yard.
+// This checks only read and reversible control paths on the running service.
+import { strict as assert } from "node:assert";
+import { openViewer, plays, select, takeoverAndRelease } from "./smoke.ts";
+import { now, openMonitor, withBrowser } from "./test/browser.ts";
+
+await withBrowser(async (browser, site, relay) => {
+	const monitor = await openMonitor(browser, site, relay);
+	try {
+		const status = await monitor.evaluate(() => window.monitor.controller.status.peek());
+		assert(status, "fleet/status did not produce a snapshot");
+		assert.equal(status.agents.length, 16, "live Fleet must publish all 16 agents");
+		assert(
+			status.agents.every((agent) => agent.id && agent.pose && agent.lease),
+			"fleet/status is incomplete",
+		);
+
+		const pilot = await openViewer(browser, site, relay);
+		try {
+			await select(pilot, "car-01");
+			await plays(pilot);
+			assert.equal((await now(monitor, "car-01")).lease.mode, "autonomous");
+
+			await takeoverAndRelease(pilot, monitor, "car-01");
+		} finally {
+			await pilot.close();
+		}
+		console.log("Fleet remote smoke passed: status, camera playback, takeover and release");
+	} finally {
+		await monitor.close();
+	}
+});

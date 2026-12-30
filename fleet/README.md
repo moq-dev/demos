@@ -41,6 +41,67 @@ group. To run the container on an AMD GPU, add
 otherwise admits every camera whose encoder opens. It does not measure rendering, so a busy GPU
 can admit all 32 and then miss 30 fps, as [measured below](#nvidia).
 
+## Production cutover
+
+Run the appliance on a Linux cloud GPU VM. Azure GPU VMs and YC-credit GPU VMs are suitable
+placements. Do not add a new home-machine host for the public relay. Provision the GPU driver,
+Vulkan loader, Podman and a user session with access to `/dev/dri/renderD*` (the `render` group is
+normally sufficient), then check the host with `vulkaninfo --summary` before deploying.
+
+Build and load the exact pinned appliance from the checkout on the host.
+
+```bash
+just fleet image
+```
+
+`fleet/systemd/fleet-container.service` runs that image under the user systemd manager and keeps
+the relay credential in an environment file. Install both the Nix and container units with
+`just fleet service-install`, then write `~/.config/moq/fleet.env` with mode `0600`.
+
+```dotenv
+MOQ_URL=https://cdn.kixel.ai/demo?jwt=<demo-project-jwt>
+FLEET_ENCODER_PAIRS=2
+```
+
+The JWT must be scoped to publish `fleet` and subscribe to `viewer/fleet` only. Never put it in a
+unit command, shell history or a checked-in file. `FLEET_ENCODER_PAIRS` is a per-GPU ceiling. Keep
+the measured value of `2` while CARLA shares the NVIDIA card. An AMD host that has the card to
+itself can start at `16`, then lower it if the health checks miss 30 fps. Enable one unit after
+loading the image.
+
+```bash
+systemctl --user enable --now fleet-container.service
+systemctl --user status fleet-container.service
+journalctl --user -u fleet-container.service -f
+```
+
+The container unit maps `/dev/dri` for AMD. On an NVIDIA host, install the NVIDIA Container
+Toolkit and change its `ExecStart` device argument to `--device nvidia.com/gpu=all`, keeping
+`--network host` and the same env file. `just fleet image` also provides the offline
+`fleet-sanity` check, while the live health gate is the non-disruptive remote check.
+
+```bash
+just fleet remote-smoke https://cdn.kixel.ai/demo
+```
+
+This checks `fleet/status`, all 16 agents, camera playback, one short takeover and release. It
+does not kill a worker, park the yard, estop or respawn an agent. A failed check leaves the service
+running so an operator can inspect `journalctl` and `podman logs moq-fleet`.
+
+To roll back, stop the container unit, load the previously verified image tag, and restart the
+unit. Keep the env file unchanged so the relay permissions do not change during a rollback.
+
+```bash
+systemctl --user stop fleet-container.service
+podman tag localhost/moq-fleet:<previous> localhost/moq-fleet:latest
+systemctl --user start fleet-container.service
+just fleet remote-smoke https://cdn.kixel.ai/demo
+```
+
+After CARLA leaves the NVIDIA machine, remove the temporary encoder ceiling, run the full
+`just fleet acceptance` benchmark on that host, and record a new solo NVIDIA measurement here
+before increasing `FLEET_ENCODER_PAIRS` for production.
+
 ## Acceptance
 
 `just fleet acceptance` runs the same stages everywhere: no viewers, then a ramp to every agent.

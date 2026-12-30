@@ -1,0 +1,22 @@
+[Unit]
+Description=Fleet simulator and MoQ worker (Podman appliance)
+Documentation=file://@FLEET_REPO@/fleet/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=FLEET_REPO=@FLEET_REPO@
+EnvironmentFile=@ENV_FILE@
+# Build and load localhost/moq-fleet:latest with `just fleet image` first.
+# The default device mapping is for an AMD/VA-API Linux GPU. NVIDIA hosts can
+# replace it with `--device nvidia.com/gpu=all` as described in the runbook.
+ExecStartPre=-/usr/bin/env podman rm --force moq-fleet
+ExecStart=/usr/bin/env podman run --name moq-fleet --rm --network host --device /dev/dri --group-add keep-groups --env-file @ENV_FILE@ localhost/moq-fleet:latest
+ExecStop=/usr/bin/env podman stop --time 45 moq-fleet
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=60s
+
+[Install]
+WantedBy=default.target

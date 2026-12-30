@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 demo="$(cd "$(dirname "$0")/.." && pwd)"
-exec "$demo/../shared/python/systemd/install-user-service.sh" "$demo" FLEET fleet-worker.service <<'EOT'
+exec "$demo/../shared/python/systemd/install-user-service.sh" "$demo" FLEET fleet-worker.service fleet-container.service <<'EOT'
   MOQ_URL=https://cdn.kixel.ai/demo?jwt=<token>
   FLEET_ENCODER_PAIRS=<n>
 
