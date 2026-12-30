@@ -1,6 +1,6 @@
 import { Duration } from "@moq/clock";
+import * as DOM from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type MoqBoy from "../../element.ts";
 
 /**

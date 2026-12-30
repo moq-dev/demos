@@ -24,5 +24,4 @@ Implementation guidance:
 
 ## Related
 
-- [Prepare active embed packages and @moq/demo-ui for npm publishing](/quest/m2/npm-embed-packaging.md) - packages `@moq/demo-stage` for npm consumption
 - [moq-dev/moq.dev#460](https://github.com/moq-dev/moq.dev/issues/460) - mounts live `<moq-stage>` on `moq.dev`

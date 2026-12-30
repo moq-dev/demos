@@ -1,6 +1,6 @@
 import * as Clock from "@moq/clock";
+import * as DOM from "@moq/demo-ui/dom";
 import { type Effect, type Getter, Signal } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { Broadcast } from "./broadcast";
 import { passDrags } from "./canvas";
 import { fallbackName } from "./name";

@@ -1,6 +1,6 @@
 import { Duration } from "@moq/clock";
+import { create } from "@moq/demo-ui/dom";
 import * as Moq from "@moq/net";
-import { create } from "@moq-demos/ui/dom";
 import type { FleetController } from "./fleet.ts";
 import { leaseState } from "./schemas.ts";
 

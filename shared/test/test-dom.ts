@@ -11,8 +11,8 @@ import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import * as Moq from "@moq/net";
-import type { BorrowedConnection } from "./embed.ts";
-import { findShadowedTokens } from "./theme.ts";
+import type { BorrowedConnection } from "../ui/src/embed.ts";
+import { findShadowedTokens } from "../ui/src/theme.ts";
 
 export { type EmbedContract, embedChecks, testEmbedContract } from "./embed-contract.ts";
 
@@ -29,7 +29,7 @@ function inline(path: string): string {
 await Bun.plugin({
 	name: "vite-queries",
 	setup(build) {
-		build.onResolve({ filter: /\?(inline|raw|no-inline)$/ }, ({ path, importer }) => {
+		build.onResolve({ filter: /\?(inline|raw)$/ }, ({ path, importer }) => {
 			const [file, query] = path.split("?");
 			return { path: Bun.resolveSync(file, dirname(importer)), namespace: `vite-${query}` };
 		});
@@ -39,7 +39,6 @@ await Bun.plugin({
 		});
 		build.onLoad({ filter: /.*/, namespace: "vite-inline" }, ({ path }) => text(inline(path)));
 		build.onLoad({ filter: /.*/, namespace: "vite-raw" }, ({ path }) => text(readFileSync(path, "utf8")));
-		build.onLoad({ filter: /.*/, namespace: "vite-no-inline" }, ({ path }) => text(path));
 	},
 });
 

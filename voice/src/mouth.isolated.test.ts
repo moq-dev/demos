@@ -83,8 +83,8 @@ test("every shape has a mouth file", () => {
 	}
 });
 
-test("the homepage cat preloads all mouths and rests with reduced motion", async () => {
-	await import("@moq-demos/ui/test-dom");
+test("the homepage cat embeds the five drawings and rests with reduced motion", async () => {
+	await import("../../shared/test/test-dom.ts");
 	const { default: Cat } = await import("@moq/demo-voice/cat");
 	document.documentElement.classList.add("still");
 	const cat = Cat({ babble: true, class: "logo" });
@@ -92,8 +92,15 @@ test("the homepage cat preloads all mouths and rests with reduced motion", async
 	document.body.append(cat);
 	try {
 		expect(cat.className).toBe("logo");
-		expect(cat.shadowRoot?.querySelectorAll("image")).toHaveLength(SHAPES.length);
-		expect(cat.shadowRoot?.querySelector("image[visibility=visible]")?.getAttribute("href")).toContain("rest");
+		const root = cat.shadowRoot;
+		if (!root) throw new Error("missing shadow root");
+		expect(root.querySelectorAll("svg")).toHaveLength(1);
+		expect(root.querySelector("image, title")).toBeNull();
+		const groups = [...root.querySelectorAll("g[data-mouth]")];
+		expect(groups.map((group) => group.getAttribute("data-mouth"))).toEqual([...SHAPES]);
+		expect(groups.filter((group) => group.getAttribute("visibility") === "visible")).toEqual([
+			root.querySelector('[data-mouth="rest"]'),
+		]);
 	} finally {
 		cat.remove();
 		document.documentElement.classList.remove("still");
@@ -101,9 +108,32 @@ test("the homepage cat preloads all mouths and rests with reduced motion", async
 	expect(cat.shadowRoot?.querySelector("svg")).toBeNull();
 });
 
+test("multiple cats in one tree resolve every SVG reference within its own mouth", async () => {
+	await import("../../shared/test/test-dom.ts");
+	const { mountCat } = await import("./cat.ts");
+	const parent = document.createElement("div");
+	const first = mountCat(parent);
+	const second = mountCat(parent);
+	try {
+		const ids = [...parent.querySelectorAll("[id]")].map((node) => node.id);
+		expect(ids.length).toBeGreaterThan(0);
+		expect(new Set(ids).size).toBe(ids.length);
+		for (const group of parent.querySelectorAll("g[data-mouth]")) {
+			expect(group.getAttribute("transform")).toBe("translate(108 265)");
+			expect(group.querySelector("path")).not.toBeNull();
+			for (const [, id] of group.innerHTML.matchAll(/(?:href="#|url\(#)([\w-]+)/g)) {
+				expect(group.querySelector(`#${id}`)).not.toBeNull();
+			}
+		}
+	} finally {
+		first();
+		second();
+	}
+});
+
 test("a player that disconnected its audio graph first leaves the cat at rest", async () => {
-	await import("@moq-demos/ui/test-dom");
-	const { stubGlobals } = await import("@moq-demos/ui/test");
+	await import("../../shared/test/test-dom.ts");
+	const { stubGlobals } = await import("../../shared/test/test.ts");
 	const { Signal } = await import("@moq/signals");
 	const { mountCat } = await import("./cat");
 	let frame: FrameRequestCallback | undefined;
@@ -138,16 +168,17 @@ test("a player that disconnected its audio graph first leaves the cat at rest", 
 	});
 	const container = document.createElement("div");
 	const dispose = mountCat(container, { voice });
-	const mouth = () => container.querySelector("image[visibility=visible]")?.getAttribute("href");
+	const mouth = () => container.querySelector("g[visibility=visible]")?.getAttribute("data-mouth");
 	try {
 		await connected.promise;
+		expect(mouth()).toBe("rest");
 		const now = performance.now();
 		frame?.(now + 1000);
-		expect(mouth()).toContain("big-d");
+		expect(mouth()).toBe("big-d");
 		voice.set(undefined);
 		await disconnected.promise;
 		frame?.(now + 2000);
-		expect(mouth()).toContain("rest");
+		expect(mouth()).toBe("rest");
 	} finally {
 		dispose();
 	}

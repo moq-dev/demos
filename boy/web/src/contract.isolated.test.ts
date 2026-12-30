@@ -1,4 +1,4 @@
-import { testEmbedContract } from "@moq-demos/ui/test-dom";
+import { testEmbedContract } from "../../../shared/test/test-dom.ts";
 
 await import("@moq/demo-boy/element");
 

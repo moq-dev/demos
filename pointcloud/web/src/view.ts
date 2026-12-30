@@ -1,6 +1,6 @@
+import { formatBitrate } from "@moq/demo-ui";
+import type { Stage } from "@moq/demo-ui/embed";
 import type * as Moq from "@moq/net";
-import { formatBitrate } from "@moq-demos/ui";
-import type { Stage } from "@moq-demos/ui/embed";
 import type { Camera } from "./camera.ts";
 import { controls } from "./controls.ts";
 import { PointCloud } from "./embed.ts";

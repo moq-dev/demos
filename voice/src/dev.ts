@@ -1,4 +1,4 @@
-import "./element";
+import "./element.ts";
 
 // `?url=` a voice relay project; without one the stage says the demo isn't set up.
 const params = new URLSearchParams(location.search);

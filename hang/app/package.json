@@ -18,7 +18,7 @@
 	},
 	"license": "MIT OR Apache-2.0",
 	"dependencies": {
-		"@moq-demos/ui": "workspace:*",
+		"@moq/demo-ui": "workspace:*",
 		"@moq/auth": "^0.22.1",
 		"@moq/clock": "^0.22.1",
 		"@moq/hang": "^0.22.2",

@@ -1,11 +1,11 @@
 /** Health grades for the Inspect MoQ HUD: each tile's own counters diffed and graded by MoQ's `Health`. */
 
 import { Duration, now } from "@moq/clock";
+import { formatMillis } from "@moq/demo-ui";
 import { Echo, Health, Report, Stats } from "@moq/hang";
 import type * as Moq from "@moq/net";
 import type { RenditionInfo } from "@moq/publish";
 import { type Effect, type Getter, Signal } from "@moq/signals";
-import { formatMillis } from "@moq-demos/ui";
 
 // What a grade reads of the connection. Reading either asks for its updates, so only a live grade does.
 type Link = { [K in "probe" | "sample"]: Pick<Moq.Connection[K], "peek" | "subscribe"> };

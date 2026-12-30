@@ -4,8 +4,8 @@
  * @module
  */
 
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { residual } from "./latency.ts";
 import template from "./view.html?raw";
 import type { World } from "./world.ts";

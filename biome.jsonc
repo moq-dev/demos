@@ -7,7 +7,7 @@
 	},
 	"files": {
 		"ignoreUnknown": true,
-		"includes": ["**", "!**/dist", "!**/node_modules", "!**/target", "!**/.wrangler", "!carla/build"]
+		"includes": ["**", "!**/dist", "!**/pkg", "!**/node_modules", "!**/target", "!**/.wrangler", "!carla/build"]
 	},
 	"formatter": {
 		"enabled": true,

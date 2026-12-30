@@ -1,6 +1,7 @@
 /** `<moq-fleet>` embeddable fleet monitor and teleoperation stage. */
+
+import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { FleetController } from "./fleet.ts";
 import css from "./style.css?inline";
 import { CompactSwitcher, MapView, PovView } from "./views.ts";
@@ -16,22 +17,23 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 			layout: "full-default",
 			connect: (enabled) => new Moq.Connection({ enabled }),
 			play: ({ root, connection }) => {
-				const main = document.createElement("main");
-				root.append(main);
+				const board = document.createElement("div");
+				board.className = "board";
+				root.append(board);
 				const controller = new FleetController({
 					connection,
 					status: this.values.status,
 					viewerPrefix: this.values["viewer-prefix"],
 				});
 				const pov = new PovView(controller);
-				main.append(pov.element);
+				board.append(pov.element);
 				const map = new MapView(controller, (id) => {
 					controller.setFocused(id);
 					controller.focusCanvas();
 				});
-				main.prepend(map.element);
+				board.prepend(map.element);
 				const switcher = new CompactSwitcher(controller);
-				main.append(switcher.element);
+				board.append(switcher.element);
 				const notice = document.createElement("p");
 				notice.className = "notice";
 				root.append(notice);
@@ -43,7 +45,7 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 					(map.element as HTMLElement & { dispose?: () => void }).dispose?.();
 					(pov.element as HTMLElement & { dispose?: () => void }).dispose?.();
 					controller.close();
-					main.remove();
+					board.remove();
 					notice.remove();
 				});
 				return () => effect.close();

@@ -20,7 +20,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 
 | Directory | Contents | Description |
 | --- | --- | --- |
-| [`shared/`](shared/) | `moq-demos-common`, `@moq-demos/ui`, `shared/python/` | Viewer following, demand parking, teleop leases and `@moq-demos/ui/control`, shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
+| [`shared/`](shared/) | `moq-demos-common`, `@moq/demo-ui`, `shared/python/` | Viewer following, demand parking, teleop leases and `@moq/demo-ui/control`, shared embed base and theme ([`EMBED.md`](shared/ui/EMBED.md)), DOM/formatting/sparkline/Vite helpers, and Python worker virtualenv/systemd scripts. |
 | [`shared/gpu-bridge/`](shared/gpu-bridge/) | `gpu-bridge` | Hardware H.264 encoding of external Vulkan images for CARLA and Fleet. |
 
 ## Development
@@ -34,7 +34,8 @@ just ci
 ```
 
 - `just check` runs all offline Rust, JS/TS, Python, shell, and CARLA plugin checks.
-- `just ci` runs `just check` plus all web builds (pull requests run no CI, so run `just ci` before pushing).
+- `just ci` runs `just check`, all web builds and `just check-pack` offline. Pull requests run no CI, so run `just ci` before pushing.
+- `just check-pack` stages the five embed packages in their own `pkg/` directories and checks the npm tarballs. `just check-pack-consumer` also installs them in a fresh project and checks types, browser builds, connection sharing and a Worker dry run. Pass `--tarballs DIR` to either recipe to check an existing set of five tarballs without rebuilding.
 - Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
 - The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available.
 - Property tests run a fixed seed. Widen them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python). `just fuzz-wire` does so for the wire formats.
@@ -46,7 +47,7 @@ Run a package's tests with `bun run --cwd <package> test`. Plain `*.test.ts` fil
 Name tests that change globals, register DOM elements, or mock modules `*.isolated.test.ts`.
 In Hang, use `*.dom.test.ts` or `*.dom.test.tsx` for isolated tests that also need Happy DOM or the Solid JSX transform.
 
-All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, `@moq/demo-world`, and `@moq/demo-voice` from this repository as a git submodule.
+All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, and `@moq/demo-voice` from this repository as a git submodule.
 
 See [`VISION.md`](VISION.md) for scope and principles, and [Embedding a demo](shared/ui/EMBED.md) to mount a demo on your own page.
 

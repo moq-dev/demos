@@ -1,5 +1,5 @@
+import * as DOM from "@moq/demo-ui/dom";
 import type { Effect } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
 import { Gamepads } from "../../gamepad.ts";

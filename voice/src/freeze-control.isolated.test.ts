@@ -5,7 +5,7 @@ import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Publish from "@moq/publish";
 import { Signal } from "@moq/signals";
-import { lend, scroll } from "@moq-demos/ui/test-dom";
+import { lend, scroll } from "../../shared/test/test-dom.ts";
 import { agent, parseSessionId, RTVI_TRACK, STATUS, TIMELINE_TRACK } from "./lib";
 import type { VoiceSession as Session, VoiceSessionProps } from "./session";
 
