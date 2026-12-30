@@ -49,10 +49,11 @@ pub struct StatusPublisher {
 	producer: moq_json::snapshot::Producer<Status>,
 	track: moq_net::track::Producer,
 	last_tick: Option<u64>,
+	generation: moq_net::Identity,
 }
 
 impl StatusPublisher {
-	pub fn new(broadcast: &mut moq_net::broadcast::Producer) -> anyhow::Result<Self> {
+	pub fn new(broadcast: &mut moq_net::broadcast::Producer, generation: moq_net::Identity) -> anyhow::Result<Self> {
 		let track = broadcast
 			.create_track(
 				"status",
@@ -67,6 +68,7 @@ impl StatusPublisher {
 			producer: moq_json::snapshot::Producer::new(track.clone(), moq_json::snapshot::Config::default()),
 			track,
 			last_tick: None,
+			generation,
 		})
 	}
 
@@ -87,13 +89,12 @@ impl StatusPublisher {
 		let last_tick = self.last_tick;
 		let previous = last_tick.max(largest.map(|position| position.group));
 		let tick = previous.map_or(Some(raw_ms), |p| p.checked_add(1).map(|next| raw_ms.max(next)));
-		let generation = &self.track.broadcast().identity;
 		if let std::task::Poll::Ready(Err(err)) = refresh {
-			tracing::warn!(%err, ?generation, ?tick, ?last_tick, ?largest, "failed to refresh status");
+			tracing::warn!(%err, generation = %self.generation, ?tick, ?last_tick, ?largest, "failed to refresh status");
 		}
 		let Some(at) = tick.and_then(|ms| moq_net::Timestamp::from_millis(ms).ok()) else {
 			tracing::warn!(
-				?generation,
+				generation = %self.generation,
 				raw_ms,
 				?tick,
 				?last_tick,
@@ -105,7 +106,9 @@ impl StatusPublisher {
 		match self.producer.update(status, at) {
 			Ok(Some(_)) => self.last_tick = tick,
 			Ok(None) => {}
-			Err(err) => tracing::warn!(%err, ?generation, ?tick, ?last_tick, ?largest, "failed to publish status"),
+			Err(err) => {
+				tracing::warn!(%err, generation = %self.generation, ?tick, ?last_tick, ?largest, "failed to publish status")
+			}
 		}
 	}
 }

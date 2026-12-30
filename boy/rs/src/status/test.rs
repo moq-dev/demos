@@ -21,7 +21,7 @@ fn status() -> Status {
 
 fn publisher() -> StatusPublisher {
 	let mut broadcast = moq_net::broadcast::Producer::new(Default::default());
-	StatusPublisher::new(&mut broadcast).unwrap()
+	StatusPublisher::new(&mut broadcast, moq_net::Identity::default()).unwrap()
 }
 
 fn latest(publisher: &StatusPublisher) -> moq_json::Timed<serde_json::Value> {
