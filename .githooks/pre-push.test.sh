@@ -60,6 +60,14 @@ expect 'quest check' "a $docs b $base"
 expect 'quest check' "a $docs b $zero"
 expect '' "(delete) $zero b $docs"
 
+for pkg in shared/ui boy/web fleet/web stage/web voice; do
+    mkdir -p "$pkg"
+    touch "$pkg/README.md"
+    git add "$pkg/README.md"
+    git commit -qm "package readme"
+    expect 'just ci' "a $(git rev-parse HEAD) b $(git rev-parse HEAD^)"
+done
+
 echo code > code
 git add code
 git commit -qm code

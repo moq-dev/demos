@@ -6,8 +6,8 @@
  * @module
  */
 
+import { Attr, type BorrowedConnection, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
-import { Attr, type BorrowedConnection, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
 import { Game } from "./game.ts";
 import { mount } from "./ui/element.ts";
 import css from "./ui/styles/index.css?inline";

@@ -6,10 +6,10 @@
  */
 
 import { type Instant as ClockInstant, Instant, now } from "@moq/clock";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { Player } from "@moq/watch";
-import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { Controls } from "./controls.ts";
 import { Latency, type Paint, remember, type Sample } from "./latency.ts";
 import { MARKER_HEIGHT, MARKER_WIDTH, readMarker } from "./marker.ts";

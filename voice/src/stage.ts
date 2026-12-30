@@ -1,11 +1,11 @@
+import { create } from "@moq/demo-ui/dom";
+import type { Stage } from "@moq/demo-ui/embed";
 import { Clock } from "@moq/publish";
 import { Effect } from "@moq/signals";
-import { create } from "@moq-demos/ui/dom";
-import type { Stage } from "@moq-demos/ui/embed";
-import { mountCat } from "./cat";
-import { freezeEnabled } from "./freeze";
-import { BUFFER_LEAD_WINDOW_SECS, type Outcome, type VoiceSession } from "./session";
-import { mountTranscript } from "./transcript";
+import { mountCat } from "./cat.ts";
+import { freezeEnabled } from "./freeze.ts";
+import { BUFFER_LEAD_WINDOW_SECS, type Outcome, type VoiceSession } from "./session.ts";
+import { mountTranscript } from "./transcript.ts";
 
 const UNCONFIGURED = "The voice demo isn't set up on this site.";
 const OUTCOMES: Record<Outcome, string> = {

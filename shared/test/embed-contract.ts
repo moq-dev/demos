@@ -12,7 +12,7 @@ import { dirname } from "node:path";
 import { yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import type * as Moq from "@moq/net";
-import type { EmbedElement } from "./embed.ts";
+import type { EmbedElement } from "../ui/src/embed.ts";
 import { hideTab, lend, scroll, shadowed } from "./test-dom.ts";
 
 /** One demo's public surface. */
@@ -256,7 +256,7 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 
 /** The private aliases in the shared theme, each with the host token it reads and its Midnight Tide fallback. */
 function aliases(): { alias: string; token: string; fallback: string }[] {
-	const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
+	const css = readFileSync(new URL("../ui/src/theme.css", import.meta.url), "utf8");
 	const found = [...css.matchAll(/(--_[\w-]+): var\((--(?:color|font)-[\w-]+), (.+)\);/g)];
 	return found.map(([, alias, token, fallback]) => ({ alias, token, fallback: fallback.replaceAll('"', "") }));
 }
@@ -307,7 +307,7 @@ async function headless(entry: string): Promise<{ registered: string[]; exports:
 /** Each promise, as a check that rejects when the demo breaks it. */
 export const embedChecks: Record<string, (contract: EmbedContract) => Promise<void>> = {
 	"the element entry registers its default export, built on the shared base": async ({ tag, element, invalid }) => {
-		const { EMBED_ATTRIBUTES, EmbedElement } = await import("./embed.ts");
+		const { EMBED_ATTRIBUTES, EmbedElement } = await import("../ui/src/embed.ts");
 		const { default: Element } = await import(element);
 		expect(customElements.get(tag)).toBe(Element);
 		// Which freezes the view it lends a player, and proves so in its own suite.

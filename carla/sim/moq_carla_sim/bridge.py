@@ -406,11 +406,11 @@ class BridgeStream:
 
     async def _watch(self, index: int, demand: moq.TrackDemand) -> None:
         while True:
-            while await demand.wanted_changed() is None:
+            while not await demand.wanted_changed():
                 pass
             self._set_demand(index, True)
             try:
-                while await demand.wanted_changed() is not None:
+                while await demand.wanted_changed():
                     pass
             finally:
                 self._set_demand(index, False)

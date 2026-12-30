@@ -1,4 +1,4 @@
-import { ticket, type VoiceEnv } from "./voice";
+import { ticket, type VoiceEnv } from "./voice.ts";
 
 export interface Env extends VoiceEnv {
 	ASSETS?: { fetch: (request: Request) => Promise<Response> };
@@ -13,4 +13,4 @@ export default {
 	},
 };
 
-export { address, ticket, type VoiceEnv } from "./voice";
+export { address, ticket, type VoiceEnv } from "./voice.ts";

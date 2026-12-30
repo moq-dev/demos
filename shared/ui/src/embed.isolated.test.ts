@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
+import { hideTab, scroll, shadowed, tokens } from "../../test/test-dom.ts";
 import type { EmbedProps, Stage } from "./embed.ts";
-import { hideTab, scroll, shadowed, tokens } from "./test-dom.ts";
 
 const { Attr, EMBED_ATTRIBUTES, EmbedElement } = await import("./embed.ts");
 

@@ -193,14 +193,65 @@ def test_status_omits_only_the_collision_a_truck_has_not_had() -> None:
     assert "motion" in payload
 
 
+class FakeStatusDemand:
+    """The bool-returning `TrackDemand` contract used by status parking."""
+
+    def __init__(self) -> None:
+        self._wanted = False
+        self._fresh = True
+        self._changed = asyncio.Event()
+
+    def set(self, wanted: bool) -> None:
+        self._wanted = wanted
+        self._fresh = True
+        self._changed.set()
+
+    async def wanted_changed(self) -> bool:
+        if not self._fresh:
+            self._changed.clear()
+            await self._changed.wait()
+        self._fresh = False
+        return self._wanted
+
+
 @pytest.fixture
 def publisher() -> publish.StatusPublisher:
+    demand = FakeStatusDemand()
+
     def publish_track(name, info):
         assert name == "status"
         assert info.timescale == 1_000_000
-        return SimpleNamespace(demand=SimpleNamespace)
+        return SimpleNamespace(demand=lambda: demand)
 
     return publish.StatusPublisher(SimpleNamespace(publish_track=publish_track))
+
+
+def test_status_used_waits_for_bool_demand_and_unused_releases_on_false(publisher) -> None:
+    async def scenario() -> None:
+        demand = publisher._demand
+        used = asyncio.create_task(publisher.used())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not used.done()
+
+        # Duplicate False remains parked, then True wakes the status hold.
+        demand.set(False)
+        await asyncio.sleep(0)
+        assert not used.done()
+        demand.set(True)
+        await asyncio.wait_for(used, timeout=1)
+
+        unused = asyncio.create_task(publisher.unused())
+        await asyncio.sleep(0)
+        assert not unused.done()
+        # Duplicate True remains held until the bool changes to False.
+        demand.set(True)
+        await asyncio.sleep(0)
+        assert not unused.done()
+        demand.set(False)
+        await asyncio.wait_for(unused, timeout=1)
+
+    asyncio.run(scenario())
 
 
 def test_status_ticks_increase_across_a_snapshot_group_boundary(publisher) -> None:

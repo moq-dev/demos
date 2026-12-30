@@ -9,10 +9,10 @@
  * @module
  */
 import { Duration } from "@moq/clock";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
-import type { BorrowedConnection } from "@moq-demos/ui/embed";
 import { normalize } from "./drivers.ts";
 import { changed, REST, takeoverState } from "./input.ts";
 import { driverId, driverPath, parseCamera } from "./paths.ts";

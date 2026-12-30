@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
 import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
-import { hideTab, lend, scroll } from "@moq-demos/ui/test-dom";
+import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
 
 let clock: Manual;
 let installed: Installed;

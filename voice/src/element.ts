@@ -1,12 +1,13 @@
 /** Browser entry. Turnstile locates widgets in the document, outside the shadow root. */
+
+import { create } from "@moq/demo-ui/dom";
+import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import { Net } from "@moq/publish";
 import { Derived } from "@moq/signals";
-import { create } from "@moq-demos/ui/dom";
-import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq-demos/ui/embed";
-import { parseSameOriginUrl } from "./lib";
-import { VoiceSession } from "./session";
-import { mountStage } from "./stage";
+import { parseSameOriginUrl } from "./lib.ts";
+import { VoiceSession } from "./session.ts";
 import css from "./stage.css?inline";
+import { mountStage } from "./stage.ts";
 
 type Turnstile = {
 	render: (

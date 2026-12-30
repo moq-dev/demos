@@ -47,10 +47,6 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
     - `voice/src/freeze.ts` on `demos@main` is now PR `#81`'s reworked implementation; when migrating `src/components/voice-demo.astro` from `@moq/demo-voice` (`.`) to plain-DOM `<moq-voice full>` via `@moq/demo-voice/element`, keep calling `publishAssets("/assets/")` and `watchAssets("/assets/")` before registering the element (so CSPs refusing `blob:` keep working audio worklets) and pass `url` (built from `PUBLIC_VOICE_RELAY_URL` + `PUBLIC_VOICE_PROJECT`) and `site-key` (`PUBLIC_TURNSTILE_SITE_KEY`) explicitly.
   - Notify submodule hosts (`kixel.ai` / `moq.pro`) that `@moq-demos/ui` was renamed to `@moq/demo-ui` so they update their workspace dependency key and imports on their next `demos` submodule bump.
 
-## Required
-
-- [Prepare active embed packages and @moq/demo-ui for npm publishing](/quest/m2/npm-embed-packaging.md) - establishes built `pkg/` JS/`.d.ts`/CSS exports, `#100` fix, and offline/online tarball verification before publishing
-
 ## Waiting
 
 - Maintainer (action): Configure the GitHub `npm` Environment (deployment branch restricted to `release`) and protected `release` branch in `moq-dev/demos`, and register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: `gh api repos/moq-dev/demos/environments/npm` returns the `npm` environment restricted to `release`, `gh api repos/moq-dev/demos/branches/release/protection` (or `gh api repos/moq-dev/demos/rulesets`) confirms `release` is protected, and npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.

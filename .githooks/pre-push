@@ -13,8 +13,10 @@ docs_only() {
     fi
     # Inspect each commit, including merge resolutions and both sides of
     # renames. A net diff would miss a code change followed by its revert.
+    # Package READMEs are inputs to the offline npm artifact checks.
     git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" |
-        awk 'length { seen = 1; if (!/^(quest|docs)\// && !/\.md$/) exit 1 }
+        awk '/^(shared\/ui|(boy|fleet|stage)\/web|voice)\/README\.md$/ { exit 1 }
+             length { seen = 1; if (!/^(quest|docs)\// && !/\.md$/) exit 1 }
              END { if (!seen) exit 1 }'
 }
 

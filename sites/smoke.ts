@@ -87,8 +87,13 @@ async function open(browser: Playwright.Browser, name: string, url: URL): Promis
 		log.push(`${message.type()}: ${text}`);
 		if (log.length > 100) log.shift();
 	});
-	// Playwright does not report worklet requests, so record what the page loads.
 	await page.addInitScript(() => {
+		// Chromium reports ResizeObserver loops without an exception, so pageerror misses them.
+		window.addEventListener("error", (event) => {
+			if (event instanceof ErrorEvent && event.error == null) console.error(event.message);
+		});
+
+		// Playwright does not report worklet requests, so record what the page loads.
 		const loaded: string[] = [];
 		Object.assign(window, { smokeWorklets: loaded });
 		const addModule = AudioWorklet.prototype.addModule;
@@ -100,6 +105,18 @@ async function open(browser: Playwright.Browser, name: string, url: URL): Promis
 	await awaitPropagation(page, url.origin);
 	await page.goto(url.href);
 	return page;
+}
+
+async function checkPublisher(page: Playwright.Page): Promise<void> {
+	const ui = page.locator("moq-publish-ui");
+	await ui.hover();
+	await ui.getByRole("button", { name: "Settings", exact: true }).click({ trial: true });
+	await ui.evaluate((element) => {
+		const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
+		if (!width || !height || x < 0 || y < 0 || right > innerWidth || bottom > innerHeight) {
+			throw new Error(`publisher outside viewport: ${width}×${height} at (${x}, ${y})`);
+		}
+	});
 }
 
 // Waits until the page has loaded its audio worklet from its own origin, not the blob: URL a player falls back to.
@@ -178,14 +195,15 @@ try {
 		return result;
 	};
 
+	await step("moq.pub offers its sources", async () => {
+		// Without a source nothing is captured or announced. Wait for a stable, clickable picker.
+		const pub = await open(chromium, "idle", url(pubOrigin, `/anon/smoke-${crypto.randomUUID()}.hang`));
+		await pub.getByRole("button", { name: "Camera", exact: true }).click({ trial: true });
+		await checkPublisher(pub);
+	});
+
 	let path = "/demo/bbb.hang";
-	if (options["read-only"]) {
-		await step("moq.pub offers its sources", async () => {
-			// Without a source nothing is captured or announced.
-			const pub = await open(chromium, "pub", url(pubOrigin, `/anon/smoke-${crypto.randomUUID()}.hang`));
-			await pub.locator("moq-publish-ui").waitFor();
-		});
-	} else {
+	if (!options["read-only"]) {
 		path = await step("moq.pub publishes a fake camera", async () => {
 			// A bare link mints a private broadcast that expires on its own. A relay of our own needs a name.
 			const start = options.relay ? `/anon/smoke-${crypto.randomUUID()}.hang` : "/";
@@ -195,6 +213,13 @@ try {
 				() => (document.querySelector("moq-publish video") as HTMLVideoElement)?.videoWidth > 0,
 			);
 			await loads(pub, CAPTURE);
+			await checkPublisher(pub);
+			if (!options.relay) {
+				// Only a private try broadcast has a share link. The QR starts closed at this viewport.
+				await pub.getByRole("button", { name: "QR code" }).click();
+				await pub.locator("#share-qr").waitFor();
+				await checkPublisher(pub);
+			}
 			const { pathname } = new URL(pub.url());
 			if (!Broadcast.parse(pathname)) throw new Error(`moq.pub stayed at ${pathname}`);
 			return pathname;

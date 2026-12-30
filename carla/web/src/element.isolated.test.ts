@@ -3,7 +3,7 @@ import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { hideTab, lend, scroll } from "@moq-demos/ui/test-dom";
+import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
 import type { TruckStatus } from "./schemas.ts";
 
 // Vite's `import.meta.glob` finds the baked maps, which these tests do not draw.

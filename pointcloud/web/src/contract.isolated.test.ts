@@ -1,5 +1,5 @@
 import { mock } from "bun:test";
-import { testEmbedContract } from "@moq-demos/ui/test-dom";
+import { testEmbedContract } from "../../../shared/test/test-dom.ts";
 
 // happy-dom has no GPU, without which the player reads nothing.
 Object.assign(HTMLCanvasElement.prototype, {

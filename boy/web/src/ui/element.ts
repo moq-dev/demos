@@ -1,5 +1,5 @@
+import * as DOM from "@moq/demo-ui/dom";
 import { Effect } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import { type GridSource, grid } from "./components/grid.ts";
 import { tuner } from "./components/tuner.ts";
 

@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as Moq from "@moq/net";
-import type { EmbedProps } from "./embed.ts";
+import type { EmbedProps } from "../ui/src/embed.ts";
 import { type EmbedContract, embedChecks } from "./test-dom.ts";
 
-const { EMBED_ATTRIBUTES, EmbedElement } = await import("./embed.ts");
+const { EMBED_ATTRIBUTES, EmbedElement } = await import("../ui/src/embed.ts");
 
 const [registers, headless, own, lent, theme] = Object.values(embedChecks);
 const dir = mkdtempSync(join(tmpdir(), "embed-contract-"));

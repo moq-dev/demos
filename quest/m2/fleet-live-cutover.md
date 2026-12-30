@@ -37,5 +37,4 @@ Implementation guidance:
 ## Related
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - unblocked once live Fleet cuts over on `moq.dev`
-- [Prepare active embed packages and @moq/demo-ui for npm publishing](/quest/m2/npm-embed-packaging.md) - packages `@moq/demo-fleet` and fixes `#100` (`<main>` shadow landmark) before npm release
 - [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) - swaps `<moq-carla>` to `<moq-fleet>` on `moq.dev`

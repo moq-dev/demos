@@ -1,0 +1,15 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": false,
+		"rootDir": ".",
+		"outDir": "pkg",
+		"declaration": true,
+		"declarationMap": true,
+		"emitDeclarationOnly": true,
+		"rewriteRelativeImportExtensions": true,
+		"stripInternal": true
+	},
+	"include": ["src", "worker/voice.ts"],
+	"exclude": ["**/*.test.ts", "src/dev.ts"]
+}

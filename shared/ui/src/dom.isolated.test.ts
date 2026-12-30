@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import "./test-dom.ts";
+import "../../test/test-dom.ts";
 import { create } from "./dom.ts";
 
 test("className and classList contribute to the same element", () => {
