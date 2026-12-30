@@ -119,6 +119,20 @@ export interface VoiceSessionProps {
 	) => NonNullable<Watch.PlayerProps["origin"]>;
 }
 
+/** Subscribe to a track once it exists, since the local mirror adds one that answers slowly after it announces. */
+async function subscribeWhenReady(effect: Effect, broadcast: Watch.Net.Broadcast.Consumer, name: string) {
+	for (let backoff = 100; !effect.abort.aborted; backoff = Math.min(backoff * 2, 5_000)) {
+		const track = broadcast.track(name);
+		try {
+			await track.info({ signal: effect.abort });
+			if (!effect.abort.aborted) return track.subscribe();
+		} catch {
+			await Clock.sleep(Clock.Duration.millis(backoff), { signal: effect.abort }).catch(() => {});
+		}
+	}
+	return undefined;
+}
+
 /** Follow the agent's capacity immediately. Only start() requests microphone access. */
 export class VoiceSession {
 	readonly #props: VoiceSessionProps;
@@ -444,17 +458,21 @@ export class VoiceSession {
 					this.#remaining.set(Math.max(0, Math.ceil(limit - Clock.now().since(start).asSecs())));
 				}, Clock.Duration.secs(1));
 			}
-			const records = new Json.Window.Consumer<AgentRecord>({ track: active.track(TIMELINE_TRACK).subscribe() });
-			effect.cleanup(() => records.close());
 			effect.spawn(async () => {
+				const track = await subscribeWhenReady(effect, active, TIMELINE_TRACK);
+				if (!track) return;
+				const records = new Json.Window.Consumer<AgentRecord>({ track });
+				effect.cleanup(() => records.close());
 				for await (const { value } of records) {
 					if (effect.abort.aborted) return;
 					if ("push" in value && timeline.accept(value.push.index, value.push.value)) log.agent(value.push.value);
 				}
 			});
-			const messages = new Json.Stream.Consumer<Message>({ track: active.track(RTVI_TRACK).subscribe() });
-			effect.cleanup(() => messages.close());
 			effect.spawn(async () => {
+				const track = await subscribeWhenReady(effect, active, RTVI_TRACK);
+				if (!track) return;
+				const messages = new Json.Stream.Consumer<Message>({ track });
+				effect.cleanup(() => messages.close());
 				for await (const { value } of messages) {
 					if (effect.abort.aborted) return;
 					if (typeof value.seq === "number") {

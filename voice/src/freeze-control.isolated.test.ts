@@ -165,6 +165,36 @@ test("barging in ends the freeze without ending the call", async () => {
 	expect(session.freezeAvailable.peek()).toBe(true);
 });
 
+test("a transcript that answers after pickup still drives the call", async () => {
+	const session = new VoiceSession({ connection: relay(), challenge: async () => "passed" });
+	cleanups.push(() => session.close());
+	await until(() => session.agent.peek());
+	void session.start();
+	const call = await until(() => session.state.peek() === "dialing" && CallConnection.last);
+	const { broadcast } = call.relay.route(Net.Path.from(agent(ID)));
+	broadcast.createTrack("catalog.json");
+	broadcast.createTrack(TIMELINE_TRACK);
+	for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	await manual.advance(Duration.secs(1));
+	await until(() => session.state.peek() === "live");
+
+	const track = broadcast.createTrack(RTVI_TRACK, { compression: "deflate" });
+	if (!track) throw new Error("duplicate reply track");
+	session.freeze(60_000);
+	await until(() => session.freezeRemaining.peek() === 60);
+	new Json.Stream.Producer<Record<string, unknown>>({ track }).append(
+		{ label: "rtvi-ai", type: "user-started-speaking" },
+		START,
+	);
+	// Both the mirror and the session back off to at most five seconds.
+	for (let i = 0; i < 12 && session.freezeRemaining.peek() !== undefined; i++) {
+		await manual.advance(Duration.secs(1));
+		for (let j = 0; j < 20; j++) await new Promise((resolve) => setTimeout(resolve, 0));
+	}
+	expect(session.freezeRemaining.peek()).toBeUndefined();
+	expect(session.state.peek()).toBe("live");
+});
+
 for (const end of ["stop", "close"] as const) {
 	test(`${end}() clears a running freeze with the call`, async () => {
 		const { session, call } = await live();

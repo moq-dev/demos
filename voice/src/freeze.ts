@@ -140,6 +140,8 @@ export class ReplyForwarder {
 		const ended = new Set<string>();
 		const readdPending = new Set<string>();
 		const fixed = new Set<string>();
+		// Tracks that ended cleanly. The broadcast still serves them, so the catalog must not mirror them again.
+		const done = new Set<string>();
 		let announced = false;
 		let catalog: Record<string, unknown> = {};
 		scope.cleanup(() => {
@@ -150,14 +152,21 @@ export class ReplyForwarder {
 
 		const grace = () => Clock.sleep(TRACK_GRACE, { signal: scope.abort }).catch(() => {});
 
-		const cleanup = (name: string, producer?: Net.Track.Producer) => {
+		const cleanup = (name: string, producer: Net.Track.Producer, clean: boolean) => {
 			if (producers.get(name) !== producer) return;
 			producers.delete(name);
-			fixed.delete(name);
 			ended.delete(name);
-			producer?.close();
-			route.broadcast.removeTrack(name);
-			if (readdPending.delete(name)) void ensure(name);
+			producer.close();
+			// A short reply can end before the player subscribes, so leave a finished track to its cache.
+			if (clean) done.add(name);
+			else {
+				fixed.delete(name);
+				route.broadcast.removeTrack(name);
+			}
+			if (readdPending.delete(name)) {
+				done.delete(name);
+				void ensure(name);
+			}
 		};
 		const forward = (name: string, producer: Net.Track.Producer) => {
 			scope.run((child) =>
@@ -167,7 +176,7 @@ export class ReplyForwarder {
 						name,
 						remote.track(name),
 						producer,
-						() => cleanup(name, producer),
+						(clean) => cleanup(name, producer, clean),
 						name === CATALOG_TRACK
 							? async (frame, first) => {
 									if (first) catalog = {};
@@ -175,7 +184,9 @@ export class ReplyForwarder {
 									if (!patch) return;
 									catalog = mergeCatalog(catalog, patch);
 									const names = catalogTrackNames(catalog);
-									const ready = Promise.all(names.map((track) => ensure(track)));
+									// Without a listing, a name that left the catalog and came back is a new track.
+									for (const track of done) if (!names.includes(track)) done.delete(track);
+									const ready = Promise.all(names.filter((track) => !done.has(track)).map((track) => ensure(track)));
 									await Promise.race([ready, grace()]);
 								}
 							: undefined,
@@ -188,7 +199,7 @@ export class ReplyForwarder {
 			route.announce();
 			announced = true;
 		};
-		// Readers look the other control tracks up once, so give them a moment, but a call needs only the catalog.
+		// Give the other control tracks a moment, but a call needs only the catalog. Readers retry a later one.
 		const announceIfReady = (name: string) => {
 			if (fixed.size === CONTROL_TRACKS.size) announce();
 			else if (name === CATALOG_TRACK) scope.timer(announce, TRACK_GRACE);
@@ -224,9 +235,9 @@ export class ReplyForwarder {
 		// These protocol tracks do not depend on a moq-lite-07 listing. Catalog updates name the media.
 		for (const name of CONTROL_TRACKS) {
 			scope.spawn(async () => {
-				for (let backoff = RETRY_MS; !announced; backoff = Math.min(backoff * 2, RETRY_MAX_MS)) {
+				for (let backoff = RETRY_MS; ; backoff = Math.min(backoff * 2, RETRY_MAX_MS)) {
 					await ensure(name);
-					if (producers.has(name)) return;
+					if (producers.has(name) || done.has(name)) return;
 					try {
 						await Clock.sleep(Clock.Duration.millis(backoff), { signal: scope.abort });
 					} catch {
@@ -247,9 +258,15 @@ export class ReplyForwarder {
 						if (producers.has(event.name)) {
 							// The first listing can trail the catalog. Only an ended track is being replaced.
 							if (ended.has(event.name)) readdPending.add(event.name);
-						} else await ensure(event.name, event.info);
+						} else {
+							done.delete(event.name);
+							await ensure(event.name, event.info);
+						}
 					}
-					if (event.kind === "removed" && event.type === "track") cleanup(event.name, producers.get(event.name));
+					if (event.kind === "removed" && event.type === "track") {
+						const producer = producers.get(event.name);
+						if (producer) cleanup(event.name, producer, false);
+					}
 					if (event.kind === "finished" && event.type === "track" && producers.has(event.name)) ended.add(event.name);
 				}
 			} catch {
@@ -267,7 +284,7 @@ export class ReplyForwarder {
 		name: string,
 		source: Net.Track.Consumer,
 		target: Net.Track.Producer,
-		onEnd: () => void,
+		onEnd: (clean: boolean) => void,
 		beforeFrame?: (frame: Net.Group.Frame, first: boolean) => Promise<void>,
 	): Promise<void> {
 		const subscriber = source.subscribe({ ranges: [{ order: "ascending" }] }).ordered();
@@ -303,7 +320,7 @@ export class ReplyForwarder {
 					} catch {
 						/* already closed */
 					}
-					onEnd();
+					onEnd(false);
 					return;
 				}
 				if (!group) {
@@ -313,7 +330,7 @@ export class ReplyForwarder {
 						// A listing removal or finish may have already closed this target.
 					}
 					if (target === this.#reply) this.#finished.set(true);
-					onEnd();
+					onEnd(true);
 					return;
 				}
 				let output: Net.Group.Producer | undefined;

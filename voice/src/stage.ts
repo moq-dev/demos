@@ -85,7 +85,7 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 	const said = create("p", { className: "voice__said", hidden: true });
 	const caption = create("div", { className: "voice__caption" }, status, said);
 	const button = create("button", { type: "button" });
-	const freeze = create("button", { type: "button", className: "voice__freeze" });
+	const freeze = create("button", { type: "button", className: "voice__freeze", title: "Freeze network 3s" });
 	const timer = create("span", {
 		className: "voice__clock",
 		hidden: true,

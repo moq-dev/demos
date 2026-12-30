@@ -396,3 +396,76 @@ test("follows a replacement broadcast while the old one stays open", async () =>
 		fixture.origin.close();
 	}
 });
+
+test("a reply that finished before the player subscribed still plays, and only once", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	const frame = (value: number) => ({
+		payload: new Uint8Array([value]),
+		timestamp: Net.Time.Timestamp.fromMillis(value * 20),
+	});
+	const settle = async () => {
+		for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	};
+	try {
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+		await waitForInfo(mirrored, "audio");
+		fixture.media.writeFrame(frame(1));
+		fixture.media.finish();
+		fixture.media.close();
+		await until(() => forwarder.finished.peek());
+
+		const reader = mirrored.track("audio").subscribe({ ranges: [{ order: "ascending" }] });
+		const group = await reader.recvGroup();
+		expect((await group?.readFrame())?.payload[0]).toBe(1);
+		group?.close();
+		reader.close();
+
+		// A catalog that still names the old reply must not restart it over the new one.
+		fixture.route.broadcast.createTrack("audio-2", { maxAge: Duration.millis(9000) });
+		await waitForInfo(mirrored, "audio-2");
+		expect(forwarder.finished.peek()).toBe(false);
+		fixture.catalog.writeFrame({
+			payload: new TextEncoder().encode(JSON.stringify({ audio: { renditions: { audio: {}, "audio-2": {} } } })),
+			timestamp: Net.Time.Timestamp.fromMillis(0),
+		});
+		await settle();
+		expect(forwarder.finished.peek()).toBe(false);
+	} finally {
+		effect.close();
+		fixture.origin.close();
+	}
+});
+
+test("a group that fails mid-read does not stall the next group on the same track", async () => {
+	const fixture = source();
+	const effect = new Effect();
+	const frame = (value: number) => ({
+		payload: new Uint8Array([value]),
+		timestamp: Net.Time.Timestamp.fromMillis(value * 20),
+	});
+	try {
+		const forwarder = new ReplyForwarder(effect, { origin: new Signal(fixture.origin) }, fixture.path);
+		const mirrored = await mirroredBroadcast(forwarder, fixture.path);
+		await waitForInfo(mirrored, "audio");
+		const reader = mirrored
+			.track("audio")
+			.subscribe({ ranges: [{ order: "ascending" }] })
+			.ordered();
+		const broken = fixture.media.appendGroup(frame(1));
+		const first = await reader.nextGroup();
+		expect((await first?.readFrame())?.payload[0]).toBe(1);
+		broken.abort();
+		await expect(first?.readFrame()).rejects.toThrow();
+		first?.close();
+		fixture.media.writeFrame(frame(2));
+		const next = await reader.nextGroup();
+		expect((await next?.readFrame())?.payload[0]).toBe(2);
+		next?.close();
+		reader.close();
+	} finally {
+		effect.close();
+		fixture.origin.close();
+	}
+});
