@@ -6,6 +6,6 @@
 		"allowImportingTsExtensions": true,
 		"types": ["bun", "vite/client"]
 	},
-	"include": ["src"],
+	"include": ["src", "smoke.ts"],
 	"exclude": ["src/worker.ts"]
 }

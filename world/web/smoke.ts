@@ -1,74 +1,9 @@
 // Steers a real world from headless Chromium through a private relay. Run it with `just world-smoke`.
 import { strict as assert } from "node:assert";
-import { createSocket } from "node:dgram";
-import { once } from "node:events";
-import { createServer } from "node:net";
-import { resolve } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
-import { createServer as createViteServer } from "vite";
-import { chromiumEnvironment } from "../../shared/test/chromium.ts";
-
-const root = resolve(import.meta.dir, "../..");
-const producer = resolve(root, process.env.CARGO_TARGET_DIR ?? "target", "debug", "moq-world");
-
-// A port free for both QUIC over UDP and HTTP over TCP, so parallel runs never share a relay.
-async function freePort(): Promise<number> {
-	for (;;) {
-		const tcp = createServer().listen(0, "127.0.0.1");
-		await once(tcp, "listening");
-		const address = tcp.address();
-		assert(address && typeof address === "object");
-		const udp = createSocket("udp4");
-		const bound = new Promise<boolean>((resolve) => {
-			udp.once("listening", () => resolve(true));
-			udp.once("error", () => resolve(false));
-		});
-		udp.bind(address.port, "127.0.0.1");
-		const free = await bound;
-		if (free) udp.close();
-		tcp.close();
-		await once(tcp, "close");
-		if (free) return address.port;
-	}
-}
-
-const children: Bun.Subprocess[] = [];
-function start(...command: string[]): Bun.Subprocess {
-	const child = Bun.spawn(command, {
-		env: { ...process.env, RUST_LOG: "warn" },
-		stdout: "inherit",
-		stderr: "inherit",
-	});
-	children.push(child);
-	return child;
-}
-
-async function startRelay(): Promise<string> {
-	const port = await freePort();
-	const listen = `127.0.0.1:${port}`;
-	const relay = start(
-		"moq-relay",
-		"--listen",
-		listen,
-		"--listen-tls-generate",
-		"localhost",
-		"--web-http-listen",
-		listen,
-		"--auth-public=",
-		"--drain-timeout",
-		"0s",
-	);
-	const url = `http://${listen}`;
-	for (;;) {
-		assert.equal(relay.exitCode, null, "moq-relay exited before listening");
-		const ready = await fetch(`${url}/certificate.sha256`).then(
-			(response) => response.ok,
-			() => false,
-		);
-		if (ready) return url;
-		await Bun.sleep(50);
-	}
-}
+import { createServer } from "vite";
+import { chromiumOptions } from "../../shared/test/chromium.ts";
+import { type Smoke, smoke } from "../../shared/test/smoke.ts";
 
 /** Wait for an element in the viewer's shadow root, which locators see through. */
 async function shows(page: Page, selector: string, text: RegExp): Promise<string> {
@@ -83,9 +18,9 @@ async function shows(page: Page, selector: string, text: RegExp): Promise<string
 	return (await found.textContent()) ?? "";
 }
 
-async function open(browser: Browser, url: URL): Promise<Page> {
+async function open(t: Smoke, browser: Browser, url: URL): Promise<Page> {
 	const page = await browser.newPage();
-	page.on("pageerror", (error) => console.error(error));
+	t.observe("viewer", page);
 	await page.goto(url.href);
 	await shows(page, "#status", /^Connected$/);
 	return page;
@@ -169,54 +104,42 @@ async function steer(page: Page, marked: boolean): Promise<void> {
 	console.log(`WASD, arrow, and drag round trips passed. Latest: ${await page.locator("#latency").textContent()}`);
 }
 
-const web = await createViteServer({ root: import.meta.dir, server: { host: "127.0.0.1", port: 0 } });
-try {
-	const relay = await startRelay();
+await smoke(async (t) => {
+	const relay = await t.relay();
 	const connect = ["--connect", relay];
-	start(producer, ...connect);
+	t.producer("moq-world", ...connect);
 	// Its viewers publish beneath the first world's prefix, which must not steer it.
 	const plain = ["--broadcast", "world/plain.hang", "--viewer-prefix", "viewer/world/plain", "--no-marker"];
-	start(producer, ...connect, ...plain);
+	t.producer("moq-world", ...connect, ...plain);
 
-	await web.listen();
-	const local = web.resolvedUrls?.local[0];
-	assert(local, "Vite did not report a local URL");
-	const url = new URL(local);
+	const origin = await t.serve((server) =>
+		createServer({ root: import.meta.dir, server: { middlewareMode: true, open: false, ws: { server } } }),
+	);
+	const url = new URL(origin);
 	url.searchParams.set("url", relay);
 	const plainUrl = new URL(url);
 	plainUrl.searchParams.set("broadcast", "world/plain.hang");
 	plainUrl.searchParams.set("viewerPrefix", "viewer/world/plain");
+	const browser = await t.open(() => chromium.launch(chromiumOptions()));
 
-	const executablePath = process.env.CHROME_PATH;
-	const browser = await chromium.launch({
-		env: chromiumEnvironment(),
-		...(executablePath ? { executablePath } : { channel: "chromium" }),
-	});
-	try {
-		const idle = await open(browser, url);
-		const page = await open(browser, plainUrl);
+	const idle = await open(t, browser, url);
+	await t.step("steer a world without a marker", async () => {
+		const page = await open(t, browser, plainUrl);
 		await steer(page, false);
 		assert.equal(await marker(idle), undefined, "a nested world's viewer must not steer this one");
 		await page.close();
-
+	});
+	await t.step("steer the marked world", async () => {
 		await steer(idle, true);
 		await idle.close();
-
+	});
+	await t.step("report unsupported video decoding", async () => {
 		const unsupported = await browser.newPage();
+		t.observe("unsupported viewer", unsupported);
 		await unsupported.addInitScript(() => {
 			VideoDecoder.isConfigSupported = async (config) => ({ supported: false, config });
 		});
 		await unsupported.goto(url.href);
 		await shows(unsupported, "#status", /^no supported video renditions$/);
-		console.log("The viewer reports unsupported video decoding.");
-	} finally {
-		await browser.close();
-	}
-} finally {
-	// The producers before the relay, which waits for its sessions to leave.
-	for (const child of children.reverse()) {
-		child.kill();
-		await child.exited;
-	}
-	await web.close();
-}
+	});
+});

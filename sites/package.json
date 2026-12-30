@@ -12,6 +12,7 @@
 		"build:staging": "bash build.sh staging",
 		"build:live": "bash build.sh live",
 		"smoke": "bun smoke.ts",
+		"smoke:local": "bun local-smoke.ts",
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},

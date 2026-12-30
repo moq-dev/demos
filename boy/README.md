@@ -31,6 +31,8 @@ just boy-web                                        # in another terminal
 just boy-start path/to/game.nes https://relay.example.com/demo --controllers 2
 ```
 
+`just boy-smoke` plays a generated test ROM through a private relay in headless Chromium.
+
 For `moq-boy` CLI flags and build details, see [`rs/README.md`](rs/README.md).
 
 ## Broadcasts
