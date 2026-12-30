@@ -99,16 +99,16 @@ class FakeDemand:
     """`moq.TrackDemand`: the first `wanted_changed` returns at once, later ones wait for a change."""
 
     def __init__(self) -> None:
-        self._wanted: int | None = None
+        self._wanted = False
         self._fresh = True
         self._changed = asyncio.Event()
 
     def want(self, group: int | None) -> None:
-        self._wanted = group
+        self._wanted = group is not None
         self._fresh = True
         self._changed.set()
 
-    async def wanted_changed(self) -> int | None:
+    async def wanted_changed(self) -> bool:
         if not self._fresh:
             self._changed.clear()
             await self._changed.wait()
@@ -186,6 +186,16 @@ class FakeBridge:
         assert (kind, body) == (0x01, struct.pack("<H", bridge.VERSION))
         writer.write(bytes.fromhex(EVENT_HELLO_HEX))
         self.connected.set_result((reader, writer))
+
+
+class DemandRecorder:
+    def __init__(self) -> None:
+        self.messages: list[tuple[int, int]] = []
+        self.changed = asyncio.Event()
+
+    def demand(self, id: int, renditions: int) -> None:
+        self.messages.append((id, renditions))
+        self.changed.set()
 
 
 async def _connected(bridge_socket) -> tuple[Bridge, asyncio.StreamReader, asyncio.StreamWriter, asyncio.Server]:
@@ -399,5 +409,43 @@ def test_demand_prepares_rendering_before_the_bridge_and_parks_it_after(bridge_s
         run.cancel()
         await asyncio.gather(demand, run, return_exceptions=True)
         server.close()
+
+    asyncio.run(scenario())
+
+
+def test_bool_demand_stays_parked_wakes_and_reparks_on_duplicate_signals() -> None:
+    async def scenario() -> None:
+        sink = DemandRecorder()
+        stream = bridge.BridgeStream(sink, 7, "truck1/front", [SD], FakeBroadcast())
+        stream.configure(Config(7, 0, b"sd"))
+        demand = stream._tracks[0].demand_handle
+        watcher = asyncio.create_task(stream.watch_demand())
+
+        # `wanted_changed()` starts with False, which keeps the bridge at 00.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert sink.messages == []
+
+        # Repeating False must not wake rendering. True wakes it exactly once,
+        # and repeating True must not send another mask.
+        demand.want(None)
+        await asyncio.sleep(0)
+        assert sink.messages == []
+        demand.want(0)
+        await asyncio.wait_for(sink.changed.wait(), timeout=1)
+        assert sink.messages == [(7, 0b1)]
+        sink.changed.clear()
+        demand.want(0)
+        await asyncio.sleep(0)
+        assert sink.messages == [(7, 0b1)]
+
+        # False re-parks the bridge. Cancellation also clears an active bit.
+        demand.want(None)
+        await asyncio.wait_for(sink.changed.wait(), timeout=1)
+        assert sink.messages == [(7, 0b1), (7, 0)]
+        sink.changed.clear()
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+        assert sink.messages == [(7, 0b1), (7, 0)]
 
     asyncio.run(scenario())
