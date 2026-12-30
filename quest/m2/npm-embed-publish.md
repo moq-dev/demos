@@ -11,7 +11,7 @@ Decided 2026-12-30 (maintainer, `/quest-plan` 24h audit):
 
 Implementation guidance:
 - Remove `"private": true` on the 5 packages (`shared/ui`, `boy/web`, `voice`, `fleet/web`, `stage/web`) and align their initial published version across all 5 packages (matching the current `@moq/*` dependency range cleanly).
-- Add a clean release/publish workflow (or `just publish-npm` / tag-triggered GitHub Actions workflow using npm trusted publishing / provenance, mirroring `moq-dev/moq`'s JS release pattern) that runs `just ci` and `just check-pack` before publishing `@moq/demo-ui` first, then `@moq/demo-{boy,voice,fleet,stage}`.
+- Add a clean release/publish workflow (or `just publish-npm` / tag-triggered GitHub Actions workflow using npm trusted publishing / provenance, mirroring `moq-dev/moq`'s JS release pattern) that runs `just ci`, `just check-pack`, and `just check-pack-consumer` before publishing `@moq/demo-ui` first, then `@moq/demo-{boy,voice,fleet,stage}`.
 - Verify the live npm registry after publication:
   - `npm view @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage version` all resolve cleanly.
   - Install all 5 packages straight from npm in a clean disposable Vite + Wrangler project and verify typecheck, bundle, worklet/WASM asset hosting, and `@moq/demo-voice/worker` bundling.
