@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { stubGlobals } from "@moq-demos/ui/test";
+import { stubGlobals } from "../../../shared/test/test.ts";
 import { Gamepads, type PadLike } from "./gamepad.ts";
 
 function pad(pressed: number[], { axes = [0, 0], mapping = "standard", index = 0 }: Partial<PadLike> = {}): PadLike {

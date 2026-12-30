@@ -4,7 +4,7 @@
 
 import * as Auth from "@moq/auth";
 import { wall } from "@moq/clock";
-import * as Voice from "../src/lib";
+import * as Voice from "../src/lib.ts";
 
 export interface VoiceEnv {
 	/** The voice demo's relay project, the token root. Unset where the demo isn't set up. */

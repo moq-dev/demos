@@ -27,7 +27,7 @@ Browser frontend (`<moq-voice>`, `@moq/demo-voice`) and `/voice/token` Cloudflar
 | `@moq/demo-voice/worker` | `ticket(request, env)` Cloudflare Worker handler for `POST /voice/token` |
 | `@moq/demo-voice` | Full-page element factory (`moq.dev/voice`), expecting worklets at `/assets/` |
 
-See [`../shared/ui/EMBED.md#voice`](../shared/ui/EMBED.md#voice) for embedding `<moq-voice>`, using the controller, and Turnstile/CSP notes.
+Pass a borrowed `connection` or a relay project `url` and a Turnstile `siteKey` to the full-page factory. See the [Voice embed guide](https://github.com/moq-dev/demos/blob/main/shared/ui/EMBED.md#voice) for embedding `<moq-voice>`, using the controller, and Turnstile/CSP notes.
 
 ## Worker bindings (`VoiceEnv`)
 

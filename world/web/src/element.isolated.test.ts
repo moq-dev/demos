@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
-import type { BorrowedConnection } from "@moq-demos/ui/embed";
-import { lend, scroll } from "@moq-demos/ui/test-dom";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import { lend, scroll } from "../../../shared/test/test-dom.ts";
 import type { World } from "./world.ts";
 
 let installed: Installed;

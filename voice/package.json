@@ -4,7 +4,26 @@
 	"type": "module",
 	"version": "0.1.0",
 	"description": "MoQ Voice AI Demo - Talk to a Pipecat voice agent over MoQ",
+	"keywords": [
+		"moq",
+		"media-over-quic",
+		"webtransport",
+		"voice",
+		"web-audio"
+	],
+	"homepage": "https://github.com/moq-dev/demos/tree/main/voice#readme",
+	"bugs": {
+		"url": "https://github.com/moq-dev/demos/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/moq-dev/demos.git",
+		"directory": "voice"
+	},
 	"license": "(MIT OR Apache-2.0)",
+	"publishConfig": {
+		"access": "public"
+	},
 	"exports": {
 		".": "./src/index.ts",
 		"./element": "./src/element.ts",
@@ -24,12 +43,13 @@
 		"build": "vite build",
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --conditions=browser --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --conditions=browser --isolate .isolated.test.",
-		"smoke": "bun run smoke.ts"
+		"smoke": "bun run smoke.ts",
+		"build:pkg": "bun ../shared/package.ts"
 	},
 	"dependencies": {
-		"@moq-demos/ui": "workspace:*",
 		"@moq/auth": "^0.22.1",
 		"@moq/clock": "^0.22.1",
+		"@moq/demo-ui": "workspace:*",
 		"@moq/json": "^0.22.2",
 		"@moq/net": "^0.22.3",
 		"@moq/publish": "^0.22.1",

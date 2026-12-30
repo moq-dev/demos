@@ -17,7 +17,7 @@
 		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test."
 	},
 	"dependencies": {
-		"@moq-demos/ui": "workspace:*",
+		"@moq/demo-ui": "workspace:*",
 		"@moq/clock": "^0.22.1",
 		"@moq/publish": "^0.22.1",
 		"@moq/watch": "^0.22.1",

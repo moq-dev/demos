@@ -1,5 +1,5 @@
+import * as DOM from "@moq/demo-ui/dom";
 import type { Effect, Signal } from "@moq/signals";
-import * as DOM from "@moq-demos/ui/dom";
 import type { CardState } from "../state.ts";
 import { DETAILS_ID } from "./stats-panel.ts";
 

@@ -1,5 +1,5 @@
+import { LeaseClient, type Stamp } from "@moq/demo-ui/control";
 import * as Moq from "@moq/net";
-import { LeaseClient, type Stamp } from "@moq-demos/ui/control";
 import { type CameraController, compose, type Pose, type Vec3 } from "./camera.ts";
 import type { Box, Control, Manifest, Status } from "./wire.ts";
 

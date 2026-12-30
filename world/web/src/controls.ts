@@ -5,8 +5,8 @@
  */
 
 import { Duration } from "@moq/clock";
+import { ControlPublisher } from "@moq/demo-ui/control";
 import type * as Moq from "@moq/net";
-import { ControlPublisher } from "@moq-demos/ui/control";
 import type { Latency } from "./latency.ts";
 import type { Control } from "./schemas.ts";
 

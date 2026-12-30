@@ -5,15 +5,15 @@
 // the box sits at (108,265) in the cat's 420x420 favicon box, just under the eyes. Draw on
 // transparent: the cat's slate shows through.
 import { now as clock, Instant } from "@moq/clock";
+import theme from "@moq/demo-ui/theme.css?inline";
 import { Effect, type GetterInit, getter } from "@moq/signals";
-import theme from "@moq-demos/ui/theme.css?inline";
-import bigD from "../public/voice/mouth/big-d.svg?no-inline";
-import bigO from "../public/voice/mouth/big-o.svg?no-inline";
-import rest from "../public/voice/mouth/rest.svg?no-inline";
-import slit from "../public/voice/mouth/slit.svg?no-inline";
-import smallO from "../public/voice/mouth/small-o.svg?no-inline";
-import { isStill } from "./motion";
-import { centroid, ease, follow, level, pick, SHAPES, type Shape } from "./mouth";
+import bigD from "../public/voice/mouth/big-d.svg?raw";
+import bigO from "../public/voice/mouth/big-o.svg?raw";
+import rest from "../public/voice/mouth/rest.svg?raw";
+import slit from "../public/voice/mouth/slit.svg?raw";
+import smallO from "../public/voice/mouth/small-o.svg?raw";
+import { isStill } from "./motion.ts";
+import { centroid, ease, follow, level, pick, SHAPES, type Shape } from "./mouth.ts";
 
 // The original cat favicon, in its own upside-down tenths.
 const M =
@@ -28,6 +28,23 @@ const BLINK = "translate(0 230) scale(1 0.15) translate(0 -230)";
 
 // Imported, so a page that embeds the cat need not host them.
 const MOUTHS: Record<Shape, string> = { rest, slit, "small-o": smallO, "big-d": bigD, "big-o": bigO };
+let mounts = 0;
+
+// The hand-drawn files share IDs. Keep every use and clip path local to one shape on one cat.
+function mouth(shape: Shape, mount: number): SVGGElement {
+	const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+	group.setAttribute("data-mouth", shape);
+	group.setAttribute("transform", "translate(108 265)");
+	group.setAttribute("visibility", shape === "rest" ? "visible" : "hidden");
+	const prefix = `moq-cat-${mount}-${shape}-`;
+	group.innerHTML = MOUTHS[shape].replace(/(\bid="|\bhref="#|url\(#)/g, `$1${prefix}`);
+	const drawing = group.querySelector("svg");
+	if (!drawing) throw new Error(`Missing mouth drawing for ${shape}`);
+	drawing.querySelector("title")?.remove();
+	// Drop the standalone file's comment and viewport. The path coordinates are already in cat units.
+	group.replaceChildren(...drawing.children);
+	return group;
+}
 
 // Mouths on twos at 24 fps.
 const MOUTH_MS = 83;
@@ -59,18 +76,12 @@ export function mountCat(
 			${EYES.map((d) => `<path d="${d}" />`).join("")}
 		</g></g>`;
 	const eyes = svg.querySelector("g");
-	// Preload all five so a swap never waits on the network.
+	const mount = ++mounts;
 	const mouths = new Map(
 		SHAPES.map((shape) => {
-			const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
-			image.setAttribute("href", MOUTHS[shape]);
-			image.setAttribute("x", "108");
-			image.setAttribute("y", "265");
-			image.setAttribute("width", "200");
-			image.setAttribute("height", "120");
-			image.setAttribute("visibility", shape === "rest" ? "visible" : "hidden");
-			svg.append(image);
-			return [shape, image] as const;
+			const group = mouth(shape, mount);
+			svg.append(group);
+			return [shape, group] as const;
 		}),
 	);
 	parent.append(svg);
@@ -209,7 +220,7 @@ if (typeof customElements !== "undefined") {
 			connectedCallback() {
 				const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
 				const style = document.createElement("style");
-				style.textContent = `${theme}:host { display: block } svg { display: block; width: 100%; height: 100% }`;
+				style.textContent = `${theme}:host { display: block } :host > svg { display: block; width: 100%; height: 100% }`;
 				root.replaceChildren(style);
 				this.#dispose = mountCat(root, { babble: this.hasAttribute("babble") });
 			}
