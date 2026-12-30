@@ -318,9 +318,10 @@ grants described above. No token or private key is stored in this repository.
 `https://cdn.kixel.ai/announced/demo` lists `stage/bay` and
 `stage/bay/cam/wrist.hang`; the live manifest and status endpoints return HTTP
 200, with idle status reporting `parked: true` and `tickHz: 0`. `just
-stage-remote-smoke` against `https://cdn.kixel.ai/demo` passed before and after
-a rollback drill that stopped the service, restored the previous image digest,
-and restarted the unit. The previous image remains available locally as
+stage-remote-smoke` using the `stage/web` viewer pointed at the relay
+`https://cdn.kixel.ai/demo` passed before and after a rollback drill that
+stopped the service, restored the previous image digest, and restarted the unit.
+The previous image remains available locally as
 `localhost/moq-stage-mujoco:previous`.
 
 ### Cloudflare Containers
