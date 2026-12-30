@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import "@moq-demos/ui/test-dom";
+import "../../../shared/test/test-dom.ts";
 import { TouchDrive } from "./touch.ts";
 
 function mountControls(canDrive = () => true) {
