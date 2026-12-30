@@ -5,18 +5,25 @@ export interface ControlHintState {
 	status: "pending" | "available" | "unavailable";
 	wheel: boolean;
 	occupied: boolean;
+	touch?: boolean;
 }
 
 /** Describe the control state without confusing a dead status track for a pending lease. */
 export function controlHint(state: ControlHintState): string {
 	if (state.estopped) return "Clear stop to resume";
 	if (state.status === "unavailable") {
-		return state.active ? "Vehicle status lost · Control unconfirmed" : "Control unavailable · Esc to leave";
+		if (state.active) return "Vehicle status lost · Control unconfirmed";
+		return state.touch ? "Control unavailable" : "Control unavailable · Esc to leave";
 	}
 	if (state.occupied) return "This truck accepts one driver at a time";
 	if (state.active && !state.confirmed) return "Requesting control…";
 	if (state.status === "pending") return "Waiting for vehicle status";
 	if (state.wheel) return "Wheel · Brake before shifting · Esc to release";
+	if (state.touch) {
+		return state.active
+			? "Hold Left/Right to steer · Hold Gas, Brake, or Rev · Tap Release control to stop"
+			: "Tap Take control to drive";
+	}
 	return "W forward · S reverse · A/D steer · Hold Space to brake · Esc to release";
 }
 
