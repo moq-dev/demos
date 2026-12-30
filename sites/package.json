@@ -24,7 +24,6 @@
 	},
 	"devDependencies": {
 		"@happy-dom/global-registrator": "21.0.4",
-		"@moq/clock": "^0.22.1",
 		"@types/bun": "^1.5.0",
 		"fast-check": "^5.0.1",
 		"jsqr": "1.4.0",
