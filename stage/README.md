@@ -264,6 +264,59 @@ just stage-mujoco-venv --extra video
 just stage-mujoco --connect http://localhost:4443 --camera-video
 ```
 
+## Live CPU hosting
+
+The supported live producer is the pinned `moq-stage-mujoco` OCI image. It is
+CPU-only and must run in Azure Container Apps, an Azure VM, or Cloudflare
+Containers. Do not run the live producer on a home machine. Build and check the
+same closure used by deployment with `just stage image`. That command loads the
+image into Podman and runs `stage-sanity` with `--network none`, so credentials
+and relay access are not needed for the check.
+
+The producer reads `MOQ_URL` from the environment. For a local systemd install,
+`stage/systemd/install-user-service.sh` creates a mode-600 env file and the
+supervisor reads it without putting the JWT in `argv`. The URL's demo-project
+JWT needs `publish` on `stage/bay` and its producer-owned wrist track
+`stage/bay/cam/wrist.hang`, plus `subscribe` on `viewer/stage/bay/*` for pilot
+announcements. It does not need a wildcard publish grant or access to another
+demo. Rotate the token when an instance is replaced.
+
+### Azure Container Apps
+
+Use one revision with `moq-stage-mujoco:latest` replaced by an immutable image
+digest. Start with 2 vCPU, 4 GiB memory, one replica, and min/max replicas of
+one. Set `MOQ_URL` as a Container Apps secret-backed environment variable and
+keep ingress disabled because the producer makes an outbound relay connection.
+The revision's restart policy is handled by `stage-supervisor` with a bounded
+one-to-sixty-second backoff. Roll back by shifting traffic to the previous
+revision, then revoke the replaced JWT.
+
+### Azure VM
+
+Use a small Linux x86_64 VM with 2 dedicated vCPU and 4 GiB memory. Install
+Podman, load the image by digest, and run `stage-supervisor` as a systemd unit
+with an env file owned by root (`0600`). Allow outbound UDP/TCP to the relay
+and no inbound producer port. Roll back by stopping the unit, restoring the
+previous image digest, and restarting it. Keep the previous digest until a
+remote smoke has passed.
+
+### Cloudflare Containers
+
+Use one 2-vCPU, 4-GiB container instance in the relay's region and bind the
+secret through the platform secret store. Set the container command to the
+image entrypoint and keep replicas at one because `stage/bay` has one producer
+owner. Roll back by selecting the previous image digest and waiting for the
+old instance to drain before revoking its token.
+
+After any deployment, run `just stage-remote-smoke https://<stage-viewer>/`.
+It checks the `stage/bay` scene, coarse-to-fine GLB and SPZ upgrades, the
+MuJoCo wrist video texture, a claim and release of a spare teleop lease, and
+that `<moq-stage>` does not add duplicate `<main>` or `<footer>` landmarks to
+its shadow root. A producer with no state, status, or wrist-video subscribers
+parks its simulation and encoder. The status snapshot reports `parked: true`
+and `tickHz: 0`, which is the demand-parked idle check used by the offline
+tests and image sanity command.
+
 **Godot 4** ([details](godot/README.md)) exports a yard with two delivery bots
 and a rover from an unmodified headless engine. It also publishes `stage/bay`,
 so rename the MuJoCo stage to run both. Here Godot's screen shows MuJoCo's

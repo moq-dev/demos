@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import time
 from contextlib import AsyncExitStack
 from datetime import timedelta
@@ -99,10 +100,13 @@ async def discover(client: Any, publisher: Publisher, name: str) -> None:
 async def run(args: argparse.Namespace) -> None:
     import moq  # type: ignore[import-not-found]
 
+    connect = args.connect or os.environ.get("MOQ_URL")
+    if not connect:
+        raise SystemExit("set MOQ_URL or pass --connect for local development")
     path = f"stage/{args.name}"
     wrist = f"{path}/cam/wrist.hang" if args.camera_video else None
     scene = Scene(Simulation(), wrist or args.video_broadcast, wrist=bool(wrist))
-    async with moq.connect(args.connect) as client, AsyncExitStack() as routes:
+    async with moq.connect(connect) as client, AsyncExitStack() as routes:
         route = await routes.enter_async_context(client.route(path, hidden=True))
         camera = await routes.enter_async_context(client.route(wrist, hidden=True)) if wrist else None
         publisher = Publisher(route.broadcast, scene, camera.broadcast if camera else None)
@@ -124,7 +128,7 @@ async def run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="moq-stage-mujoco", description=__doc__)
-    parser.add_argument("--connect", default="http://localhost:4443", help="MoQ relay URL")
+    parser.add_argument("--connect", help="MoQ relay URL (prefer MOQ_URL so credentials stay out of argv)")
     parser.add_argument("--name", default="bay", help="stage path segment")
     video = parser.add_mutually_exclusive_group()
     video.add_argument("--video-broadcast", help="existing .hang broadcast path for the monitor")

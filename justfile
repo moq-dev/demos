@@ -67,6 +67,24 @@ stage-mujoco-venv *args:
 stage-mujoco *args:
     shared/python/python.sh stage/mujoco stage-mujoco -m moq_stage_mujoco {{ args }}
 
+# --- Live CPU Stage ---
+
+stage action="default" *args:
+    @just "stage-{{ action }}" {{ args }}
+
+# Build and execute the pinned OCI closure without network, GPU, or display.
+stage-image:
+    $(nix build --accept-flake-config --no-link --print-out-paths .#stage-image) | podman load
+    podman run --rm --network none --entrypoint stage-sanity localhost/moq-stage-mujoco:latest
+
+stage-headless:
+    nix build --accept-flake-config --no-link --print-build-logs .#stage-headless
+
+# Exercise a deployed viewer and relay. The URL is the viewer page, with an
+# optional `url=` query parameter selecting its relay.
+stage-remote-smoke url:
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
+
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci:
     #!/usr/bin/env bash
