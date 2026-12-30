@@ -1,0 +1,14 @@
+[Unit]
+Description=CPU-only MuJoCo Stage producer
+Documentation=file://@STAGE_REPO@/stage/README.md
+
+[Service]
+Type=simple
+EnvironmentFile=@ENV_FILE@
+ExecStart=@NIX_BIN@ run --accept-flake-config @STAGE_REPO@#stage-supervisor
+Restart=no
+SuccessExitStatus=130 143
+TimeoutStopSec=45s
+
+[Install]
+WantedBy=default.target

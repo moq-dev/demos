@@ -67,6 +67,25 @@ stage-mujoco-venv *args:
 stage-mujoco *args:
     shared/python/python.sh stage/mujoco stage-mujoco -m moq_stage_mujoco {{ args }}
 
+# --- Live CPU Stage ---
+
+[positional-arguments]
+stage action="default" *args:
+    @just "stage-{{ action }}" "${@:2}"
+
+# Build and execute the pinned OCI closure without network, GPU, or display.
+stage-image:
+    $(nix build --accept-flake-config --no-link --print-out-paths .#stage-image) | podman load
+    podman run --rm --network none --entrypoint stage-sanity localhost/moq-stage-mujoco:latest
+
+stage-headless:
+    nix build --accept-flake-config --no-link --print-build-logs .#stage-headless
+
+# Exercise a deployed viewer and relay. The URL is the viewer page, with an
+# optional `url=` query parameter selecting its relay.
+stage-remote-smoke url:
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
+
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci:
     #!/usr/bin/env bash
@@ -451,6 +470,10 @@ fleet-web url='http://127.0.0.1:4453':
 # Pilot each kind of agent from headless Chromium, on a Linux GPU host.
 fleet-smoke:
     just _fleet --local -- just _smoke fleet/web smoke
+
+# Check a running Fleet relay without killing or parking its supervisor.
+fleet-remote-smoke url:
+    FLEET_URL={{ quote(url) }} just _smoke fleet/web remote-smoke.ts
 
 # Measure 16 agents and 32 cameras, with a browser watching, on a Linux GPU host.
 fleet-acceptance *args:
