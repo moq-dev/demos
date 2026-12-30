@@ -191,11 +191,7 @@
 		}
 
 		:host(:not([compact])) .boy__card--expanded .boy__inputs {
-			min-height: 0;
-		}
-
-		:host(:not([compact])) .boy__card--expanded .boy__inputs:empty {
-			display: none;
+			min-height: 1.5rem;
 		}
 
 		:host(:not([compact])) .boy__panel {
@@ -266,10 +262,10 @@
 	}
 
 	:host(:not([compact])) .boy__card--expanded .boy__video {
-		width: min(calc(100cqw - 2 * var(--gutter)), calc((100cqh - 1.75rem) * (var(--boy-aspect, 10 / 9))));
+		width: min(calc(100cqw - 2 * var(--gutter)), calc((100cqh - 3.25rem) * (var(--boy-aspect, 10 / 9))));
 		height: auto;
 		max-width: 100%;
-		max-height: calc(100cqh - 1.75rem);
+		max-height: calc(100cqh - 3.25rem);
 	}
 
 	:host(:not([compact])) .boy__card--expanded .boy__players {
@@ -285,11 +281,7 @@
 	}
 
 	:host(:not([compact])) .boy__card--expanded .boy__inputs {
-		min-height: 0;
-	}
-
-	:host(:not([compact])) .boy__card--expanded .boy__inputs:empty {
-		display: none;
+		min-height: 1.5rem;
 	}
 
 	:host(:not([compact])) .boy__panel--left {
