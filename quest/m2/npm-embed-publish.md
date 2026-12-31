@@ -13,7 +13,7 @@ Decided 2026-12-30 (maintainer, `/quest-plan` 24h audit):
 - ✅ Configured and verified the GitHub `npm` environment restricted to `release` and the protected `release` branch on 2026-12-30, using the `Release branch` ruleset (`id: 30930187`).
 
 Decided 2026-12-31 (maintainer, `/quest-run`):
-- ✅ An agent may publish the `0.0.0` placeholders and register the five Trusted Publishers once signed in to npm. This does not authorize releasing real versions.
+- ✅ An agent may publish the `0.0.0` placeholders and register the five Trusted Publishers once signed in to npm (done the same day). This does not authorize releasing real versions.
 
 ### 1. OIDC release workflow (`.github/workflows/release-js.yml`), `shared/release.ts`, and alerting
 
@@ -37,7 +37,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 - **Pre-merge (in the PR):** Run `just ci`, `shared/release.ts` unit tests (`Manual` clock), `DRY_RUN=true just release-js`, and `just check-pack-consumer` (including `nix develop .#web --command wrangler deploy --dry-run` on `@moq/demo-voice/worker`).
 - **Release cut & live readback (immediately after merging to `main`):**
-  - **Trusted Publishers:** Register `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet` and `@moq/demo-stage` for repository `moq-dev/demos`, workflow `release-js.yml` and environment `npm`. If npm needs the packages to exist first, publish a `0.0.0` placeholder for each and immediately revoke the bootstrap token. Do this only once the maintainer is ready to release: `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange validates within about 48 hours.
+  - **Trusted Publishers:** Done 2026-12-31. `0.0.0` placeholders are on npm for all five packages, and each has a publisher for repository `moq-dev/demos`, workflow `release-js.yml` and environment `npm`; the bootstrap login is revoked. `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange validates within about 48 hours, so expect to register again. Do it only after the maintainer approves the release, right before pushing `release`: check with `npm trust list <package>`, then `npm trust github <package> --file release-js.yml --repository moq-dev/demos --environment npm --allow-publish`. Both need a maintainer to approve an `npm login` with write access to `@moq`, plus a one-time password.
   - The maintainer approves the first release before anyone pushes `release`, since that publishes real versions.
   - Fast-forward/push the protected `release` branch to `main` to trigger `.github/workflows/release-js.yml` in the `npm` environment via OIDC, and wait for the publish run to succeed.
   - Verify `npm view @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage version` (and `bun info`) all resolve the published versions with provenance attestations.
@@ -46,16 +46,12 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 ### 3. Documentation and downstream handoff
 
 - Update `shared/ui/EMBED.md` and `README.md` to document installing `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` from npm alongside git-submodule consumption, including single-instance `@moq/net` lockfile verification and `/assets/` + `/voice/token` setup.
-- Once all five packages resolve on npm:
+- Once the released versions of all five packages (not the `0.0.0` placeholders) resolve on npm:
   - Post a follow-up update on `moq-dev/moq.dev` (`moq-dev/moq.dev#455`, `moq-dev/moq.dev#460`, and `drop-demos-submodule`) noting:
     - `@moq/demo-ui` replaces `@moq-demos/ui`.
     - `@moq/demo-fleet` replaces `@moq/demo-carla` (no `@moq/demo-carla` is published; sequence `#455` before or with dropping the `demos` submodule), and `@moq/demo-stage` is published for `#460`.
     - `voice/src/freeze.ts` on `demos@main` is now PR `#81`'s reworked implementation; `moq.dev`'s `src/components/voice-demo.astro` already mounts plain-DOM `<moq-voice full>` via `@moq/demo-voice/element` with `publishAssets("/assets/")`, `watchAssets("/assets/")`, explicit `url`, and `site-key` (matching the removed legacy `"."` root export).
   - Notify submodule hosts (`kixel.ai` / `moq.pro`) that `@moq-demos/ui` was renamed to `@moq/demo-ui` so they update their workspace dependency key and imports on their next `demos` submodule bump.
-
-## Waiting
-
-- Maintainer (action): Sign in to npmjs.com in the shared Chrome with an account that can publish to `@moq`. Check: `https://www.npmjs.com/settings/moq/packages` opens there without a login page.
 
 ## Closes
 
