@@ -200,7 +200,6 @@ function watching(source: Broadcast["source"]) {
 		),
 		track: video.source.out.track.peek(),
 		timestamp: video.out.timestamp.peek()?.toString(),
-		held: video.out.frame.peek()?.timestamp,
 		error: video.out.error.peek()?.message,
 	};
 }
