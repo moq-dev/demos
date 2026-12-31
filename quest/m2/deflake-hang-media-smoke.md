@@ -23,9 +23,10 @@ Implementation guidance:
   - Fix the real cause: e.g., if SwiftShader + dual-peer 720p simulcast saturates a 4-vCPU runner, reduce unnecessary test-harness encode load (without weakening the WebGL draw, context-loss, frame-leak, freeze/retry, or screen-share assertions) or isolate/reset heavy browser contexts cleanly; if a real `hang/app` stall is found, fix it directly with a targeted regression check.
   - Prove stability before marking ready: run `just hang-test-media` at least 10 consecutive times cleanly (under constrained CPU if testing on a high-core host) with zero timeouts.
 - **Gate `.github/workflows/check.yml` for doc-only pushes:**
-  - Keep `Check` running on `push` to `main` so `alert.yml` and status reporting stay coherent, using a lightweight path-detection job (mirroring `.githooks/pre-push`'s `docs_only` rule: treating package READMEs `shared/ui/README.md`, `(boy|fleet|stage)/web/README.md`, and `voice/README.md` as code-affecting because `shared/package.ts` validates them, with a safe fallback for initial/force pushes) so commits touching *only* `quest/**`, `docs/**`, or non-package `**/*.md` run only `quest check` and skip `check`, `smoke`, and `smoke-hang-media`.
-  - Any push touching code, tests, package READMEs, Nix/Cargo/JS manifests, `justfile`, or `.github/workflows/**` must still run the full `check`, `smoke`, and `smoke-hang-media` matrix unchanged.
-  - Validate with `actionlint .github/workflows/check.yml` and `just ci`.
+  - Keep `Check` running on `push` to `main` so `alert.yml` and status reporting stay coherent, using a lightweight path-detection job (mirroring `.githooks/pre-push`'s `docs_only` rule, plus `fleet/sim/ASSETS.md` which `fleet/sim/tests/contract_test.py` parses under `just ci`: treat package READMEs `shared/ui/README.md`, `(boy|fleet|stage)/web/README.md`, `voice/README.md`, and `fleet/sim/ASSETS.md` as code-affecting, with a safe fallback for initial/force pushes) so commits touching *only* `quest/**`, `docs/**`, or non-input `**/*.md` run only `quest check` and skip `check`, `smoke`, and `smoke-hang-media`.
+  - Also add `fleet/sim/ASSETS.md` to `.githooks/pre-push`'s `docs_only` exclusion list and `.githooks/pre-push.test.sh` so the local hook and `check.yml` share the exact same Markdown-input boundary.
+  - Any push touching code, tests, package READMEs, `fleet/sim/ASSETS.md`, Nix/Cargo/JS manifests, `justfile`, or `.github/workflows/**` must still run the full `check`, `smoke`, and `smoke-hang-media` matrix unchanged.
+  - Validate with `actionlint .github/workflows/check.yml`, `.githooks/pre-push.test.sh`, and `just ci`.
 
 ## Closes
 
