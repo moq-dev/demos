@@ -41,10 +41,39 @@ group. To run the container on an AMD GPU, add
 otherwise admits every camera whose encoder opens. It does not measure rendering, so a busy GPU
 can admit all 32 and then miss 30 fps, as [measured below](#nvidia).
 
-## Production cutover
+## Production
 
-Run the appliance on a Linux cloud GPU VM. Azure GPU VMs and YC-credit GPU VMs are suitable
-placements. Do not add a new home-machine host for the public relay. Provision the GPU driver,
+Fleet is live on `https://cdn.kixel.ai/demo` as the broadcast `fleet`, from the `nixos` host (RTX 3070 Ti)
+that also runs CARLA. `FLEET_ENCODER_PAIRS=2` caps it there, so two of the sixteen agents stream
+video at once and the other cameras report `unavailable`. Raise the cap only after CARLA retires and
+a solo `just fleet acceptance` passes.
+
+### Update `nixos`
+
+Over SSH, in the standalone clone `~/work/demos-fleet`. The Nix unit, `fleet-worker.service`, runs it.
+A linked worktree would not do, since the host removes idle ones.
+
+```bash
+git rev-parse HEAD                                    # note it, to roll back
+git pull --ff-only
+nix build --accept-flake-config --no-link .#fleet     # before the restart, so it stays short
+systemctl --user restart fleet-worker.service
+just fleet remote-smoke https://cdn.kixel.ai/demo     # from a machine with a browser
+```
+
+A new engine or worker compiles for a long time, which costs CARLA frames. Build those on another
+x86_64 Linux host and `nix copy --to ssh://nixos` the result first.
+
+If the smoke fails or CARLA stays below 30 fps, stop Fleet with `just fleet service-disable`. To roll
+back, check out the noted commit, then build and restart again. The relay credential lives in
+`~/.config/moq/fleet.env`, described below, and expires on 2027-12-31.
+
+Measured on 2026-12-31 over 5.5 minutes, with six remote smokes: CARLA stayed at 30.0 fps (minimum
+29.9, against 29.97 on average before Fleet started), with 6513 MiB of VRAM in use and about 150 W.
+
+### Deploy the container on a cloud GPU VM
+
+Azure GPU VMs and YC-credit GPU VMs are suitable for any further host. Provision the GPU driver,
 Vulkan loader, Podman and a user session with access to `/dev/dri/renderD*` (the `render` group is
 normally sufficient), then check the host with `vulkaninfo --summary` before deploying.
 
