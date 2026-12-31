@@ -88,18 +88,18 @@ function readPackage(file: string): PackageJson {
 	return JSON.parse(readFileSync(file, "utf8")) as PackageJson;
 }
 
-function packagePaths(read: (file: string) => string) {
-	const root = JSON.parse(read("package.json")) as { workspaces: string[] };
+function packagePaths() {
+	const root = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { workspaces: string[] };
 	return root.workspaces
 		.map((path) => {
 			if (/[*?[]{}!]/.test(path)) throw new Error(`Unsupported workspace pattern: ${path}`);
-			return { path, pkg: readPackage(join(path, "package.json")) };
+			return { path, pkg: readPackage(join(repo, path, "package.json")) };
 		})
 		.filter(({ pkg }) => pkg.private && pkg.scripts?.["build:pkg"] && pkg.scripts.release);
 }
 
 function discover() {
-	return packagePaths((file) => readFileSync(join(repo, file), "utf8"));
+	return packagePaths();
 }
 
 function baseline(base: string | undefined, packages: ReturnType<typeof discover>) {
@@ -160,7 +160,8 @@ function view(spec: string, field: "version" | "dist.integrity"): unknown {
 		} catch {
 			// Preserve the original registry diagnostic below.
 		}
-		if (code !== "E404") throw new Error(`Cannot resolve ${spec}: ${command.stderr ?? error}`, { cause: error });
+		if (code !== "E404" && !/\bE404\b/.test(command.stderr ?? ""))
+			throw new Error(`Cannot resolve ${spec}: ${command.stderr ?? error}`, { cause: error });
 		return undefined;
 	}
 }

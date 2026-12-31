@@ -152,7 +152,7 @@ check-js: _check-js-deps
     source shared/jobs.sh
     run_job biome bunx biome check .
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
-    run_job package-test bun test --only-failures shared/package.test.ts
+    run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
     run_job shared-typecheck bunx tsc -p shared/test/tsconfig.json
     run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
