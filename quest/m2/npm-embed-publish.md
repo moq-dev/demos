@@ -12,6 +12,11 @@ Decided 2026-12-30 (maintainer, `/quest-plan` 24h audit):
 - ✅ Publish `@moq/demo-ui` and the four active embeds (`@moq/demo-{boy,voice,fleet,stage}`) in a dedicated follow-up quest after packaging and standalone tarball verification land (skipping retiring `@moq/demo-carla`).
 - ✅ Configured and verified the GitHub `npm` environment restricted to `release` and the protected `release` branch on 2026-12-30, using the `Release branch` ruleset (`id: 30930187`).
 
+Decided 2026-12-31 (maintainer, `/quest-run`):
+- ✅ An agent may publish the `0.0.0` placeholders and register the five Trusted Publishers once signed in to npm. This does not authorize releasing real versions.
+
+Do that setup no more than about 48 hours before the first release: `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange has validated.
+
 ### 1. OIDC release workflow (`.github/workflows/release-js.yml`), `shared/release.ts`, and alerting
 
 Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/release.ts`, and `moq-dev/moq/js/common/propagation.ts`:
@@ -50,7 +55,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 ## Waiting
 
-- Maintainer (action): Register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
+- Maintainer (action): Sign in to npmjs.com in the shared Chrome with an account that can publish to `@moq`, so an agent can finish this setup, or do it yourself. Register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
 
 ## Required
 
