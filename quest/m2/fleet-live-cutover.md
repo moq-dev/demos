@@ -34,7 +34,6 @@ Implementation guidance:
 
 - linux - live GPU verification and `just fleet smoke` require a Linux AMD/NVIDIA host
 
-## Required
 
 ## Related
 
