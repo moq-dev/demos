@@ -12,6 +12,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan` interview):
 Implementation guidance:
 - **`hang/app/src/room/watch.ts` (195 LoC):**
   - Remove `member.player.close()` (`watch.ts:51`), the second headless `Watch.Player`, the duplicate `Metadata.consume` (`watch.ts:78`), and the `#follow(...)` computed-signal proxy matrix by driving `member.player` directly with upstream headless `visible`/`target` signals and `retry()`.
+  - Wire `WatchBroadcast.#pan` (`watch.ts:38,129`, currently a dead signal never connected to Web Audio) into upstream `member.audio.pan` (passing `undefined` in Grid/Speaker mode so Web Audio bypasses the -3 dB equal-power panner, and the clamped spatial pan value in Spatial mode), and add a test asserting panning reaches `member.audio.pan` / the audio emitter rather than only checking `source.audio.pan.peek()`.
 - **`hang/app/src/room/local.ts`:**
   - Remove the manual `Metadata.serve(this.core.screen.broadcast, ...)` (`local.ts:98`) once `@moq/room` `Local` serves screen-share user metadata directly.
 - **`hang/app/src/room/metadata.ts` (646 LoC):**
