@@ -3,6 +3,7 @@ import { create } from "@moq/demo-ui/dom";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
 import { leaseState } from "./schemas.ts";
+import { type TouchControl, TouchControls } from "./touch.ts";
 
 function gamepads(): readonly (Gamepad | null)[] {
 	try {
@@ -71,6 +72,7 @@ export class PovView {
 		controller.setCanvas(canvas);
 		const hud = create("output", { className: "fleet-hud" });
 		const controls = create("div", { className: "fleet-actions" });
+		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
 		const effect = new Moq.Signals.Effect();
 		// E-Stop and Resume claim the focused agent. The others only act on a claim.
 		for (const [label, action, claimed] of [
@@ -80,14 +82,80 @@ export class PovView {
 			["Release", () => controller.release(), true],
 		] as const) {
 			const button = create("button", { type: "button", textContent: label });
-			button.onclick = action;
+			const act = () => {
+				touch.clear();
+				action();
+			};
+			// A finger beside one already holding a pad gets no click, and E-Stop must still work.
+			effect.event(button, "pointerup", (event) => {
+				if (event.pointerType !== "touch" || button.disabled) return;
+				const { left, right, top, bottom } = button.getBoundingClientRect();
+				if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
+				act();
+			});
+			effect.event(button, "click", (event) => {
+				if ((event as PointerEvent).pointerType !== "touch") act();
+			});
 			effect.run((inner) => {
 				const control = inner.get(controller.control);
 				button.disabled = !control || (claimed && inner.get(control.viewer) === undefined);
 			});
 			controls.append(button);
 		}
-		this.element.append(hud, controls);
+		this.element.append(hud, controls, touchHost);
+		const touchButton = (label: string, value: TouchControl, group: string) => {
+			const button = create("button", {
+				type: "button",
+				textContent: label,
+				attributes: { "aria-label": label, "aria-pressed": "false" },
+			});
+			button.dataset.touch = value;
+			button.dataset.touchGroup = group;
+			return button;
+		};
+		const left = create("div", { className: "fleet-touch-pad fleet-touch-pad--left" });
+		const right = create("div", { className: "fleet-touch-pad fleet-touch-pad--right" });
+		left.append(
+			touchButton("Left", "left", "steer"),
+			touchButton("Right", "right", "steer"),
+			touchButton("Forward", "forward", "steer"),
+			touchButton("Reverse", "reverse", "steer"),
+		);
+		right.append(
+			touchButton("Forward", "forward", "pedal"),
+			touchButton("Reverse", "reverse", "pedal"),
+			touchButton("Brake", "brake", "pedal"),
+			touchButton("Up", "up", "altitude"),
+			touchButton("Down", "down", "altitude"),
+			touchButton("Yaw left", "yaw-left", "yaw"),
+			touchButton("Yaw right", "yaw-right", "yaw"),
+		);
+		touchHost.append(left, right);
+		let touchControl = controller.control.peek();
+		const touch = new TouchControls({
+			container: touchHost,
+			canDrive: () => {
+				const control = controller.control.peek();
+				const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
+				return Boolean(control && !control.isSpectator() && agent?.cameras[0]?.video_state !== "unavailable");
+			},
+			onChange: (held) => controller.control.peek()?.setTouch(held),
+		});
+		effect.cleanup(() => touch.dispose());
+		let lastViewer: string | undefined;
+		effect.run((inner) => {
+			const focused = inner.get(controller.focused);
+			const control = inner.get(controller.control);
+			const viewer = control?.viewer.peek();
+			if (viewer === undefined && lastViewer !== undefined) touch.clear();
+			lastViewer = viewer;
+			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
+			touchHost.dataset.kind = agent?.kind ?? "none";
+			if (control !== touchControl || control?.isSpectator() || agent?.cameras[0]?.video_state === "unavailable") {
+				touch.clear();
+				touchControl = control;
+			}
+		});
 		const latency = new Moq.Signals.Signal(millis(undefined));
 		effect.interval(() => latency.set(millis(controller.videoLatency())), POLL);
 		effect.run((inner) => {
@@ -99,18 +167,22 @@ export class PovView {
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
 					? controller.control.peek()?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
-			const capacity = status?.capacity.degraded ? " · encoder capacity degraded" : "";
-			const camera = agent?.cameras[0];
-			const cameraNotice =
-				camera?.video_state === "unavailable"
-					? " · camera unavailable"
-					: camera?.video_state === "sd_fallback"
-						? " · SD fallback"
-						: "";
-			const spectator = agent && leaseState(agent, viewer) === "spectator" ? " · spectator" : "";
-			const estopped = agent?.lease.estopped ? " · e-stopped" : "";
+			const camera = agent?.cameras[0]?.video_state;
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
-			hud.textContent = `${inner.get(controller.message)} · ${rendition.toUpperCase()} · video latency ${inner.get(latency)} · control RTT ${millis(rtt)}${capacity}${cameraNotice}${estopped}${spectator}`;
+			// A compact stage shows only the start, so what stops the pilot comes first.
+			hud.textContent = [
+				agent && leaseState(agent, viewer) === "spectator" && "spectator",
+				agent?.lease.estopped && "e-stopped",
+				camera === "unavailable" && "camera unavailable",
+				camera === "sd_fallback" && "SD fallback",
+				inner.get(controller.message),
+				rendition.toUpperCase(),
+				`video latency ${inner.get(latency)}`,
+				`control RTT ${millis(rtt)}`,
+				status?.capacity.degraded && "encoder capacity degraded",
+			]
+				.filter(Boolean)
+				.join(" · ");
 		});
 		effect.event(canvas, "click", () => {
 			if (!controller.focused.peek()) controller.setFocused(controller.displayed.peek());

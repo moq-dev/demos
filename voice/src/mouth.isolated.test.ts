@@ -85,10 +85,11 @@ test("every shape has a mouth file", () => {
 
 test("the homepage cat embeds the five drawings and rests with reduced motion", async () => {
 	await import("../../shared/test/test-dom.ts");
-	const { default: Cat } = await import("@moq/demo-voice/cat");
+	await import("./cat.ts");
 	document.documentElement.classList.add("still");
-	const cat = Cat({ babble: true, class: "logo" });
-	if (!(cat instanceof HTMLElement)) throw new Error("missing cat");
+	const cat = document.createElement("moq-cat");
+	cat.setAttribute("babble", "");
+	cat.className = "logo";
 	document.body.append(cat);
 	try {
 		expect(cat.className).toBe("logo");
@@ -374,8 +375,8 @@ test("disposing a talking cat leaves no frame or listener behind", async () => {
 
 test("removing the element stops its loop and reattaching restarts it once", async () => {
 	using rig = await loopRig();
-	const { default: Cat } = await import("./cat.ts");
-	const cat = Cat() as HTMLElement;
+	await import("./cat.ts");
+	const cat = document.createElement("moq-cat");
 	document.body.append(cat);
 	expect(rig.pending.size).toBe(1);
 	cat.remove();
