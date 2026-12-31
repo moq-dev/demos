@@ -101,6 +101,11 @@ BroadcastRenderer.prototype.render = function (this: BroadcastRenderer, ...args:
 
 Settings.camera.enabled.set(true);
 Settings.audio.enabled.set(false);
+// Browser tests that exercise fixed controls can choose a deterministic layout without touching persisted settings.
+const requestedLayout = params.get("layout");
+if (requestedLayout === "spatial" || requestedLayout === "grid" || requestedLayout === "speaker") {
+	Settings.layout.set(requestedLayout);
+}
 const connection = new Moq.Connection({
 	url: new URL(params.get("relay") ?? ""),
 	share: false,

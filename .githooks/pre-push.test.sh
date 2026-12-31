@@ -67,6 +67,11 @@ for pkg in shared/ui boy/web fleet/web stage/web voice; do
     git commit -qm "package readme"
     expect 'just ci' "a $(git rev-parse HEAD) b $(git rev-parse HEAD^)"
 done
+mkdir -p fleet/sim
+touch fleet/sim/ASSETS.md
+git add fleet/sim/ASSETS.md
+git commit -qm "fleet simulator assets"
+expect 'just ci' "a $(git rev-parse HEAD) b $(git rev-parse HEAD^)"
 
 echo code > code
 git add code

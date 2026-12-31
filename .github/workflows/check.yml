@@ -9,7 +9,68 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: paths
+        name: Detect code-affecting changes
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # A new or force-updated ref has no trustworthy before range. Run the full matrix.
+          if [[ $BEFORE =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
+            ! git merge-base --is-ancestor "$BEFORE" "$SHA"; then
+            echo 'code=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code=false
+          seen=false
+          while IFS= read -r path; do
+            [[ -z $path ]] && continue
+            seen=true
+            case "$path" in
+              quest/*|docs/*|*.md)
+                case "$path" in
+                  shared/ui/README.md|boy/web/README.md|fleet/web/README.md|stage/web/README.md|voice/README.md|fleet/sim/ASSETS.md|.github/workflows/*)
+                    code=true
+                    ;;
+                esac
+                ;;
+              *) code=true ;;
+            esac
+          # Inspect every commit so a code change followed by a revert cannot hide behind a doc-only net diff.
+          done < <(git log --format= --name-only --no-renames --diff-merges=first-parent "$BEFORE..$SHA")
+          [[ $seen == true ]] || code=true
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  quest:
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # main
+        with:
+          determinate: false
+          extra-conf: |
+            accept-flake-config = true
+      - name: Check quests
+        run: nix develop --command quest check
+
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -51,6 +112,8 @@ jobs:
 
   # Live browsers, relays and producers, kept out of `just ci` so local pushes stay offline and fast.
   smoke:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -79,6 +142,8 @@ jobs:
 
   # Multi-peer SwiftShader and codecs need the runner to themselves.
   smoke-hang-media:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

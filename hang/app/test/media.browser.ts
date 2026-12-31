@@ -597,8 +597,8 @@ Test.test(
 				await page.goto(url.href);
 				return page;
 			};
-			const alice = await join("alice");
-			const bob = await join("bob", { broken: "", controls: "" });
+			const alice = await join("alice", { layout: "grid" });
+			const bob = await join("bob", { broken: "", controls: "", layout: "grid" });
 			const plays = async () => {
 				const since = await alice.evaluate(() => window.roomTest.state().encoded);
 				await bob.waitForFunction((since) => (window.roomTest.state().remotes[0]?.frame ?? -1) > since, since);
