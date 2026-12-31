@@ -45,12 +45,16 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
   - Post a follow-up update on `moq-dev/moq.dev` (`moq-dev/moq.dev#455`, `moq-dev/moq.dev#460`, and `drop-demos-submodule`) noting:
     - `@moq/demo-ui` replaces `@moq-demos/ui`.
     - `@moq/demo-fleet` replaces `@moq/demo-carla` (no `@moq/demo-carla` is published; sequence `#455` before or with dropping the `demos` submodule), and `@moq/demo-stage` is published for `#460`.
-    - `voice/src/freeze.ts` on `demos@main` is now PR `#81`'s reworked implementation; when migrating `src/components/voice-demo.astro` from `@moq/demo-voice` (`.`) to plain-DOM `<moq-voice full>` via `@moq/demo-voice/element`, keep calling `publishAssets("/assets/")` and `watchAssets("/assets/")` before registering the element (so CSPs refusing `blob:` keep working audio worklets) and pass `url` (built from `PUBLIC_VOICE_RELAY_URL` + `PUBLIC_VOICE_PROJECT`) and `site-key` (`PUBLIC_TURNSTILE_SITE_KEY`) explicitly.
+    - `voice/src/freeze.ts` on `demos@main` is now PR `#81`'s reworked implementation; `moq.dev`'s `src/components/voice-demo.astro` already mounts plain-DOM `<moq-voice full>` via `@moq/demo-voice/element` with `publishAssets("/assets/")`, `watchAssets("/assets/")`, explicit `url`, and `site-key` (matching the removed legacy `"."` root export).
   - Notify submodule hosts (`kixel.ai` / `moq.pro`) that `@moq-demos/ui` was renamed to `@moq/demo-ui` so they update their workspace dependency key and imports on their next `demos` submodule bump.
 
 ## Waiting
 
 - Maintainer (action): Register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
+
+## Required
+
+- [Clean up @moq/demo-voice pre-publish API surface](/quest/m2/voice-pre-publish-cleanup.md) - drop the Astro Cat SSR shim (`#123`) and unused `"."` root export before publishing `@moq/demo-voice@0.1.0`
 
 ## Closes
 
