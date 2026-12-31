@@ -17,7 +17,7 @@ Implementation guidance:
   - Avoid packing all 5 tarballs twice in `.github/workflows/check.yml:89-90` and `justfile:127-129` by reusing `--tarballs`.
   - Update `.github/workflows/release-js.yml:8-22,60` to include `LICENSE-MIT`, `LICENSE-APACHE`, `shared/test/consumer/**`, `flake.nix`, and `flake.lock` in `on.push.paths`, and drop `--depth=1` from the `git fetch` on the full clone.
 - **Repository invariants (`shared/invariants/published.ts`, `biome.jsonc`, `shared/invariants/no-raw-timers.grit`, `shared/invariants/clock.test.ts`):**
-  - In `published.ts`, also reject: npm `git+`/`github:`/URL specs and Bun `patchedDependencies`; Cargo `git = "..."` dependencies/patches, `.cargo/config.toml` `paths = [...]`, and vendored local `moq-*` crates; and PyPI non-published `moq` specs in `pyproject.toml`.
+  - In `published.ts`, also reject: npm `git+`/`github:`/URL specs and Bun `patchedDependencies`; Cargo `git = "..."` dependencies/patches, `.cargo/config.toml` `paths = [...]`, and vendored local crates whose names match published `moq-dev/moq` crates (exempting this repository's own workspace members such as `moq-boy`, `moq-world`, `moq-pointcloud`, `moq-stage-godot`, `moq-fleet-worker`, and `moq-demos-common`); and PyPI non-published `moq` specs in `pyproject.toml`.
   - Add `hang/app/worker/**/*.ts` to the `@moq/clock` enforcement list in `biome.jsonc:104-125` and `clock.test.ts`, remove the duplicate `hang/app/src/room/**/*.ts` `noRestrictedGlobals` override (`biome.jsonc:85-97`), and extend `no-raw-timers.grit` / `noRestrictedGlobals` to block `Bun.sleep`, `Bun.sleepSync`, `Bun.nanoseconds`, `node:timers`/`node:timers/promises`/`node:perf_hooks`, `global.*`, and `globalThis.AbortSignal.timeout`.
 - **Hooks, shell helpers & smoke harness (`.githooks/docs-only`, `shared/upload-version.sh`, `shared/python/venv.sh`, `shared/jobs.sh`, `shared/test/`):**
   - Tighten `.githooks/docs-only:11` so non-Markdown files (`.ts`, `.json`, `.sh`) under `docs/` or `quest/` are not treated as docs-only; add `shellcheck` coverage in `just check` for `shared/build.sh`, `shared/jobs.sh`, `.githooks/{pre-push,docs-only,pre-push.test.sh}`, `sites/build.sh`, `stage/run/*.sh`, and `stage/systemd/install-user-service.sh`.
@@ -27,7 +27,7 @@ Implementation guidance:
 - **Tests:** Add unit tests for the new `published.ts` bypass checks, `release.ts` unbumped `@moq/demo-ui` rejection & `waitForVersion` skip, `upload-version.test.sh` empty-string rejection, `docs-only` non-Markdown rejection, and `servers.ts`/`propagation.ts`.
 
 Verification when executing:
-- Run `just ci` and `just check-pack-consumer`.
+- Run `just ci`, `just check-pack-consumer`, and `just smoke` (since `shared/test/` smoke harness helpers change).
 
 ## Related
 

@@ -16,9 +16,9 @@ Implementation guidance:
   - Keep `#enabled` `true` on `unavailable`; during focused `sd_fallback`, display `"sd"` in `Watch.Player` while holding an open `"hd"` track subscription (receiving zero bytes while downgraded) and release that demand handle once `video_state` returns to `"ok"`.
   - Initialize `#enabled` to `false` (or defer setting `#videoPath`) until the first `fleet/status` snapshot arrives so `FleetController` never subscribes to bogus `"fleet/none/front.hang"` (`fleet.ts:32-33`).
   - Delete dead `#runVideo` (`fleet.ts:160-164`), fix `#runControl` (`fleet.ts:171-176`) reading `effect.get(this.control)` while mutating `this.control`, and remove duplicate `track::Demand` clones in `fleet/worker/src/worker.rs:89-115`.
-  - In `fleet/worker/src/worker.rs:372`, filter incoming encoded frames by `camera.admission.requested()` per rendition bitmask (`0b01` / `0b10`), not just `!= 0`, so an in-flight HD IDR cannot publish after switching to SD and emitting a discontinuity.
+  - In `fleet/worker/src/worker.rs:372`, filter incoming encoded frames by `camera.admission.requested() | camera.admission.granted()` per rendition bitmask (`0b01` / `0b10`), not just `!= 0`, so switched-off HD IDRs cannot publish after switching to SD while SD fallback's opening keyframe (`requested = 0b10`, `granted = 0b01`) is still published immediately.
 - **Worker viewer bounds & teleop (`fleet/worker/src/worker.rs`, `fleet/sim/fleet_simulator.gd`, `fleet/web/src/{controls,views,schemas}.ts`, `fleet/systemd/fleet-container.service`):**
-  - Configure `ViewerFollower { max_viewers: Some(...) }` in `fleet/worker/src/worker.rs:66` and widen/restructure the viewer event channel (`worker.rs:50`, currently `mpsc::channel(1)`) so anonymous viewer floods cannot OOM or stall `Event::Left` departures.
+  - Configure a generous deployment-wide `ViewerFollower { max_viewers: Some(64) }` (4x the 16-agent fleet, with idle/disconnected reader cleanup from `/quest/m2/harden-shared-rs-lease-and-follower.md`) in `fleet/worker/src/worker.rs:66` and widen/restructure the viewer event channel (`worker.rs:50`, currently `mpsc::channel(1)`) so anonymous viewer floods cannot OOM or stall `Event::Left` departures.
   - In `fleet/sim/fleet_simulator.gd:467-471`, set `agent["teleop"] = true` inside `_set_estop()` so claiming an autonomous agent via `E-Stop` / `Resume` / `Respawn` keeps it in piloted mode instead of resuming autonomous patrol while `mode == "piloted"`.
   - In `fleet/sim/fleet_simulator.gd:349-368`, fail fast if `add_camera()` fails on startup (before opening `sim.sock`), and on `camera_wanted() < 0` or `!FleetBridge.healthy()`, set `SubViewport.UPDATE_DISABLED` and exit non-zero for supervisor restart.
   - Fix `FleetControl.estop()` (`fleet/web/src/controls.ts:199-207`) so `estop(false)` does not pass `held: true` (which suspends the 30 s idle timer) and claiming via `estop` does not emit duplicate or neutral `control` frames before `estop`.
@@ -31,7 +31,11 @@ Implementation guidance:
   - Extend `fleet/web/src/element.isolated.test.ts` for spectator button disabled states, `Resume` idle timeout, and zero pre-status `"fleet/none/front.hang"` subscription.
 
 Verification when executing:
-- Run `just ci` and `just fleet-smoke` (or affected Fleet smokes).
+- Run `just ci`, `just fleet-headless`, and `just fleet-smoke` on a Linux GPU host.
+
+## Hosts
+
+- linux - `just fleet-headless` and `just fleet-smoke` require a Linux GPU host to run Godot and verify the Fleet stack end-to-end
 
 ## Related
 

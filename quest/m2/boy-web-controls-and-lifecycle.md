@@ -12,7 +12,7 @@ Settled decisions (2026-12-31, orchestrator `/quest-plan` bug hunt):
 
 Implementation guidance:
 - **Expanded-game disconnect & tuner safety (`boy/web/src/element.ts`, `boy/web/src/ui/components/tuner.ts`):**
-  - When `entry.kind === "absent"` removes `id` in `element.ts:121-127`, clear `this.expanded` (in non-compact mode, where `tuner` is not mounted) if `this.expanded.peek() === id` so `.boy__grid--expanded` does not permanently hide all remaining games with no Back button or `Escape` listener.
+  - When `entry.kind === "absent"` removes `id` in `element.ts:121-127`, clear `this.expanded` in non-compact mode only after a `@moq/clock` grace period matching compact `tuner.ts:37` (1 s `GRACE`), while also ensuring a Back control remains usable if the expanded card is missing — preserving seamless auto-resume across brief disconnects/restarts while preventing a permanent blank-screen trap when the game stays offline.
   - Guard `.boy__next` in `tuner.ts:47-51` when `games.length === 0` to avoid `% 0` → `NaN`.
 - **Command publishing & status lifecycle (`boy/web/src/game.ts`, `shared/ui/src/control.ts`):**
   - Migrate `Game`'s command broadcast (`#feedbackActive`, `#runFeedbackIdle`, `#runCommands`, `#runCommandTrack`) onto `ControlPublisher` with `held: this.heldButtons.size > 0` so holding a button past 60 s never drops the command route and routes announce `{ hidden: true }` until the initial snapshot exists.

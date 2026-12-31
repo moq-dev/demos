@@ -14,7 +14,7 @@ Implementation guidance:
 - **`shared/ui/src/embed.ts` (`EmbedElement`):**
   - Empty `shadowRoot` (`root.replaceChildren(style)` or clear player children) on disconnect instead of returning early at `if (keep || !this.#attached) return;` (`embed.ts:295`), fulfilling the `Stage.root` contract (`embed.ts:61`).
   - Wrap `playing.stop()` (`embed.ts:291`) in `try/finally` so `this.#enabled.run(play && !this.#lent)` always runs even if a player throws during stop, and guard `#update()` against synchronous re-entry (e.g. rerun loop/dirty flag) so a re-entrant attribute/property write inside `stop()` cannot spawn a second overlapping player.
-  - Fix `attributeChangedCallback` (`embed.ts:173-186`) so `el.setAttribute("full", ""); el.setAttribute("compact", "")` on a detached `compact-default` element resolves to `compact = true` rather than flipping back to `full`.
+  - Fix `attributeChangedCallback` (`embed.ts:173-186`) so imperative `el.setAttribute("full", ""); el.setAttribute("compact", "")` on a detached `compact-default` element resolves to `compact = true`, while preserving the documented HTML upgrade precedence (`<moq-voice full compact>` resolves to `full` regardless of source attribute order, `embed.ts:183-184`), and test both cases side by side.
   - Skip rebuilding `<style>` and `.embed__play` (`embed.ts:297-315`) when `#update()` transitions from paused/idle to paused/idle with no visual change, preserving keyboard focus on `.embed__play`.
 - **`shared/ui/src/control.ts` (`ControlPublisher` & `LeaseClient`):**
   - Fix `ControlPublisher.start()` (`control.ts:82-96`) error cleanup: only assign `this.#session` after `send()` and `route.announce()` succeed, or close `route` once without calling `producer.finish()` after `route.close()` and without firing `props.onStop` or recording `#previous` on a failed start.
@@ -27,7 +27,7 @@ Implementation guidance:
   - Expand `shared/ui/src/control.test.ts` (direct `ControlPublisher` tests, `held: true`, `onStop`, `origin`/`viewerPrefix` changes, `MAX_PENDING` eviction, `start()` failure cleanup) and add unit tests for `dom.ts`, `format.ts`, and `graph.ts` (including CSS custom property colors).
 
 Verification when executing:
-- Run `just ci` (verifying `testEmbedContract` passes across all embeds).
+- Run `just ci` and `just smoke` (verifying `testEmbedContract` and browser smokes pass across all embeds).
 
 ## Related
 

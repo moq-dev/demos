@@ -13,7 +13,7 @@ Settled decisions (2026-12-31, orchestrator `/quest-plan` bug hunt):
 Implementation guidance:
 - **`world/web` fixes (`world/web/src/{view,world,latency}.ts`):**
   - Track pointer drag deltas from previous `clientX`/`clientY` in `world/web/src/view.ts:76-92` instead of `event.movementX`/`event.movementY` (which is `0` for touch pointers on Safari/WebKit).
-  - Listen for `window` `"blur"` in addition to `canvas` `"blur"` in `view.ts:77` (matching `pointcloud/web/src/controls.ts:68-69`) so Alt-Tabbing while holding `W` does not leave `held: true` walking indefinitely.
+  - Verify in a real browser whether Alt-Tabbing with `W` held leaves keys stuck (since browsers fire `blur` on the focused canvas, `view.ts:79` may already release keys unless focus was outside the canvas); add a `window` `"blur"` listener (matching `pointcloud/web/src/controls.ts:68-69`) and test only if reproducible.
   - Clear `this.#arrived`, `this.#decoded`, and `Latency` (`#paints`/`#timings`/`#pending`) in `world/web/src/world.ts:121-145` and `latency.ts:59-80` whenever the broadcast restarts or the `broadcast` attribute switches, preventing timestamp collisions with the previous broadcast's PTS.
 - **`pointcloud/web` fixes (`pointcloud/web/src/{tiles,wire,controls}.ts`):**
   - Cap in-flight `pull.pending` size/concurrency in `tiles.ts:138-175` (closing oldest unfinished groups when exceeding the cap) so a stalled or hostile coarse tile cannot leak memory/promises unboundedly.

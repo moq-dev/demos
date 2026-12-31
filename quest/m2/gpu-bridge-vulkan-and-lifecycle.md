@@ -8,7 +8,7 @@ Fix the Vulkan external-copy acquire barrier stage hazard and `Camera` / `Comman
 
 Settled decisions (2026-12-31, orchestrator `/quest-plan` bug hunt):
 - ✅ Keep `carla/include/carla_bridge.h`, `shared/gpu-bridge/src/ffi/carla.rs`, and the standalone `shared/gpu-bridge` Cargo workspace untouched per the temporary CARLA freeze (`AGENTS.md`), scoping all FFI/Vulkan fixes strictly to v2 (`gpu_bridge.h`, `shared/gpu-bridge/src/{lib,server,stream}.rs`, and `fleet/build/`) (rejected: touching frozen CARLA v1 before `quest/m2/retire-carla.md`).
-- ✅ Tag or distinguish `Demand` replies from unsolicited `Readmit` / `Detach` status events (or serialize status transitions cleanly) so `fleet/worker` `Admission` cannot miscount in-flight demand requests (rejected: keeping untagged `Event::Status` decrementing `outstanding` unconditionally).
+- ✅ Tag or distinguish `Demand` replies from unsolicited `Readmit` / `Detach` status events (or serialize status transitions cleanly) while keeping protocol version `1` decodable by CARLA (`carla/sim/moq_carla_sim/bridge.py:226`) and emitting `Event::Status` only when `state.limited()` so CARLA's unlimited Python client (`bridge.py:177-178`) never receives an unknown event (rejected: bumping `Hello(1)` or emitting `Status` on unlimited bridges before `quest/m2/retire-carla.md`).
 
 Implementation guidance:
 - **Godot C++ module & Vulkan patch (`fleet/build/module/`, `fleet/build/patches/godot-4.7.2-vulkan-bridge.patch`):**
@@ -18,7 +18,7 @@ Implementation guidance:
   - In `fleet/build/patches/godot-4.7.2-vulkan-bridge.patch:45-62,116-127`, clear and invoke failure notifications (`submitted(false)`) for stale `CommandBufferInfo::copies` in `command_buffer_begin` and `command_buffer_free` so unsubmitted or re-begun command buffers cannot leak leases or fire stale `userdata`.
 - **`shared/gpu-bridge` v2 (`shared/gpu-bridge/src/{lib,server,stream,protocol}.rs`):**
   - In `stream.rs:265-296,381-405`, check whether an attached source actually covers each demanded rendition before reserving capacity permits or opening a hardware encoder session (do not reserve/open an HD encoder when only an SD source is attached).
-  - Emit `Event::Status { sd: false, hd: false, ... }` when the last camera detaches (`stream.rs:197-209`), and separate demand-reply vs unsolicited status handling (updating `fleet/worker/src/admission.rs:41-46` in lockstep).
+  - Emit `Event::Status { sd: false, hd: false, ... }` when the last camera detaches (`stream.rs:197-209`) **only when `state.limited()`** (preserving CARLA's unlimited bridge compatibility), and separate demand-reply vs unsolicited status handling while keeping protocol version `1` decodable by CARLA (updating `fleet/worker/src/admission.rs:41-46` in lockstep).
   - Track and join `gpu-bridge:read` and `gpu-bridge:write` thread `JoinHandle`s in `Bridge::drop` (`lib.rs:173-188`, `server.rs:195-225`), and tear down the writer thread cleanly if spawning `gpu-bridge:read` fails (`server.rs:206`).
   - Reap idle/camera-less entries in `Shared::streams` (`lib.rs:196-205`, `server.rs:272`) or reject `Request::Open` for unknown streams so ephemeral stream names cannot leak permanent OS threads.
 - **Mechanical proofs:**

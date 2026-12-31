@@ -8,13 +8,13 @@ Fix the silent transcript/barge-in death, `segment_id === undefined` drop, dial-
 
 Settled decisions (2026-12-31, orchestrator `/quest-plan` bug hunt):
 - ✅ Replace the continuous 60 fps `requestAnimationFrame` idle blink loop in `voice/src/cat.ts` with a scheduled blink timer (and gate `<moq-cat>` visibility using `whileLive()` in `voice/src/motion.ts` or delete `whileLive()` if unneeded) rather than waking at 60 Hz when idle (rejected: keeping a 60 Hz RAF loop on idle `<moq-voice full>` and `<moq-cat>` instances).
-- ✅ Keep `voice/src/freeze-proxy.ts` and the publish rate cap untouched here, since those are tracked separately in `/quest/m2/voice-shrink-freeze-proxy.md` and `/quest/m2/voice-publish-rate-cap.md`.
+- ✅ Keep `voice/src/freeze.ts` and the publish rate cap untouched here, since those are tracked separately in `/quest/m2/voice-shrink-freeze-proxy.md` and `/quest/m2/voice-publish-rate-cap.md`.
 
 Implementation guidance:
 - **`VoiceSession` & `parseAgentStatus` (`voice/src/session.ts`, `voice/src/lib.ts`):**
   - In `session.ts:500-505`, only check/insert into `segments` when `data?.segment_id !== undefined` so AI turns without `segment_id` are never dropped after the first turn.
   - Guard both `TIMELINE_TRACK` and `RTVI_TRACK` `effect.spawn` loops (`session.ts:456-512`) with `try/catch`, validate parsed values are non-null objects before indexing (`value.seq` / `"push" in value`), and recover/surface fatal stream errors instead of leaking an unhandled rejection that silently breaks transcript, barge-in (`user-started-speaking`), and `session-ending`.
-  - In `lib.ts:122-137`, reject non-finite or `<= 0` `max_duration_secs` values in `parseAgentStatus()` so `Clock.Duration.secs(...)` cannot throw and `stage.ts:52` cannot display negative durations.
+  - In `lib.ts:122-137`, normalize non-finite or `<= 0` `max_duration_secs` in `parseAgentStatus()` to `undefined` / `DEFAULT_MAX_DURATION_SECS` (keeping the rest of the valid status snapshot rather than returning `undefined` and marking a working agent with `max_duration_secs: 0` offline) so `Clock.Duration.secs(...)` cannot throw and `stage.ts:52` cannot display negative durations.
   - In `session.ts:285-303,352-356`, observe per-call `connection.error` inside `#dial()` so rejected JWTs / unreachable relays fail fast with an accurate error state instead of waiting 20 s (`PICKUP_TIMEOUT_MS`) and reporting `"no_pickup"`.
 - **`<moq-voice>` & `<moq-cat>` (`voice/src/element.ts`, `voice/src/cat.ts`, `voice/src/motion.ts`):**
   - In `element.ts:38-78`, clear `turnstilePromise = undefined` and remove the `<script>` if `"load"` fires without defining `window.turnstile` (e.g. content blocker returning empty 200); race `loadTurnstile()` against `signal` in `verify()`; guard `api.remove(id)` against falsy/throwing widget IDs.
@@ -31,5 +31,5 @@ Verification when executing:
 
 ## Related
 
-- [Shrink Voice freeze proxy onto @moq/net Broadcast.Producer.requests()](/quest/m2/voice-shrink-freeze-proxy.md) - upstream-gated `freeze-proxy.ts` cleanup
+- [Shrink Voice freeze proxy onto @moq/net Broadcast.Producer.requests()](/quest/m2/voice-shrink-freeze-proxy.md) - upstream-gated `voice/src/freeze.ts` cleanup
 - [Re-enable Voice AI 256 kbps caller publish rate cap](/quest/m2/voice-publish-rate-cap.md) - upstream-gated rate cap
