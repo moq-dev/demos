@@ -20,7 +20,7 @@ Implementation guidance:
   - In `Reader::start` (`viewer.rs:124-143`), avoid setting `active = Some(new_viewer)` before `handler.read(&new_viewer, ...)` is actually entered (or check `cancelled` before activating `new_viewer`), so `Reader::stop()` never invokes `handler.left()` for a viewer whose `read()` never started.
 - **Mechanical proofs:**
   - Add `-p moq-demos-common` to `just fuzz-wire` (`justfile:61`).
-  - Extend `shared/rs/tests/model.rs` with `proptest` state-machine checks covering: alternating rejected `Motion` commands while E-stopped never extending deadlines or mutating `parked`; `accept()` expiry handback reporting; `DemandGate` track closure (`Err(moq_net::Error::Closed)`), empty track sets, and join/leave flapping; and `ViewerFollower` `max_viewers` queueing/eviction, `accepts()` filtering, reader-exit slot release, and strict `read()`/`left()` pairing under cancellation races.
+  - Extend `shared/rs/tests/model.rs` with `proptest` state-machine checks covering: alternating rejected `Motion` commands while E-stopped never extending the idle deadline and neither `Estop` nor the latest rejected `Motion` reclaiming the lease after idle expiry; `accept()` expiry handback reporting; `DemandGate` track closure (`Err(moq_net::Error::Closed)`), empty track sets, and join/leave flapping; and `ViewerFollower` `max_viewers` queueing/eviction, `accepts()` filtering, reader-exit slot release, and strict `read()`/`left()` pairing under cancellation races.
 
 Verification when executing:
 - Run `just ci` and `just fuzz-wire`.
