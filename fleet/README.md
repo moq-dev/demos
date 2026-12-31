@@ -64,12 +64,14 @@ just fleet remote-smoke https://cdn.kixel.ai/demo     # from a machine with a br
 A new engine or worker compiles for a long time, which costs CARLA frames. Build those on another
 x86_64 Linux host and `nix copy --to ssh://nixos` the result first.
 
-If the smoke fails or CARLA stays below 30 fps, stop Fleet with `just fleet service-disable`. To roll
+If the smoke fails or CARLA stays below 29 fps for several minutes, stop Fleet with `just fleet service-disable`. To roll
 back, check out the noted commit, then build and restart again. The relay credential lives in
 `~/.config/moq/fleet.env`, described below, and expires on 2027-12-31.
 
 Measured on 2026-12-31 over 5.5 minutes, with six remote smokes: CARLA stayed at 30.0 fps (minimum
 29.9, against 29.97 on average before Fleet started), with 6513 MiB of VRAM in use and about 150 W.
+A few minutes later it dipped to 26 fps for about 40 seconds and recovered. It did the same before
+Fleet ran, so stop Fleet only for a drop that lasts.
 
 ### Deploy the container on a cloud GPU VM
 
