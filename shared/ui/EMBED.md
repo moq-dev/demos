@@ -114,10 +114,11 @@ bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-sta
 Import the same `./element` and `./embed` subpaths shown above. Keep one lockfile
 for the host and inspect it after every update. There must be one resolved
 `@moq/net` entry shared by `@moq/demo-ui` and the demo packages, with no linked
-workspace copies. Under a strict CSP that disallows `blob:` worklets, the host
-also owns the `/assets/` deployment: configure the `@moq/watch` and
-`@moq/publish` asset helpers before mounting an element and serve the generated
-files from the origin's `/assets/` path as described below.
+workspace copies. The host still owns the `/assets/` deployment (needed both
+under a strict CSP that disallows `blob:` worklets and for the `@moq/libav`
+audio fallback in browsers without native WebCodecs audio): configure the
+`@moq/watch` and `@moq/publish` asset helpers before mounting an element and
+serve the generated files from the origin's `/assets/` path as described below.
 
 Voice hosts also need to deploy `@moq/demo-voice/worker` at `/voice/token`, pass
 the `url` and `site-key` attributes, and keep the Turnstile and Worker routes on

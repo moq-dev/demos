@@ -59,9 +59,10 @@ bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-sta
 ```
 
 Use a single host lockfile and verify that `@moq/net` has one resolved entry,
-with no workspace links or duplicate copies. Under a strict CSP that disallows
-`blob:` worklets, browser builds must also publish the media assets under
-`/assets/`. Voice deployments must bundle `@moq/demo-voice/worker` at
+with no workspace links or duplicate copies. Browser builds must publish the
+media assets under `/assets/` (required both under a strict CSP disallowing
+`blob:` worklets and for the `@moq/libav` fallback in browsers without native
+WebCodecs audio). Voice deployments must bundle `@moq/demo-voice/worker` at
 `/voice/token` and configure the element's `url` and `site-key` attributes. The
 complete embed contract, including the git-submodule workflow and asset setup,
 is in [`shared/ui/EMBED.md`](shared/ui/EMBED.md).
