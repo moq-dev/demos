@@ -9,7 +9,15 @@ docs_only() {
         # the remote default branch only when we can establish one.
         base=$(git merge-base "refs/remotes/$remote/HEAD" "$tip") || return 1
     fi
-    "$(dirname "${BASH_SOURCE[0]}")/docs-only" "$base" "$tip"
+    local rule
+    rule=$(dirname "${BASH_SOURCE[0]}")/docs-only
+    if [[ -x $rule ]]; then
+        "$rule" "$base" "$tip"
+    else
+        # Our shared git hooks run a lone copy of the landed hook, so read the landed rule too.
+        rule=$(git cat-file blob "refs/remotes/$remote/HEAD:.githooks/docs-only" 2>/dev/null) || return 1
+        bash -c "$rule" docs-only "$base" "$tip"
+    fi
 }
 
 stamp=$(git rev-parse --git-dir)/ci-passed-head

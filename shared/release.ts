@@ -223,7 +223,7 @@ async function release() {
 	const directory = mkdtempSync(join(tmpdir(), "moq-embed-release-"));
 	try {
 		const candidates = pack(packages, directory);
-		const previous = baseline(process.env.RELEASE_BASE ?? "release", packages);
+		const previous = baseline(process.env.RELEASE_BASE ?? "origin/release", packages);
 		const publish = preflight(candidates, previous);
 
 		// This gate consumes the exact tarballs that would be published.
