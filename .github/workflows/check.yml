@@ -24,31 +24,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          set -euo pipefail
-          # A new or force-updated ref has no trustworthy before range. Run the full matrix.
-          if [[ $BEFORE =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
-            ! git merge-base --is-ancestor "$BEFORE" "$SHA"; then
-            echo 'code=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          code=false
-          seen=false
-          while IFS= read -r path; do
-            [[ -z $path ]] && continue
-            seen=true
-            case "$path" in
-              quest/*|docs/*|*.md)
-                case "$path" in
-                  shared/ui/README.md|boy/web/README.md|fleet/web/README.md|stage/web/README.md|voice/README.md|fleet/sim/ASSETS.md|.github/workflows/*)
-                    code=true
-                    ;;
-                esac
-                ;;
-              *) code=true ;;
-            esac
-          # Inspect every commit so a code change followed by a revert cannot hide behind a doc-only net diff.
-          done < <(git log --format= --name-only --no-renames --diff-merges=first-parent "$BEFORE..$SHA")
-          [[ $seen == true ]] || code=true
+          code=true
+          if .githooks/docs-only "$BEFORE" "$SHA"; then code=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   quest:
@@ -66,7 +43,7 @@ jobs:
           extra-conf: |
             accept-flake-config = true
       - name: Check quests
-        run: nix develop --command quest check
+        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.quest
 
   check:
     needs: changes

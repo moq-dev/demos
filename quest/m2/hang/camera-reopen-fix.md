@@ -14,8 +14,9 @@ Proven root cause (do not re-diagnose):
 
 Implementation guidance:
 1. Bump `@moq/publish` in `hang/app/package.json` once a version carrying the camera-read drain fix (`>= 0.23.0`) publishes on npm. Add no retry, timeout, or reload hack in Hang.
-2. Verify 100 camera on/off cycles in `hang/app/test/room.html` with two peers on pre-160 Chromium.
-3. Run `just ci`, then delete this quest.
+2. Delete the workaround from the browser tests: `collect()` and its calls in `hang/app/test/room.tsx`, and `--js-flags=--expose-gc` in `hang/app/test/media.browser.ts`. It collects garbage before each reopen, so it would hide a missing fix.
+3. Verify 100 camera on/off cycles in `hang/app/test/room.html` with two peers on pre-160 Chromium.
+4. Run `just ci`, then delete this quest.
 
 ## Waiting
 

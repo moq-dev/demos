@@ -3,6 +3,7 @@ import { Effect } from "@moq/signals";
 import { render as mount } from "@solidjs/web";
 import { Controls } from "../src/controls";
 import { Room } from "../src/room";
+import type { Broadcast } from "../src/room/broadcast";
 import { Canvas } from "../src/room/canvas";
 import { BroadcastRenderer } from "../src/room/gl/broadcast";
 import { Local } from "../src/room/local";
@@ -101,7 +102,7 @@ BroadcastRenderer.prototype.render = function (this: BroadcastRenderer, ...args:
 
 Settings.camera.enabled.set(true);
 Settings.audio.enabled.set(false);
-// Browser tests that exercise fixed controls can choose a deterministic layout without touching persisted settings.
+// Browser tests that exercise fixed controls can choose a deterministic layout.
 const requestedLayout = params.get("layout");
 if (requestedLayout === "spatial" || requestedLayout === "grid" || requestedLayout === "speaker") {
 	Settings.layout.set(requestedLayout);
@@ -185,6 +186,22 @@ function camera() {
 				return [[rendition.name, config && config.enabled !== false]];
 			}),
 		),
+	};
+}
+// What the player behind a peer's tile believes, so a stuck picture names the step that kept it.
+function watching(source: Broadcast["source"]) {
+	if (source.role !== "watch") return;
+	const { broadcast, video } = source.player;
+	return {
+		status: broadcast.out.status.peek(),
+		active: !!broadcast.out.active.peek(),
+		renditions: Object.entries(broadcast.out.catalog.peek()?.video?.renditions ?? {}).map(
+			([name, config]) => `${name}: ${config.enabled !== false}`,
+		),
+		track: video.source.out.track.peek(),
+		timestamp: video.out.timestamp.peek()?.toString(),
+		held: video.out.frame.peek()?.timestamp,
+		error: video.out.error.peek()?.message,
 	};
 }
 // Chromium before 160 drops a camera frame unclosed when its track stops mid-delivery, and withholds that camera's
@@ -272,9 +289,10 @@ const harness = {
 					const textures = broadcast.video.textures.peek();
 					// The held frame's timestamp, which moves on even while a lost context stops drawing.
 					const frame = broadcast.source.video.frame.peek()?.timestamp;
-					if (!textures) return { frame };
+					const playback = watching(broadcast.source);
+					if (!textures) return { frame, playback };
 					if (!ids.has(textures)) ids.set(textures, ++next);
-					return { frame, textures: ids.get(textures), drawn: drawn.get(textures) };
+					return { frame, textures: ids.get(textures), drawn: drawn.get(textures), playback };
 				}),
 		};
 	},
