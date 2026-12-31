@@ -4,7 +4,6 @@
 // per name in SHAPES. Each is a 200x120 box whose point (100,50) is the center of the mouth, and
 // the box sits at (108,265) in the cat's 420x420 favicon box, just under the eyes. Draw on
 // transparent: the cat's slate shows through.
-import { now as clock, Instant } from "@moq/clock";
 import theme from "@moq/demo-ui/theme.css?inline";
 import { Effect, type GetterInit, getter } from "@moq/signals";
 import bigD from "../public/voice/mouth/big-d.svg?raw";
@@ -49,6 +48,8 @@ function mouth(shape: Shape, mount: number): SVGGElement {
 // Mouths on twos at 24 fps.
 const MOUTH_MS = 83;
 const BLINK_MS = 120;
+// Below this, `pick` always rests.
+const REST = 0.08;
 
 type Tap = { analyser: AnalyserNode; samples: Float32Array<ArrayBuffer>; spectrum: Float32Array<ArrayBuffer> };
 
@@ -103,6 +104,108 @@ export function mountCat(
 	}
 	let tap: Tap | undefined;
 
+	let open = 0;
+	// The voice's brightness now and on average, in Hz, to tell its dark sounds from its bright.
+	let bright = 0;
+	let usual = 0;
+	// The previous frame's time, or undefined when the loop starts or resumes.
+	let last: number | undefined;
+	let mouthAt = 0;
+	let blinkAt = 0;
+	let frame = 0;
+	let disposed = false;
+	const reduce = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
+	let still = isStill();
+	let syllable = { open: 0, tone: 1, closeAt: 0, endAt: 0 };
+	let syllables = 0;
+
+	// Schedule frames only while something can move. Safe to call any time.
+	const syncLoop = () => {
+		const idle = still && !tap;
+		// A closing mouth only approaches zero, so finish once it looks shut.
+		if (idle && open < REST) {
+			open = 0;
+			setShape("rest");
+		}
+		if (!disposed && !document.hidden && (!idle || open >= REST)) {
+			frame ||= requestAnimationFrame(tick);
+			return;
+		}
+		if (frame) cancelAnimationFrame(frame);
+		frame = 0;
+		last = undefined;
+	};
+	const syncStill = () => {
+		still = isStill();
+		if (still) {
+			setBlink(false);
+			if (!tap) open = 0;
+		}
+		syncLoop();
+	};
+
+	const tick = (now: number) => {
+		frame = 0;
+		if (last === undefined) {
+			// Time spent stopped does not count.
+			last = now;
+			mouthAt = 0;
+			blinkAt = now + 2500;
+		}
+		const dt = now - last;
+		last = now;
+
+		let target = 0;
+		let tone = 1;
+		if (props.babble && !still && !tap) {
+			if (now >= syllable.endAt) {
+				// Between phrases, a breath.
+				const pause = syllables-- <= 0;
+				if (pause) syllables = 3 + Math.floor(Math.random() * 8);
+				const ms = pause ? 700 + Math.random() * 1500 : 140 + Math.random() * 120;
+				syllable = {
+					open: pause ? 0 : 0.2 + Math.random() * 0.8,
+					tone: 0.7 + Math.random() * 0.5,
+					// Close a little before the next one so syllables read apart.
+					closeAt: now + ms * 0.65,
+					endAt: now + ms,
+				};
+			}
+			target = now < syllable.closeAt ? syllable.open : 0;
+			tone = syllable.tone;
+		} else if (tap) {
+			const { analyser, samples, spectrum } = tap;
+			analyser.getFloatTimeDomainData(samples);
+			target = level(samples);
+			if (target > 0) {
+				analyser.getFloatFrequencyData(spectrum);
+				const hz = centroid(spectrum, analyser.context.sampleRate / analyser.fftSize);
+				bright = bright ? ease(bright, hz, 0.3, dt) : hz;
+				usual = usual ? ease(usual, hz, 0.02, dt) : hz;
+			}
+			if (usual) tone = bright / usual;
+		}
+		open = follow(open, target, dt);
+
+		if (now - mouthAt >= MOUTH_MS) {
+			mouthAt = now;
+			setShape(pick(open, tone));
+		}
+		setBlink(!still && now >= blinkAt);
+		if (now >= blinkAt + BLINK_MS) blinkAt = now + 2000 + Math.random() * 4000;
+
+		syncLoop();
+	};
+	document.addEventListener("motion", syncStill);
+	document.addEventListener("visibilitychange", syncStill);
+	reduce?.addEventListener("change", syncStill);
+	effects.cleanup(() => {
+		document.removeEventListener("motion", syncStill);
+		document.removeEventListener("visibilitychange", syncStill);
+		reduce?.removeEventListener("change", syncStill);
+	});
+	syncLoop();
+
 	// A side branch off the player's output: nothing downstream of the analyser, so playback is
 	// untouched.
 	const source = getter(props.voice);
@@ -117,8 +220,10 @@ export function mountCat(
 			spectrum: new Float32Array(analyser.frequencyBinCount),
 		};
 		tap = current;
+		syncLoop();
 		effect.cleanup(() => {
 			if (tap === current) tap = undefined;
+			syncLoop();
 			// The player can disconnect all outputs before this signal update runs.
 			try {
 				voice.disconnect(analyser);
@@ -128,86 +233,12 @@ export function mountCat(
 		});
 	});
 
-	{
-		let open = 0;
-		// The voice's brightness now and on average, in Hz, to tell its dark sounds from its bright.
-		let bright = 0;
-		let usual = 0;
-		let last = clock().since(Instant.ZERO).asMillis();
-		let mouthAt = 0;
-		let blinkAt = last + 2500;
-		let frame = 0;
-		const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-		let still = isStill();
-		let syllable = { open: 0, tone: 1, closeAt: 0, endAt: 0 };
-		let syllables = 0;
-
-		const syncStill = () => {
-			still = isStill();
-			if (still) {
-				setBlink(false);
-				if (!tap) {
-					open = 0;
-					setShape("rest");
-				}
-			}
-		};
-		document.addEventListener("motion", syncStill);
-		reduce.addEventListener("change", syncStill);
-
-		const tick = (now: number) => {
-			const dt = now - last;
-			last = now;
-
-			let target = 0;
-			let tone = 1;
-			if (props.babble && !still && !tap) {
-				if (now >= syllable.endAt) {
-					// Between phrases, a breath.
-					const pause = syllables-- <= 0;
-					if (pause) syllables = 3 + Math.floor(Math.random() * 8);
-					const ms = pause ? 700 + Math.random() * 1500 : 140 + Math.random() * 120;
-					syllable = {
-						open: pause ? 0 : 0.2 + Math.random() * 0.8,
-						tone: 0.7 + Math.random() * 0.5,
-						// Close a little before the next one so syllables read apart.
-						closeAt: now + ms * 0.65,
-						endAt: now + ms,
-					};
-				}
-				target = now < syllable.closeAt ? syllable.open : 0;
-				tone = syllable.tone;
-			} else if (tap) {
-				const { analyser, samples, spectrum } = tap;
-				analyser.getFloatTimeDomainData(samples);
-				target = level(samples);
-				if (target > 0) {
-					analyser.getFloatFrequencyData(spectrum);
-					const hz = centroid(spectrum, analyser.context.sampleRate / analyser.fftSize);
-					bright = bright ? ease(bright, hz, 0.3, dt) : hz;
-					usual = usual ? ease(usual, hz, 0.02, dt) : hz;
-				}
-				if (usual) tone = bright / usual;
-			}
-			open = follow(open, target, dt);
-
-			if (now - mouthAt >= MOUTH_MS) {
-				mouthAt = now;
-				setShape(pick(open, tone));
-			}
-			setBlink(!still && now >= blinkAt);
-			if (now >= blinkAt + BLINK_MS) blinkAt = now + 2000 + Math.random() * 4000;
-
-			frame = requestAnimationFrame(tick);
-		};
-		frame = requestAnimationFrame(tick);
-		effects.cleanup(() => {
-			cancelAnimationFrame(frame);
-			document.removeEventListener("motion", syncStill);
-			reduce.removeEventListener("change", syncStill);
-		});
-	}
-	return () => effects.close();
+	return () => {
+		// First, so releasing the tap cannot restart the loop.
+		disposed = true;
+		syncLoop();
+		effects.close();
+	};
 }
 
 // The homepage renders this on the server, then mounts it when visible. Only the
@@ -226,20 +257,8 @@ if (typeof customElements !== "undefined") {
 			}
 			disconnectedCallback() {
 				this.#dispose?.();
+				this.#dispose = undefined;
 			}
 		},
 	);
-}
-
-export default function Cat(props: { babble?: boolean; class?: string } = {}): HTMLElement | { t: string } {
-	if (typeof document === "undefined") {
-		// moq.dev uses Astro client:visible. Its renderer needs an actual child
-		// to observe. The static HTML result reserves the cat's space until upgrade.
-		const classes = (props.class ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-		return { t: `<moq-cat class="${classes}"${props.babble ? " babble" : ""}></moq-cat>` };
-	}
-	const cat = document.createElement("moq-cat");
-	cat.toggleAttribute("babble", !!props.babble);
-	if (props.class) cat.className = props.class;
-	return cat;
 }

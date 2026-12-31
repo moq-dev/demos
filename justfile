@@ -124,6 +124,13 @@ check-pack *args: _check-js-deps
 check-pack-consumer *args: _check-js-deps
     bun shared/pack-smoke.ts --consumer "$@"
 
+# Run the complete pre-publish gate, then pack and validate the five npm embeds.
+# Publishing remains a dry run unless DRY_RUN=false is set by the protected
+# release workflow.
+release-js: _check-js-deps
+    just ci
+    bun shared/release.ts
+
 # Rust workspace + shared GPU bridge checks.
 check-rs:
     cargo fmt --check
@@ -145,7 +152,7 @@ check-js: _check-js-deps
     source shared/jobs.sh
     run_job biome bunx biome check .
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
-    run_job package-test bun test --only-failures shared/package.test.ts
+    run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
     run_job shared-typecheck bunx tsc -p shared/test/tsconfig.json
     run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
@@ -325,6 +332,7 @@ _smoke-pool suite:
     run_job pointcloud just _smoke pointcloud/web smoke
     run_job boy just _smoke boy/web smoke
     run_job sites just sites-smoke
+    run_job fleet-layout just _smoke fleet/web layout.ts
     finish_jobs
 
 # --- MoQ World ---
@@ -470,6 +478,10 @@ fleet-web url='http://127.0.0.1:4453':
 # Pilot each kind of agent from headless Chromium, on a Linux GPU host.
 fleet-smoke:
     just _fleet --local -- just _smoke fleet/web smoke
+
+# Check the viewer's narrow and touch layouts in Chromium. This needs no fleet, relay or GPU.
+fleet-layout-smoke: _check-js-deps
+    just _smoke fleet/web layout.ts
 
 # Check a running Fleet relay without killing or parking its supervisor.
 fleet-remote-smoke url:

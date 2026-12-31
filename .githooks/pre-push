@@ -8,16 +8,8 @@ docs_only() {
         # A new branch has no advertised old tip. Use its fork point with
         # the remote default branch only when we can establish one.
         base=$(git merge-base "refs/remotes/$remote/HEAD" "$tip") || return 1
-    else
-        git merge-base --is-ancestor "$base" "$tip" || return 1
     fi
-    # Inspect each commit, including merge resolutions and both sides of
-    # renames. A net diff would miss a code change followed by its revert.
-    # Package READMEs are inputs to the offline npm artifact checks.
-    git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" |
-        awk '/^(shared\/ui|(boy|fleet|stage)\/web|voice)\/README\.md$/ { exit 1 }
-             length { seen = 1; if (!/^(quest|docs)\// && !/\.md$/) exit 1 }
-             END { if (!seen) exit 1 }'
+    "$(dirname "${BASH_SOURCE[0]}")/docs-only" "$base" "$tip"
 }
 
 stamp=$(git rev-parse --git-dir)/ci-passed-head

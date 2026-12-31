@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Succeed when every commit in <base>..<tip> touches only quests and documentation. The pre-push hook and
+# .github/workflows/check.yml share this rule. Any doubt, such as a new or force-pushed branch, fails.
+set -euo pipefail
+base=$1 tip=$2
+git merge-base --is-ancestor "$base" "$tip" 2>/dev/null || exit 1
+# Inspect each commit, including merge resolutions and both sides of renames. A net diff would miss a code
+# change followed by its revert. The listed Markdown files are inputs to checks: package READMEs ship in the
+# npm artifacts, and a Fleet contract test parses ASSETS.md.
+git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" |
+    awk '/^(shared\/ui|(boy|fleet|stage)\/web|voice)\/README\.md$|^fleet\/sim\/ASSETS\.md$/ { exit 1 }
+         length { seen = 1; if (!/^(quest|docs)\// && !/\.md$/) exit 1 }
+         END { if (!seen) exit 1 }'

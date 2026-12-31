@@ -83,7 +83,13 @@ const FAKE_MEDIA = [
 	"--autoplay-policy=no-user-gesture-required",
 ];
 
-const SWIFTSHADER = [...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const SWIFTSHADER = [
+	...FAKE_MEDIA,
+	"--use-angle=swiftshader",
+	"--enable-unsafe-swiftshader",
+	// The room page collects garbage before it reopens a camera.
+	"--js-flags=--expose-gc",
+];
 const DEFAULT: string[] = [];
 
 // These tests run serially, grouped by launch flags. Keep only one GPU process alive.
@@ -597,8 +603,8 @@ Test.test(
 				await page.goto(url.href);
 				return page;
 			};
-			const alice = await join("alice");
-			const bob = await join("bob", { broken: "", controls: "" });
+			const alice = await join("alice", { layout: "grid" });
+			const bob = await join("bob", { broken: "", controls: "", layout: "grid" });
 			const plays = async () => {
 				const since = await alice.evaluate(() => window.roomTest.state().encoded);
 				await bob.waitForFunction((since) => (window.roomTest.state().remotes[0]?.frame ?? -1) > since, since);

@@ -7,7 +7,7 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 | Directory | Live / Local | Packages / Binaries | Description |
 | --- | --- | --- | --- |
 | [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`shared/gpu-bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
-| [`fleet/`](fleet/) | local (`just fleet dev`, `just fleet web`) | `moq-fleet-worker`, `@moq/demo-fleet` | Godot 4 yard of 16 cars, robots and drones to watch and pilot, with hardware-encoded cameras that run only on demand. It will replace CARLA. See the [AMD and NVIDIA benchmarks](fleet/README.md#acceptance). |
+| [`fleet/`](fleet/) | live broadcast `fleet` on `cdn.kixel.ai/demo` ([runbook](fleet/README.md#production)), local (`just fleet dev`, `just fleet web`) | `moq-fleet-worker`, `@moq/demo-fleet` | Godot 4 yard of 16 cars, robots and drones to watch and pilot, with hardware-encoded cameras that run only on demand. It will replace CARLA. See the [AMD and NVIDIA benchmarks](fleet/README.md#acceptance). |
 | [`boy/`](boy/) | [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
 | [`world/`](world/) | local (`just world-producer`, `just world-web`) | `moq-world`, `@moq/demo-world` | Interactive 3D reference world streamed over MoQ for world-model control and latency testing. |
 | [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
@@ -37,7 +37,7 @@ just ci
 - `just ci` runs `just check`, all web builds and `just check-pack` offline. Pull requests run no CI, so run `just ci` before pushing.
 - `just check-pack` stages the five embed packages in their own `pkg/` directories and checks the npm tarballs. `just check-pack-consumer` also installs them in a fresh project and checks types, browser builds, connection sharing and a Worker dry run. Pass `--tarballs DIR` to either recipe to check an existing set of five tarballs without rebuilding.
 - Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
-- The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available, except for package READMEs that ship in npm tarballs.
+- The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available, except for package READMEs that ship in npm tarballs and `fleet/sim/ASSETS.md`, which a test parses. CI skips its code jobs by the same rule, [`.githooks/docs-only`](.githooks/docs-only).
 - Property tests run a fixed seed. Widen them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python). `just fuzz-wire` does so for the wire formats.
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
@@ -48,6 +48,22 @@ Name tests that change globals, register DOM elements, or mock modules `*.isolat
 In Hang, use `*.dom.test.ts` or `*.dom.test.tsx` for isolated tests that also need Happy DOM or the Solid JSX transform.
 
 All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, and `@moq/demo-voice` from this repository as a git submodule.
+
+### Installing embeds from npm
+
+After the embed release is available, a host may install the published packages
+directly instead of adding this repository as a submodule:
+
+```sh
+bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
+```
+
+Use a single host lockfile and verify that `@moq/net` has one resolved entry,
+with no workspace links or duplicate copies. Browser builds must publish the
+media assets under `/assets/`. Voice deployments must bundle
+`@moq/demo-voice/worker` at `/voice/token` and configure the element's `url` and
+`site-key` attributes. The complete embed contract, including the git-submodule
+workflow and asset setup, is in [`shared/ui/EMBED.md`](shared/ui/EMBED.md).
 
 See [`VISION.md`](VISION.md) for scope and principles, and [Embedding a demo](shared/ui/EMBED.md) to mount a demo on your own page.
 

@@ -3,6 +3,7 @@ import { Effect } from "@moq/signals";
 import { render as mount } from "@solidjs/web";
 import { Controls } from "../src/controls";
 import { Room } from "../src/room";
+import type { Broadcast } from "../src/room/broadcast";
 import { Canvas } from "../src/room/canvas";
 import { BroadcastRenderer } from "../src/room/gl/broadcast";
 import { Local } from "../src/room/local";
@@ -101,6 +102,11 @@ BroadcastRenderer.prototype.render = function (this: BroadcastRenderer, ...args:
 
 Settings.camera.enabled.set(true);
 Settings.audio.enabled.set(false);
+// Browser tests that exercise fixed controls can choose a deterministic layout.
+const requestedLayout = params.get("layout");
+if (requestedLayout === "spatial" || requestedLayout === "grid" || requestedLayout === "speaker") {
+	Settings.layout.set(requestedLayout);
+}
 const connection = new Moq.Connection({
 	url: new URL(params.get("relay") ?? ""),
 	share: false,
@@ -112,6 +118,9 @@ const gl = canvas.context.peek()?.gl;
 const lose = gl?.getExtension("WEBGL_lose_context");
 if (!lose) throw new Error("Missing WEBGL_lose_context");
 const local = new Local({ connection, identity: Moq.Path.from(params.get("name") ?? "") });
+// Two pages each encoding 720p twice in software fall seconds behind on a small CI runner. Every fake camera
+// delivers this size natively, and no check here depends on the picture's size.
+local.webcam.constraints.set({ width: { ideal: 320 }, height: { ideal: 240 } });
 const room = new Room({ connection, canvas, local });
 // What a stream of frames has delivered, timing its first in milliseconds from when we began reading.
 type Delivery = { frames: number; first?: number; ended?: string };
@@ -179,6 +188,30 @@ function camera() {
 		),
 	};
 }
+// What the player behind a peer's tile believes, so a stuck picture names the step that kept it.
+function watching(source: Broadcast["source"]) {
+	if (source.role !== "watch") return;
+	const { broadcast, video } = source.player;
+	return {
+		status: broadcast.out.status.peek(),
+		active: !!broadcast.out.active.peek(),
+		renditions: Object.entries(broadcast.out.catalog.peek()?.video?.renditions ?? {}).map(
+			([name, config]) => `${name}: ${config.enabled !== false}`,
+		),
+		track: video.source.out.track.peek(),
+		timestamp: video.out.timestamp.peek()?.toString(),
+		error: video.out.error.peek()?.message,
+	};
+}
+// Chromium before 160 drops a camera frame unclosed when its track stops mid-delivery, and withholds that camera's
+// new frames once a few pile up, until garbage collection (https://github.com/moq-dev/moq/issues/14628). Collect
+// before reopening one, so the browser's leak can't stand in for ours: `open` holds our own frames strongly, so
+// collection can't hide one. Delete this once quest/m2/hang/camera-reopen-fix.md lands.
+function collect() {
+	const { gc } = window as unknown as { gc?: () => void };
+	if (!gc) throw new Error("Launch Chromium with --js-flags=--expose-gc");
+	gc();
+}
 let disposeControls: (() => void) | undefined;
 if (params.has("controls")) {
 	await import("../index.css");
@@ -197,12 +230,14 @@ const harness = {
 		decoding = next;
 	},
 	camera(enabled: boolean) {
+		if (enabled) collect();
 		Settings.camera.enabled.set(enabled);
 	},
 	share() {
 		local.core.screen.enabled.set(true);
 	},
 	device(id: string) {
+		collect();
 		Settings.camera.device.set(id);
 	},
 	motion() {
@@ -253,9 +288,10 @@ const harness = {
 					const textures = broadcast.video.textures.peek();
 					// The held frame's timestamp, which moves on even while a lost context stops drawing.
 					const frame = broadcast.source.video.frame.peek()?.timestamp;
-					if (!textures) return { frame };
+					const playback = watching(broadcast.source);
+					if (!textures) return { frame, playback };
 					if (!ids.has(textures)) ids.set(textures, ++next);
-					return { frame, textures: ids.get(textures), drawn: drawn.get(textures) };
+					return { frame, textures: ids.get(textures), drawn: drawn.get(textures), playback };
 				}),
 		};
 	},

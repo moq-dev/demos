@@ -118,6 +118,9 @@ async def simulator(relay=False):
                 "weston",
                 "--backend=headless",
                 "--renderer=gl",
+                # It composites on the CPU, so give it almost nothing to composite.
+                "--width=64",
+                "--height=64",
                 "--no-config",
                 "--idle-time=0",
             ),
