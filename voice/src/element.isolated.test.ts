@@ -162,15 +162,15 @@ test("a page that sets up no relay or site key offers no call", () => {
 	expect(el.shadowRoot?.querySelector("[role=status]")?.textContent).toContain("isn't set up");
 });
 
-test("the full page uses the same element and lent connection, with a transcript and no visibility gate", async () => {
-	const { default: VoiceDemo } = await import("@moq/demo-voice");
+test("the full layout runs off screen on a lent connection, with a transcript, and pausing clears it", () => {
 	const { connection, origin } = lend();
-	const el = VoiceDemo({ connection, siteKey: "test", tokenUrl: "/custom/token" });
+	const el = new MoqVoice();
+	el.setAttribute("full", "");
+	el.siteKey = "test";
+	el.connection = connection;
 	document.body.append(el);
 	expect(el.compact).toBe(false);
 	expect(el.connection).toBe(connection);
-	expect(el.getAttribute("site-key")).toBe("test");
-	expect(el.getAttribute("token-url")).toBe("/custom/token");
 	expect(el.shadowRoot?.querySelector("[aria-label=Transcript]")).not.toBeNull();
 	expect(el.shadowRoot?.querySelectorAll(".transcript ul li")).toHaveLength(6);
 	expect(el.shadowRoot?.querySelector("moq-watch, moq-publish")).toBeNull();

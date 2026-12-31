@@ -262,16 +262,3 @@ if (typeof customElements !== "undefined") {
 		},
 	);
 }
-
-export default function Cat(props: { babble?: boolean; class?: string } = {}): HTMLElement | { t: string } {
-	if (typeof document === "undefined") {
-		// moq.dev uses Astro client:visible. Its renderer needs an actual child
-		// to observe. The static HTML result reserves the cat's space until upgrade.
-		const classes = (props.class ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-		return { t: `<moq-cat class="${classes}"${props.babble ? " babble" : ""}></moq-cat>` };
-	}
-	const cat = document.createElement("moq-cat");
-	cat.toggleAttribute("babble", !!props.babble);
-	if (props.class) cat.className = props.class;
-	return cat;
-}
