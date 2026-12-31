@@ -188,6 +188,52 @@ test("an agent already piloted cannot be claimed before the next snapshot", asyn
 	expect(live.size).toBe(0);
 });
 
+test("touch claims the agent, and losing it, switching or stopping lets go of every pad", async () => {
+	const { origin, publish, find, el } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"), agent("car-2"));
+	const card = (index: number) => el.shadowRoot?.querySelectorAll<HTMLElement>(".agent")[index]?.click();
+	const touch = (type: string, name: string, pointerId: number) =>
+		find(
+			name === "forward" ? '[data-touch-group="pedal"][data-touch="forward"]' : `[data-touch="${name}"]`,
+		).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: "touch" }));
+	const held = () =>
+		[...(el.shadowRoot?.querySelectorAll<HTMLElement>("[data-pressed]") ?? [])].map((pad) => pad.dataset.touch);
+	const hold = async () => {
+		touch("pointerdown", "left", 1);
+		touch("pointerdown", "forward", 2);
+		await settle();
+		expect(held()).toEqual(["left", "forward"]);
+	};
+
+	card(0);
+	await settle();
+	await publish(agent("car-1"), agent("car-2"));
+	await hold();
+	expect(live.size).toBe(1);
+	const [viewer = ""] = live;
+	const broadcast = await origin.request(Moq.Path.from("viewer/fleet/car-1", viewer)).broadcast();
+	const commands = new Json.Snapshot.Consumer<ControlInput>({ track: broadcast.track("control") });
+	onTestFinished(() => commands.close());
+	expect((await commands.next())?.value).toMatchObject({ kind: "car", throttle: 1, steer: 1 });
+
+	find(".fleet-actions button").click();
+	expect(held()).toEqual([]);
+
+	await hold();
+	card(1);
+	await settle();
+	expect(held()).toEqual([]);
+
+	await publish(agent("car-1"), agent("car-2"));
+	await hold();
+	await publish(agent("car-1"), agent("car-2", { driver_id: "rival" }));
+	expect(held()).toEqual([]);
+	// A spectator's pads do nothing.
+	touch("pointerdown", "left", 3);
+	expect(held()).toEqual([]);
+});
+
 test("browser shortcuts neither drive nor leave a key held", async () => {
 	const { origin, publish, find, press } = await fleet();
 	const live = claims(origin, "car-1");

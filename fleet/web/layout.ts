@@ -1,0 +1,173 @@
+/** Lay the fleet out in narrow columns and drive it with two fingers, in Chromium without a GPU host. */
+import { strict as assert } from "node:assert";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
+import { chromium, type Page } from "playwright";
+import { createServer } from "vite";
+import { chromiumOptions } from "../../shared/test/chromium.ts";
+import type { AgentKind } from "./src/embed.ts";
+
+const shots = process.env.FLEET_SHOTS;
+const TOLERANCE = 1;
+
+async function mount(page: Page, width: number, kind: AgentKind, compact: boolean): Promise<void> {
+	await page.evaluate(
+		async ([width, kind, compact]) => {
+			const module = "/test/stage.ts";
+			const { mount } = await import(/* @vite-ignore */ module);
+			mount(width, kind, compact);
+		},
+		[width, kind, compact] as const,
+	);
+	await page.locator(".agent").nth(15).waitFor({ state: "attached" });
+	await page.locator("canvas").click({ position: { x: width / 2, y: 60 } });
+	await page.locator(`.fleet-touch[data-kind="${kind}"]`).waitFor({ state: "attached" });
+}
+
+/** Nothing leaves the element, and nothing covers a control. */
+async function check(page: Page, what: string, touch: boolean, compact: boolean): Promise<void> {
+	const { host, video, boxes, font } = await page.evaluate((compact) => {
+		const root = document.querySelector("moq-fleet")?.shadowRoot;
+		const canvas = root?.querySelector("canvas");
+		const hud = root?.querySelector(".fleet-hud");
+		if (!root || !canvas || !hud) throw new Error("the fleet did not render");
+		const rect = (element: Element) => {
+			const { left, top, right, bottom } = element.getBoundingClientRect();
+			return { left, top, right, bottom };
+		};
+		const boxes = [...root.querySelectorAll<HTMLElement>("button, .fleet-hud")]
+			.filter((element) => element.getClientRects().length)
+			.map((element) => {
+				// Scrolling a compact stage would move what it clips.
+				if (!compact) element.scrollIntoView({ block: "center" });
+				const box = rect(element);
+				// Every corner, just inside, must reach the element rather than whatever covers it.
+				const hit = [
+					[box.left + 4, box.top + 4],
+					[box.right - 4, box.top + 4],
+					[box.left + 4, box.bottom - 4],
+					[box.right - 4, box.bottom - 4],
+				].every(([x, y]) => element.contains(root.elementFromPoint(x as number, y as number)));
+				const group = element.matches(".fleet-hud")
+					? "hud"
+					: element.closest(".fleet-touch")
+						? "pad"
+						: element.closest(".fleet-map")
+							? "card"
+							: "control";
+				const name = `${element.className || group} ${element.textContent}`;
+				return { name, group, hit, scroll: window.scrollY, ...box };
+			});
+		window.scrollTo(0, 0);
+		const host = document.querySelector("moq-fleet") as Element;
+		return { host: rect(host), video: rect(canvas), boxes, font: Number.parseFloat(getComputedStyle(hud).fontSize) };
+	}, compact);
+	assert(font >= 12, `${what}: the HUD is ${font}px`);
+	for (const box of boxes) {
+		const top = box.top + box.scroll;
+		const bottom = box.bottom + box.scroll;
+		if (box.group === "hud") {
+			const over = boxes.find(
+				(other) =>
+					other !== box &&
+					other.left < box.right &&
+					other.right > box.left &&
+					other.top + other.scroll < bottom &&
+					other.bottom + other.scroll > top,
+			);
+			assert(!over, `${what}: "${over?.name}" overlaps the HUD`);
+		} else assert(box.hit, `${what}: something covers "${box.name}"`);
+		assert(
+			box.left >= host.left - TOLERANCE && box.right <= host.right + TOLERANCE && bottom <= host.bottom + TOLERANCE,
+			`${what}: "${box.name}" leaves the element`,
+		);
+		if (box.group === "card") continue;
+		if (!compact) assert(top >= video.bottom - TOLERANCE, `${what}: "${box.name}" covers the video`);
+		if (!touch || box.group === "hud") continue;
+		const least = box.group === "pad" ? 48 : 44;
+		assert(
+			box.right - box.left >= least - TOLERANCE && bottom - top >= least - TOLERANCE,
+			`${what}: "${box.name}" is too small to touch`,
+		);
+	}
+	assert.equal(
+		boxes.some((box) => box.group === "pad"),
+		touch,
+		`${what}: touch pads`,
+	);
+}
+
+/** Hold two pads at once with real touches, lift one, then the other. */
+async function drive(page: Page, what: string, names: [string, string]): Promise<void> {
+	const pads = names.map((name) => page.locator(".fleet-touch button:visible").filter({ hasText: name }).first());
+	const points = await Promise.all(
+		pads.map(async (pad, id) => {
+			await pad.scrollIntoViewIfNeeded();
+			return { pad, id };
+		}),
+	);
+	const at = await Promise.all(
+		points.map(async ({ pad, id }) => {
+			const box = await pad.boundingBox();
+			assert(box, `${what}: missing pad`);
+			return { id, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		}),
+	);
+	const cdp = await page.context().newCDPSession(page);
+	const pressed = () => page.locator('.fleet-touch [data-pressed="true"]').allTextContents();
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at });
+	assert.deepEqual((await pressed()).sort(), [...names].sort(), `${what}: two fingers`);
+	// Claiming the agent enables Release and Respawn, which must fit too.
+	await page.getByRole("button", { name: "Release", exact: true }).and(page.locator(":enabled")).waitFor();
+	await check(page, `${what}, driving`, true, what.startsWith("compact"));
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(0, 1) });
+	assert.deepEqual(await pressed(), names.slice(1), `${what}: one finger left`);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(1) });
+	assert.deepEqual(await pressed(), [], `${what}: no finger left`);
+	await cdp.detach();
+}
+
+const web = await createServer({
+	root: import.meta.dir,
+	server: { host: "127.0.0.1", port: 0 },
+	logLevel: "error",
+});
+await web.listen();
+const site = web.resolvedUrls?.local[0];
+assert(site, "Vite did not report a local URL");
+const browser = await chromium.launch(chromiumOptions());
+try {
+	if (shots) await mkdir(shots, { recursive: true });
+	for (const touch of [true, false]) {
+		// The page stays wide, so only the element's own width can narrow the layout.
+		const context = await browser.newContext({
+			viewport: { width: 1100, height: 900 },
+			hasTouch: touch,
+			isMobile: touch,
+		});
+		const page = await context.newPage();
+		page.setDefaultTimeout(15_000);
+		page.on("pageerror", (error) => {
+			throw error;
+		});
+		await page.goto(new URL("test/blank.html", site).href);
+		for (const compact of touch ? [false, true] : [false])
+			for (const width of [320, 390, ...(touch ? [700] : [])])
+				for (const kind of ["car", "robot", "drone"] as const) {
+					const what = `${compact ? "compact" : "full"} ${width}px ${kind}${touch ? "" : ", mouse"}`;
+					await mount(page, width, kind, compact);
+					await check(page, what, touch, compact);
+					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
+					if (shots)
+						await page.screenshot({
+							path: resolve(shots, `${what.replaceAll(/[ ,]+/g, "-")}.png`),
+							clip: { x: 0, y: 0, width: Math.max(width, 320), height: 620 },
+						});
+				}
+		await context.close();
+	}
+	console.log("fleet layout passed");
+} finally {
+	await browser.close();
+	await web.close();
+}

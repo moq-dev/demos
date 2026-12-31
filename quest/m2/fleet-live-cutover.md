@@ -34,7 +34,6 @@ Implementation guidance:
 
 - linux - live GPU verification and `just fleet smoke` require a Linux AMD/NVIDIA host
 
-
 ## Related
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - unblocked once live Fleet cuts over on `moq.dev`

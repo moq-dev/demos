@@ -67,6 +67,8 @@ canvas:focus {
 }
 .fleet-hud {
 	position: absolute;
+	/* A tap on it reaches the camera below. */
+	pointer-events: none;
 	inset: auto 0.5rem 0.5rem;
 	padding: 0.35rem 0.6rem;
 	background: var(--_scrim);
@@ -137,10 +139,46 @@ button {
 	position: absolute;
 	inset: 0.5rem 0.5rem auto auto;
 }
-@media (max-width: 48rem) {
-	.board {
-		grid-template-columns: 1fr;
+/* A full layout follows its own width, since a page may put it in a narrow column. */
+:host(:not([compact])) {
+	container: embed / inline-size;
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+}
+@container embed (max-width: 48rem) {
+	:host(:not([compact])) .board {
+		grid-template-columns: minmax(0, 1fr);
 	}
+	/* The picked camera comes before the 16 cards that would push it off a phone's screen. */
+	:host(:not([compact])) .fleet-pov,
+	:host(:not([compact])) .fleet-switcher {
+		order: -1;
+	}
+}
+/* Too small a picture to cover: the HUD and buttons take rows of their own below it. */
+@container embed (max-width: 36rem) {
+	:host(:not([compact])) .fleet-hud {
+		position: static;
+		display: block;
+		margin-top: 0.4rem;
+		overflow-wrap: anywhere;
+	}
+	:host(:not([compact])) .fleet-actions {
+		position: static;
+		margin-top: 0.4rem;
+	}
+}
+/* Pads that do nothing for the focused agent, or with none focused. */
+.fleet-touch[data-kind="none"],
+.fleet-touch:is([data-kind="car"], [data-kind="robot"])
+	:is(
+		[data-touch-group="altitude"],
+		[data-touch-group="yaw"],
+		[data-touch-group="steer"]:is([data-touch="forward"], [data-touch="reverse"])
+	),
+.fleet-touch[data-kind="drone"] [data-touch-group="pedal"] {
+	display: none;
 }
 @media (pointer: coarse) {
 	.fleet-actions button,
@@ -148,56 +186,59 @@ button {
 		min-width: 2.75rem;
 		min-height: 2.75rem;
 	}
-	.fleet-touch {
-		position: absolute;
-		inset: auto 0.5rem 2.5rem;
+	.fleet-touch:not([data-kind="none"]) {
 		display: flex;
 		justify-content: space-between;
 		align-items: end;
-		gap: 1rem;
+		gap: 0.75rem;
+	}
+	:host(:not([compact])) .fleet-hud,
+	:host(:not([compact])) .fleet-actions {
+		position: static;
+		display: flex;
+		margin-top: 0.4rem;
+	}
+	:host(:not([compact])) .fleet-touch {
+		margin-top: 0.6rem;
+	}
+	/* The compact stage keeps its size, so its rows are: actions, HUD, then pads around the switcher. */
+	:host([compact]) .fleet-actions {
+		inset: 0.25rem 0.25rem auto;
+		flex-wrap: nowrap;
+	}
+	:host([compact]) .fleet-actions button {
+		padding-inline: 0.4rem;
+		font-size: 0.75rem;
+	}
+	:host([compact]) .fleet-hud {
+		inset: 3.2rem 0.25rem auto;
+		padding-block: 0.05rem;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	:host([compact]) .fleet-touch {
+		position: absolute;
+		inset: auto 0.25rem 0.25rem;
 		pointer-events: none;
 	}
-	.fleet-touch-pad {
-		max-width: 11rem;
+	:host([compact]) .fleet-touch-pad {
+		grid-template-columns: repeat(2, 3rem);
+		gap: 0.25rem;
 		pointer-events: auto;
 	}
-	.fleet-touch-pad--right {
-		justify-items: stretch;
-	}
-}
-.fleet-touch[data-kind="car"] [data-touch="up"],
-.fleet-touch[data-kind="car"] [data-touch="down"],
-.fleet-touch[data-kind="car"] [data-touch^="yaw"],
-.fleet-touch[data-kind="robot"] [data-touch="up"],
-.fleet-touch[data-kind="robot"] [data-touch="down"],
-.fleet-touch[data-kind="robot"] [data-touch^="yaw"],
-.fleet-touch[data-kind="drone"] [data-touch="brake"] {
-	display: none;
-}
-.fleet-touch[data-kind="car"] [data-touch-group="steer"][data-touch="forward"],
-.fleet-touch[data-kind="car"] [data-touch-group="steer"][data-touch="reverse"],
-.fleet-touch[data-kind="robot"] [data-touch-group="steer"][data-touch="forward"],
-.fleet-touch[data-kind="robot"] [data-touch-group="steer"][data-touch="reverse"],
-.fleet-touch[data-kind="drone"] [data-touch-group="pedal"],
-.fleet-touch[data-kind="drone"] [data-touch="brake"] {
-	display: none;
-}
-.fleet-touch[data-kind="none"] {
-	display: none;
-}
-@media (max-width: 36rem) {
-	.board {
-		width: 100%;
-	}
-	.fleet-hud {
+	:host([compact]) .fleet-touch button {
+		min-width: 0;
+		min-height: 3rem;
+		padding: 0;
 		font-size: 0.75rem;
-		overflow-wrap: anywhere;
 	}
-	.fleet-actions {
-		inset: 0.35rem;
+	:host([compact]) .fleet-switcher {
+		inset: auto auto 0.25rem 50%;
+		margin: 0;
+		transform: translateX(-50%);
 	}
-	.fleet-touch {
-		inset-inline: 0.35rem;
-		gap: 0.35rem;
+	:host([compact]) .fleet-actions button:disabled {
+		display: none;
 	}
 }
