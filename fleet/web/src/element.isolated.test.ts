@@ -234,6 +234,35 @@ test("touch claims the agent, and losing it, switching or stopping lets go of ev
 	expect(held()).toEqual([]);
 });
 
+test("an E-Stop outlasts the idle timer, however the pilot stops touching", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await settle();
+	await publish(agent("car-1"));
+	const pad = (type: string) =>
+		find('[data-touch-group="pedal"][data-touch="forward"]').dispatchEvent(
+			new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch" }),
+		);
+	pad("pointerdown");
+	find(".fleet-actions button").click();
+	pad("pointerdown");
+	pad("pointerup");
+	press("keydown", "KeyW");
+	press("keyup", "KeyW");
+	find("canvas").dispatchEvent(new FocusEvent("blur"));
+	await clock.advance(Duration.secs(40));
+	await settle();
+	expect(live.size).toBe(1);
+
+	// Without one, the same lease goes idle.
+	find(".fleet-actions button:nth-child(3)").click();
+	await clock.advance(Duration.secs(40));
+	await settle();
+	expect(live.size).toBe(0);
+});
+
 test("browser shortcuts neither drive nor leave a key held", async () => {
 	const { origin, publish, find, press } = await fleet();
 	const live = claims(origin, "car-1");

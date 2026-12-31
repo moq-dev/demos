@@ -82,7 +82,20 @@ export class PovView {
 			["Release", () => controller.release(), true],
 		] as const) {
 			const button = create("button", { type: "button", textContent: label });
-			button.onclick = action;
+			const act = () => {
+				touch.clear();
+				action();
+			};
+			// A finger beside one already holding a pad gets no click, and E-Stop must still work.
+			effect.event(button, "pointerup", (event) => {
+				if (event.pointerType !== "touch" || button.disabled) return;
+				const { left, right, top, bottom } = button.getBoundingClientRect();
+				if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
+				act();
+			});
+			effect.event(button, "click", (event) => {
+				if ((event as PointerEvent).pointerType !== "touch") act();
+			});
 			effect.run((inner) => {
 				const control = inner.get(controller.control);
 				button.disabled = !control || (claimed && inner.get(control.viewer) === undefined);
@@ -128,7 +141,6 @@ export class PovView {
 			},
 			onChange: (held) => controller.control.peek()?.setTouch(held),
 		});
-		for (const button of controls.querySelectorAll("button")) effect.event(button, "click", () => touch.clear());
 		effect.cleanup(() => touch.dispose());
 		let lastViewer: string | undefined;
 		effect.run((inner) => {
@@ -155,18 +167,22 @@ export class PovView {
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
 					? controller.control.peek()?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
-			const capacity = status?.capacity.degraded ? " · encoder capacity degraded" : "";
-			const camera = agent?.cameras[0];
-			const cameraNotice =
-				camera?.video_state === "unavailable"
-					? " · camera unavailable"
-					: camera?.video_state === "sd_fallback"
-						? " · SD fallback"
-						: "";
-			const spectator = agent && leaseState(agent, viewer) === "spectator" ? " · spectator" : "";
-			const estopped = agent?.lease.estopped ? " · e-stopped" : "";
+			const camera = agent?.cameras[0]?.video_state;
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
-			hud.textContent = `${inner.get(controller.message)} · ${rendition.toUpperCase()} · video latency ${inner.get(latency)} · control RTT ${millis(rtt)}${capacity}${cameraNotice}${estopped}${spectator}`;
+			// A compact stage shows only the start, so what stops the pilot comes first.
+			hud.textContent = [
+				agent && leaseState(agent, viewer) === "spectator" && "spectator",
+				agent?.lease.estopped && "e-stopped",
+				camera === "unavailable" && "camera unavailable",
+				camera === "sd_fallback" && "SD fallback",
+				inner.get(controller.message),
+				rendition.toUpperCase(),
+				`video latency ${inner.get(latency)}`,
+				`control RTT ${millis(rtt)}`,
+				status?.capacity.degraded && "encoder capacity degraded",
+			]
+				.filter(Boolean)
+				.join(" · ");
 		});
 		effect.event(canvas, "click", () => {
 			if (!controller.focused.peek()) controller.setFocused(controller.displayed.peek());

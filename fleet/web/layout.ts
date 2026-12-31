@@ -124,6 +124,18 @@ async function drive(page: Page, what: string, names: [string, string]): Promise
 	assert.deepEqual(await pressed(), names.slice(1), `${what}: one finger left`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(1) });
 	assert.deepEqual(await pressed(), [], `${what}: no finger left`);
+
+	// A second finger gets no click, yet must reach E-Stop, which lets go of the pad.
+	const estop = await page.getByRole("button", { name: "E-Stop", exact: true }).boundingBox();
+	assert(estop, `${what}: missing E-Stop`);
+	const [pad, tap] = [at[0], { id: 5, x: estop.x + estop.width / 2, y: estop.y + estop.height / 2 }];
+	assert(pad);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pad] });
+	assert.deepEqual(await pressed(), names.slice(0, 1), `${what}: one finger down`);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pad, tap] });
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [tap] });
+	assert.deepEqual(await pressed(), [], `${what}: E-Stop under a held pad`);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [pad] });
 	await cdp.detach();
 }
 

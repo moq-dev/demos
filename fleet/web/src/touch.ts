@@ -79,17 +79,18 @@ export class TouchControls {
 	#move(event: PointerEvent): void {
 		const entry = this.#pointers.get(event.pointerId);
 		if (entry?.group !== "steer") return;
-		const target = this.#buttons
-			.filter((button) => button.dataset.touchGroup === "steer")
-			.find((button) => {
-				const rect = button.getBoundingClientRect();
-				return (
-					event.clientX >= rect.left &&
-					event.clientX <= rect.right &&
-					event.clientY >= rect.top &&
-					event.clientY <= rect.bottom
-				);
-			});
+		// A thumb slides in an arc, so it takes the nearest pad rather than having to stay inside one.
+		let target: HTMLButtonElement | undefined;
+		let nearest = Number.POSITIVE_INFINITY;
+		for (const button of this.#buttons) {
+			if (button.dataset.touchGroup !== "steer") continue;
+			const { left, top, width, height } = button.getBoundingClientRect();
+			if (!width) continue;
+			const distance = Math.hypot(event.clientX - left - width / 2, event.clientY - top - height / 2);
+			if (distance >= nearest) continue;
+			nearest = distance;
+			target = button;
+		}
 		if (!target || target === entry.button) return;
 		const value = target.dataset.touch as TouchControl | undefined;
 		if (!value) return;

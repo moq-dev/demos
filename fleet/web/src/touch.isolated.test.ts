@@ -44,7 +44,7 @@ test("slides the steering finger between left and right", () => {
 	left.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 40, height: 40 });
 	right.getBoundingClientRect = () => DOMRect.fromRect({ x: 50, y: 0, width: 40, height: 40 });
 	left.dispatchEvent(event("pointerdown", 1, { clientX: 10, clientY: 10 }));
-	left.dispatchEvent(event("pointermove", 1, { clientX: 60, clientY: 10 }));
+	left.dispatchEvent(event("pointermove", 1, { clientX: 60, clientY: 70 }));
 	expect([...touch.controls()]).toEqual(["right"]);
 });
 

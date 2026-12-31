@@ -164,21 +164,30 @@ export class FleetControl {
 		pressed ? next.add(code) : next.delete(code);
 		this.held.set(next);
 		if (pressed) this.publisher.start();
-		this.publisher.send({ held: next.size > 0 });
+		this.publisher.send({ held: this.#active() });
 		return true;
 	}
-	clear(send = true): void {
+	/** Let go of the keyboard and gamepad, as when the canvas loses focus. Touches end on their own. */
+	clear(): void {
+		this.held.set(new Set());
+		this.#pad = undefined;
+		if (this.publisher.viewer.peek()) this.publisher.send({ held: this.#active() });
+	}
+	#letGo(): void {
 		this.held.set(new Set());
 		this.#pad = undefined;
 		this.#touch = undefined;
-		if (send && this.publisher.viewer.peek()) this.publisher.send({ held: false });
+	}
+	/** Whether the pilot is still asking for something, which suspends the idle timer. An idle lease drops its estop. */
+	#active(): boolean {
+		return this.#estop === true || this.#touch !== undefined || this.#pad !== undefined || this.held.peek().size > 0;
 	}
 	setTouch(controls: ReadonlySet<TouchControl>): void {
 		if (this.#spectator) return;
 		const previous = this.#touch;
 		this.#touch = controls.size ? mapTouch(this.#props.kind.peek(), controls) : undefined;
 		if (this.#touch && !isNeutral(this.#touch) && (!previous || isNeutral(previous))) this.publisher.start();
-		this.publisher.send({ held: this.#touch !== undefined || this.#pad !== undefined || this.held.peek().size > 0 });
+		this.publisher.send({ held: this.#active() });
 	}
 	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
 	setGamepads(pads: readonly (Gamepad | null)[]): void {
@@ -194,11 +203,11 @@ export class FleetControl {
 		if (next === last || (next && last && isEqual(next, last))) return;
 		this.#pad = next;
 		if (next) this.publisher.start();
-		this.publisher.send({ held: next !== undefined || this.held.peek().size > 0 });
+		this.publisher.send({ held: this.#active() });
 	}
 	estop(active: boolean): void {
 		if (this.#spectator) return;
-		this.clear(false);
+		this.#letGo();
 		this.#estop = active ? true : undefined;
 		this.publisher.start();
 		this.publisher.send({
@@ -207,12 +216,12 @@ export class FleetControl {
 		});
 	}
 	respawn(): void {
-		this.clear(false);
+		this.#letGo();
 		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "respawn", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 	}
 	release(): void {
-		this.clear(false);
+		this.#letGo();
 		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "release", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 		this.publisher.stop();
@@ -222,7 +231,7 @@ export class FleetControl {
 		this.#spectator = value;
 		if (!value) return;
 		this.publisher.stop();
-		this.clear();
+		this.#letGo();
 	}
 	isSpectator(): boolean {
 		return this.#spectator;
