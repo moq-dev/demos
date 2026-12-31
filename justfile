@@ -325,6 +325,7 @@ _smoke-pool suite:
     run_job pointcloud just _smoke pointcloud/web smoke
     run_job boy just _smoke boy/web smoke
     run_job sites just sites-smoke
+    run_job fleet-layout just _smoke fleet/web layout.ts
     finish_jobs
 
 # --- MoQ World ---
@@ -470,6 +471,10 @@ fleet-web url='http://127.0.0.1:4453':
 # Pilot each kind of agent from headless Chromium, on a Linux GPU host.
 fleet-smoke:
     just _fleet --local -- just _smoke fleet/web smoke
+
+# Check the viewer's narrow and touch layouts in Chromium. This needs no fleet, relay or GPU.
+fleet-layout-smoke: _check-js-deps
+    just _smoke fleet/web layout.ts
 
 # Check a running Fleet relay without killing or parking its supervisor.
 fleet-remote-smoke url:
