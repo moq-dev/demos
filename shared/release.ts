@@ -55,7 +55,6 @@ export function publishAllowed(event = process.env.GITHUB_EVENT_NAME, ref = proc
 export function preflight(
 	candidates: Pick<Candidate, "name" | "version" | "tarball" | "integrity">[],
 	previous: Map<string, string>,
-	_dry: boolean,
 	lookup = (spec: string) => view(spec, "dist.integrity"),
 ) {
 	const publish: Record<string, string> = {};
@@ -72,11 +71,8 @@ export function preflight(
 			continue;
 		}
 		if (typeof published !== "string" || !published) throw new Error(`Missing registry integrity for ${spec}`);
-		if (old === version) {
-			if (published !== integrity)
-				throw new Error(`Cannot reuse ${spec}: registry integrity ${published} differs from ${integrity}`);
-			continue;
-		}
+		// Bumping @moq/demo-ui rewrites the sibling range packed into unchanged dependents.
+		if (old === version) continue;
 		if (published !== integrity)
 			throw new Error(`Cannot publish ${spec}: registry integrity ${published} differs from ${integrity}`);
 		console.log(`Already published identical ${spec}`);
@@ -92,7 +88,7 @@ function packagePaths() {
 	const root = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { workspaces: string[] };
 	return root.workspaces
 		.map((path) => {
-			if (/[*?[]{}!]/.test(path)) throw new Error(`Unsupported workspace pattern: ${path}`);
+			if (/[*?[\]{}!]/.test(path)) throw new Error(`Unsupported workspace pattern: ${path}`);
 			return { path, pkg: readPackage(join(repo, path, "package.json")) };
 		})
 		.filter(({ pkg }) => pkg.private && pkg.scripts?.["build:pkg"] && pkg.scripts.release);
@@ -102,19 +98,23 @@ function discover() {
 	return packagePaths();
 }
 
-function baseline(base: string | undefined, packages: ReturnType<typeof discover>) {
-	if (!base || /^0+$/.test(base)) return new Map<string, string>();
+/** Versions at the previous release. A package added since then has none. */
+export function baseline(base: string | undefined, packages: { path: string }[], dry = dryRun) {
 	const previous = new Map<string, string>();
+	if (!base || /^0+$/.test(base)) return previous;
+	const git = (...args: string[]) =>
+		execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+	try {
+		git("rev-parse", "--verify", `${base}^{commit}`);
+	} catch (error) {
+		if (dry) return previous;
+		throw new Error(`Cannot read release baseline ${base}`, { cause: error });
+	}
 	for (const { path } of packages) {
-		try {
-			const pkg = JSON.parse(
-				execFileSync("git", ["show", `${base}:${path}/package.json`], { encoding: "utf8" }),
-			) as PackageJson;
-			previous.set(pkg.name, pkg.version);
-		} catch (error) {
-			if (dryRun && /invalid object name|does not exist|fatal: path/.test(String(error))) return new Map();
-			throw new Error(`Cannot read release baseline ${base}`, { cause: error });
-		}
+		const file = `${path}/package.json`;
+		if (!git("ls-tree", "--name-only", base, "--", file).trim()) continue;
+		const pkg = JSON.parse(git("show", `${base}:${file}`)) as PackageJson;
+		previous.set(pkg.name, pkg.version);
 	}
 	return previous;
 }
@@ -219,7 +219,7 @@ async function release() {
 	try {
 		const candidates = pack(packages, directory);
 		const previous = baseline(process.env.RELEASE_BASE ?? "release", packages);
-		const publish = preflight(candidates, previous, dryRun);
+		const publish = preflight(candidates, previous);
 
 		// This gate consumes the exact tarballs that would be published.
 		checkTarballs(directory);

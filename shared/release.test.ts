@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
-import { checkDependencies, preflight, publishAllowed } from "./release.ts";
+import { baseline, checkDependencies, preflight, publishAllowed } from "./release.ts";
 
 const candidate = {
 	name: "@moq/demo-ui",
@@ -12,22 +12,31 @@ const candidate = {
 
 test("preflight recovers a canceled publish and accepts an identical registry artifact", () => {
 	const lookup = new Map<string, unknown>([["@moq/demo-ui@1.0.0", "sha512-ui"]]);
-	expect(
-		preflight([candidate], new Map([[candidate.name, candidate.version]]), false, (spec) => lookup.get(spec)),
-	).toEqual({});
+	expect(preflight([candidate], new Map([[candidate.name, candidate.version]]), (spec) => lookup.get(spec))).toEqual(
+		{},
+	);
 	lookup.delete("@moq/demo-ui@1.0.0");
-	expect(
-		preflight([candidate], new Map([[candidate.name, candidate.version]]), false, (spec) => lookup.get(spec)),
-	).toEqual({
+	expect(preflight([candidate], new Map([[candidate.name, candidate.version]]), (spec) => lookup.get(spec))).toEqual({
 		"@moq/demo-ui@1.0.0": "ui.tgz",
 	});
 });
 
 test("preflight refuses downgrades and changed integrity", () => {
-	expect(() => preflight([candidate], new Map([[candidate.name, "2.0.0"]]), true, () => undefined)).toThrow(
-		"downgrade",
-	);
-	expect(() => preflight([candidate], new Map(), true, () => "sha512-other")).toThrow("integrity");
+	expect(() => preflight([candidate], new Map([[candidate.name, "2.0.0"]]), () => undefined)).toThrow("downgrade");
+	expect(() => preflight([candidate], new Map(), () => "sha512-other")).toThrow("integrity");
+});
+
+test("preflight skips an unchanged version whose packed sibling range moved", () => {
+	const previous = new Map([[candidate.name, candidate.version]]);
+	expect(preflight([candidate], previous, () => "sha512-other")).toEqual({});
+});
+
+test("baseline skips a package added since the last release but refuses an unreadable base", () => {
+	const packages = [{ path: "shared/ui" }, { path: "not/a/package" }];
+	expect([...baseline("HEAD", packages, false).keys()]).toEqual(["@moq/demo-ui"]);
+	expect(baseline("0".repeat(40), packages, false).size).toBe(0);
+	expect(() => baseline("f".repeat(40), packages, false)).toThrow("baseline");
+	expect(baseline("f".repeat(40), packages, true).size).toBe(0);
 });
 
 test("dependency propagation waits on the Manual clock before the second wave", async () => {
