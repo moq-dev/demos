@@ -19,10 +19,11 @@ Decided 2026-12-31 (orchestrator, `/quest-run`):
 - ✅ Move the solo NVIDIA measurement to `/quest/m2/retire-carla.md`. It needs CARLA gone, and CARLA retires only after this deployment, so it cannot gate this quest.
 
 Deployment on `nixos`:
-- Record CARLA's frame rate and the GPU's load first, and compare after Fleet starts. Leave `carla-sim.service` and `carla-worker.service` running.
+- Run the Nix unit, `fleet-worker.service`. The container unit maps only AMD devices and has no recorded pass on NVIDIA.
+- Compare CARLA's frame rate and the GPU's load over equal windows of at least 5 minutes before and after Fleet starts, with a CARLA camera watched. CARLA already dips to 24 fps alone, so stop Fleet only for a sustained drop. Leave `carla-sim.service` and `carla-worker.service` running.
 - Mint a JWT scoped to publish `fleet` and subscribe to `viewer/fleet` only, and keep it in the mode `0600` env file.
 - The host allows no agent sessions: deploy over SSH.
-- Update the "Production cutover" section of `fleet/README.md`, which still forbids a home host.
+- Update the "Production cutover" section of `fleet/README.md`, which still forbids a home host and leaves the service running after a failed check. On `nixos`, a failed `remote-smoke` stops Fleet.
 
 Context:
 - [PR #97](https://github.com/moq-dev/demos/pull/97) passed dual-GPU acceptance (AMD RX 9070 sustains 16 agents / 32 cameras @ 30.0 fps; NVIDIA RTX 3070 Ti passes with `FLEET_ENCODER_PAIRS=2` while sharing the card with live CARLA) and installed `fleet/systemd/fleet-worker.service` + the Nix OCI image (`just fleet image`), but the service has not been deployed live to `cdn.kixel.ai` yet and NVIDIA has not been measured without CARLA.

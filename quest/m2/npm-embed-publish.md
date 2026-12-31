@@ -15,8 +15,6 @@ Decided 2026-12-30 (maintainer, `/quest-plan` 24h audit):
 Decided 2026-12-31 (maintainer, `/quest-run`):
 - ✅ An agent may publish the `0.0.0` placeholders and register the five Trusted Publishers once signed in to npm. This does not authorize releasing real versions.
 
-Do that setup no more than about 48 hours before the first release: `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange has validated.
-
 ### 1. OIDC release workflow (`.github/workflows/release-js.yml`), `shared/release.ts`, and alerting
 
 Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/release.ts`, and `moq-dev/moq/js/common/propagation.ts`:
@@ -39,6 +37,8 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 - **Pre-merge (in the PR):** Run `just ci`, `shared/release.ts` unit tests (`Manual` clock), `DRY_RUN=true just release-js`, and `just check-pack-consumer` (including `nix develop .#web --command wrangler deploy --dry-run` on `@moq/demo-voice/worker`).
 - **Release cut & live readback (immediately after merging to `main`):**
+  - **Trusted Publishers:** Register `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet` and `@moq/demo-stage` for repository `moq-dev/demos`, workflow `release-js.yml` and environment `npm`. If npm needs the packages to exist first, publish a `0.0.0` placeholder for each and immediately revoke the bootstrap token. Do this only once the maintainer is ready to release: `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange validates within about 48 hours.
+  - The maintainer approves the first release before anyone pushes `release`, since that publishes real versions.
   - Fast-forward/push the protected `release` branch to `main` to trigger `.github/workflows/release-js.yml` in the `npm` environment via OIDC, and wait for the publish run to succeed.
   - Verify `npm view @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage version` (and `bun info`) all resolve the published versions with provenance attestations.
   - Install all five packages directly from npm (no `file:` tarballs, no workspace symlinks) in a clean disposable Vite + Wrangler project outside this repo and verify single-instance `@moq/net` resolution in the lockfile, strict `tsc --noEmit`, Vite + `bun build` browser bundles, `/assets/` worklet/WASM hosting, and `nix develop .#web --command wrangler deploy --dry-run` bundling `@moq/demo-voice/worker` (`/voice/token`).
@@ -55,7 +55,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 ## Waiting
 
-- Maintainer (action): Sign in to npmjs.com in the shared Chrome with an account that can publish to `@moq`, so an agent can finish this setup, or do it yourself. Register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
+- Maintainer (action): Sign in to npmjs.com in the shared Chrome with an account that can publish to `@moq`. Check: `https://www.npmjs.com/settings/moq/packages` opens there without a login page.
 
 ## Required
 
