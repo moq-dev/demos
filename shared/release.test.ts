@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import { baseline, checkDependencies, preflight, publishAllowed } from "./release.ts";
@@ -28,7 +28,15 @@ test("preflight refuses downgrades and changed integrity", () => {
 
 test("preflight skips an unchanged version whose packed sibling range moved", () => {
 	const previous = new Map([[candidate.name, candidate.version]]);
-	expect(preflight([candidate], previous, () => "sha512-other")).toEqual({});
+	const log = spyOn(console, "log").mockImplementation(() => {});
+	try {
+		expect(preflight([candidate], previous, () => candidate.integrity)).toEqual({});
+		expect(log).not.toHaveBeenCalled();
+		expect(preflight([candidate], previous, () => "sha512-other")).toEqual({});
+		expect(log.mock.calls.join()).toContain("::warning::Skipping @moq/demo-ui@1.0.0");
+	} finally {
+		log.mockRestore();
+	}
 });
 
 test("baseline skips a package added since the last release but refuses an unreadable base", () => {

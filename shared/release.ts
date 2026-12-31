@@ -72,7 +72,12 @@ export function preflight(
 		}
 		if (typeof published !== "string" || !published) throw new Error(`Missing registry integrity for ${spec}`);
 		// Bumping @moq/demo-ui rewrites the sibling range packed into unchanged dependents.
-		if (old === version) continue;
+		// A forgotten bump looks the same, so say so in the run's annotations.
+		if (old === version) {
+			if (published !== integrity)
+				console.log(`::warning::Skipping ${spec}: its contents differ from npm but its version was not bumped`);
+			continue;
+		}
 		if (published !== integrity)
 			throw new Error(`Cannot publish ${spec}: registry integrity ${published} differs from ${integrity}`);
 		console.log(`Already published identical ${spec}`);
