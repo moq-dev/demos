@@ -39,7 +39,8 @@
 	"scripts": {
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test.",
-		"build:pkg": "bun ../package.ts"
+		"build:pkg": "bun ../package.ts",
+		"release": "bun ../release.ts"
 	},
 	"dependencies": {
 		"@moq/clock": "^0.22.1",

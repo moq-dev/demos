@@ -37,7 +37,8 @@
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test.",
 		"smoke": "bun run smoke.ts",
-		"build:pkg": "bun ../../shared/package.ts"
+		"build:pkg": "bun ../../shared/package.ts",
+		"release": "bun ../../shared/release.ts"
 	},
 	"dependencies": {
 		"@moq/clock": "^0.22.1",

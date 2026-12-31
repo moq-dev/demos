@@ -124,6 +124,13 @@ check-pack *args: _check-js-deps
 check-pack-consumer *args: _check-js-deps
     bun shared/pack-smoke.ts --consumer "$@"
 
+# Run the complete pre-publish gate, then pack and validate the five npm embeds.
+# Publishing remains a dry run unless DRY_RUN=false is set by the protected
+# release workflow.
+release-js: _check-js-deps
+    just ci
+    bun shared/release.ts
+
 # Rust workspace + shared GPU bridge checks.
 check-rs:
     cargo fmt --check

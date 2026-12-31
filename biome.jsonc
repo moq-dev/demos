@@ -111,6 +111,7 @@
 				"sites/pub/src/**/*.ts",
 				"sites/watch/src/**/*.ts",
 				"shared/ui/src/**/*.ts",
+				"shared/release.ts",
 				"shared/test/embed-contract.ts",
 				"shared/test/test-dom.ts",
 				"shared/test/test.ts",

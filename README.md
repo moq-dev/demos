@@ -49,6 +49,22 @@ In Hang, use `*.dom.test.ts` or `*.dom.test.tsx` for isolated tests that also ne
 
 All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI rather than a `moq` git submodule. [`moq.dev`](https://github.com/moq-dev/moq.dev) mounts `@moq/demo-boy`, `@moq/demo-carla`, and `@moq/demo-voice` from this repository as a git submodule.
 
+### Installing embeds from npm
+
+After the embed release is available, a host may install the published packages
+directly instead of adding this repository as a submodule:
+
+```sh
+bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
+```
+
+Use a single host lockfile and verify that `@moq/net` has one resolved entry,
+with no workspace links or duplicate copies. Browser builds must publish the
+media assets under `/assets/`. Voice deployments must bundle
+`@moq/demo-voice/worker` at `/voice/token` and configure the element's `url` and
+`site-key` attributes. The complete embed contract, including the git-submodule
+workflow and asset setup, is in [`shared/ui/EMBED.md`](shared/ui/EMBED.md).
+
 See [`VISION.md`](VISION.md) for scope and principles, and [Embedding a demo](shared/ui/EMBED.md) to mount a demo on your own page.
 
 ## License

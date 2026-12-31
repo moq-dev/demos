@@ -42,7 +42,8 @@
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --conditions=browser --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --conditions=browser --isolate .isolated.test.",
 		"smoke": "bun run smoke.ts",
-		"build:pkg": "bun ../shared/package.ts"
+		"build:pkg": "bun ../shared/package.ts",
+		"release": "bun ../shared/release.ts"
 	},
 	"dependencies": {
 		"@moq/auth": "^0.22.1",
