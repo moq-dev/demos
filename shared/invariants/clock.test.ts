@@ -23,6 +23,7 @@ const locked = [
 	"hang/app/src/room/space.ts",
 	"pointcloud/web/src/embed.ts",
 	"shared/ui/src/control.ts",
+	"shared/release.ts",
 	"shared/test/embed-contract.ts",
 	"shared/test/test-dom.ts",
 	"shared/test/test.ts",

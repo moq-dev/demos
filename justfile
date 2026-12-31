@@ -124,6 +124,13 @@ check-pack *args: _check-js-deps
 check-pack-consumer *args: _check-js-deps
     bun shared/pack-smoke.ts --consumer "$@"
 
+# Run the complete pre-publish gate, then pack and validate the five npm embeds.
+# Publishing remains a dry run unless DRY_RUN=false is set by the protected
+# release workflow.
+release-js: _check-js-deps
+    just ci
+    bun shared/release.ts
+
 # Rust workspace + shared GPU bridge checks.
 check-rs:
     cargo fmt --check
@@ -145,7 +152,7 @@ check-js: _check-js-deps
     source shared/jobs.sh
     run_job biome bunx biome check .
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
-    run_job package-test bun test --only-failures shared/package.test.ts
+    run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
     run_job shared-typecheck bunx tsc -p shared/test/tsconfig.json
     run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
