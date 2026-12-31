@@ -65,7 +65,8 @@ A new engine or worker compiles for a long time, which costs CARLA frames. Build
 x86_64 Linux host and `nix copy --to ssh://nixos` the result first.
 
 If the smoke fails or CARLA stays below 29 fps for several minutes, stop Fleet with `just fleet service-disable`. To roll
-back, check out the noted commit, then build and restart again. The relay credential lives in
+back, check out the noted commit, build it and run `just fleet service-enable`. Run `git switch main`
+before the next update. The relay credential lives in
 `~/.config/moq/fleet.env`, described below, and expires on 2027-12-31.
 
 Measured on 2026-12-31 over 5.5 minutes, with six remote smokes: CARLA stayed at 30.0 fps (minimum
