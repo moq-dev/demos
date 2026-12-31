@@ -20,6 +20,7 @@ Implementation guidance:
   - Remove `[workspace]` from `shared/gpu-bridge/Cargo.toml`, delete `shared/gpu-bridge/Cargo.lock`, move `"shared/gpu-bridge"` from `exclude` into `members` in root `Cargo.toml`, remove the obsolete `/shared/gpu-bridge` Cargo entry from `.github/dependabot.yml`, and update `.github/workflows/check.yml` (dropping `shared/gpu-bridge/target` cache path) and `justfile` (`check-rs` / `fix` no longer need separate `gpu-bridge` fmt/clippy/test calls once covered by `--workspace`).
 - **Prune docs & guidelines:**
   - Update `AGENTS.md` (delete the temporary CARLA freeze bullet), `VISION.md` (remove `retiring carla/` and CARLA appliance note), `README.md`, `shared/README.md`, `shared/ui/EMBED.md`, `fleet/README.md` (CARLA caveats in the NVIDIA results), `flake.nix` (`description`), and `fleet/build/default.nix` (build `gpu-bridge` from the root workspace and `Cargo.lock`).
+- **Solo NVIDIA measurement:** Over SSH on `nixos` (no agent sessions there), stop and disable `carla-sim.service` and `carla-worker.service`. Stop the live Fleet unit, run `just fleet acceptance`, and restart Fleet afterwards. Record the result in `fleet/README.md`, and only then raise `FLEET_ENCODER_PAIRS` above `2` to the measured ceiling.
 - **Verification:** Run `just ci` and (on Linux GPU host) `just fleet-bridge-gpu` to confirm Godot Fleet's v2 bridge builds and passes cleanly from the unified workspace.
 
 ## Waiting
