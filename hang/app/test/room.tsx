@@ -117,6 +117,9 @@ const gl = canvas.context.peek()?.gl;
 const lose = gl?.getExtension("WEBGL_lose_context");
 if (!lose) throw new Error("Missing WEBGL_lose_context");
 const local = new Local({ connection, identity: Moq.Path.from(params.get("name") ?? "") });
+// Two pages each encoding 720p twice in software fall seconds behind on a small CI runner. Every fake camera
+// delivers this size natively, and no check here depends on the picture's size.
+local.webcam.constraints.set({ width: { ideal: 320 }, height: { ideal: 240 } });
 const room = new Room({ connection, canvas, local });
 // What a stream of frames has delivered, timing its first in milliseconds from when we began reading.
 type Delivery = { frames: number; first?: number; ended?: string };
@@ -184,6 +187,15 @@ function camera() {
 		),
 	};
 }
+// Chromium before 160 drops a camera frame unclosed when its track stops mid-delivery, and withholds that camera's
+// new frames once a few pile up, until garbage collection (https://github.com/moq-dev/moq/issues/14628). Collect
+// before reopening one, so the browser's leak can't stand in for ours: `open` holds our own frames strongly, so
+// collection can't hide one. Delete this once quest/m2/hang/camera-reopen-fix.md lands.
+function collect() {
+	const { gc } = window as unknown as { gc?: () => void };
+	if (!gc) throw new Error("Launch Chromium with --js-flags=--expose-gc");
+	gc();
+}
 let disposeControls: (() => void) | undefined;
 if (params.has("controls")) {
 	await import("../index.css");
@@ -202,12 +214,14 @@ const harness = {
 		decoding = next;
 	},
 	camera(enabled: boolean) {
+		if (enabled) collect();
 		Settings.camera.enabled.set(enabled);
 	},
 	share() {
 		local.core.screen.enabled.set(true);
 	},
 	device(id: string) {
+		collect();
 		Settings.camera.device.set(id);
 	},
 	motion() {

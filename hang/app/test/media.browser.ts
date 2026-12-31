@@ -83,7 +83,13 @@ const FAKE_MEDIA = [
 	"--autoplay-policy=no-user-gesture-required",
 ];
 
-const SWIFTSHADER = [...FAKE_MEDIA, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const SWIFTSHADER = [
+	...FAKE_MEDIA,
+	"--use-angle=swiftshader",
+	"--enable-unsafe-swiftshader",
+	// The room page collects garbage before it reopens a camera.
+	"--js-flags=--expose-gc",
+];
 const DEFAULT: string[] = [];
 
 // These tests run serially, grouped by launch flags. Keep only one GPU process alive.
