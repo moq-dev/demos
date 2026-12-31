@@ -2,6 +2,7 @@ import { Duration } from "@moq/clock";
 import { LeaseClient, type Stamp } from "@moq/demo-ui/control";
 import * as Moq from "@moq/net";
 import type { AgentKind, ControlInput } from "./schemas.ts";
+import { mapTouch, type TouchControl } from "./touch.ts";
 /** What the pilot asks for. Positive is forward, right, up, and clockwise. */
 export interface HeldControls {
 	forward: number;
@@ -124,6 +125,7 @@ export class FleetControl {
 	readonly held = new Moq.Signals.Signal<ReadonlySet<string>>(new Set());
 	readonly #props: FleetControlProps;
 	#pad?: HeldControls;
+	#touch?: HeldControls;
 	// Pads seen at rest since the last claim, so one stuck deflected cannot claim an agent again and again.
 	readonly #centered = new Set<number>();
 	#estop?: boolean;
@@ -146,7 +148,7 @@ export class FleetControl {
 		this.viewer = this.publisher.viewer;
 	}
 	current(): HeldControls {
-		return this.#pad ?? mapKeyboard(this.#props.kind.peek(), this.held.peek());
+		return this.#touch ?? this.#pad ?? mapKeyboard(this.#props.kind.peek(), this.held.peek());
 	}
 	start(): void {
 		this.publisher.start();
@@ -167,7 +169,14 @@ export class FleetControl {
 	clear(): void {
 		this.held.set(new Set());
 		this.#pad = undefined;
+		this.#touch = undefined;
 		if (this.publisher.viewer.peek()) this.publisher.send({ held: false });
+	}
+	setTouch(controls: ReadonlySet<TouchControl>): void {
+		if (this.#spectator) return;
+		this.#touch = controls.size ? mapTouch(this.#props.kind.peek(), controls) : undefined;
+		if (this.#touch && !isNeutral(this.#touch)) this.publisher.start();
+		this.publisher.send({ held: this.#touch !== undefined || this.#pad !== undefined || this.held.peek().size > 0 });
 	}
 	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
 	setGamepads(pads: readonly (Gamepad | null)[]): void {
@@ -187,6 +196,7 @@ export class FleetControl {
 	}
 	estop(active: boolean): void {
 		if (this.#spectator) return;
+		this.clear();
 		this.#estop = active ? true : undefined;
 		this.publisher.start();
 		this.publisher.send({
@@ -195,10 +205,12 @@ export class FleetControl {
 		});
 	}
 	respawn(): void {
+		this.clear();
 		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "respawn", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 	}
 	release(): void {
+		this.clear();
 		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "release", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 		this.publisher.stop();
@@ -209,6 +221,9 @@ export class FleetControl {
 		if (!value) return;
 		this.publisher.stop();
 		this.clear();
+	}
+	isSpectator(): boolean {
+		return this.#spectator;
 	}
 	/** The latest control RTT of this lease. Status repeats an echo until a newer command arrives. */
 	rtt(sequence: number, sentMs?: number): number | undefined {

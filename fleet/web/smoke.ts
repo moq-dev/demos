@@ -28,12 +28,26 @@ export const patrolling = (agent: FleetAgent) => agent.lease.mode === "autonomou
 
 export async function openViewer(browser: Browser, site: string, relay: string): Promise<Page> {
 	const page = await openPage(browser, site);
+	await checkNarrowLayout(page);
 	await page.evaluate((relay) => {
 		const element = document.querySelector("moq-fleet");
 		element?.setAttribute("url", relay);
 		element?.removeAttribute("compact");
 	}, relay);
 	return page;
+}
+
+/** A 320px embed must stay within its host when the map and HUD are present. */
+export async function checkNarrowLayout(page: Page): Promise<void> {
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.waitForFunction(() => document.querySelector("moq-fleet")?.shadowRoot?.querySelector(".board"));
+	const layout = await page.evaluate(() => {
+		const element = document.querySelector("moq-fleet");
+		const board = element?.shadowRoot?.querySelector<HTMLElement>(".board");
+		return { host: element?.getBoundingClientRect().width ?? 0, board: board?.scrollWidth ?? 0 };
+	});
+	assert(layout.host >= 320, `fleet host is only ${layout.host}px wide`);
+	assert(layout.board <= layout.host + 1, `fleet overflows narrow embed by ${layout.board - layout.host}px`);
 }
 
 export const hud = (page: Page) => page.locator(".fleet-hud");

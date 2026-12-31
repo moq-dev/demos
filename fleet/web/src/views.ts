@@ -3,6 +3,7 @@ import { create } from "@moq/demo-ui/dom";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
 import { leaseState } from "./schemas.ts";
+import { type TouchControl, TouchControls } from "./touch.ts";
 
 function gamepads(): readonly (Gamepad | null)[] {
 	try {
@@ -71,6 +72,7 @@ export class PovView {
 		controller.setCanvas(canvas);
 		const hud = create("output", { className: "fleet-hud" });
 		const controls = create("div", { className: "fleet-actions" });
+		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
 		const effect = new Moq.Signals.Effect();
 		// E-Stop and Resume claim the focused agent. The others only act on a claim.
 		for (const [label, action, claimed] of [
@@ -87,7 +89,53 @@ export class PovView {
 			});
 			controls.append(button);
 		}
-		this.element.append(hud, controls);
+		this.element.append(hud, controls, touchHost);
+		const touchButton = (label: string, value: TouchControl, group: string) => {
+			const button = create("button", {
+				type: "button",
+				textContent: label,
+				attributes: { "aria-label": label, "aria-pressed": "false" },
+			});
+			button.dataset.touch = value;
+			button.dataset.touchGroup = group;
+			return button;
+		};
+		const left = create("div", { className: "fleet-touch-pad fleet-touch-pad--left" });
+		const right = create("div", { className: "fleet-touch-pad fleet-touch-pad--right" });
+		left.append(
+			touchButton("Left", "left", "steer"),
+			touchButton("Right", "right", "steer"),
+			touchButton("Forward", "forward", "steer"),
+			touchButton("Reverse", "reverse", "steer"),
+		);
+		right.append(
+			touchButton("Forward", "forward", "pedal"),
+			touchButton("Reverse", "reverse", "pedal"),
+			touchButton("Brake", "brake", "pedal"),
+			touchButton("Up", "up", "altitude"),
+			touchButton("Down", "down", "altitude"),
+			touchButton("Yaw left", "yaw-left", "yaw"),
+			touchButton("Yaw right", "yaw-right", "yaw"),
+		);
+		touchHost.append(left, right);
+		let touchControl = controller.control.peek();
+		const touch = new TouchControls({
+			container: touchHost,
+			canDrive: () => !controller.control.peek()?.isSpectator(),
+			onChange: (held) => controller.control.peek()?.setTouch(held),
+		});
+		for (const button of controls.querySelectorAll("button")) effect.event(button, "click", () => touch.clear());
+		effect.cleanup(() => touch.dispose());
+		effect.run((inner) => {
+			const focused = inner.get(controller.focused);
+			const control = inner.get(controller.control);
+			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
+			touchHost.dataset.kind = agent?.kind ?? "none";
+			if (control !== touchControl || control?.isSpectator() || agent?.cameras[0]?.video_state === "unavailable") {
+				touch.clear();
+				touchControl = control;
+			}
+		});
 		const latency = new Moq.Signals.Signal(millis(undefined));
 		effect.interval(() => latency.set(millis(controller.videoLatency())), POLL);
 		effect.run((inner) => {
