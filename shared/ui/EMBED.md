@@ -103,9 +103,30 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 ## Host build
 
+### Use published npm packages
+
+A host can install the five published npm packages (`@moq/demo-ui` and the four active demo embeds) without a git submodule:
+
+```sh
+bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
+```
+
+Import the same `./element` and `./embed` subpaths shown above. Keep one lockfile
+for the host and inspect it after every update. There must be one resolved
+`@moq/net` entry shared by `@moq/demo-ui` and the demo packages, with no linked
+workspace copies. Under a strict CSP that disallows `blob:` worklets, the host
+also owns the `/assets/` deployment: configure the `@moq/watch` and
+`@moq/publish` asset helpers before mounting an element and serve the generated
+files from the origin's `/assets/` path as described below.
+
+Voice hosts also need to deploy `@moq/demo-voice/worker` at `/voice/token`, pass
+the `url` and `site-key` attributes, and keep the Turnstile and Worker routes on
+the same origin. A Wrangler dry run should include that Worker before a host
+release.
+
 ### Use a git submodule
 
-Hosts such as moq.dev and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline` and `?raw` imports.
+Hosts such as moq.dev and kixel.ai can alternatively pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline` and `?raw` imports.
 
 ```sh
 git submodule add https://github.com/moq-dev/demos.git demos
@@ -128,26 +149,6 @@ Add `shared/ui` and the demos you use to the host's workspace. For example, merg
 Run `bun install` once at the host root and commit the host lockfile with the submodule pin. A separate install inside `demos/` can give the elements a second copy of `@moq/net`. A lent `Moq.Connection` must come from the same module instance the element uses.
 
 If the host also pins `moq/` as a submodule, include its JS packages in that same workspace (for example, `moq/js/net` and `moq/js/signals`). Use `workspace:*` for the host's direct dependencies and align the submodule revisions so the local versions satisfy the demos' `@moq/*` ranges. Check the lockfile for duplicate resolutions after each update. In particular, `@moq/net` must resolve to the same file from the host, `demos/shared/ui`, and the demo.
-
-### Use published npm packages
-
-A host can install the five published embeds without a git submodule:
-
-```sh
-bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
-```
-
-Import the same `./element` and `./embed` subpaths shown above. Keep one lockfile
-for the host and inspect it after every update. There must be one resolved
-`@moq/net` entry shared by `@moq/demo-ui` and the demo packages, with no linked
-workspace copies. The host still owns the `/assets/` deployment. Configure the
-`@moq/watch` and `@moq/publish` asset helpers before mounting an element and
-serve the generated files from the origin's `/assets/` path as described below.
-
-Voice hosts also need to deploy `@moq/demo-voice/worker` at `/voice/token`, pass
-the `url` and `site-key` attributes, and keep the Turnstile and Worker routes on
-the same origin. A Wrangler dry run should include that Worker before a host
-release.
 
 ### Host media under a strict CSP
 

@@ -7,7 +7,7 @@ Fix the Vulkan external-copy acquire barrier stage hazard and `Camera` / `Comman
 ## Plan
 
 Settled decisions (2026-12-31, orchestrator `/quest-plan` bug hunt):
-- ✅ Keep `carla/include/carla_bridge.h`, `shared/gpu-bridge/src/ffi/carla.rs`, and the standalone `shared/gpu-bridge` Cargo workspace untouched per the temporary CARLA freeze (`AGENTS.md`), scoping all FFI/Vulkan fixes strictly to v2 (`gpu_bridge.h`, `shared/gpu-bridge/src/{lib,server,stream}.rs`, and `fleet/build/`) (rejected: touching frozen CARLA v1 before `quest/m2/retire-carla.md`).
+- ✅ Keep `carla/include/carla_bridge.h`, `shared/gpu-bridge/src/ffi/carla.rs`, and the standalone `shared/gpu-bridge` Cargo workspace untouched per the temporary CARLA freeze (`shared/gpu-bridge/AGENTS.md`), scoping all FFI/Vulkan fixes strictly to v2 (`gpu_bridge.h`, `shared/gpu-bridge/src/{lib,server,stream}.rs`, and `fleet/build/`) (rejected: touching frozen CARLA v1 before `quest/m2/retire-carla.md`).
 - ✅ Tag or distinguish `Demand` replies from unsolicited `Readmit` / `Detach` status events (or serialize status transitions cleanly) while keeping protocol version `1` decodable by CARLA (`carla/sim/moq_carla_sim/bridge.py:226`) and emitting `Event::Status` only when `state.limited()` so CARLA's unlimited Python client (`bridge.py:177-178`) never receives an unknown event (rejected: bumping `Hello(1)` or emitting `Status` on unlimited bridges before `quest/m2/retire-carla.md`).
 
 Implementation guidance:
