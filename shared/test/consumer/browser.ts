@@ -10,7 +10,6 @@ import * as UI from "@moq/demo-ui";
 import * as Control from "@moq/demo-ui/control";
 import * as DOM from "@moq/demo-ui/dom";
 import { EmbedElement } from "@moq/demo-ui/embed";
-import Voice from "@moq/demo-voice";
 import * as Cat from "@moq/demo-voice/cat";
 import VoiceElement from "@moq/demo-voice/element";
 import * as Session from "@moq/demo-voice/embed";
@@ -42,11 +41,6 @@ export function exercise() {
 			el.connection = undefined;
 			if (el.connection !== own) throw new Error("Failed to release");
 		}
-		const configured = Voice({ url, siteKey: "example" });
-		if (configured.url?.href !== url || configured.siteKey !== "example" || Voice().url)
-			throw new Error("Voice options");
-		const lent = Voice({ connection, url: "invalid" });
-		if (lent.connection !== connection || lent.url) throw new Error("Voice connection precedence");
 	} finally {
 		close();
 	}

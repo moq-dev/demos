@@ -52,9 +52,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 - Maintainer (action): Register npmjs.com Trusted Publisher (OIDC) entries under the `@moq` org for `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` pointing to repository `moq-dev/demos`, workflow `release-js.yml`, and environment `npm`. If npmjs requires packages to exist before configuring Trusted Publishers, publish a one-time `0.0.0` placeholder for each (below the real `0.1.0`/`0.2.0` package versions) and immediately revoke the bootstrap token. Check: npmjs Trusted Publisher settings for all five packages list `moq-dev/demos` / `release-js.yml` / `npm`.
 
-## Required
 
-- [Clean up @moq/demo-voice pre-publish API surface](/quest/m2/voice-pre-publish-cleanup.md) - drop the Astro Cat SSR shim (`#123`) and unused `"."` root export before publishing `@moq/demo-voice@0.1.0`
 
 ## Closes
 

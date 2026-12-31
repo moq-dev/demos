@@ -191,11 +191,7 @@ async function stage() {
 		configFile: false,
 		publicDir: false,
 		envDir: false,
-		define: {
-			"import.meta.env.PUBLIC_VOICE_PROJECT": "undefined",
-			"import.meta.env.PUBLIC_VOICE_RELAY_URL": "undefined",
-			"import.meta.env.PUBLIC_TURNSTILE_SITE_KEY": "undefined",
-		},
+		define: {},
 		build: {
 			outDir: "pkg",
 			target: "esnext",
