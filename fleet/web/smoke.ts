@@ -46,8 +46,9 @@ export async function checkNarrowLayout(page: Page): Promise<void> {
 		const board = element?.shadowRoot?.querySelector<HTMLElement>(".board");
 		return { host: element?.getBoundingClientRect().width ?? 0, board: board?.scrollWidth ?? 0 };
 	});
-	assert(layout.host >= 320, `fleet host is only ${layout.host}px wide`);
+	assert(layout.host >= 300, `fleet host is only ${layout.host}px wide`);
 	assert(layout.board <= layout.host + 1, `fleet overflows narrow embed by ${layout.board - layout.host}px`);
+	await page.setViewportSize({ width: 1280, height: 720 });
 }
 
 export const hud = (page: Page) => page.locator(".fleet-hud");

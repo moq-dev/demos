@@ -121,7 +121,11 @@ export class PovView {
 		let touchControl = controller.control.peek();
 		const touch = new TouchControls({
 			container: touchHost,
-			canDrive: () => !controller.control.peek()?.isSpectator(),
+			canDrive: () => {
+				const control = controller.control.peek();
+				const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
+				return Boolean(control && !control.isSpectator() && agent?.cameras[0]?.video_state !== "unavailable");
+			},
 			onChange: (held) => controller.control.peek()?.setTouch(held),
 		});
 		for (const button of controls.querySelectorAll("button")) effect.event(button, "click", () => touch.clear());

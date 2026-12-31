@@ -142,6 +142,7 @@ export class FleetControl {
 				// The server clears estop with the lease, so the next claim must not repeat it.
 				this.#estop = undefined;
 				this.#pad = undefined;
+				this.#touch = undefined;
 				this.#centered.clear();
 			},
 		});
@@ -174,8 +175,9 @@ export class FleetControl {
 	}
 	setTouch(controls: ReadonlySet<TouchControl>): void {
 		if (this.#spectator) return;
+		const previous = this.#touch;
 		this.#touch = controls.size ? mapTouch(this.#props.kind.peek(), controls) : undefined;
-		if (this.#touch && !isNeutral(this.#touch)) this.publisher.start();
+		if (this.#touch && !isNeutral(this.#touch) && (!previous || isNeutral(previous))) this.publisher.start();
 		this.publisher.send({ held: this.#touch !== undefined || this.#pad !== undefined || this.held.peek().size > 0 });
 	}
 	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
