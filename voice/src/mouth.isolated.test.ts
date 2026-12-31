@@ -172,6 +172,7 @@ test("a player that disconnected its audio graph first leaves the cat at rest", 
 		await connected.promise;
 		expect(mouth()).toBe("rest");
 		const now = performance.now();
+		frame?.(now);
 		frame?.(now + 1000);
 		expect(mouth()).toBe("big-d");
 		voice.set(undefined);
@@ -181,4 +182,206 @@ test("a player that disconnected its audio graph first leaves the cat at rest", 
 	} finally {
 		dispose();
 	}
+});
+
+/** Every frame the cat schedules, run by hand, with a switchable OS motion setting and a loud voice. */
+async function loopRig() {
+	const { hideTab } = await import("../../shared/test/test-dom.ts");
+	const { stubGlobals } = await import("../../shared/test/test.ts");
+	const { Signal } = await import("@moq/signals");
+	const { mountCat } = await import("./cat.ts");
+	const pending = new Map<number, FrameRequestCallback>();
+	let scheduled = 0;
+	let now = 1000;
+	const reduce = Object.assign(new EventTarget(), { matches: false });
+	const globals = stubGlobals({
+		requestAnimationFrame(next: FrameRequestCallback) {
+			pending.set(++scheduled, next);
+			return scheduled;
+		},
+		cancelAnimationFrame(id: number) {
+			pending.delete(id);
+		},
+		matchMedia: () => reduce,
+		AnalyserNode: class {
+			fftSize = 1024;
+			frequencyBinCount = 512;
+			context = { sampleRate: 48_000 };
+			getFloatTimeDomainData(samples: Float32Array) {
+				samples.fill(1);
+			}
+			getFloatFrequencyData(bins: Float32Array) {
+				bins.fill(-40);
+			}
+		},
+	});
+	const root = document.documentElement;
+	const container = document.createElement("div");
+	const voice = new Signal<AudioNode | undefined>(undefined);
+	const disposers: (() => void)[] = [];
+	return {
+		pending,
+		reduce,
+		voice,
+		container,
+		hideTab,
+		node: { connect() {}, disconnect() {} } as unknown as AudioNode,
+		scheduled: () => scheduled,
+		mount(babble = false) {
+			const dispose = mountCat(container, { voice, babble });
+			disposers.push(dispose);
+			return dispose;
+		},
+		/** Run the pending frame `ms` after the last one. */
+		step(ms = 100) {
+			now += ms;
+			const frames = [...pending.values()];
+			pending.clear();
+			for (const frame of frames) frame(now);
+		},
+		still(on: boolean) {
+			root.classList.toggle("still", on);
+			document.dispatchEvent(new Event("motion"));
+		},
+		/** Let signal effects run. */
+		settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
+		mouth: () => container.querySelector("g[visibility=visible]")?.getAttribute("data-mouth"),
+		blinking: () => container.querySelector("svg > g")?.hasAttribute("transform"),
+		[Symbol.dispose]() {
+			for (const dispose of disposers) dispose();
+			root.classList.remove("still");
+			hideTab(false);
+			globals[Symbol.dispose]();
+		},
+	};
+}
+
+test("a cat mounted paused schedules nothing until motion resumes", async () => {
+	using rig = await loopRig();
+	rig.still(true);
+	rig.mount(true);
+	await rig.settle();
+	expect(rig.scheduled()).toBe(0);
+	rig.still(false);
+	expect(rig.pending.size).toBe(1);
+	rig.still(false);
+	rig.still(false);
+	expect(rig.pending.size).toBe(1);
+	expect(rig.scheduled()).toBe(1);
+});
+
+test("pausing cancels the pending frame, shuts the mouth, and opens the eyes", async () => {
+	using rig = await loopRig();
+	rig.mount(true);
+	// The first phrase starts with a breath of at most 2.2 s, and the first blink is at 2.5 s.
+	rig.step();
+	for (let i = 0; i < 24; i++) rig.step();
+	rig.step();
+	expect(rig.blinking()).toBe(true);
+	for (let i = 0; i < 100 && rig.mouth() === "rest"; i++) rig.step();
+	expect(rig.mouth()).not.toBe("rest");
+	rig.still(true);
+	expect(rig.pending.size).toBe(0);
+	expect(rig.mouth()).toBe("rest");
+	expect(rig.blinking()).toBe(false);
+
+	// The pause does not count toward the next blink.
+	rig.still(false);
+	rig.step(60_000);
+	expect(rig.blinking()).toBe(false);
+	rig.step(2500);
+	expect(rig.blinking()).toBe(true);
+	rig.still(true);
+	expect(rig.blinking()).toBe(false);
+});
+
+test("the OS reduced-motion setting stops and restarts the loop", async () => {
+	using rig = await loopRig();
+	rig.mount();
+	for (const matches of [true, false]) {
+		rig.reduce.matches = matches;
+		rig.reduce.dispatchEvent(new Event("change"));
+		expect(rig.pending.size).toBe(matches ? 0 : 1);
+	}
+});
+
+test("a paused cat lip-syncs to a voice, then settles and stops", async () => {
+	using rig = await loopRig();
+	rig.still(true);
+	rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	expect(rig.pending.size).toBe(1);
+	rig.step();
+	rig.step();
+	expect(rig.mouth()).toBe("big-d");
+
+	rig.voice.set(undefined);
+	await rig.settle();
+	expect(rig.pending.size).toBe(1);
+	let frames = 0;
+	while (rig.pending.size && frames < 60) {
+		rig.step(1000 / 60);
+		frames++;
+	}
+	expect(frames).toBeGreaterThan(1);
+	expect(frames).toBeLessThan(60);
+	expect(rig.mouth()).toBe("rest");
+});
+
+test("a hidden tab stops the loop, voice or not, and showing it resumes without a jump", async () => {
+	using rig = await loopRig();
+	rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	rig.step();
+	rig.hideTab(true);
+	expect(rig.pending.size).toBe(0);
+	rig.hideTab(false);
+	expect(rig.pending.size).toBe(1);
+	rig.step(60_000);
+	expect(rig.mouth()).toBe("rest");
+	rig.step();
+	expect(rig.mouth()).toBe("big-d");
+
+	rig.hideTab(true);
+	rig.voice.set(undefined);
+	rig.still(true);
+	await rig.settle();
+	rig.hideTab(false);
+	expect(rig.pending.size).toBe(0);
+	expect(rig.mouth()).toBe("rest");
+});
+
+test("disposing a talking cat leaves no frame or listener behind", async () => {
+	using rig = await loopRig();
+	const dispose = rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	rig.step();
+	rig.step();
+	dispose();
+	await rig.settle();
+	const scheduled = rig.scheduled();
+	rig.still(true);
+	rig.still(false);
+	rig.hideTab(true);
+	rig.hideTab(false);
+	rig.reduce.dispatchEvent(new Event("change"));
+	expect(rig.pending.size).toBe(0);
+	expect(rig.scheduled()).toBe(scheduled);
+});
+
+test("removing the element stops its loop and reattaching restarts it once", async () => {
+	using rig = await loopRig();
+	const { default: Cat } = await import("./cat.ts");
+	const cat = Cat() as HTMLElement;
+	document.body.append(cat);
+	expect(rig.pending.size).toBe(1);
+	cat.remove();
+	expect(rig.pending.size).toBe(0);
+	document.body.append(cat);
+	expect(rig.pending.size).toBe(1);
+	cat.remove();
+	expect(rig.pending.size).toBe(0);
 });
