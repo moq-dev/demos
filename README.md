@@ -51,8 +51,8 @@ All demos consume published `moq-dev/moq` packages from crates.io, npm, and PyPI
 
 ### Installing embeds from npm
 
-After the embed release is available, a host may install the published packages
-directly instead of adding this repository as a submodule:
+A host can install the published packages directly instead of adding this
+repository as a submodule:
 
 ```sh
 bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage

@@ -131,8 +131,7 @@ If the host also pins `moq/` as a submodule, include its JS packages in that sam
 
 ### Use published npm packages
 
-After a release, a host can install the five published embeds without a git
-submodule:
+A host can install the five published embeds without a git submodule:
 
 ```sh
 bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
