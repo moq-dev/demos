@@ -57,10 +57,6 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 - Maintainer (action): Sign in to npmjs.com in the shared Chrome with an account that can publish to `@moq`. Check: `https://www.npmjs.com/settings/moq/packages` opens there without a login page.
 
-## Required
-
-- [Clean up @moq/demo-voice pre-publish API surface](/quest/m2/voice-pre-publish-cleanup.md) - drop the Astro Cat SSR shim (`#123`) and unused `"."` root export before publishing `@moq/demo-voice@0.1.0`
-
 ## Closes
 
 - [#89](https://github.com/moq-dev/demos/issues/89)
