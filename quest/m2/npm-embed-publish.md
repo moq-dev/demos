@@ -37,7 +37,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 
 - **Pre-merge (in the PR):** Run `just ci`, `shared/release.ts` unit tests (`Manual` clock), `DRY_RUN=true just release-js`, and `just check-pack-consumer` (including `nix develop .#web --command wrangler deploy --dry-run` on `@moq/demo-voice/worker`).
 - **Release cut & live readback (immediately after merging to `main`):**
-  - **Trusted Publishers:** Done 2026-12-31. `0.0.0` placeholders are on npm for all five packages, and each has a publisher for repository `moq-dev/demos`, workflow `release-js.yml` and environment `npm`; the bootstrap login is revoked. `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange validates within about 48 hours, so expect to register again: check with `npm trust list <package>`, then `npm trust github <package> --file release-js.yml --repository moq-dev/demos --environment npm --allow-publish`. That needs a maintainer's npm one-time password.
+  - **Trusted Publishers:** Done 2026-12-31. `0.0.0` placeholders are on npm for all five packages, and each has a publisher for repository `moq-dev/demos`, workflow `release-js.yml` and environment `npm`; the bootstrap login is revoked. `moq-dev/moq`'s release plan says npm expires a publisher that no OIDC exchange validates within about 48 hours, so expect to register again. Do it only after the maintainer approves the release, right before pushing `release`: check with `npm trust list <package>`, then `npm trust github <package> --file release-js.yml --repository moq-dev/demos --environment npm --allow-publish`. Both need a maintainer to approve an `npm login` with write access to `@moq`, plus a one-time password.
   - The maintainer approves the first release before anyone pushes `release`, since that publishes real versions.
   - Fast-forward/push the protected `release` branch to `main` to trigger `.github/workflows/release-js.yml` in the `npm` environment via OIDC, and wait for the publish run to succeed.
   - Verify `npm view @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage version` (and `bun info`) all resolve the published versions with provenance attestations.
@@ -46,7 +46,7 @@ Model on `moq-dev/moq/.github/workflows/release-js.yml`, `moq-dev/moq/js/common/
 ### 3. Documentation and downstream handoff
 
 - Update `shared/ui/EMBED.md` and `README.md` to document installing `@moq/demo-ui`, `@moq/demo-boy`, `@moq/demo-voice`, `@moq/demo-fleet`, and `@moq/demo-stage` from npm alongside git-submodule consumption, including single-instance `@moq/net` lockfile verification and `/assets/` + `/voice/token` setup.
-- Once all five packages resolve on npm:
+- Once the released versions of all five packages (not the `0.0.0` placeholders) resolve on npm:
   - Post a follow-up update on `moq-dev/moq.dev` (`moq-dev/moq.dev#455`, `moq-dev/moq.dev#460`, and `drop-demos-submodule`) noting:
     - `@moq/demo-ui` replaces `@moq-demos/ui`.
     - `@moq/demo-fleet` replaces `@moq/demo-carla` (no `@moq/demo-carla` is published; sequence `#455` before or with dropping the `demos` submodule), and `@moq/demo-stage` is published for `#460`.
