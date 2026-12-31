@@ -191,7 +191,6 @@ async function stage() {
 		configFile: false,
 		publicDir: false,
 		envDir: false,
-		define: {},
 		build: {
 			outDir: "pkg",
 			target: "esnext",

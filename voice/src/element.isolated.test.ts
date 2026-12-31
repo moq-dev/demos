@@ -162,6 +162,33 @@ test("a page that sets up no relay or site key offers no call", () => {
 	expect(el.shadowRoot?.querySelector("[role=status]")?.textContent).toContain("isn't set up");
 });
 
+test("the full layout runs off screen on a lent connection, with a transcript, and pausing clears it", () => {
+	const { connection, origin } = lend();
+	const el = new MoqVoice();
+	el.setAttribute("full", "");
+	el.siteKey = "test";
+	el.connection = connection;
+	document.body.append(el);
+	expect(el.compact).toBe(false);
+	expect(el.connection).toBe(connection);
+	expect(el.shadowRoot?.querySelector("[aria-label=Transcript]")).not.toBeNull();
+	expect(el.shadowRoot?.querySelectorAll(".transcript ul li")).toHaveLength(6);
+	expect(el.shadowRoot?.querySelector("moq-watch, moq-publish")).toBeNull();
+	expect(el.querySelector("[slot=challenge]")).not.toBeNull();
+	el.paused = true;
+	expect(el.shadowRoot?.querySelector(".voice")).toBeNull();
+	expect(el.children).toHaveLength(0);
+	el.paused = false;
+	el.removeAttribute("full");
+	expect(el.compact).toBe(true);
+	scroll(el, true);
+	expect(el.shadowRoot?.querySelector(".transcript")).toBeNull();
+	el.remove();
+	expect(origin.closed.peek()).toBeUndefined();
+	expect(dialed).toEqual([]);
+	origin.close();
+});
+
 test("Turnstile renders in light DOM, and pausing removes the widget before its callback can dial", async () => {
 	const { el, find } = open();
 	scroll(el, true);
