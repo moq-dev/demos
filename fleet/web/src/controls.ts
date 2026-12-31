@@ -166,11 +166,11 @@ export class FleetControl {
 		this.publisher.send({ held: next.size > 0 });
 		return true;
 	}
-	clear(): void {
+	clear(send = true): void {
 		this.held.set(new Set());
 		this.#pad = undefined;
 		this.#touch = undefined;
-		if (this.publisher.viewer.peek()) this.publisher.send({ held: false });
+		if (send && this.publisher.viewer.peek()) this.publisher.send({ held: false });
 	}
 	setTouch(controls: ReadonlySet<TouchControl>): void {
 		if (this.#spectator) return;
@@ -196,7 +196,7 @@ export class FleetControl {
 	}
 	estop(active: boolean): void {
 		if (this.#spectator) return;
-		this.clear();
+		this.clear(false);
 		this.#estop = active ? true : undefined;
 		this.publisher.start();
 		this.publisher.send({
@@ -205,12 +205,12 @@ export class FleetControl {
 		});
 	}
 	respawn(): void {
-		this.clear();
+		this.clear(false);
 		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "respawn", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 	}
 	release(): void {
-		this.clear();
+		this.clear(false);
 		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "release", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 		this.publisher.stop();
