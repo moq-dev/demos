@@ -162,7 +162,7 @@ The plugin serves `/assets/` in development and emits the same files under `dist
 - `url`, or the lent connection, is the voice relay project, read only for whether the agent is free. Each call dials its own connection with a one-call token.
 - Tokens come from `@moq/demo-voice/worker`, served by the page's own origin at `token-url` (default `/voice/token`). The Worker sends no CORS headers.
 - `site-key` is the page's Turnstile site key. The widget renders in the element's light DOM, where Turnstile can find it.
-- The package's default export creates the full element for `moq.dev/voice` and expects worklets at `/assets/`. Import `./element` to choose the layout and worklet location yourself.
+- Import `@moq/demo-voice/element` to register the element and choose the layout and worklet location yourself.
 
 For custom controls, import `VoiceSession` from `@moq/demo-voice/embed`. It starts following capacity immediately. Pass the host's connection and an async `challenge(signal)` function that renders Turnstile, resolves with its token, and removes the widget when the signal aborts. The controller posts the token to `tokenUrl` and handles the call. No element registration is needed.
 

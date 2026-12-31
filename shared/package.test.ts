@@ -47,9 +47,9 @@ test("the package rejects missing files, undeclared types and build-only syntax"
 	expect(() => validate(pkg, files)).toThrow("undeclared dependency");
 	files.set("src/cat.d.ts", "export {};");
 	for (const code of ['import "./cat.svg?raw";', 'import "./stage.css?inline";', "import.meta.env.PUBLIC_KEY"]) {
-		files.set("src/index.js", code);
+		files.set("src/cat.js", code);
 		expect(() => validate(pkg, files)).toThrow("Vite syntax");
 	}
-	files.delete("src/index.js");
-	expect(() => validate(pkg, files)).toThrow("missing ./src/index.js");
+	files.delete("src/cat.js");
+	expect(() => validate(pkg, files)).toThrow("missing ./src/cat.js");
 });
