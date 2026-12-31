@@ -13,7 +13,7 @@
 }
 .fleet-map {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
 	gap: 0.5rem;
 	align-content: start;
 }
@@ -180,6 +180,9 @@ button {
 .fleet-touch[data-kind="robot"] [data-touch-group="steer"][data-touch="reverse"],
 .fleet-touch[data-kind="drone"] [data-touch-group="pedal"],
 .fleet-touch[data-kind="drone"] [data-touch="brake"] {
+	display: none;
+}
+.fleet-touch[data-kind="none"] {
 	display: none;
 }
 @media (max-width: 36rem) {

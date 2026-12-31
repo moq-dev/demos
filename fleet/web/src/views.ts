@@ -130,9 +130,13 @@ export class PovView {
 		});
 		for (const button of controls.querySelectorAll("button")) effect.event(button, "click", () => touch.clear());
 		effect.cleanup(() => touch.dispose());
+		let lastViewer: string | undefined;
 		effect.run((inner) => {
 			const focused = inner.get(controller.focused);
 			const control = inner.get(controller.control);
+			const viewer = control?.viewer.peek();
+			if (viewer === undefined && lastViewer !== undefined) touch.clear();
+			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
 			touchHost.dataset.kind = agent?.kind ?? "none";
 			if (control !== touchControl || control?.isSpectator() || agent?.cameras[0]?.video_state === "unavailable") {
