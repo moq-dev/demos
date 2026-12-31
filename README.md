@@ -65,6 +65,14 @@ media assets under `/assets/`. Voice deployments must bundle
 `site-key` attributes. The complete embed contract, including the git-submodule
 workflow and asset setup, is in [`shared/ui/EMBED.md`](shared/ui/EMBED.md).
 
+### Releasing the embeds to npm
+
+1. Bump the version in each changed package's `package.json` on `main`. A changed package whose version was not bumped is skipped with a warning.
+2. Run `DRY_RUN=true just release-js`.
+3. With maintainer approval, open a PR from `main` into `release` and merge it with a merge commit. The branch accepts no direct push, and merging publishes through `.github/workflows/release-js.yml`. npm versions are permanent.
+
+Publishing uses npm Trusted Publishing, so there is no token to store. Register a new or expired package's publisher with `npm trust github <package> --file release-js.yml --repository moq-dev/demos --environment npm --allow-publish`, which needs an npm login with write access to `@moq` and a one-time password. A new package needs a `0.0.0` placeholder on npm first.
+
 See [`VISION.md`](VISION.md) for scope and principles, and [Embedding a demo](shared/ui/EMBED.md) to mount a demo on your own page.
 
 ## License

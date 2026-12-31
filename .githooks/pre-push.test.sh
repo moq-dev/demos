@@ -8,6 +8,10 @@ tmp=$(mktemp -d "$PWD/.tmp/pre-push.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/repo"
 cp justfile "$tmp/repo"
+mkdir "$tmp/repo/.githooks" "$tmp/landed"
+cp .githooks/docs-only "$tmp/repo/.githooks"
+# The shared git hooks run a copy of the landed hook with no docs-only beside it.
+cp "$hook" "$tmp/landed/pre-push"
 # A hook may inherit the linked worktree's Git environment.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
@@ -43,12 +47,14 @@ STUB
 done
 
 expect() {
-    local actual
-    actual=$("$hook" origin <<< "$2")
-    if [[ $actual != "$1" ]]; then
-        echo "pre-push for $2: expected '$1', got '$actual'" >&2
-        exit 1
-    fi
+    local actual copy
+    for copy in "$hook" "$tmp/landed/pre-push"; do
+        actual=$("$copy" origin <<< "$2")
+        if [[ $actual != "$1" ]]; then
+            echo "$copy for $2: expected '$1', got '$actual'" >&2
+            exit 1
+        fi
+    done
 }
 
 mkdir docs quest
