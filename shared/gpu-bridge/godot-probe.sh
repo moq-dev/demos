@@ -45,8 +45,7 @@ printf 'list=[]\n' >"$runtime/project/.godot/global_script_class_cache.cfg"
 # The release engine has no debug messenger. Require the loader to confirm
 # insertion and inspect the layer's own diagnostics, including SyncVal.
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
-export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
-export VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true
+export VK_LAYER_VALIDATE_SYNC=1
 export VK_LOADER_DEBUG=layer
 stdbuf -oL "$GODOT_BIN" --display-driver wayland --rendering-method forward_plus --rendering-driver vulkan \
     --audio-driver Dummy --disable-vsync --max-fps 30 --path "$runtime/project" >"$runtime/godot.log" 2>&1 &
