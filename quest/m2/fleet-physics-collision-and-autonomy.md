@@ -49,10 +49,6 @@ Verification when executing:
 
 - linux - `just fleet-headless` and `just fleet-smoke` require a Linux GPU host to run Godot and verify collisions, physics, and chase cameras
 
-## Required
-
-- [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - removes Fleet E-Stop from `fleet_simulator.gd` before rewriting its physics and cameras
-
 ## Related
 
 - [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - upgrades the yard materials, lighting, and liveries on top of this layout

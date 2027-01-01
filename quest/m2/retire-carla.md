@@ -30,7 +30,6 @@ Implementation guidance:
 
 ## Related
 
-- [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - Fleet polish prerequisite before `moq.dev` cutover
 - [Add Fleet yard collisions, smooth physics, chase cameras, and calm routes](/quest/m2/fleet-physics-collision-and-autonomy.md) - Fleet polish prerequisite before `moq.dev` cutover
 - [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - Fleet polish prerequisite before `moq.dev` cutover
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - Fleet polish prerequisite before `moq.dev` cutover
