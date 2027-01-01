@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => ({
 	appType: "mpa",
 	plugins: [
 		pages(loadEnv(mode, import.meta.dirname, "VITE_").VITE_RELAY_URL ?? RELAY),
-		// Stage, Fleet and Boy all play media through this package.
+		// Fleet and Boy both play media through this package.
 		media("@moq/watch"),
 	],
 	build: { target: "esnext" },
