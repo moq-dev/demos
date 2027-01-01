@@ -13,8 +13,6 @@ test("every demo in the repository is listed", () => {
 	const directories = new Set(root.workspaces.map((path) => path.split("/")[0]));
 	directories.delete("shared");
 	directories.delete("gallery");
-	// Fleet replaced it. Its directory goes once production moq.dev stops streaming it.
-	directories.delete("carla");
 	const listed = new Set([...demos, ...local].map(({ source }) => source));
 	expect([...listed].sort()).toEqual([...directories].sort());
 });

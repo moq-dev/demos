@@ -35,7 +35,7 @@ await smoke(async (t) => {
 	// A demo that stops on cue, since the relay takes seconds to notice that a game exited.
 	const connection = new Moq.Connection({ url: new URL(relay), share: false });
 	t.defer(() => connection.close());
-	const demo = (connection.origin.peek() ?? (await connection.origin.changed()))?.route(Moq.Path.from("bbb.hang"));
+	const demo = (connection.origin.peek() ?? (await connection.origin.changed()))?.route(Moq.Path.from("carla"));
 	assert(demo);
 
 	const browser = await t.open(() => chromium.launch(chromiumOptions("--enable-unsafe-swiftshader")));
@@ -44,21 +44,21 @@ await smoke(async (t) => {
 		t.observe(name, page);
 		await page.goto(origin);
 		const badge = (path: string) => page.locator(`[data-broadcast="${path}"]`);
-		await Promise.all([badge("bbb.hang").waitFor(), badge("boy").waitFor()]);
+		await Promise.all([badge("carla").waitFor(), badge("boy").waitFor()]);
 		return { page, badge };
 	};
 	const [parked, watching] = await Promise.all([open("parked"), open("watching")]);
 	await t.step("a hidden tab stops watching and keeps its badges", async () => {
 		await hide(parked.page, true);
 		demo.close();
-		await watching.badge("bbb.hang").waitFor({ state: "hidden" });
+		await watching.badge("carla").waitFor({ state: "hidden" });
 		// Time for the hidden tab to hear of it too, were it still watching.
 		await Bun.sleep(500);
-		assert(await parked.badge("bbb.hang").isVisible());
+		assert(await parked.badge("carla").isVisible());
 	});
 	await t.step("showing it again clears only the stale badge", async () => {
 		await hide(parked.page, false);
-		await parked.badge("bbb.hang").waitFor({ state: "hidden" });
+		await parked.badge("carla").waitFor({ state: "hidden" });
 		assert(await parked.badge("boy").isVisible());
 	});
 });
