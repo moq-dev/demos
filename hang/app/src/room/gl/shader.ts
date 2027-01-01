@@ -21,17 +21,22 @@ export class TileShader {
 
 	constructor(context: GLContext, fragmentSource: string) {
 		this.program = new Shader(context.gl, tileVertSource, fragmentSource);
-		this.#u_projection = this.program.uniform("u_projection");
-		this.#u_bounds = this.program.uniform("u_bounds");
-		this.#u_depth = this.program.uniform("u_depth");
-		this.#u_radius = this.program.uniform("u_radius");
-		this.#u_size = this.program.uniform("u_size");
-		this.#u_opacity = this.program.uniform("u_opacity");
-		this.#u_dragPoint = this.program.uniform("u_dragPoint");
-		this.#u_velocity = this.program.uniform("u_velocity");
-		this.#u_zoomDeform = this.program.uniform("u_zoomDeform");
-		this.#u_zoomCenter = this.program.uniform("u_zoomCenter");
-		this.#meshes = new Meshes(context, this.program.createAttribute("a_position"));
+		try {
+			this.#u_projection = this.program.uniform("u_projection");
+			this.#u_bounds = this.program.uniform("u_bounds");
+			this.#u_depth = this.program.uniform("u_depth");
+			this.#u_radius = this.program.uniform("u_radius");
+			this.#u_size = this.program.uniform("u_size");
+			this.#u_opacity = this.program.uniform("u_opacity");
+			this.#u_dragPoint = this.program.uniform("u_dragPoint");
+			this.#u_velocity = this.program.uniform("u_velocity");
+			this.#u_zoomDeform = this.program.uniform("u_zoomDeform");
+			this.#u_zoomCenter = this.program.uniform("u_zoomCenter");
+			this.#meshes = new Meshes(context, this.program.createAttribute("a_position"));
+		} catch (error) {
+			this.program.close();
+			throw error;
+		}
 	}
 
 	/** Activate the program and upload the shared tile placement, opacity, and wobble uniforms. */
@@ -84,28 +89,27 @@ export class Shader {
 		this.gl = gl;
 
 		const vertexShader = this.#compileShader(gl.VERTEX_SHADER, vertexSource);
-		const fragmentShader = this.#compileShader(gl.FRAGMENT_SHADER, fragmentSource);
+		let fragmentShader: WebGLShader | undefined;
+		let program: WebGLProgram | null = null;
+		try {
+			fragmentShader = this.#compileShader(gl.FRAGMENT_SHADER, fragmentSource);
+			program = gl.createProgram();
+			if (!program) throw new Error("Failed to create shader program");
 
-		const program = gl.createProgram();
-		if (!program) {
-			throw new Error("Failed to create shader program");
+			gl.attachShader(program, vertexShader);
+			gl.attachShader(program, fragmentShader);
+			gl.linkProgram(program);
+			if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+				throw new Error(`Shader program link failed: ${gl.getProgramInfoLog(program)}`);
+			}
+			this.program = program;
+		} catch (error) {
+			if (program) gl.deleteProgram(program);
+			throw error;
+		} finally {
+			gl.deleteShader(vertexShader);
+			if (fragmentShader) gl.deleteShader(fragmentShader);
 		}
-
-		gl.attachShader(program, vertexShader);
-		gl.attachShader(program, fragmentShader);
-		gl.linkProgram(program);
-
-		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-			const info = gl.getProgramInfoLog(program);
-			gl.deleteProgram(program);
-			throw new Error(`Shader program link failed: ${info}`);
-		}
-
-		this.program = program;
-
-		// Clean up shaders after linking
-		gl.deleteShader(vertexShader);
-		gl.deleteShader(fragmentShader);
 	}
 
 	#compileShader(type: number, source: string): WebGLShader {

@@ -20,19 +20,28 @@ export class BackgroundRenderer {
 
 		this.#program = new Shader(gl, backgroundVertSource, backgroundFragSource);
 
-		this.#u_resolution = this.#program.uniform("u_resolution");
-		this.#u_time = this.#program.uniform("u_time");
-		this.#a_position = this.#program.createAttribute("a_position");
+		let vao: WebGLVertexArrayObject | null = null;
+		let positionBuffer: WebGLBuffer | null = null;
+		try {
+			this.#u_resolution = this.#program.uniform("u_resolution");
+			this.#u_time = this.#program.uniform("u_time");
+			this.#a_position = this.#program.createAttribute("a_position");
 
-		const vao = gl.createVertexArray();
-		if (!vao) throw new Error("Failed to create VAO");
-		this.#vao = vao;
+			vao = gl.createVertexArray();
+			if (!vao) throw new Error("Failed to create VAO");
+			this.#vao = vao;
 
-		const positionBuffer = gl.createBuffer();
-		if (!positionBuffer) throw new Error("Failed to create position buffer");
-		this.#positionBuffer = positionBuffer;
+			positionBuffer = gl.createBuffer();
+			if (!positionBuffer) throw new Error("Failed to create position buffer");
+			this.#positionBuffer = positionBuffer;
 
-		this.#setupQuad();
+			this.#setupQuad();
+		} catch (error) {
+			if (positionBuffer) gl.deleteBuffer(positionBuffer);
+			if (vao) gl.deleteVertexArray(vao);
+			this.#program.close();
+			throw error;
+		}
 	}
 
 	#setupQuad() {

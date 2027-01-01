@@ -216,7 +216,28 @@ let disposeControls: (() => void) | undefined;
 if (params.has("controls")) {
 	await import("../index.css");
 	const host = document.body.appendChild(document.createElement("div"));
-	disposeControls = mount(() => <Controls name="test" room={room} local={local} canvas={canvas} />, host);
+	// The test room has no header, so the full canvas above the toolbar is usable.
+	let toolbar: HTMLDivElement | undefined;
+	const unmount = mount(
+		() => (
+			<Controls
+				toolbar={(el) => {
+					toolbar = el;
+				}}
+				name="test"
+				room={room}
+				local={local}
+				canvas={canvas}
+			/>
+		),
+		host,
+	);
+	if (!toolbar) throw new Error("Missing room toolbar");
+	const stop = room.space.measure(element, toolbar);
+	disposeControls = () => {
+		stop();
+		unmount();
+	};
 }
 
 const harness = {

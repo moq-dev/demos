@@ -3,7 +3,7 @@ import * as Clock from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
 import { Signal } from "@moq/signals";
-import { type Grant, Join } from "./join";
+import { type Grant, Join, redial } from "./join";
 
 let installed: Clock.Installed | undefined;
 let abort: AbortController | undefined;
@@ -233,4 +233,19 @@ test("an external abort clears the grant and an already aborted signal never sig
 	join.start(sign, controller.signal);
 	await settle();
 	expect(calls).toBe(1);
+});
+
+test("a fallback redial only re-enables an open connection", async () => {
+	for (const close of [true, false]) {
+		const connection = new Moq.Connection();
+		try {
+			redial(connection);
+			expect(connection.enabled.peek()).toBe(false);
+			if (close) connection.close();
+			await settle();
+			expect(connection.enabled.peek()).toBe(!close);
+		} finally {
+			connection.close();
+		}
+	}
 });

@@ -6,6 +6,7 @@ import * as Net from "@moq/net";
 import { Chat } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
 import { chatFields, consumeExtras, type ExtendedCatalog, locationFields, serveExtras } from "./metadata";
+import * as Peers from "./peers";
 
 async function flush() {
 	for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -649,6 +650,42 @@ test("a live datagram arriving after a newer one is ignored", async () => {
 	} finally {
 		extras.close();
 		track.finish();
+		net.close();
+	}
+});
+
+test("a flood of requests and echoes stays within the wire limits and the next snapshot still arrives", async () => {
+	const net = new Net.Broadcast.Producer();
+	const catalog = new Signal<ExtendedCatalog>({});
+	const local = locationFields();
+	const effect = new Effect();
+	serveExtras(
+		{ out: { active: new Signal<Net.Broadcast.Producer | undefined>(net) }, catalog },
+		local,
+		chatFields(),
+		effect,
+	);
+	const remote = consumeExtras({
+		out: { catalog, active: new Signal<Net.Broadcast.Consumer | undefined>(net.consume()) },
+	});
+	try {
+		await flush();
+		for (let i = 0; i < 150; i++) {
+			const id = `peer${i}`;
+			Peers.request(local.peers.positions, id, { x: 0.1 });
+			new Peers.Inbox(local.window).receive({ id, x: 0.2 });
+		}
+		await flush();
+		expect(Object.keys(remote.location.peers.positions.peek() ?? {})).toHaveLength(128);
+		expect(remote.location.peers.positions.peek()?.peer149.x).toBe(0.1);
+		expect(remote.location.window.applied.peek()).toHaveLength(128);
+		expect(remote.location.window.applied.peek()?.at(-1)).toBe("peer149");
+		local.window.position.set({ y: 0.4 });
+		await flush();
+		expect(remote.location.window.position.peek()).toEqual({ y: 0.4 });
+	} finally {
+		remote.close();
+		effect.close();
 		net.close();
 	}
 });

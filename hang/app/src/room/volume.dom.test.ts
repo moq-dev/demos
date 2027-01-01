@@ -49,7 +49,7 @@ test("only the peers a visitor changed are remembered once they leave", () => {
 let audio: PeerAudio;
 let visible: Signal<boolean>;
 let name: Signal<string | undefined>;
-let place: (tile: DOMRect, canvas: DOMRect) => void;
+let place: (tile: DOMRect, area: DOMRect, canvas: DOMRect) => void;
 let control: Volume | undefined;
 
 async function mount() {
@@ -168,12 +168,16 @@ test("the slider opens for a mouse, the keyboard, and a tap", async () => {
 });
 
 test("a touchscreen shows the button even when a mouse is the primary pointer", async () => {
-	const media = spyOn(window, "matchMedia").mockImplementation(
-		(query) => ({ matches: query === "(any-pointer: coarse)" }) as MediaQueryList,
-	);
+	const coarse = window.matchMedia("(any-pointer: coarse)");
+	Object.defineProperty(coarse, "matches", { value: true, configurable: true });
+	const media = spyOn(window, "matchMedia").mockReturnValue(coarse);
 	try {
 		await mount();
+		expect(media).toHaveBeenCalledWith("(any-pointer: coarse)");
 		expect([open(), ...shown()]).toEqual([false, true, true]);
+		Object.defineProperty(coarse, "matches", { value: false });
+		await fire(coarse, new Event("change"));
+		expect(shown()).toEqual([false, false]);
 	} finally {
 		media.mockRestore();
 	}
@@ -205,9 +209,9 @@ test("a tile's drag passes beneath the button, and pressing the button drags not
 
 test("the control stays in the window and above the toolbars, wherever its tile is", async () => {
 	await mount();
-	const canvas = new DOMRect(0, 0, 320, 640);
+	const area = new DOMRect(0, 0, 320, 480);
 	const at = async (tile: DOMRect) => {
-		place(tile, canvas);
+		place(tile, area, new DOMRect(0, 0, area.width, 640));
 		await settle();
 		const side = slider().parentElement?.classList.contains("left-full") ? "right" : "left";
 		return [Number.parseInt(root().style.left, 10), Number.parseInt(root().style.top, 10), side];
@@ -218,11 +222,18 @@ test("the control stays in the window and above the toolbars, wherever its tile 
 	// A tile larger than the window stays clear of the wrapped toolbar until it fits on one row.
 	const large = new DOMRect(-50, -50, 800, 800);
 	expect(await at(large)).toEqual([280, 448, "left"]);
-	// A low tile keeps the button attached so hover can reach it.
-	canvas.width = 600;
-	expect(await at(new DOMRect(100, 500, 200, 80))).toEqual([260, 500, "left"]);
-	canvas.width = 639;
+	// The button stays hidden until the tile enters the canvas.
+	await at(new DOMRect(100, 700, 200, 80));
+	expect(shown()).toEqual([false, false]);
+	// Even a tile underneath the toolbar leaves the control within reach.
+	area.width = 600;
+	expect(await at(new DOMRect(100, 500, 200, 80))).toEqual([260, 448, "left"]);
+	expect(shown()).toEqual([true, true]);
+	area.width = 639;
 	expect(await at(large)).toEqual([599, 448, "left"]);
-	canvas.width = 640;
+	expect(shown()).toEqual([false, false]);
+	area.width = 640;
+	expect(await at(large)).toEqual([600, 448, "left"]);
+	area.height = 560;
 	expect(await at(large)).toEqual([600, 528, "left"]);
 });
