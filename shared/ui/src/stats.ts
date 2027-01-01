@@ -113,9 +113,10 @@ export class NetworkStatsHud {
 			className: "network-pill",
 			type: "button",
 			disabled: true,
-			attributes: { "aria-label": "Network stats", "aria-expanded": "false" },
+			attributes: { "aria-expanded": "false" },
 		},
-		create("span", { className: "network-bars", attributes: { "aria-hidden": "true" } }),
+		// Named here, so that the button's name also includes the readings it shows.
+		create("span", { className: "network-bars", attributes: { role: "img", "aria-label": "Network stats" } }),
 		this.#label,
 	);
 	readonly #open = new Signal(false);

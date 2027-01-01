@@ -205,7 +205,10 @@ async function drive(page: Page, what: string, names: [string, string]): Promise
  * stationary mouse must not take the picture back from the clicked agent. */
 async function scrollPreview(page: Page) {
 	await mount(page, 1280, "car", false);
-	const drone = page.locator('[data-agent="drone-01"]');
+	// Its name starts with its kind and includes the state and altitude it shows.
+	const drone = page
+		.locator('[data-agent="drone-01"]')
+		.and(page.getByRole("button", { name: /^drone drone-01 \S+ .*m/ }));
 	const box = await drone.boundingBox();
 	assert(box && box.y + box.height > 720, "drone card must start below the fold");
 	await drone.scrollIntoViewIfNeeded();
@@ -470,7 +473,10 @@ try {
 					}
 					await page.locator(".jump").click();
 					await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
-					const pill = page.locator(".network-pill");
+					const pill = page.locator(".network-pill").and(page.getByRole("button", { name: /^Network stats/ }));
+					// Its name includes the readings wherever there is room to show them.
+					if (await pill.locator("span + span").isVisible())
+						await pill.and(page.getByRole("button", { name: /^Network stats \S/ })).waitFor();
 					// The stage's own button reset must stay in a layer below the shared pill's styles.
 					assert.equal(await pill.evaluate((element) => getComputedStyle(element).fontSize), "12px", what);
 					await pill.click();

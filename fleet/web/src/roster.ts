@@ -65,8 +65,8 @@ export class MapView {
 			const camera = create("span", { className: "availability" });
 			const button = create(
 				"button",
-				{ type: "button", dataset: { agent: id }, attributes: { "aria-label": `${kind} ${id}` } },
-				icon(kind),
+				{ type: "button", dataset: { agent: id } },
+				icon(kind, kind),
 				create("bdi", {}, id),
 				pill,
 				metric,
