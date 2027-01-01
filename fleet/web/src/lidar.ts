@@ -155,14 +155,27 @@ export class Cloud {
 		});
 		effect.event(canvas, "webglcontextrestored", init);
 		effect.cleanup(() => this.#renderer?.close());
+		// The first pointer on the view orbits until it lifts, even if another finger already holds a driving control.
+		// Positions, since iOS Safari may not report movementX and movementY for touch.
+		let drag: { id: number; x: number; y: number } | undefined;
 		effect.event(input, "pointerdown", (e) => {
-			if (e.button === 0 && e.isPrimary) input.setPointerCapture(e.pointerId);
+			if (e.button !== 0 || drag) return;
+			input.setPointerCapture(e.pointerId);
+			drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
 		});
+		for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+			effect.event(input, type, (e) => {
+				if (e.pointerId === drag?.id) drag = undefined;
+			});
+		}
 		effect.event(input, "pointermove", (e) => {
-			if (!input.hasPointerCapture(e.pointerId) || !input.clientHeight) return;
+			if (e.pointerId !== drag?.id) return;
+			const [x, y] = [e.clientX - drag.x, e.clientY - drag.y];
+			drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+			if (!input.clientHeight) return;
 			const scale = 3 / input.clientHeight;
-			this.#orbit += e.movementX * scale;
-			this.#tilt = Math.min(1.52, Math.max(0.1, this.#tilt + e.movementY * scale));
+			this.#orbit += x * scale;
+			this.#tilt = Math.min(1.52, Math.max(0.1, this.#tilt + y * scale));
 			this.#draw();
 		});
 		effect.event(

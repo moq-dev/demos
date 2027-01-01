@@ -434,7 +434,12 @@ export class VoiceSession {
 		call.run((effect) => {
 			const active = effect.get(broadcast.out.active);
 			if (!active) return;
-			const track = active.createTrack(RTVI_TRACK, { compression: "deflate" });
+			// The entire call log shares one stream. A microphone group waiting for stream credit
+			// could otherwise preempt it before we ever write session-ending.
+			const track = active.createTrack(RTVI_TRACK, {
+				compression: "deflate",
+				priority: Publish.Hang.Catalog.PRIORITY.catalog,
+			});
 			if (!track) throw new Error(`the track ${RTVI_TRACK} already exists`);
 			const producer = new Json.Stream.Producer<Message>({ track });
 			const at = Net.Time.Timestamp.unscaled(0n);
