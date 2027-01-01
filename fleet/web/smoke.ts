@@ -41,10 +41,15 @@ export const hud = (page: Page) => page.locator(".fleet-hud");
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 export async function select(page: Page, id: string, allowSd = false): Promise<void> {
-	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
+	await page
+		.locator("[data-agent]")
+		.and(page.getByRole("button", { name: `${id.split("-")[0]} ${id}`, exact: true }))
+		.click();
+	await hud(page).locator(".identity").filter({ hasText: id }).waitFor();
 	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
 	await hud(page)
-		.filter({ hasText: allowSd ? /· (HD|SD) ·/ : "· HD ·" })
+		.locator(".rendition")
+		.filter({ hasText: allowSd ? /^(HD|SD)$/ : /^HD$/ })
 		.waitFor();
 }
 
@@ -71,6 +76,10 @@ export async function takeoverAndRelease(page: Page, monitor: Page, id: string):
 	await page.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over", piloted);
 	await page.keyboard.up("KeyW");
+	await hud(page)
+		.locator(".fleet-control-rtt")
+		.filter({ hasText: /control RTT \d+ ms/ })
+		.waitFor();
 	await button(page, "Release").click();
 	await until(monitor, id, "returned to autonomy", autonomous);
 }
@@ -123,7 +132,10 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	// The lease is exclusive.
 	const rival = await openViewer(browser, site, relay);
 	await select(rival, id);
-	await hud(rival).filter({ hasText: "spectator" }).waitFor();
+	await rival
+		.locator(".spectating")
+		.filter({ hasText: /Spectating live driver · Pilot #[a-f0-9]{4}/ })
+		.waitFor();
 	await hold(rival, ["KeyW"], 500);
 	const contested = await now(monitor, id);
 	assert.equal(contested.lease.driver_id, taken.lease.driver_id, `${id} was stolen`);

@@ -6,6 +6,22 @@ import * as Watch from "@moq/watch";
 import { FleetControl } from "./controls.ts";
 import { type FleetStatus, FleetStatusSchema } from "./schemas.ts";
 
+// Keep the public wire decoder permissive. Only bounded, distinct path segments
+// from this fleet may select a camera, create controls or allocate DOM nodes.
+const viewerStatus = FleetStatusSchema.refine(
+	({ agents }) =>
+		agents.length <= 16 &&
+		new Set(agents.map((agent) => agent.id)).size === agents.length &&
+		agents.every(
+			({ id, kind, cameras, lease }) =>
+				id.startsWith(`${kind}-`) &&
+				/^(car|robot|drone)-[0-9]{1,2}$/.test(id) &&
+				cameras.length <= 16 &&
+				cameras.every((camera) => /^[A-Za-z0-9_-]{1,32}$/.test(camera.id)) &&
+				(lease.mode === "piloted") === (lease.driver_id !== null),
+		),
+);
+
 export const DEFAULT_STATUS = Moq.Path.from("fleet/status");
 export const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/fleet");
 
@@ -149,7 +165,7 @@ export class FleetController {
 				this.message.set("Fleet offline");
 				return;
 			}
-			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: FleetStatusSchema });
+			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: viewerStatus });
 			session.cleanup(() => {
 				snapshots.close();
 				this.status.set(undefined);

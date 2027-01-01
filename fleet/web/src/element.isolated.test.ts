@@ -3,7 +3,7 @@ import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { lend, scroll } from "../../../shared/test/test-dom.ts";
+import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
 import { FleetController } from "./fleet.ts";
 import type { ControlInput, FleetAgent, FleetStatus } from "./schemas.ts";
 
@@ -131,7 +131,7 @@ test("the map stays a named region of agent buttons in every status state", asyn
 		expect(map.localName).toBe("section");
 		expect(map.getAttribute("aria-label")).toBe("Fleet agents");
 		expect(map.getAttribute("role")).toBeNull();
-		const cards = [...map.children];
+		const cards = [...find(".agent-list").children];
 		expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(labels);
 		for (const card of cards) {
 			expect(card.localName).toBe("button");
@@ -224,7 +224,7 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	await publish(agent("car-1", { driver_id: "rival" }));
 	expect(live.size).toBe(0);
 	expect(find(".fleet-hud").textContent).toContain("control RTT —");
-	expect(find(".fleet-hud").textContent).toContain("spectator");
+	expect(find(".fleet-hud").textContent).toContain("Spectating");
 	press("keydown", "KeyW");
 	await settle();
 	expect(live.size).toBe(0);
@@ -253,11 +253,11 @@ test("the focused card and HUD ignore a delayed echo after release", async () =>
 	find(".fleet-actions button:last-child").click();
 	await settle();
 	expect(find(".agent").className).toContain("agent--autonomous");
-	expect(find(".fleet-hud").textContent).not.toContain("spectator");
+	expect(find(".fleet-hud").textContent).not.toContain("Spectating");
 	await publish(mine, agent("car-2", { driver_id: viewer }));
 	expect(live.size).toBe(0);
 	expect(find(".agent").className).toContain("agent--autonomous");
-	expect(find(".fleet-hud").textContent).not.toContain("spectator");
+	expect(find(".fleet-hud").textContent).not.toContain("Spectating");
 	expect(el.shadowRoot?.querySelectorAll(".agent")[1].className).toContain("agent--spectator");
 	press("keydown", "KeyW");
 	await settle();
@@ -378,7 +378,7 @@ test("hovering previews another agent, but never while piloting", async () => {
 	second?.dispatchEvent(new MouseEvent("mouseenter"));
 	await settle();
 	expect(hud.textContent).toContain("SD");
-	expect(hud.textContent).toContain("camera unavailable");
+	expect(hud.textContent).toContain("No video");
 	second?.dispatchEvent(new MouseEvent("mouseleave"));
 	await settle();
 	expect(hud.textContent).toContain("HD");
@@ -387,7 +387,7 @@ test("hovering previews another agent, but never while piloting", async () => {
 	second?.dispatchEvent(new MouseEvent("mouseenter"));
 	await settle();
 	expect(hud.textContent).toContain("HD");
-	expect(hud.textContent).not.toContain("camera unavailable");
+	expect(hud.textContent).not.toContain("No video");
 });
 
 test("actions are offered only when they can act", async () => {
@@ -413,10 +413,11 @@ test("a card keeps its elements across snapshots, so a click in progress lands",
 	const { publish, find } = await fleet();
 	await publish(agent("car-1"));
 	const state = find(".agent small");
-	expect(state.textContent).toBe("autonomous · 3.0 m/s");
+	expect(state.textContent).toBe("Auto");
 	await publish(agent("car-1", { driver_id: "rival" }));
 	expect(find(".agent small")).toBe(state);
-	expect(find(".agent").textContent).toBe("car car-1spectator · 3.0 m/s");
+	expect(state.textContent).toBe("Live pilot");
+	expect(find(".agent .metric").textContent).toBe("3.0 m/s");
 	state.click();
 	await settle();
 	expect(find(".fleet-hud").textContent).toContain("HD");
@@ -428,14 +429,14 @@ test("a compact stage explains the agent it shows by default", async () => {
 	await settle();
 	await publish(agent("car-1", { driver_id: "rival" }, "unavailable"), agent("car-2"));
 	const hud = find(".fleet-hud");
-	expect(hud.textContent).toContain("camera unavailable");
-	expect(hud.textContent).toContain("spectator");
+	expect(hud.textContent).toContain("No video");
+	expect(hud.textContent).toContain("Spectating");
 	expect(hud.textContent).toContain("video latency —");
 
 	find(".fleet-switcher button:last-child").click();
 	await settle();
-	expect(hud.textContent).not.toContain("camera unavailable");
-	expect(hud.textContent).not.toContain("spectator");
+	expect(hud.textContent).not.toContain("No video");
+	expect(hud.textContent).not.toContain("Spectating");
 });
 
 test("video latency is how far the painted frame trails the newest received one", async () => {
@@ -504,4 +505,138 @@ test("video waits for status, keeps demand during failure and drops the HD hold 
 	await settle();
 	expect(first.hd.peek()).toBe(false);
 	expect(first.catalog.peek()).toBe(false);
+});
+
+test("spectating exposes only a safe pilot tag and jumps to a free camera of the same kind", async () => {
+	const { el, publish, find } = await fleet();
+	const raw = `secret-visitor-<svg onload=alert(1)>\u202e${"z".repeat(4096)}`;
+	const occupied = agent("car-1", { driver_id: raw });
+	const robot = { ...agent("robot-1"), kind: "robot" as const };
+	const blind = agent("car-2", {}, "unavailable");
+	await publish(occupied, robot, blind);
+	find(".marker").click();
+	await settle();
+	const jump = find<HTMLButtonElement>(".jump");
+	expect(jump.disabled).toBe(true);
+	await publish(occupied, robot, blind, agent("car-3", { driver_id: "busy" }), agent("car-4", {}, "sd_fallback"));
+	expect(find(".count").textContent).toBe("2 live pilots");
+	expect(find(".spectating strong").textContent).toMatch(/^Spectating live driver · Pilot #[0-9a-f]{4}$/);
+	expect(el.shadowRoot?.innerHTML).not.toContain("secret-visitor");
+	expect(find(".marker .badge").textContent).toBe("Live pilot");
+	expect(find(".agent .pill").textContent).toBe("Live pilot");
+	expect(find(".marker.no-video").title).toContain("No video");
+	expect(jump.disabled).toBe(false);
+	jump.click();
+	await settle();
+	expect(find(".identity").textContent).toBe("car-4");
+	expect(find(".warning").textContent).toBe("SD fallback");
+	expect(find(".spectating").hidden).toBe(true);
+	expect(el.shadowRoot?.activeElement).toBe(find("canvas"));
+});
+
+test("unsupported IDs, malformed kinds, duplicated agents and unsafe camera names cannot allocate viewer routes or markers", async () => {
+	const good = agent("car-1");
+	for (const agents of [
+		[good, good],
+		[agent("../car-1")],
+		[{ ...good, kind: "robot" }],
+		[{ ...good, kind: "<svg>" }],
+		[{ ...good, cameras: [{ id: "../other", video_state: "ok" }] }],
+		Array.from({ length: 17 }, (_, i) => agent(`car-${i}`)),
+	]) {
+		const { el, publishRaw, find } = await fleet();
+		await publishRaw({
+			version: 1,
+			seq: 1,
+			timestamp_us: 1,
+			parked: false,
+			capacity: { hd_active: 0, hd_max: null, sd_active: 0, sd_max: null, degraded: false },
+			agents,
+		});
+		expect(find(".notice").textContent).toBe("Invalid fleet status");
+		expect(el.shadowRoot?.querySelector(".marker,.agent")).toBeNull();
+		el.remove();
+	}
+});
+
+test("map focus, filter and keycaps follow the vehicle kind", async () => {
+	const { el, find, publish, press } = await fleet();
+	await publish(agent("car-1"), { ...agent("robot-1"), kind: "robot" }, { ...agent("drone-1"), kind: "drone" });
+	for (const [kind, hint] of [
+		["car", "Brake"],
+		["robot", "Turn"],
+		["drone", "Altitude"],
+	]) {
+		const marker = find(`[data-marker="${kind}-1"]`);
+		marker.dispatchEvent(new MouseEvent("mouseenter"));
+		await settle();
+		expect(find(".identity .icon").dataset.icon).toBe(kind);
+		expect(find(".hints").textContent).toContain(hint);
+		marker.click();
+		await settle();
+		expect(marker.getAttribute("aria-pressed")).toBe("true");
+	}
+	press("keydown", "ShiftRight");
+	await settle();
+	expect(find("kbd.held").textContent).toBe("Shift");
+	press("keyup", "ShiftRight");
+	find(".filters button:last-child").click();
+	await settle();
+	expect(el.shadowRoot?.querySelector("kbd.held")).toBeNull();
+	expect(el.shadowRoot?.querySelectorAll(".agent:not([hidden])")).toHaveLength(1);
+	expect(el.shadowRoot?.querySelectorAll(".marker")).toHaveLength(3);
+});
+
+test("the map coalesces frames and parks when unchanged, hidden, offscreen or paused", async () => {
+	const { el, find, publish } = await fleet();
+	const request = globalThis.requestAnimationFrame;
+	const cancel = globalThis.cancelAnimationFrame;
+	const pending = new Map<number, FrameRequestCallback>();
+	let id = 0;
+	globalThis.requestAnimationFrame = (callback) => {
+		pending.set(++id, callback);
+		return id;
+	};
+	globalThis.cancelAnimationFrame = (key) => {
+		pending.delete(key);
+	};
+	onTestFinished(() => {
+		globalThis.requestAnimationFrame = request;
+		globalThis.cancelAnimationFrame = cancel;
+		hideTab(false);
+	});
+	const move = async (x: number) => {
+		const car = agent("car-1");
+		car.pose.x = x;
+		await publish(car);
+	};
+	scroll(find(".yard"), true);
+	await move(1);
+	await move(2);
+	await move(3);
+	expect(pending.size).toBe(1);
+	await clock.advance(Duration.millis(34));
+	for (const [key, callback] of [...pending]) {
+		pending.delete(key);
+		callback(0);
+	}
+	await move(3);
+	expect(pending.size).toBe(0);
+	await move(4);
+	expect(pending.size).toBe(1);
+	hideTab(true);
+	await move(5);
+	expect(pending.size).toBe(0);
+	hideTab(false);
+	await move(6);
+	expect(pending.size).toBe(1);
+	scroll(find(".yard"), false);
+	await move(7);
+	expect(pending.size).toBe(0);
+	scroll(find(".yard"), true);
+	await move(8);
+	expect(pending.size).toBe(1);
+	el.paused = true;
+	await settle();
+	expect(pending.size).toBe(0);
 });

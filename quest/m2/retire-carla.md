@@ -31,4 +31,3 @@ Implementation guidance:
 ## Related
 
 - [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - Fleet polish prerequisite before `moq.dev` cutover
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - Fleet polish prerequisite before `moq.dev` cutover

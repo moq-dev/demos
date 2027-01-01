@@ -19,13 +19,19 @@ async function mount(page: Page, width: number, kind: AgentKind, compact: boolea
 		},
 		[width, kind, compact] as const,
 	);
-	await page.locator(".agent").nth(15).waitFor({ state: "attached" });
+	await page.locator(".marker").nth(15).waitFor({ state: "attached" });
 	await page.locator(".fleet-pov > canvas").click({ position: { x: width / 2, y: 60 } });
 	await page.locator(`.fleet-touch[data-kind="${kind}"]`).waitFor({ state: "attached" });
 }
 
 /** Nothing leaves the element, and nothing covers a control. */
-async function check(page: Page, what: string, touch: boolean, compact: boolean): Promise<void> {
+async function check(
+	page: Page,
+	what: string,
+	touch: boolean,
+	compact: boolean,
+	watching = false,
+): Promise<number[][]> {
 	const { host, video, boxes, font } = await page.evaluate((compact) => {
 		const root = document.querySelector("moq-fleet")?.shadowRoot;
 		const canvas = root?.querySelector(".fleet-pov > canvas");
@@ -35,12 +41,16 @@ async function check(page: Page, what: string, touch: boolean, compact: boolean)
 			const { left, top, right, bottom } = element.getBoundingClientRect();
 			return { left, top, right, bottom };
 		};
-		const boxes = [...root.querySelectorAll<HTMLElement>("button, .fleet-hud")]
+		const boxes = [...root.querySelectorAll<HTMLElement>("button:not(.marker), .fleet-hud, .hints")]
 			.filter((element) => element.getClientRects().length)
 			.map((element) => {
 				// Scrolling a compact stage would move what it clips.
 				if (!compact) element.scrollIntoView({ block: "center" });
 				const box = rect(element);
+				if (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1)
+					throw new Error(
+						`clipped ${element.className} ${element.textContent} at ${box.right - box.left}×${box.bottom - box.top}`,
+					);
 				// Every corner, just inside, must reach the element rather than whatever covers it.
 				const hit = [
 					[box.left + 4, box.top + 4],
@@ -48,11 +58,11 @@ async function check(page: Page, what: string, touch: boolean, compact: boolean)
 					[box.left + 4, box.bottom - 4],
 					[box.right - 4, box.bottom - 4],
 				].every(([x, y]) => element.contains(root.elementFromPoint(x as number, y as number)));
-				const group = element.matches(".fleet-hud")
+				const group = element.matches(".fleet-hud,.hints")
 					? "hud"
 					: element.closest(".fleet-touch")
 						? "pad"
-						: element.closest(".fleet-map")
+						: element.closest(".roster")
 							? "card"
 							: "control";
 				const name = `${element.className || group} ${element.textContent}`;
@@ -93,9 +103,14 @@ async function check(page: Page, what: string, touch: boolean, compact: boolean)
 	}
 	assert.equal(
 		boxes.some((box) => box.group === "pad"),
-		touch,
+		touch && !watching,
 		`${what}: touch pads`,
 	);
+	const hints = !touch && !watching && (!compact || host.right - host.left > 650);
+	assert.equal(await page.locator(".hints").isVisible(), hints, what);
+	assert.equal(await page.locator(".yard").isVisible(), !compact, what);
+	assert.equal(await page.locator(".map-toggle").isVisible(), compact, what);
+	return boxes.filter((box) => box.group === "pad").map((box) => [box.left, box.top + box.scroll]);
 }
 
 /** Hold two pads at once with real touches, lift one, then the other. */
@@ -166,21 +181,69 @@ try {
 			throw error;
 		});
 		await page.goto(new URL("test/blank.html", site).href);
-		for (const compact of touch ? [false, true] : [false])
-			for (const width of [320, 390, ...(touch ? [700] : [1080])])
+		for (const compact of [false, true])
+			for (const width of touch ? [320, 390, 700] : [390, 700, 1080])
 				for (const kind of ["car", "robot", "drone"] as const) {
 					const what = `${compact ? "compact" : "full"} ${width}px ${kind}${touch ? "" : ", mouse"}`;
 					await mount(page, width, kind, compact);
-					await check(page, what, touch, compact);
-					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
+					const pads = await check(page, what, touch, compact);
+					await page.locator(`.identity [data-icon="${kind}"] svg`).waitFor();
+					if (!compact) {
+						assert.equal(await page.locator(".agent .pill:visible").count(), 16);
+						assert.equal(await page.locator(".agent--spectator .pill").textContent(), "Live pilot");
+						assert.equal(await page.locator(".agent .availability:visible").count(), 2);
+					}
+
 					const capture = async (suffix: string) => {
-						if (shots)
-							await page.screenshot({
-								path: resolve(shots, `${what.replaceAll(/[ ,]+/g, "-")}${suffix}.png`),
-								clip: { x: 0, y: 0, width: Math.max(width, 320), height: 720 },
-							});
+						if (shots && kind === "drone")
+							await page
+								.locator("moq-fleet")
+								.screenshot({ path: resolve(shots, `${what.replaceAll(/[ ,]+/g, "-")}-${suffix}.png`) });
 					};
-					await capture("");
+					await capture("auto");
+					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
+					const canvas = page.locator(".fleet-pov > canvas");
+					await canvas.focus();
+					await page.keyboard.down("KeyW");
+					await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();
+					assert.deepEqual(await check(page, `${what} controlling`, touch, compact), pads, `${what}: pads moved`);
+					assert.equal(await page.locator(".hints kbd.held").textContent(), "W");
+					if (!compact) assert.equal(await page.locator(".agent--piloted .pill").textContent(), "You");
+					await capture("controlling");
+					await page.keyboard.up("KeyW");
+					await page.getByRole("button", { name: "Release", exact: true }).click();
+					await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
+					await page.evaluate(async () => {
+						const module = "/test/stage.ts";
+						(await import(/* @vite-ignore */ module)).spectate();
+					});
+					await page
+						.locator(".spectating")
+						.filter({ hasText: /Spectating live driver · Pilot #[0-9a-f]{4}/ })
+						.waitFor();
+					await check(page, `${what} spectating`, touch, compact, true);
+					await capture("spectating");
+					if (compact) await page.locator(".map-toggle").click();
+					await page.locator(".yard").waitFor();
+					assert.equal(await page.locator(".marker:visible").count(), 16);
+					assert.equal(await page.locator(".marker.agent--spectator").count(), 2);
+					assert.equal(await page.locator(".count").textContent(), "2 live pilots");
+					const yard = await page.locator(".yard").boundingBox();
+					assert(yard && Math.abs(yard.width / yard.height - 1.4) < 0.01, what);
+					const cropped = await page.locator(".yard").evaluate((yard) => {
+						const area = yard.getBoundingClientRect();
+						return [...yard.querySelectorAll(".marker,.badge:not(:empty)")].some((marker) => {
+							const box = marker.getBoundingClientRect();
+							return box.left < area.left || box.right > area.right || box.top < area.top || box.bottom > area.bottom;
+						});
+					});
+					assert(!cropped, `${what}: cropped markers`);
+					if (compact) {
+						await capture("map");
+						await page.locator(".map-close").click();
+					}
+					await page.locator(".jump").click();
+					await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
 					const pill = page.locator(".network-pill");
 					await pill.click();
 					const panel = page.locator(".network-panel");
@@ -190,7 +253,7 @@ try {
 					const box = await panel.boundingBox();
 					assert(host && box && box.x >= host.x && box.x + box.width <= host.x + host.width + TOLERANCE, what);
 					if (compact) assert(box.y + box.height <= host.y + host.height + TOLERANCE, what);
-					await capture("-open");
+
 					await pill.press("Escape");
 					await panel.waitFor({ state: "detached" });
 				}

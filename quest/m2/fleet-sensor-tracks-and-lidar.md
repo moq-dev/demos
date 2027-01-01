@@ -43,10 +43,6 @@ Verification when executing:
 
 - linux - `just fleet-headless`, `just fleet-smoke`, and `just fleet acceptance` require a Linux GPU host to run Godot raycasts, the binary sensor socket, and full browser smokes
 
-## Required
-
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - establishes the MoQ minimap and Midnight Tide stage console that host the Track Layer Switcher and overlays
-
 ## Related
 
 - [Add on-demand Thermal IR camera track and RGB/Thermal overlay to Fleet](/quest/m2/fleet-thermal-camera-overlay.md) - adds the `Thermal` video track into the same Track Layer Switcher
