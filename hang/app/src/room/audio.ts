@@ -5,7 +5,12 @@ import type { BroadcastSource } from "./broadcast";
 function smooth(previous: number, magnitudes: ArrayLike<number>): number {
 	let sum = 0;
 	for (let i = 0; i < magnitudes.length; i++) sum += magnitudes[i] * magnitudes[i];
-	return previous * 0.7 + (Math.sqrt(sum) / magnitudes.length) * 0.3;
+	return previous * 0.7 + (Math.sqrt(sum / magnitudes.length) / 128) * 0.3;
+}
+
+/** Let a quarter of full scale fill the microphone meter and speaking ring. */
+export function meterLevel(volume: number) {
+	return Math.min(1, volume * 4);
 }
 
 /**

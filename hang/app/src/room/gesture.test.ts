@@ -406,3 +406,29 @@ test("dropping a departing tile ends its gesture without publishing", () => {
 	expect(r.moves.peek()).toBeUndefined();
 	expect(r.gesture.drop(peer)).toBe(false);
 });
+
+test("an empty viewport cannot inject a move or wobble, even mid-drag", () => {
+	const peer = remote("constructor", 0, 0, place(0.2, 0.3));
+	const r = room(peer);
+	r.moves.set({ other: { id: "keep" } });
+	const size = viewport.peek();
+	try {
+		viewport.set(at(0, 0));
+		r.gesture.down(at(0, 0));
+		r.gesture.move(at(30, 50));
+		r.gesture.up();
+		expect(r.moves.peek()).toEqual({ other: { id: "keep" } });
+		expect(peer.position.peek()).toEqual(place(0.2, 0.3));
+		viewport.set(size);
+		r.gesture.down(at(100, 100));
+		viewport.set(at(0, 100));
+		r.gesture.move(at(0, 0));
+		r.gesture.up();
+		expect(peer.deform.velocity).toEqual(at(0, 0));
+		expect(r.moves.peek()?.constructor).toMatchObject({ x: -0.4, y: -0.4 });
+		lock(r, peer);
+		expect(peer.position.peek()).toEqual(place(0.2, 0.3));
+	} finally {
+		viewport.set(size);
+	}
+});
