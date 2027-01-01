@@ -8,12 +8,13 @@
 
 use kio::clock::Instant;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
 
 use crate::emulator::Core;
+use crate::playback::Track;
 
 /// Handle to the video encoding thread.
 ///
@@ -22,14 +23,14 @@ pub struct VideoEncoder {
 	tx: tokio::sync::mpsc::Sender<EncoderMsg>,
 	/// Watch-only handle to the video track, for monitoring used/unused.
 	pub demand: moq_net::track::Demand,
-	force_keyframe: Arc<AtomicBool>,
+	force_keyframe: bool,
 	/// Latest encode duration in microseconds.
 	encode_duration: Arc<AtomicU64>,
-	_thread: std::thread::JoinHandle<()>,
 }
 
 enum EncoderMsg {
 	Frame {
+		keyframe: bool,
 		rgba: Bytes,
 		ts: hang::container::Timestamp,
 	},
@@ -71,32 +72,48 @@ impl VideoEncoder {
 			.expect("failed to open the H.264 encoder");
 		let demand = producer.demand();
 
-		let force_keyframe = Arc::new(AtomicBool::new(false));
 		let encode_duration = Arc::new(AtomicU64::new(0));
-		let fk = force_keyframe.clone();
 		let ed = encode_duration.clone();
 		// The thread drives the producer's futures through this runtime, whose timers its rate
 		// control uses.
 		let runtime = tokio::runtime::Handle::current();
-		let thread = std::thread::Builder::new()
+		std::thread::Builder::new()
 			.name("video-encoder".into())
-			.spawn(move || runtime.block_on(encoder_thread(rx, producer, size, fk, ed)))
+			.spawn(move || runtime.block_on(encoder_thread(rx, producer, size, ed)))
 			.expect("failed to spawn video encoder thread");
 
 		Self {
 			tx,
 			demand,
-			force_keyframe,
+			force_keyframe: false,
 			encode_duration,
-			_thread: thread,
 		}
 	}
 
 	/// Send a frame to the encoder. Non-blocking: drops the frame if the
 	/// channel is full (capacity=4) to keep latency low.
-	pub fn try_frame(&self, rgba: Bytes, ts: hang::container::Timestamp) {
-		if self.tx.try_send(EncoderMsg::Frame { rgba, ts }).is_err() {
+	pub fn try_frame(&mut self, rgba: Bytes, ts: hang::container::Timestamp) {
+		// Attach the cut to the first accepted frame *after* the marker.
+		if self
+			.tx
+			.try_send(EncoderMsg::Frame {
+				rgba,
+				ts,
+				keyframe: self.force_keyframe,
+			})
+			.is_ok()
+		{
+			self.force_keyframe = false;
+		} else {
 			tracing::warn!("video frame dropped: encoder backpressure");
+		}
+	}
+
+	pub async fn transition(&mut self, video: Track) {
+		match video {
+			Track::Stop => self.discontinuity().await,
+			Track::Start => self.force_keyframe(),
+			_ => {}
 		}
 	}
 
@@ -105,18 +122,18 @@ impl VideoEncoder {
 	/// pre-pause group as if it were live. The encoder closes until the next frame, so a
 	/// paused emulator holds none.
 	///
-	/// Blocks rather than dropping on a full channel: a dropped frame costs one frame, a
+	/// Waits rather than dropping on a full channel: a dropped frame costs one frame, a
 	/// dropped marker silently reinstates the bug it exists to prevent.
-	pub fn discontinuity(&self) {
-		if self.tx.blocking_send(EncoderMsg::Discontinuity).is_err() {
+	async fn discontinuity(&self) {
+		if self.tx.send(EncoderMsg::Discontinuity).await.is_err() {
 			tracing::warn!("video discontinuity dropped: encoder gone");
 		}
 	}
 
 	/// Force the next encoded frame to be a keyframe (I-frame).
 	/// Used on resume after pause so new viewers can start decoding.
-	pub fn force_keyframe(&self) {
-		self.force_keyframe.store(true, Ordering::Release);
+	fn force_keyframe(&mut self) {
+		self.force_keyframe = true;
 	}
 
 	/// Latest per-frame encode duration.
@@ -132,12 +149,11 @@ async fn encoder_thread(
 	mut rx: tokio::sync::mpsc::Receiver<EncoderMsg>,
 	mut producer: moq_video::encode::Producer,
 	size: moq_video::Size,
-	force_keyframe: Arc<AtomicBool>,
 	encode_duration: Arc<AtomicU64>,
 ) {
 	while let Some(msg) = rx.recv().await {
-		let (rgba, ts) = match msg {
-			EncoderMsg::Frame { rgba, ts } => (rgba, ts),
+		let (rgba, ts, keyframe) = match msg {
+			EncoderMsg::Frame { rgba, ts, keyframe } => (rgba, ts, keyframe),
 			EncoderMsg::Discontinuity => {
 				// Marked even when the drain fails, which only loses the last frames.
 				if let Err(e) = producer.discontinuity().await {
@@ -152,9 +168,7 @@ async fn encoder_thread(
 		// keyframe rather than losing it. A viewer needs a decodable starting point;
 		// otherwise the encoder's own GOP keys the stream. A refusal is terminal:
 		// only a backend that cannot cut at all gives one, and this never selects one.
-		if force_keyframe.swap(false, Ordering::AcqRel)
-			&& let Err(e) = producer.cut().await
-		{
+		if keyframe && let Err(e) = producer.cut().await {
 			tracing::error!(error = %e, "H.264 encoder cannot cut a group; stopping encoder");
 			return;
 		}
@@ -175,5 +189,36 @@ async fn encoder_thread(
 			return;
 		}
 		encode_duration.store(start.elapsed().as_micros() as u64, Ordering::Relaxed);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn a_queued_frame_cannot_steal_the_resume_keyframe() {
+		let broadcast = moq_net::broadcast::Producer::new(Default::default());
+		let track = broadcast.create_track("video", None).unwrap();
+		let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+		let mut encoder = VideoEncoder {
+			tx,
+			demand: track.demand(),
+			force_keyframe: false,
+			encode_duration: Default::default(),
+		};
+		let frame = |encoder: &mut VideoEncoder| {
+			encoder.try_frame(Bytes::new(), hang::container::Timestamp::from_micros(1).unwrap())
+		};
+		frame(&mut encoder);
+		encoder.transition(Track::Stop).await;
+		encoder.transition(Track::Start).await;
+		frame(&mut encoder); // Full queue. Keep the request.
+		assert!(matches!(rx.try_recv(), Ok(EncoderMsg::Frame { keyframe: false, .. })));
+		frame(&mut encoder);
+		assert!(matches!(rx.try_recv(), Ok(EncoderMsg::Discontinuity)));
+		frame(&mut encoder);
+		assert!(matches!(rx.try_recv(), Ok(EncoderMsg::Frame { keyframe: true, .. })));
+		assert!(matches!(rx.try_recv(), Ok(EncoderMsg::Frame { keyframe: false, .. })));
 	}
 }
