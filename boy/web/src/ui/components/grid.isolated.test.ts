@@ -227,10 +227,18 @@ test("a card keeps its nodes while other games come and go, and releases its but
 		expect(b.localButtons.peek()).toEqual([]);
 
 		const press = element.find("boy__ab-btn")[0];
-		press.dispatchEvent(new Event("mousedown"));
+		press.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 1 }));
 		await settle();
 		expect(b.localButtons.peek()).toEqual(["b"]);
 		expect(press.className).toContain("boy__btn--active");
+		document.dispatchEvent(Object.assign(new Event("keydown"), { key: "z", code: "KeyZ" }));
+		press.dispatchEvent(Object.assign(new Event("pointerup"), { pointerId: 1 }));
+		expect(b.localButtons.peek()).toEqual(["b"]);
+		document.dispatchEvent(Object.assign(new Event("keyup"), { key: "z", code: "KeyZ" }));
+		expect(b.localButtons.peek()).toEqual([]);
+		press.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 2, pointerType: "mouse", button: 0 }));
+		window.dispatchEvent(new Event("blur"));
+		expect(b.localButtons.peek()).toEqual([]);
 
 		games.set(new Map(Object.entries({ b, c })));
 		await settle();
