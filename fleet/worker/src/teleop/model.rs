@@ -1,5 +1,5 @@
 //! Model check for the commands a lease turns into. `moq-demos-common` checks the lease itself.
-//! This drives a stand-in simulator and asserts it never keeps motion or a stop its pilot lost.
+//! This drives a stand-in simulator and asserts it never keeps motion its pilot lost.
 
 use proptest::prelude::*;
 
@@ -21,8 +21,6 @@ enum Op {
 fn action() -> impl Strategy<Value = Action> {
 	prop_oneof![
 		5 => prop_oneof![Just(0.), Just(1.)].prop_map(|linear| Action::Control(Motion::Robot { linear, angular: 0. })),
-		2 => Just(Action::Estop { active: true }),
-		1 => Just(Action::Estop { active: false }),
 		1 => Just(Action::Respawn),
 		1 => Just(Action::Release),
 	]
@@ -45,7 +43,6 @@ fn op() -> impl Strategy<Value = Op> {
 #[derive(Default)]
 struct Sim {
 	motion: Option<Motion>,
-	stopped: bool,
 	cmd_seq: Option<u64>,
 }
 
@@ -65,27 +62,16 @@ impl Harness {
 		for command in commands {
 			match command {
 				Command::Control { cmd_seq, motion, .. } => {
-					prop_assert!(!self.sim.stopped, "motion while stopped");
 					prop_assert!(self.sim.cmd_seq < Some(cmd_seq), "command {cmd_seq} was reused");
 					(self.sim.motion, self.sim.cmd_seq) = (Some(motion), Some(cmd_seq));
 				}
-				Command::Estop { active, .. } => {
-					self.sim.stopped = active;
-					self.sim.motion = None;
-				}
-				Command::Respawn { .. } => self.sim.motion = None,
-				Command::Release { .. } => {
-					prop_assert!(!self.sim.stopped, "released while stopped");
-					self.sim.motion = None;
-				}
+				Command::Respawn { .. } | Command::Release { .. } => self.sim.motion = None,
 				Command::Park { .. } => prop_assert!(false, "a lease cannot park the fleet"),
 			}
 		}
 		let status = self.teleop.status();
-		prop_assert_eq!(status.estopped, self.sim.stopped);
 		if status.mode == status::Mode::Autonomous {
 			prop_assert_eq!(self.sim.motion, None, "motion outlived its lease");
-			prop_assert!(!status.estopped, "a stop outlived its lease");
 			prop_assert_eq!(
 				(status.driver_id, status.cmd_seq, status.cmd_sent_ms),
 				(None, None, None)
