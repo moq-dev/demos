@@ -124,7 +124,9 @@ mod tests {
 		ticks.tick().await;
 		tokio::time::advance(period * 5).await;
 		for _ in 0..5 {
-			clock::timeout(Duration::ZERO, ticks.tick()).await.expect("a late frame still runs");
+			clock::timeout(Duration::ZERO, ticks.tick())
+				.await
+				.expect("a late frame still runs");
 		}
 		assert!(clock::timeout(period / 2, ticks.tick()).await.is_err());
 	}
