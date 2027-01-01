@@ -23,7 +23,6 @@ export class MapView {
 	constructor(controller: FleetController, onSelect: (id: string) => void) {
 		this.element = create("section", {
 			className: "fleet-map",
-			role: "list",
 			attributes: { "aria-label": "Fleet agents" },
 		});
 		const effect = new Moq.Signals.Effect();
