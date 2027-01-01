@@ -30,6 +30,29 @@ impl Track {
 	}
 }
 
+/// Paces emulated frames. Frames missed in a stall are skipped, so the game and
+/// its input never race to catch up.
+pub struct Frames {
+	interval: clock::Interval,
+	last: Option<clock::Instant>,
+}
+
+impl Frames {
+	fn new(period: Duration) -> Self {
+		let mut interval = clock::interval(period);
+		interval.set_missed_tick_behavior(clock::MissedTickBehavior::Skip);
+		Self { interval, last: None }
+	}
+
+	/// Wait for the next frame. Returns whether frames were skipped before it,
+	/// so the caller re-anchors audio, which is stamped by sample count.
+	pub async fn tick(&mut self) -> bool {
+		let scheduled = self.interval.tick().await;
+		let last = self.last.replace(scheduled);
+		last.is_some_and(|last| scheduled.duration_since(last) > self.interval.period())
+	}
+}
+
 pub struct Playback {
 	video: Demand,
 	audio: Demand,
@@ -43,7 +66,7 @@ impl Playback {
 
 	/// A gate ends on its first closed track. Give each rendition its own so
 	/// losing an encoder still lets the other wake a parked game.
-	pub async fn resume(&self) -> Option<clock::Interval> {
+	pub async fn resume(&self) -> Option<Frames> {
 		let mut video = DemandGate::new([self.video.clone()]);
 		let mut audio = DemandGate::new([self.audio.clone()]);
 		let ready = tokio::select! {
@@ -53,9 +76,7 @@ impl Playback {
 		if !ready {
 			return None;
 		}
-		// Late ticks run back to back. Audio is stamped by sample count, so a
-		// skipped frame would leave it behind the video until the next park.
-		Some(clock::interval(self.period))
+		Some(Frames::new(self.period))
 	}
 
 	pub fn update(&self, video: &mut Track, audio: &mut Track) {
@@ -113,21 +134,18 @@ mod tests {
 	}
 
 	#[tokio::test(start_paused = true)]
-	async fn a_stall_skips_no_frames() {
-		let broadcast = broadcast::Producer::new(Default::default());
-		let v = broadcast.create_track("v", track::Info::default()).unwrap();
-		let a = broadcast.create_track("a", track::Info::default()).unwrap();
+	async fn a_stall_reports_skipped_frames_once() {
 		let period = Duration::from_millis(16);
-		let playback = Playback::new(v.demand(), a.demand(), period);
-		let _sub = a.subscribe(None);
-		let mut ticks = playback.resume().await.unwrap();
-		ticks.tick().await;
-		tokio::time::advance(period * 5).await;
-		for _ in 0..5 {
-			clock::timeout(Duration::ZERO, ticks.tick())
-				.await
-				.expect("a late frame still runs");
+		let mut frames = Frames::new(period);
+		for _ in 0..3 {
+			assert!(!frames.tick().await, "on time");
 		}
-		assert!(clock::timeout(period / 2, ticks.tick()).await.is_err());
+		tokio::time::advance(period + period / 2).await;
+		assert!(!frames.tick().await, "late, with nothing skipped yet");
+		assert!(!frames.tick().await, "back on schedule");
+		tokio::time::advance(period * 5).await;
+		assert!(!frames.tick().await, "the overdue frame runs once");
+		assert!(frames.tick().await, "the next one follows the gap");
+		assert!(!frames.tick().await, "and only that one");
 	}
 }

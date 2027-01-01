@@ -147,6 +147,9 @@ h1 {
 	width: 100%;
 	aspect-ratio: auto;
 	height: clamp(18rem, 62svh, 46rem);
+}
+
+.featured > [url][paused] {
 	background: url("/posters/fleet.jpg") center / cover;
 }
 

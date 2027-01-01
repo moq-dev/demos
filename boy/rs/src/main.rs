@@ -190,7 +190,7 @@ async fn run_emulator(
 		inputs.resume();
 
 		loop {
-			frames.tick().await;
+			let skipped = frames.tick().await;
 			playback.update(&mut video, &mut audio);
 			let playing = video.active() || audio.active();
 			if !playing {
@@ -213,6 +213,7 @@ async fn run_emulator(
 					}
 				}
 				Track::Start => audio_encoder.reanchor(),
+				Track::Playing if skipped => audio_encoder.reanchor(),
 				_ => {}
 			}
 			if !playing {
