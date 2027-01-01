@@ -104,19 +104,31 @@ export async function sensors(page: Page, monitor: Page, shots?: string): Promis
 	await rgb.click();
 	await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
 	await plays(page);
+	const cloud = page.locator(".cloud");
+	const lose = () =>
+		cloud.evaluateHandle(async (canvas) => {
+			const gl = (canvas as HTMLCanvasElement).getContext("webgl2");
+			if (!gl || gl.getError() !== gl.NO_ERROR) throw new Error("LiDAR WebGL failed");
+			const ext = gl.getExtension("WEBGL_lose_context");
+			if (!ext) throw new Error("WEBGL_lose_context unavailable");
+			const lost = new Promise<Event>((resolve) =>
+				canvas.addEventListener("webglcontextlost", resolve, { once: true }),
+			);
+			ext.loseContext();
+			if (!(await lost).defaultPrevented) throw new Error("LiDAR context cannot recover");
+			return ext;
+		});
+	// Lose the existing WebGL context while RGB is active, then switch back before restoration.
+	const hidden = await lose();
 	await select(page, "robot-04");
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
+	await hidden.evaluate((ext) => ext.restoreContext());
+	await hidden.dispose();
+	await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
 	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
 	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor({ state: "attached" });
 	assert.equal(await rgb.count(), 0);
-	const cloud = page.locator(".cloud");
-	const ext = await cloud.evaluateHandle((canvas) => {
-		const gl = (canvas as HTMLCanvasElement).getContext("webgl2");
-		if (!gl || gl.getError() !== gl.NO_ERROR) throw new Error("LiDAR WebGL failed");
-		const ext = gl.getExtension("WEBGL_lose_context");
-		if (!ext) throw new Error("WEBGL_lose_context unavailable");
-		ext.loseContext();
-		return ext;
-	});
+	const ext = await lose();
 	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
 	await ext.evaluate((ext) => ext.restoreContext());
 	await ext.dispose();

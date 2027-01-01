@@ -84,7 +84,7 @@ export class PovView {
 				control &&
 					!control.isSpectator() &&
 					agent &&
-					(controller.lidar.peek() ? track.ready.peek() === agent.id : video(agent) !== "unavailable"),
+					(controller.lidar.peek() === agent.id ? track.ready.peek() === agent.id : video(agent) !== "unavailable"),
 			);
 		};
 		const controls = create("div", { className: "fleet-actions" });
@@ -236,7 +236,10 @@ export class PovView {
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
 			if (touchHost.dataset.kind !== (agent?.kind ?? "none")) touchHost.dataset.kind = agent?.kind ?? "none";
 			const unavailable =
-				!agent || (inner.get(controller.lidar) ? inner.get(track.ready) !== agent.id : video(agent) === "unavailable");
+				!agent ||
+				(inner.get(controller.lidar) === agent.id
+					? inner.get(track.ready) !== agent.id
+					: video(agent) === "unavailable");
 			touchHost.hidden = unavailable || control?.isSpectator() === true;
 			if (control !== touchControl || control?.isSpectator() || unavailable) {
 				touch.clear();

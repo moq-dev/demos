@@ -637,6 +637,32 @@ test("hovering previews another agent, but never while piloting", async () => {
 	expect(hud.textContent).not.toContain("No video");
 });
 
+test("previewing a LiDAR robot leaves the focused car drivable", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	const car = agent("car-1");
+	const robot = {
+		...agent("robot-04"),
+		kind: "robot" as const,
+		cameras: [],
+		sensors: [{ id: "lidar", active: false }],
+	};
+	await publish(car, robot);
+	find(".agent").click();
+	await settle();
+	find('[data-agent="robot-04"]').dispatchEvent(
+		new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }),
+	);
+	await settle();
+	expect(find(".rendition").textContent).toBe("LiDAR");
+	expect(find(".fleet-touch").hidden).toBe(false);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	await publish(car, robot);
+	expect(find(".identity").textContent).toBe("car-1");
+});
+
 test("actions are offered only when they can act", async () => {
 	const { el, publish, find, press } = await fleet();
 	const enabled = () =>
@@ -987,7 +1013,9 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	const track = route("robot-04", "sensors").createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
 	const robot = track?.demand().wanted;
 	// Drive the real MoQ decoder. Shader compilation and rendering run in the GPU smoke.
-	Object.assign(find(".cloud"), { getContext: () => new Proxy({}, { get: () => () => true }) });
+	Object.assign(find(".cloud"), {
+		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
+	});
 	const live = claims(origin, "robot-04");
 	const car = agent("car-1", {}, "sd_fallback");
 	await publish(car);
@@ -1010,6 +1038,7 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	hideTab(true);
 	await settle();
 	expect(wanted()).toEqual([false, false, false, false]);
+	expect(find(".cloud").dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
 	hideTab(false);
 	await settle();
 	expect(wanted()).toEqual([false, false, false, true]);
@@ -1063,7 +1092,7 @@ test("the LiDAR stage yields compact scrolling until focused, ignores zero heigh
 	expect(wheel()).toBe(true);
 	Object.assign(input, { hasPointerCapture: () => true });
 	input.dispatchEvent(new PointerEvent("pointermove", { movementX: 3, movementY: 0 }));
-	expect(canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
+	canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
 	expect(message).toContain("Restoring");
 	canvas.dispatchEvent(new Event("webglcontextrestored"));
 	expect(attempts).toBe(2);

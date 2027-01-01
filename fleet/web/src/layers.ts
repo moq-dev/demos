@@ -12,6 +12,8 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 	effect.event(document, "visibilitychange", visibility);
 	visibility();
 	const canvas = create("canvas", { width: 1280, height: 720, hidden: true, className: "cloud" });
+	// Restoration must be allowed even while RGB is selected or the tab is hidden.
+	effect.event(canvas, "webglcontextlost", (event) => event.preventDefault());
 	const message = create("span", { className: "cloud-message" });
 	const stage = create("div", { className: "fleet-stage" }, input, canvas, message);
 	const toggle = create("button", {

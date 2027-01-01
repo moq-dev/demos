@@ -141,12 +141,15 @@ export class Cloud {
 				report("WebGL2 unavailable");
 				return;
 			}
+			if (gl.isContextLost()) {
+				report("Restoring LiDAR…");
+				return;
+			}
 			this.#renderer = renderer(gl);
 			report("");
 			this.#draw();
 		};
-		effect.event(canvas, "webglcontextlost", (e) => {
-			e.preventDefault();
+		effect.event(canvas, "webglcontextlost", () => {
 			this.#renderer = undefined;
 			report("Restoring LiDAR…");
 		});
