@@ -128,7 +128,6 @@ export class FleetControl {
 	#touch?: HeldControls;
 	// Pads seen at rest since the last claim, so one stuck deflected cannot claim an agent again and again.
 	readonly #centered = new Set<number>();
-	#estop?: boolean;
 	#spectator = false;
 	#rtt?: { viewer: string; ms: number };
 	constructor(props: FleetControlProps) {
@@ -137,10 +136,8 @@ export class FleetControl {
 			origin: props.origin,
 			viewerPrefix: props.viewerPrefix,
 			idle: Duration.secs(30),
-			snapshot: (stamp) => this.#snapshot(stamp),
+			snapshot: (stamp) => controlFromHeld(props.kind.peek(), this.current(), stamp),
 			onStop: () => {
-				// The server clears estop with the lease, so the next claim must not repeat it.
-				this.#estop = undefined;
 				this.#pad = undefined;
 				this.#touch = undefined;
 				this.#centered.clear();
@@ -178,9 +175,9 @@ export class FleetControl {
 		this.#pad = undefined;
 		this.#touch = undefined;
 	}
-	/** Whether the pilot is still asking for something, which suspends the idle timer. An idle lease drops its estop. */
+	/** Whether the pilot is still asking for something, which suspends the idle timer. */
 	#active(): boolean {
-		return this.#estop === true || this.#touch !== undefined || this.#pad !== undefined || this.held.peek().size > 0;
+		return this.#touch !== undefined || this.#pad !== undefined || this.held.peek().size > 0;
 	}
 	setTouch(controls: ReadonlySet<TouchControl>): void {
 		if (this.#spectator) return;
@@ -205,24 +202,12 @@ export class FleetControl {
 		if (next) this.publisher.start();
 		this.publisher.send({ held: this.#active() });
 	}
-	estop(active: boolean): void {
-		if (this.#spectator) return;
-		this.#letGo();
-		this.#estop = active ? true : undefined;
-		this.publisher.start();
-		this.publisher.send({
-			held: true,
-			once: (stamp) => ({ type: "estop", seq: stamp.sequence, sent_ms: stamp.sentMs, active }),
-		});
-	}
 	respawn(): void {
 		this.#letGo();
-		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "respawn", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 	}
 	release(): void {
 		this.#letGo();
-		this.#estop = undefined;
 		this.publisher.send({ once: (stamp) => ({ type: "release", seq: stamp.sequence, sent_ms: stamp.sentMs }) });
 		this.publisher.stop();
 	}
@@ -246,11 +231,6 @@ export class FleetControl {
 	}
 	close(): void {
 		this.publisher.close();
-	}
-	#snapshot(stamp: Stamp): ControlInput {
-		if (this.#estop !== undefined)
-			return { type: "estop", seq: stamp.sequence, sent_ms: stamp.sentMs, active: this.#estop };
-		return controlFromHeld(this.#props.kind.peek(), this.current(), stamp);
 	}
 	isNeutral(): boolean {
 		return isNeutral(this.current());

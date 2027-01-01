@@ -54,7 +54,7 @@ impl Sim {
 			.iter()
 			.map(|(id, kind)| {
 				json!({"id":id,"kind":kind,"x":1.5,"y":0,"z":-2,"yaw":0,"pitch":0,"roll":0,"speed":3,
-					"estopped":false,"cmd_seq":null})
+					"cmd_seq":null})
 			})
 			.collect();
 		Self {
@@ -547,7 +547,7 @@ async fn one_driver_at_a_time_and_the_echo_measures_the_simulator() {
 	let value = rig.tick(&mut status).await;
 	assert_eq!(
 		value["agents"][0]["lease"],
-		json!({"mode":"piloted","driver_id":"ann","estopped":false,"cmd_seq":1,"cmd_sent_ms":1000})
+		json!({"mode":"piloted","driver_id":"ann","cmd_seq":1,"cmd_sent_ms":1000})
 	);
 	let identity = ann.route.identity().to_string();
 	assert!(!value.to_string().contains(&identity), "leaked {identity}");
@@ -558,7 +558,7 @@ async fn one_driver_at_a_time_and_the_echo_measures_the_simulator() {
 	bob.send(json!({"type":"release"}));
 	let mut impostor = Driver::new(&rig.viewers, "car1/ann");
 	impostor.throttle(-1.);
-	impostor.send(json!({"type":"estop","active":true}));
+	impostor.send(json!({"type":"respawn"}));
 	let hijack = tokio::time::timeout(Duration::from_millis(300), rig.sim.commands.next_line()).await;
 	assert!(hijack.is_err(), "accepted {hijack:?}");
 	assert_eq!(rig.tick(&mut status).await["agents"][0]["lease"]["driver_id"], "ann");
@@ -568,23 +568,16 @@ async fn one_driver_at_a_time_and_the_echo_measures_the_simulator() {
 }
 
 #[tokio::test]
-async fn silence_ends_the_lease_and_its_stop() {
+async fn silence_ends_the_lease_even_without_poses() {
 	let mut rig = start(&[("car1", "car")]).await;
 	let mut status = rig.status().await;
 	let mut ann = Driver::new(&rig.viewers, "car1/ann");
-	ann.send(json!({"type":"estop","active":true}));
-	assert_eq!(
-		rig.sim.command().await,
-		json!({"type":"estop","agent":"car1","active":true})
-	);
-	assert_eq!(rig.tick(&mut status).await["agents"][0]["lease"]["estopped"], true);
+	ann.throttle(1.);
+	assert_eq!(rig.sim.command().await["type"], "control");
+	assert_eq!(rig.tick(&mut status).await["agents"][0]["lease"]["mode"], "piloted");
 	// No poses arrive meanwhile: the watchdog does not depend on the simulator.
-	assert_eq!(
-		rig.sim.command().await,
-		json!({"type":"estop","agent":"car1","active":false})
-	);
 	assert_eq!(rig.sim.command().await, json!({"type":"release","agent":"car1"}));
-	assert_eq!(rig.tick(&mut status).await["agents"][0]["lease"]["estopped"], false);
+	assert_eq!(rig.tick(&mut status).await["agents"][0]["lease"]["mode"], "autonomous");
 
 	// Closing the page does not wait for the watchdog.
 	ann.throttle(1.);

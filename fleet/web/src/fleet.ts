@@ -83,9 +83,6 @@ export class FleetController {
 		const index = Math.max(current, 0);
 		this.setFocused(agents[(index + direction + agents.length) % agents.length]?.id);
 	}
-	estop(active: boolean): void {
-		this.control.peek()?.estop(active);
-	}
 	respawn(): void {
 		this.control.peek()?.respawn();
 	}

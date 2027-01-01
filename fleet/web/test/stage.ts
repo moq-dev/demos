@@ -28,7 +28,7 @@ export function mount(width: number, kind: AgentKind, compact: boolean): void {
 			kind,
 			cameras: [{ id: "front", video_state: "ok" }],
 			pose: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 3 },
-			lease: { mode: "autonomous", driver_id: null, estopped: false, cmd_seq: null, cmd_sent_ms: null },
+			lease: { mode: "autonomous", driver_id: null, cmd_seq: null, cmd_sent_ms: null },
 		})),
 	};
 	new Json.Snapshot.Producer<FleetStatus>({ track, deltas: false }).update(status, Moq.Time.Timestamp.fromMicros(1));

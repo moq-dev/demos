@@ -41,6 +41,7 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 
 export async function select(page: Page, id: string, allowSd = false): Promise<void> {
 	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
+	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
 	await hud(page)
 		.filter({ hasText: allowSd ? /· (HD|SD) ·/ : "· HD ·" })
 		.waitFor();
@@ -125,20 +126,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	assert(distance(contested.pose, to) < 0.05, `a spectator moved ${id}`);
 	await rival.close();
 
-	// Stop at speed, stay stopped with the key still down, then resume.
-	await pilot.locator("canvas").focus();
-	await pilot.keyboard.down("KeyW");
-	await until(monitor, id, "sped up", (agent) => agent.pose.speed > 1);
-	await button(pilot, "E-Stop").click();
-	await until(monitor, id, "stopped", (agent) => agent.lease.estopped && agent.pose.speed === 0);
-	const stopped = (await now(monitor, id)).pose;
-	await pilot.waitForTimeout(400);
-	assert(distance((await now(monitor, id)).pose, stopped) < 0.01, `${id} moved while stopped`);
-	await button(pilot, "Resume").click();
-	await until(monitor, id, "resumed", (agent) => !agent.lease.estopped && agent.lease.mode === "piloted");
-
 	// Respawn keeps the pilot, and the agent waits at home for them.
-	await pilot.keyboard.up("KeyW");
 	await button(pilot, "Respawn").click();
 	await pilot.waitForTimeout(400);
 	const home = await now(monitor, id);
@@ -172,7 +160,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	await pilot.close();
 	await until(monitor, id, "was handed back on disconnect", patrolling);
 	const measured = rtt?.match(/control RTT (\d+ ms)/)?.[1];
-	console.log(`${id}: takeover, steering, exclusivity, estop, respawn, release, watchdog (${watchdog.toFixed(0)} ms)`);
+	console.log(`${id}: takeover, steering, exclusivity, respawn, release, watchdog (${watchdog.toFixed(0)} ms)`);
 	console.log(`${id}: and disconnect passed. Control RTT ${measured}`);
 }
 

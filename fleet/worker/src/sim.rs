@@ -101,10 +101,6 @@ pub enum Command {
 	Release {
 		agent: String,
 	},
-	Estop {
-		agent: String,
-		active: bool,
-	},
 	Respawn {
 		agent: String,
 	},
@@ -122,10 +118,7 @@ impl Command {
 
 	fn agent(&self) -> Option<&str> {
 		match self {
-			Self::Control { agent, .. }
-			| Self::Release { agent }
-			| Self::Estop { agent, .. }
-			| Self::Respawn { agent } => Some(agent),
+			Self::Control { agent, .. } | Self::Release { agent } | Self::Respawn { agent } => Some(agent),
 			Self::Park { .. } => None,
 		}
 	}
@@ -234,7 +227,7 @@ mod tests {
 	#[tokio::test]
 	async fn only_complete_poses_are_read() {
 		let pose = json!({"type":"pose","seq":1,"timestamp_us":2,"parked":false,"agents":[{
-			"id":"car1","kind":"car","x":1,"y":0.5,"z":-2,"yaw":0,"pitch":0,"roll":0,"speed":3,"estopped":false,"cmd_seq":null}]});
+			"id":"car1","kind":"car","x":1,"y":0.5,"z":-2,"yaw":0,"pitch":0,"roll":0,"speed":3,"cmd_seq":null}]});
 		let pose = read(&mut format!("{pose}\n").as_bytes()).await.unwrap();
 		assert_eq!((pose.agents[0].position.x, pose.agents[0].cmd_seq), (1., None));
 		for bad in ["", "{\"type\":\"pose\"}\n", "{\"type\":\"other\"}\n", "{}"] {
@@ -358,14 +351,6 @@ mod tests {
 				},
 			),
 			Command::Release { agent: agent("car") },
-			Command::Estop {
-				agent: agent("car"),
-				active: true,
-			},
-			Command::Estop {
-				agent: agent("car"),
-				active: false,
-			},
 			Command::Respawn { agent: agent("car") },
 			Command::Park { active: true },
 			Command::Park { active: false },
