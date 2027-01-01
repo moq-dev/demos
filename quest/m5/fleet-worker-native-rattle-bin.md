@@ -32,7 +32,6 @@ Verification when executing:
 ## Required
 
 - [Rewrite Fleet worker admission, teleop, IPC, and sensor cores in native Rattle](/quest/m5/fleet-worker-rattle-core.md) - provides `rattle/fleet_core`
-- [Rewrite ViewerFollower scheduler core in native Rattle](/quest/m5/viewer-follower-rattle-core.md) - provides `rattle/demos_follower`
 - [Port shared DemandGate and CLI/env startup helpers to native Rattle](/quest/m5/demos-runtime-rattle-helpers.md) - provides shared `DemandGate` and CLI/env validation
 
 ## Related

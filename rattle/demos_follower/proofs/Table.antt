@@ -1,0 +1,118 @@
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp
+from Rattle.demos_follower.specs use
+    Indexed, active, at, count, edit, fresh, reindex, sorted, ticket
+from Rattle.demos_follower.types use Place
+from Rattle.std.specs.Collections.BTree use BTreeMap, keyed
+from Rattle.std.specs.Lemmas.Ordered use lookup-altered
+from RattleGenerated.Prelude use
+    None, Option, Some, [], cond, eqb, inl, inr, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub changed : {V : Type 0} (map : BTreeMap ℕ V) (p : ℕ) (value : Option V)
+    → sorted map
+    → (q : ℕ) → at (edit map p value) q ≡ cond (eqb q p) value (at map q)
+changed map p value valid q =
+    let same : is_eq (nat_cmp q p) ≡ eqb q p = grind in
+    lookup-altered nat_total p (keyed p value) value q map valid.ascends (λ _. refl)
+    ∙ ap (λ b. cond b value (at map q)) same
+
+-- Count actual slots in the table, including those whose tasks are leaving.
+pub recount : (map : BTreeMap ℕ Place) (p : ℕ) (value : Option Place)
+    → count (edit map p value) + active (at map p) ≡ count map + active value
+recount [] p None = refl
+recount [] p (Some _) = grind
+recount (row ∷ rest) p value = by (nat_cmp p row.0) refl value (recount rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Place) → count (edit rest p v) + active (at rest p) ≡ count rest + active v
+        → count (edit (row ∷ rest) p v) + active (at (row ∷ rest) p) ≡ count (row ∷ rest) + active v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
+
+same : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+same a b = omega
+
+-- A path edit changes exactly one inverse entry. If both endpoints have
+-- a ticket it must be the very same ticket and no queue operation is needed.
+mod _ (paths : BTreeMap ℕ Place) (order : BTreeMap ℕ ℕ) (n : ℕ) (valid : sorted paths)
+    (ordered : sorted order) (index : Indexed paths order n) (p : ℕ) (value : Option Place)
+    (m : ℕ) where
+  abbrev now : BTreeMap ℕ Place
+  now = edit paths p value
+
+  here : ticket (at now p) ≡ ticket value
+  here = grind only (changed paths p value valid p)
+
+  other : (q : ℕ) → q ≢ p → ticket (at now q) ≡ ticket (at paths q)
+  other q apart = grind only (changed paths p value valid q, apart)
+
+  pub preserve : (old new : Option ℕ)
+      → ticket (at paths p) ≡ old
+      → ticket value ≡ new
+      → fresh old new n m
+      → Indexed now (reindex order p old new) m
+  preserve None None was is clock = record {
+    waiting = λ q t waits. elim (same q p) [
+      | inl eq ↦ absurd (grind only (eq, here, is, waits))
+      | inr ne ↦ index.waiting q t (sym (other q ne) ∙ waits)
+    ];
+    queued = λ q t queued. elim (same q p) [
+      | inl eq ↦ absurd (grind only (eq, was, index.queued q t queued))
+      | inr ne ↦ other q ne ∙ index.queued q t queued
+    ];
+    earlier = λ q t queued. omega (clock, index.earlier q t queued);
+  }
+  preserve (Some a) (Some b) was is clock = record {
+    waiting = λ q t waits. index.waiting q t (elim (same q p) [
+      | inl eq ↦ grind only (eq, here, is, was, clock.0, waits)
+      | inr ne ↦ sym (other q ne) ∙ waits
+    ]);
+    queued = λ q t queued. elim (same q p) [
+      | inl eq ↦ grind only (eq, here, is, was, clock.0, index.queued q t queued)
+      | inr ne ↦ other q ne ∙ index.queued q t queued
+    ];
+    earlier = λ q t queued. omega (clock.1, index.earlier q t queued);
+  }
+  preserve (Some a) None was is clock =
+      let change = changed order a None ordered in
+      let kept : (q t : ℕ) → at (edit order a None) t ≡ Some q → (at order t ≡ Some q) × (t ≢ a) =
+        λ q t found. grind only (found, change t) in
+      record {
+        waiting = λ q t waits. elim (same q p) [
+          | inl eq ↦ absurd (grind only (eq, here, is, waits))
+          | inr ne ↦
+              grind only
+                (change t, index.waiting q t (sym (other q ne) ∙ waits), index.waiting p a was, ne)
+        ];
+        queued = λ q t found.
+            let old = index.queued q t (kept q t found).0 in
+            other q (λ eq. absurd (grind only (eq, old, was, (kept q t found).1))) ∙ old;
+        earlier = λ q t found. omega (clock, index.earlier q t (kept q t found).0);
+      }
+  preserve None (Some b) was is clock =
+      let change = changed order b (Some p) ordered in
+      let kept : (q t : ℕ) → at (edit order b (Some p)) t ≡ Some q → t ≢ b → at order t ≡ Some q =
+        λ q t found ne. grind only (found, change t, ne) in
+      record {
+        waiting = λ q t waits. elim (same q p) [
+          | inl eq ↦ grind only (eq, here, is, waits, change t)
+          | inr ne ↦
+              let old = index.waiting q t (sym (other q ne) ∙ waits) in
+              grind only (old, index.earlier q t old, clock.0, change t)
+        ];
+        queued = λ q t found. elim (same t b) [
+          | inl eq ↦ grind only (eq, found, change t, here, is)
+          | inr ne ↦
+              let old = index.queued q t (kept q t found ne) in
+              other q (λ eq. absurd (grind only (eq, old, was))) ∙ old
+        ];
+        earlier = λ q t found. elim (same t b) [
+          | inl eq ↦ omega (eq, clock.0, clock.1)
+          | inr ne ↦ omega (clock.1, index.earlier q t (kept q t found ne))
+        ];
+      }
