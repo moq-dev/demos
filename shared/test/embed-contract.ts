@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { yieldNow } from "@moq/clock";
+import { Duration, timeoutSignal, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import type * as Moq from "@moq/net";
 import type { EmbedElement } from "../ui/src/embed.ts";
@@ -33,16 +33,49 @@ const INPUT = /^(key|pointer|mouse|touch|wheel|gamepad|focus|blur)/;
 class Page implements Disposable {
 	/** Relay URLs dialed. */
 	readonly dialed: string[] = [];
+	readonly #clock = new Manual();
+	readonly #resize = new Set<ResizeObserver>();
+	readonly #intersection = new Set<IntersectionObserver>();
 	readonly #inputs = new Set<object>();
 	readonly #frames = new Map<number, FrameRequestCallback>();
 	readonly #handles = new Set<object>();
 	readonly #undo: (() => void)[] = [];
 
 	constructor() {
-		const clock = new Manual().install();
+		const clock = this.#clock.install();
 		this.#undo.push(() => clock.close());
 
 		const { dialed } = this;
+		const resize = this.#resize;
+		const intersection = this.#intersection;
+		this.#replace(
+			globalThis,
+			"ResizeObserver",
+			class extends ResizeObserver {
+				override observe(target: Element, options?: ResizeObserverOptions) {
+					super.observe(target, options);
+					resize.add(this);
+				}
+				override disconnect() {
+					super.disconnect();
+					resize.delete(this);
+				}
+			},
+		);
+		this.#replace(
+			globalThis,
+			"IntersectionObserver",
+			class extends IntersectionObserver {
+				override observe(target: Element) {
+					super.observe(target);
+					intersection.add(this);
+				}
+				override disconnect() {
+					super.disconnect();
+					intersection.delete(this);
+				}
+			},
+		);
 		this.#replace(globalThis, "WebTransport", undefined);
 		this.#replace(
 			globalThis,
@@ -140,9 +173,22 @@ class Page implements Disposable {
 		await yieldNow();
 	}
 
-	/** What is still held, by kind. */
-	get held() {
-		return { inputs: this.#inputs.size, frames: this.#frames.size, lent: this.#handles.size };
+	/** When idle, the next deadline must be our own probe, even for retries and long timeouts. */
+	async held() {
+		const probe = timeoutSignal(Duration.secs(86_400));
+		await this.#clock.fire();
+		return {
+			inputs: this.#inputs.size,
+			frames: this.#frames.size,
+			lent: this.lent,
+			resize: this.#resize.size,
+			intersection: this.#intersection.size,
+			timer: !probe.aborted,
+		};
+	}
+
+	get lent() {
+		return this.#handles.size;
 	}
 
 	[Symbol.dispose](): void {
@@ -170,8 +216,8 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 	const borrowed = connection.url.peek()?.href;
 	// Unique, since connections to one relay may share a session.
 	const url = `https://relay-${++urls}.example.com/demo`;
-	element.url = url;
 	if (lent) {
+		element.url = url;
 		Object.freeze(connection);
 		element.connection = connection;
 	}
@@ -181,13 +227,23 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 		await page.settle();
 		expect({ why, dialing: own.enabled.peek() }).toEqual({ why, dialing: playing && !lent });
 		// A detached element shows nobody the last thing it rendered.
-		if (element.isConnected) expect({ why, rendered: rendered(element) > 0 }).toEqual({ why, rendered: playing });
+		expect({ why, rendered: rendered(element) > 0 }).toEqual({ why, rendered: playing });
+		expect(element.shadowRoot?.querySelector("main, header, footer, nav") ?? null).toBeNull();
 		if (!playing) {
-			expect({ why, ...page.held }).toEqual({ why, inputs: 0, frames: 0, lent: 0 });
+			// Only the compact host's visibility gate may remain while connected.
+			expect({ why, ...(await page.held()) }).toEqual({
+				why,
+				inputs: 0,
+				frames: 0,
+				lent: 0,
+				resize: 0,
+				intersection: element.isConnected && element.compact ? 1 : 0,
+				timer: false,
+			});
 			expect(page.dialed.slice(before)).toEqual([]);
 		} else if (lent) {
 			// Or every idle check above passes by looking in the wrong place.
-			expect(page.held.lent).toBeGreaterThan(0);
+			expect(page.lent).toBeGreaterThan(0);
 		}
 	};
 
@@ -200,7 +256,6 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 		await check(false, "paused");
 		element.paused = false;
 		await check(true, "played");
-		if (!lent) expect(page.dialed[0]).toContain(new URL(url).host);
 
 		const refusals: [string, string][] = [["url", "not a url"], ...Object.entries(contract.invalid ?? {})];
 		const reasons: [string, () => void, () => void][] = [
@@ -218,7 +273,7 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 				`refusing ${name}`,
 				// The browser reports what this callback throws rather than rethrowing it from setAttribute.
 				() => expect(() => element.attributeChangedCallback(name, null, value)).toThrow(),
-				() => element.attributeChangedCallback(name, value, name === "url" ? url : null),
+				() => element.attributeChangedCallback(name, value, name === "url" && lent ? url : null),
 			]),
 			[
 				"paused again",
@@ -234,6 +289,17 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 			resume();
 			await check(true, `after ${why}`);
 		}
+		element.compact = false;
+		expect(element.hasAttribute("compact")).toBe(false);
+		await check(true, "full");
+		hideTab(true);
+		await check(true, "full in a hidden tab");
+		element.compact = true;
+		expect(element.hasAttribute("compact")).toBe(true);
+		await check(false, "compact again in a hidden tab");
+		hideTab(false);
+		scroll(element, true);
+		await check(true, "compact again");
 		element.remove();
 		await check(false, "removed");
 
@@ -245,6 +311,24 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 		if (lent) {
 			expect(element.connection).toBe(connection);
 			expect(page.dialed).toEqual([]);
+		} else {
+			// Test actual dialing last. @moq/net keeps a shared transport warm for two
+			// seconds after disable, independently of any timers held by the player.
+			element.url = url;
+			await page.settle();
+			expect(page.dialed).toEqual([]);
+			element.paused = true;
+			document.body.append(element);
+			scroll(element, true);
+			await page.settle();
+			expect(page.dialed).toEqual([]);
+			element.paused = false;
+			await page.settle();
+			expect(page.dialed[0]).toContain(new URL(url).host);
+			element.remove();
+			await page.settle();
+			expect(own.enabled.peek()).toBe(false);
+			expect(rendered(element)).toBe(0);
 		}
 	} finally {
 		element.remove();
@@ -327,8 +411,8 @@ export const embedChecks: Record<string, (contract: EmbedContract) => Promise<vo
 		lifecycle(contract, true),
 	"it takes every host token, falls back to Midnight Tide, and shadows none": async ({ tag }) => {
 		using _page = new Page();
-		const alone = document.createElement(tag);
-		const branded = document.createElement(tag);
+		const alone = document.createElement(tag) as EmbedElement;
+		const branded = document.createElement(tag) as EmbedElement;
 		const host = document.createElement("div");
 		const brand = aliases().map(({ alias, token }, index) => ({
 			alias,
@@ -336,16 +420,23 @@ export const embedChecks: Record<string, (contract: EmbedContract) => Promise<vo
 			value: token.startsWith("--font") ? `Brand${index}` : `#0000${(index + 16).toString(16)}`,
 		}));
 		host.style.cssText = brand.map(({ token, value }) => `${token}: ${value}`).join("; ");
-		host.append(branded);
-		document.body.append(alone, host);
-		// Playing, so styles the player adds count too.
-		for (const element of [alone, branded]) {
-			element.setAttribute("compact", "");
-			scroll(element, true);
+		try {
+			host.append(branded);
+			document.body.append(alone, host);
+			// Playing, so styles the player adds count too.
+			for (const element of [alone, branded]) {
+				element.setAttribute("compact", "");
+				scroll(element, true);
+			}
+			expect(shadowed(alone)).toEqual([]);
+			expect(computed(alone)).toEqual(Object.fromEntries(aliases().map(({ alias, fallback }) => [alias, fallback])));
+			expect(computed(branded)).toEqual(Object.fromEntries(brand.map(({ alias, value }) => [alias, value])));
+		} finally {
+			for (const element of [alone, branded]) {
+				element.remove();
+				element.connection.close();
+			}
 		}
-		expect(shadowed(alone)).toEqual([]);
-		expect(computed(alone)).toEqual(Object.fromEntries(aliases().map(({ alias, fallback }) => [alias, fallback])));
-		expect(computed(branded)).toEqual(Object.fromEntries(brand.map(({ alias, value }) => [alias, value])));
 	},
 };
 

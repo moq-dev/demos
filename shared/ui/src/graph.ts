@@ -19,19 +19,15 @@ export interface Graph {
 // Samples of history retained; older ones scroll off the left.
 const CAPACITY = 120;
 
-/** Normalize any CSS color and apply an alpha, so the gradient works for named/rgb/hsl inputs too. */
-function withAlpha(color: string, alpha: number): string {
-	const ctx = document.createElement("canvas").getContext("2d");
-	if (!ctx) return color;
-	ctx.fillStyle = color;
-	const normalized = ctx.fillStyle; // canvas returns "#rrggbb" or "rgba(...)"
+/** Canvas serializes the stroke as #rrggbb or rgba(...). */
+function withAlpha(normalized: string, alpha: number): string {
 	if (normalized.startsWith("#")) {
 		const n = Number.parseInt(normalized.slice(1), 16);
 		return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 	}
 	const parts = normalized.match(/[\d.]+/g);
 	if (parts && parts.length >= 3) return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
-	return color;
+	return normalized;
 }
 
 /**
@@ -41,10 +37,6 @@ function withAlpha(color: string, alpha: number): string {
  */
 export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph {
 	const color = opts?.color ?? "#4ade80";
-	// Precompute the gradient stops once (the color is fixed) instead of per frame.
-	const fillTop = withAlpha(color, 0.33);
-	const fillBottom = withAlpha(color, 0);
-
 	const el = document.createElement("div");
 	el.className = "graph";
 
@@ -60,6 +52,7 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 
 	const canvas = document.createElement("canvas");
 	canvas.className = "graph-canvas";
+	canvas.style.color = color;
 
 	el.append(header, canvas);
 
@@ -105,9 +98,12 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 					for (let i = 1; i < samples.length; i++) ctx.lineTo(x(offset + i), y(samples[i]));
 
 					// Fill under the curve.
+					// Let CSS resolve inherited theme aliases and fallbacks after mount,
+					// including a host theme change between samples.
+					ctx.strokeStyle = getComputedStyle(canvas).color;
 					const grad = ctx.createLinearGradient(0, 0, 0, h);
-					grad.addColorStop(0, fillTop);
-					grad.addColorStop(1, fillBottom);
+					grad.addColorStop(0, withAlpha(ctx.strokeStyle, 0.33));
+					grad.addColorStop(1, withAlpha(ctx.strokeStyle, 0));
 					ctx.save();
 					ctx.lineTo(x(offset + samples.length - 1), h);
 					ctx.lineTo(x(offset), h);
@@ -120,7 +116,6 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 					ctx.beginPath();
 					ctx.moveTo(x(offset), y(samples[0]));
 					for (let i = 1; i < samples.length; i++) ctx.lineTo(x(offset + i), y(samples[i]));
-					ctx.strokeStyle = color;
 					ctx.lineWidth = 1.5;
 					ctx.lineJoin = "round";
 					ctx.stroke();

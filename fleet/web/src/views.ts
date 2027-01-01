@@ -211,7 +211,10 @@ export class PovView {
 export class CompactSwitcher {
 	readonly element: HTMLElement;
 	constructor(controller: FleetController) {
-		this.element = create("nav", { className: "fleet-switcher", attributes: { "aria-label": "Switch agent" } });
+		this.element = create("div", {
+			className: "fleet-switcher",
+			attributes: { role: "group", "aria-label": "Switch agent" },
+		});
 		const previous = create("button", { type: "button", textContent: "‹" });
 		const next = create("button", { type: "button", textContent: "›" });
 		previous.onclick = () => {

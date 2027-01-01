@@ -134,6 +134,9 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	#lent?: Moq.Connection;
 
 	#attached = false;
+	#updating = false;
+	#dirty = false;
+	#upgradeFull = false;
 	#compact = false;
 	#paused = false;
 	// The attributes holding an invalid value, which idle the element until each is fixed.
@@ -153,7 +156,11 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		const shadowed = findShadowedTokens(props.css);
 		if (shadowed.length) throw new Error(`Demo CSS shadows host theme tokens: ${shadowed.join(", ")}`);
 		this.#css = `${frame}\n${props.css}`;
-		this.#compact = props.layout === "compact-only" || props.layout === "compact-default";
+		// Only an upgrade has attributes already present during construction. Its queued
+		// compact callback must not undo full, even when full was first in the markup.
+		this.#upgradeFull = props.layout === "compact-default" && this.hasAttribute("full") && this.hasAttribute("compact");
+		this.#compact =
+			props.layout === "compact-only" || (props.layout === "compact-default" && !this.hasAttribute("full"));
 		this.#values = Object.fromEntries(attributes.map(([name, parse]) => [name, new Moq.Signals.Signal(parse(null))]));
 		this.#props = props;
 		this.#own = props.connect(this.#enabled);
@@ -162,6 +169,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 
 	/** Called by the browser when the element joins a document. */
 	connectedCallback(): void {
+		this.#upgradeFull = false;
 		// A custom element cannot add attributes in its constructor.
 		this.#reflect("compact", this.#compact ? "" : null);
 		this.#attached = true;
@@ -180,19 +188,8 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		if (name === "url") {
 			this.url = newValue ?? undefined;
 		} else if (name === "compact") {
-			// On upgrade, an explicitly selected full layout wins regardless of source
-			// attribute order when both compact and full are present.
-			if (
-				!this.#attached &&
-				this.#props.layout === "compact-default" &&
-				newValue !== null &&
-				this.hasAttribute("full")
-			) {
-				this.#compact = false;
-				this.#update();
-			} else {
-				this.compact = newValue !== null;
-			}
+			this.compact = newValue !== null && !this.#upgradeFull;
+			this.#upgradeFull = false;
 		} else if (name === "full") {
 			if (this.#props.layout === "compact-default") this.compact = newValue === null;
 		} else if (name === "paused") {
@@ -296,35 +293,71 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	}
 
 	#update(): void {
+		// A player's start or stop can synchronously change its host. Finish that
+		// transition first, then reconcile against the latest attributes.
+		if (this.#updating) {
+			this.#dirty = true;
+			return;
+		}
+		this.#updating = true;
+		try {
+			do {
+				this.#dirty = false;
+				this.#render();
+			} while (this.#dirty);
+		} finally {
+			this.#updating = false;
+		}
+	}
+
+	#render(): void {
 		this.#observe();
 		const { connection } = this;
 		const compact = this.#compact;
 		const play = this.#attached && !this.#paused && this.#refused.size === 0 && (!compact || this.#onScreen);
-
 		const playing = this.#playing;
-		const keep = play && playing?.connection === connection && playing.compact === compact;
-		// The player before the connection, so what it publishes ends rather than being cut off.
-		if (playing && !keep) {
+		if (play && playing?.connection === connection && playing.compact === compact) return;
+
+		if (playing) {
 			this.#playing = undefined;
-			playing.stop();
+			// End publications before disabling the connection, even on a failed stop.
+			try {
+				playing.stop();
+			} finally {
+				this.#enabled.run(false);
+				this.shadowRoot?.replaceChildren();
+				if (this.#dirty) this.#observe();
+			}
+			if (this.#dirty) return;
 		}
-		this.#enabled.run(play && !this.#lent);
-		if (keep || !this.#attached) return;
+		if (!this.#attached) {
+			if (!playing) this.shadowRoot?.replaceChildren();
+			return;
+		}
 
 		const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-		const style = document.createElement("style");
-		style.textContent = this.#css;
-		root.replaceChildren(style);
-		if (play) {
-			try {
-				const stop = this.#props.play({ root, connection: borrow(connection), compact });
-				this.#playing = { connection, compact, stop };
-			} catch (error) {
-				this.#enabled.run(false);
-				throw error;
-			}
-		} else if (this.#paused) {
-			root.append(this.#button());
+		if (!root.firstChild) {
+			const style = document.createElement("style");
+			style.textContent = this.#css;
+			root.append(style);
+		}
+		// Keep the same focused play button across visibility and property updates.
+		const button = root.querySelector(".embed__play");
+		if (this.#paused) {
+			if (!button) root.append(this.#button());
+			return;
+		}
+		button?.remove();
+		if (!play) return;
+
+		this.#enabled.run(!this.#lent);
+		try {
+			const stop = this.#props.play({ root, connection: borrow(connection), compact });
+			this.#playing = { connection, compact, stop };
+		} catch (error) {
+			this.#enabled.run(false);
+			root.replaceChildren();
+			throw error;
 		}
 	}
 
@@ -353,6 +386,8 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 
 		let intersecting = false;
 		const changed = () => {
+			// An entry queued before disconnect can arrive after a later mount.
+			if (this.#unobserve !== unobserve) return;
 			const onScreen = intersecting && !document.hidden;
 			if (onScreen === this.#onScreen) return;
 			this.#onScreen = onScreen;
@@ -362,11 +397,12 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 			intersecting = entries[entries.length - 1].isIntersecting;
 			changed();
 		});
-		observer.observe(this);
-		document.addEventListener("visibilitychange", changed);
-		this.#unobserve = () => {
+		const unobserve = () => {
 			observer.disconnect();
 			document.removeEventListener("visibilitychange", changed);
 		};
+		this.#unobserve = unobserve;
+		observer.observe(this);
+		document.addEventListener("visibilitychange", changed);
 	}
 }
