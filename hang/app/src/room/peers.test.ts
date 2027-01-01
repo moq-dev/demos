@@ -67,13 +67,13 @@ test("the inbox applies each move once and echoes it until the request goes away
 	};
 	const inbox = new Peers.Inbox(window);
 
-	inbox.receive({ x: 0.5, y: 0.5, id: "m1" });
+	inbox.receive({ x: 0.5, y: 0.5, s: 4, id: "m1" });
 	expect(window.position.peek()).toEqual({ x: 0.5, y: 0.5, s: 1 });
 	expect(window.applied.peek()).toEqual(["another-peer", "m1"]);
 
 	// The requester republishing for another peer must not replay a move we since overrode.
 	window.position.set({ x: 0.9, y: 0.9, s: 1 });
-	inbox.receive({ x: 0.5, y: 0.5, id: "m1" });
+	inbox.receive({ x: 0.5, y: 0.5, s: 4, id: "m1" });
 	expect(window.position.peek()).toEqual({ x: 0.9, y: 0.9, s: 1 });
 
 	// A newer move replaces the echo.
@@ -88,4 +88,17 @@ test("the inbox applies each move once and echoes it until the request goes away
 	inbox.close();
 	inbox.close();
 	expect(window.applied.peek()).toEqual(["another-peer"]);
+});
+
+test("a prototype name is only pending while it has its own request", () => {
+	const moves = new Signal<Peers.Moves>({ peer: { id: "keep" } });
+	for (const key of ["constructor", "toString", "__proto__"]) {
+		expect(Peers.pending(moves.peek(), key)).toBeUndefined();
+		expect(Peers.drop(moves, key)).toBe(false);
+		Peers.request(moves, key, { x: 0.2 });
+		const request = Peers.pending(moves.peek(), key);
+		expect(request?.x).toBe(0.2);
+		Peers.settle(moves, key, [idOf(moves, key)]);
+		expect(moves.peek()).toEqual({ peer: { id: "keep" } });
+	}
 });

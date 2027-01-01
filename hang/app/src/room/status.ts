@@ -2,8 +2,8 @@ import * as Clock from "@moq/clock";
 import * as DOM from "@moq/demo-ui/dom";
 import { type Effect, type Getter, Signal } from "@moq/signals";
 import type { Broadcast } from "./broadcast";
-import { passDrags } from "./canvas";
 import { fallbackName } from "./name";
+import { passDrags } from "./pointer";
 import { VOLUME_SIZE } from "./volume";
 import type { WatchBroadcast } from "./watch";
 
@@ -35,14 +35,6 @@ export type Trouble =
 const STARTUP = Clock.Duration.millis(500);
 
 const KINDS = ["video", "audio"] as const;
-
-// Keeps a badge clear of the toolbar along the bottom of the window, whose chat box would take the retry's click.
-const TOOLBAR = 72;
-
-// Extra height for up to two more rows of controls below Tailwind's `sm` breakpoint.
-function toolbarWrap(width: number): number {
-	return width < 640 ? 80 : 0;
-}
 
 /** What keeps `source` from playing, or undefined while it plays or has nothing to play. */
 export function trouble(effect: Effect, source: Source): Getter<Trouble | undefined> {
@@ -129,11 +121,10 @@ export function badge(effect: Effect, tile: Broadcast, source: WatchBroadcast) {
 		icon.className = `shrink-0 text-base ${now?.kind === "stopped" ? "icon-[mdi--alert-circle-outline] text-red-400" : "icon-[mdi--loading] animate-spin"}`;
 	});
 
-	tile.overlay(effect, root, (rect, canvas) => {
+	tile.overlay(effect, root, (rect, area) => {
 		const inset = 8;
 		root.style.left = `${Math.round(rect.x + rect.width / 2)}px`;
-		const wrapped = toolbarWrap(canvas.width);
-		root.style.top = `${Math.round(Math.min(rect.bottom, canvas.bottom - TOOLBAR - wrapped) - inset - VOLUME_SIZE)}px`;
+		root.style.top = `${Math.round(Math.min(rect.bottom, area.bottom) - inset - VOLUME_SIZE)}px`;
 		root.style.maxWidth = `${Math.max(0, Math.round(rect.width) - 2 * inset)}px`;
 	});
 
