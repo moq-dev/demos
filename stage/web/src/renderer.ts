@@ -186,7 +186,7 @@ export class StageRenderer {
 		);
 		canvas.addEventListener("blur", () => this.#keys.clear(), { signal });
 		this.resize(canvas.clientWidth, canvas.clientHeight);
-		this.#render();
+		this.invalidate();
 	}
 
 	/** Draw on the next animation frame. Any number of calls before then share one draw. */
@@ -298,6 +298,7 @@ export class StageRenderer {
 			try {
 				await decoded(mesh.initialized, signal);
 			} catch (error) {
+				// A late worker leaves nothing else to free. Spark uploads splats only once they are drawn.
 				mesh.dispose();
 				throw error;
 			}
@@ -471,7 +472,8 @@ export class StageRenderer {
 		try {
 			this.#renderer?.render(this.scene, this.camera);
 			this.frames++;
-			// Drawing updates the camera world matrix and Spark's viewport.
+			// Drawing updates the camera world matrix and Spark's viewport. Spark sorts by distance
+			// from the camera, so a new projection or canvas size keeps the same order.
 			if (this.#spark && this.#splats && !this.#sorting) {
 				if (this.#sortedMesh !== this.#splats || !this.#sortedView.equals(this.camera.matrixWorld))
 					void this.#sort(this.#spark, this.#splats);

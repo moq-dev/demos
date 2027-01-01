@@ -249,6 +249,7 @@ try {
 				const before = renderer.frames;
 				const ref = renderer.controller.manifest.assets.bay.lods.fine;
 				await renderer.setAsset("bay", { level: "fine", ref, bytes: new Uint8Array(bytes) });
+				renderer.invalidate();
 				await new Promise(requestAnimationFrame);
 				return renderer.frames > before && renderer.levels.get("bay") !== "fine";
 			}, spz("fine")),

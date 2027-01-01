@@ -7,6 +7,8 @@ declare global {
 	interface Window {
 		/** Animation frames that ran since the page loaded, whoever asked for them. */
 		animationFrames: number;
+		/** Callbacks that shared an animation frame with another one. */
+		sharedFrames: number;
 		fixture: { paint(): void; move(distance: number): void; revise(): void };
 	}
 }
@@ -19,10 +21,14 @@ export async function checkRedraws(browser: Browser, address: string) {
 	page.on("pageerror", (error) => errors.push(error.stack || error.message));
 	await page.addInitScript(() => {
 		window.animationFrames = 0;
+		window.sharedFrames = 0;
+		let last = -1;
 		const request = window.requestAnimationFrame.bind(window);
 		window.requestAnimationFrame = (callback) =>
 			request((time) => {
 				window.animationFrames++;
+				if (time === last) window.sharedFrames++;
+				last = time;
 				callback(time);
 			});
 	});
@@ -187,6 +193,7 @@ export async function checkRedraws(browser: Browser, address: string) {
 	const live = await count(1000);
 	assert(live.frames < 20, `a quiet camera cost ${live.frames} animation frames a second`);
 
+	assert.equal(await page.evaluate(() => window.sharedFrames), 0, "two loops drew at once");
 	assert.deepEqual(errors, []);
 	await page.close();
 }
