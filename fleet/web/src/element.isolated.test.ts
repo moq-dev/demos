@@ -214,6 +214,29 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	expect(live.size).toBe(1);
 });
 
+test("the focused card and HUD ignore a delayed echo after release", async () => {
+	const { origin, publish, find, press, el } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await settle();
+	press("keydown", "KeyW");
+	await settle();
+	const [viewer] = live;
+	expect(viewer).toBeDefined();
+	const mine = agent("car-1", { driver_id: viewer });
+	await publish(mine);
+	find(".fleet-actions button:last-child").click();
+	await publish(mine, agent("car-2", { driver_id: viewer }));
+	expect(live.size).toBe(0);
+	expect(find(".agent").className).toContain("agent--autonomous");
+	expect(find(".fleet-hud").textContent).not.toContain("spectator");
+	expect(el.shadowRoot?.querySelectorAll(".agent")[1].className).toContain("agent--spectator");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+});
+
 test("an agent already piloted cannot be claimed before the next snapshot", async () => {
 	const { origin, publish, find, press } = await fleet();
 	const live = claims(origin, "car-1");

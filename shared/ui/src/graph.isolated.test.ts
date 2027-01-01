@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Effect } from "@moq/signals";
 import "../../test/test-dom.ts";
+import { stubGlobals } from "../../test/test.ts";
 import { graph } from "./graph.ts";
 
 test("the stroke and fade follow the mounted canvas's theme on each redraw", () => {
@@ -41,13 +42,17 @@ test("the stroke and fade follow the mounted canvas's theme on each redraw", () 
 		expect(el.querySelector(".graph-value")?.textContent).toBe("5 ms");
 		expect(ctx.strokeStyle).toBe("#112233");
 		expect(stops).toEqual([
-			[0, "rgba(17, 34, 51, 0.33)"],
-			[1, "rgba(17, 34, 51, 0)"],
+			[0, "rgb(from #112233 r g b / 0.33)"],
+			[1, "rgb(from #112233 r g b / 0)"],
 		]);
 		host.style.removeProperty("--color-accent");
 		push(Number.NaN);
 		expect(ctx.strokeStyle).toBe("#abcdef");
-		expect(stops.at(-1)).toEqual([1, "rgba(171, 205, 239, 0)"]);
+		expect(stops.at(-1)).toEqual([1, "rgb(from #abcdef r g b / 0)"]);
+		// happy-dom cannot parse OKLCH, but browsers can return it as the computed color.
+		using _style = stubGlobals({ getComputedStyle: () => ({ color: "oklch(65% 0.16 30)" }) });
+		push(undefined);
+		expect(stops.at(-2)).toEqual([0, "rgb(from oklch(65% 0.16 30) r g b / 0.33)"]);
 		expect(el.querySelector(".graph-value")?.textContent).toBe("-");
 	} finally {
 		effect.close();

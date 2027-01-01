@@ -203,8 +203,11 @@ export class Teleop {
 		this.#prefix.set(prefix);
 		// Hold the tool where it is until the first drag.
 		this.#target ??= this.#tool();
-		this.#client.start();
-		if (!this.holding) this.#reset();
+		try {
+			this.#client.start();
+		} finally {
+			if (!this.holding) this.#reset();
+		}
 		this.#capture();
 		return this.holding;
 	}

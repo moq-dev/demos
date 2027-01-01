@@ -19,17 +19,6 @@ export interface Graph {
 // Samples of history retained; older ones scroll off the left.
 const CAPACITY = 120;
 
-/** Canvas serializes the stroke as #rrggbb or rgba(...). */
-function withAlpha(normalized: string, alpha: number): string {
-	if (normalized.startsWith("#")) {
-		const n = Number.parseInt(normalized.slice(1), 16);
-		return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
-	}
-	const parts = normalized.match(/[\d.]+/g);
-	if (parts && parts.length >= 3) return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${alpha})`;
-	return normalized;
-}
-
 /**
  * A rolling time-series sparkline. Samples scroll right-to-left and the area
  * under the line is filled with a fading gradient. Redraws are event-driven:
@@ -97,13 +86,13 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 					ctx.moveTo(x(offset), y(samples[0]));
 					for (let i = 1; i < samples.length; i++) ctx.lineTo(x(offset + i), y(samples[i]));
 
-					// Fill under the curve.
 					// Let CSS resolve inherited theme aliases and fallbacks after mount,
 					// including a host theme change between samples.
-					ctx.strokeStyle = getComputedStyle(canvas).color;
+					const resolved = getComputedStyle(canvas).color;
+					ctx.strokeStyle = resolved;
 					const grad = ctx.createLinearGradient(0, 0, 0, h);
-					grad.addColorStop(0, withAlpha(ctx.strokeStyle, 0.33));
-					grad.addColorStop(1, withAlpha(ctx.strokeStyle, 0));
+					grad.addColorStop(0, `rgb(from ${resolved} r g b / 0.33)`);
+					grad.addColorStop(1, `rgb(from ${resolved} r g b / 0)`);
 					ctx.save();
 					ctx.lineTo(x(offset + samples.length - 1), h);
 					ctx.lineTo(x(offset), h);

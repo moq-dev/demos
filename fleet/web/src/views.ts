@@ -2,7 +2,7 @@ import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
-import { leaseState } from "./schemas.ts";
+import { type FleetAgent, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
 
 function gamepads(): readonly (Gamepad | null)[] {
@@ -16,6 +16,15 @@ function gamepads(): readonly (Gamepad | null)[] {
 
 const POLL = Duration.millis(250);
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
+
+/** A delayed echo of a local release belongs only to the focused agent. */
+function displayedLease(effect: Moq.Signals.Effect, controller: FleetController, agent: FleetAgent) {
+	const publisher = agent.id === effect.get(controller.focused) ? effect.get(controller.control)?.publisher : undefined;
+	const state = leaseState(agent, publisher && effect.get(publisher.viewer));
+	if (state === "spectator" && publisher && !publisher.isSpectator(agent.lease.driver_id ?? undefined))
+		return "autonomous";
+	return state;
+}
 
 export class MapView {
 	readonly element: HTMLElement;
@@ -44,7 +53,7 @@ export class MapView {
 					this.#cards.set(agent.id, card);
 					this.element.append(button);
 				}
-				const state = leaseState(agent, controller.control.peek()?.viewer.peek());
+				const state = displayedLease(inner, controller, agent);
 				card.button.className = `agent agent--${agent.kind} agent--${state}`;
 				card.state.textContent = `${state} · ${agent.pose.speed.toFixed(1)} m/s`;
 			}
@@ -170,7 +179,7 @@ export class PovView {
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
 			// A compact stage shows only the start, so what stops the pilot comes first.
 			hud.textContent = [
-				agent && leaseState(agent, viewer) === "spectator" && "spectator",
+				agent && displayedLease(inner, controller, agent) === "spectator" && "spectator",
 				agent?.lease.estopped && "e-stopped",
 				camera === "unavailable" && "camera unavailable",
 				camera === "sd_fallback" && "SD fallback",

@@ -136,7 +136,6 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	#attached = false;
 	#updating = false;
 	#dirty = false;
-	#upgradeFull = false;
 	#compact = false;
 	#paused = false;
 	// The attributes holding an invalid value, which idle the element until each is fixed.
@@ -156,11 +155,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		const shadowed = findShadowedTokens(props.css);
 		if (shadowed.length) throw new Error(`Demo CSS shadows host theme tokens: ${shadowed.join(", ")}`);
 		this.#css = `${frame}\n${props.css}`;
-		// Only an upgrade has attributes already present during construction. Its queued
-		// compact callback must not undo full, even when full was first in the markup.
-		this.#upgradeFull = props.layout === "compact-default" && this.hasAttribute("full") && this.hasAttribute("compact");
-		this.#compact =
-			props.layout === "compact-only" || (props.layout === "compact-default" && !this.hasAttribute("full"));
+		this.#compact = props.layout === "compact-only" || props.layout === "compact-default";
 		this.#values = Object.fromEntries(attributes.map(([name, parse]) => [name, new Moq.Signals.Signal(parse(null))]));
 		this.#props = props;
 		this.#own = props.connect(this.#enabled);
@@ -169,7 +164,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 
 	/** Called by the browser when the element joins a document. */
 	connectedCallback(): void {
-		this.#upgradeFull = false;
+		if (this.#props.layout === "compact-default" && this.hasAttribute("full")) this.#compact = false;
 		// A custom element cannot add attributes in its constructor.
 		this.#reflect("compact", this.#compact ? "" : null);
 		this.#attached = true;
@@ -188,8 +183,12 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		if (name === "url") {
 			this.url = newValue ?? undefined;
 		} else if (name === "compact") {
-			this.compact = newValue !== null && !this.#upgradeFull;
-			this.#upgradeFull = false;
+			// The parser can supply both attributes before either callback. In that
+			// case full wins. An earlier imperative full write already set compact false.
+			if (newValue !== null && this.#props.layout === "compact-default" && this.hasAttribute("full")) {
+				if (this.#compact || !this.hasAttribute("compact")) return;
+			}
+			this.compact = newValue !== null;
 		} else if (name === "full") {
 			if (this.#props.layout === "compact-default") this.compact = newValue === null;
 		} else if (name === "paused") {
@@ -300,38 +299,39 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 			return;
 		}
 		this.#updating = true;
+		let failure: { error: unknown } | undefined;
 		try {
 			do {
 				this.#dirty = false;
-				this.#render();
+				this.#observe();
+				const play = this.#attached && !this.#paused && this.#refused.size === 0 && (!this.#compact || this.#onScreen);
+				const playing = this.#playing;
+				if (!playing) {
+					this.#render(play);
+				} else if (!play || playing.connection !== this.connection || playing.compact !== this.#compact) {
+					this.#playing = undefined;
+					// End publications before disabling the connection. Reconcile the
+					// latest state (including the pause button) before reporting errors.
+					try {
+						playing.stop();
+					} catch (error) {
+						failure = { error };
+					} finally {
+						this.#enabled.run(false);
+						this.shadowRoot?.replaceChildren();
+					}
+					this.#dirty = true;
+				}
 			} while (this.#dirty);
 		} finally {
 			this.#updating = false;
 		}
+		if (failure) throw failure.error;
 	}
 
-	#render(): void {
-		this.#observe();
-		const { connection } = this;
-		const compact = this.#compact;
-		const play = this.#attached && !this.#paused && this.#refused.size === 0 && (!compact || this.#onScreen);
-		const playing = this.#playing;
-		if (play && playing?.connection === connection && playing.compact === compact) return;
-
-		if (playing) {
-			this.#playing = undefined;
-			// End publications before disabling the connection, even on a failed stop.
-			try {
-				playing.stop();
-			} finally {
-				this.#enabled.run(false);
-				this.shadowRoot?.replaceChildren();
-				if (this.#dirty) this.#observe();
-			}
-			if (this.#dirty) return;
-		}
+	#render(play: boolean): void {
 		if (!this.#attached) {
-			if (!playing) this.shadowRoot?.replaceChildren();
+			this.shadowRoot?.replaceChildren();
 			return;
 		}
 
@@ -350,6 +350,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		button?.remove();
 		if (!play) return;
 
+		const { connection, compact } = this;
 		this.#enabled.run(!this.#lent);
 		try {
 			const stop = this.#props.play({ root, connection: borrow(connection), compact });

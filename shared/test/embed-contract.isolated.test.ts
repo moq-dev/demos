@@ -74,6 +74,13 @@ test("an embed entry that needs a DOM or registers an element is refused", async
 	await expect(headless({ ...contract, embed: defines })).rejects.toThrow();
 });
 
+test("a compact-only demo keeps its visibility gate through a full layout request", async () => {
+	const contract = demo({ layout: "compact-only" });
+	await expect(own(contract)).rejects.toThrow();
+	await own({ ...contract, compactOnly: true });
+	await lent({ ...contract, compactOnly: true });
+});
+
 test("a page landmark in either layout is refused", async () => {
 	for (const compact of [true, false]) {
 		const contract = demo({

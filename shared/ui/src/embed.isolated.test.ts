@@ -357,6 +357,23 @@ test("a throwing stop still idles the connection, clears player DOM and permits 
 	demo.connection.close();
 });
 
+test("a failed stop while pausing still renders a working play button", () => {
+	let fail = true;
+	const demo = new Demo({
+		play: () => () => {
+			if (fail) {
+				fail = false;
+				throw new Error("stop failed");
+			}
+		},
+	});
+	document.body.append(demo);
+	expect(() => demo.setAttribute("paused", "")).toThrow("stop failed");
+	expect(dialing(demo)).toBe(false);
+	button(demo)?.click();
+	expect(dialing(demo)).toBe(true);
+});
+
 test("writes during mount and stop cannot overlap players or mount with stale settings", () => {
 	const lent = new Moq.Connection({ enabled: false });
 	const demo = new Demo({

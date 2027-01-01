@@ -23,6 +23,8 @@ export interface EmbedContract {
 	element: string;
 	/** The resolved `./embed` entry. */
 	embed: string;
+	/** Set only when the demo has no full layout. */
+	compactOnly?: boolean;
 	/** A refused value for each of the demo's own attributes that validates. */
 	invalid?: Record<string, string>;
 }
@@ -290,10 +292,10 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 			await check(true, `after ${why}`);
 		}
 		element.compact = false;
-		expect(element.hasAttribute("compact")).toBe(false);
-		await check(true, "full");
+		expect(element.hasAttribute("compact")).toBe(!!contract.compactOnly);
+		await check(true, "after requesting full layout");
 		hideTab(true);
-		await check(true, "full in a hidden tab");
+		await check(!contract.compactOnly, "hidden after requesting full layout");
 		element.compact = true;
 		expect(element.hasAttribute("compact")).toBe(true);
 		await check(false, "compact again in a hidden tab");
