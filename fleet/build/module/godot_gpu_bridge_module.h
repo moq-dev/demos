@@ -5,8 +5,8 @@
 
 #include <array>
 
-// The render thread exclusively owns cameras and their leases. A callback
-// registered while drawing a viewport completes in that same frame's submit.
+// The render thread owns each camera until its one pending callback
+// completes, including when the command buffer is abandoned.
 struct Camera {
     struct Slot {
         VkImage image = VK_NULL_HANDLE;

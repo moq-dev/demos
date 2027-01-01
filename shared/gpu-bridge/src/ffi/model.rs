@@ -5,7 +5,7 @@
 //! `just gpu-bridge-miri` also runs them under Miri.
 
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::IntoRawFd;
 use std::os::unix::net::UnixStream;
 use std::process::Command;
@@ -97,6 +97,7 @@ struct Slot {
 }
 
 struct Camera {
+	stream: usize,
 	ptr: *mut Source,
 	slots: Vec<Slot>,
 	leases: Vec<GpuBridgeLease>,
@@ -106,13 +107,14 @@ struct Camera {
 }
 
 impl Camera {
-	fn new(ptr: *mut Source, slots: usize, peers: Vec<UnixStream>) -> Self {
+	fn new(ptr: *mut Source, slots: usize, peers: Vec<UnixStream>, stream: usize) -> Self {
 		let slot = Slot {
 			leased: false,
 			previous: (SLOT_FRESH, 0),
 			value: 0,
 		};
 		Self {
+			stream,
 			ptr,
 			slots: vec![slot; slots],
 			leases: Vec::new(),
@@ -322,7 +324,7 @@ proptest! {
 				})
 				.collect();
 			let source = Source::register(stream.clone(), device, size, Format::Bgra8, imports.into_iter()).unwrap();
-			cameras.live.push(Camera::new(Box::into_raw(Box::new(source)), slots, Vec::new()));
+			cameras.live.push(Camera::new(Box::into_raw(Box::new(source)), slots, Vec::new(), 0));
 		}
 		for (camera, call) in calls {
 			cameras.call(camera, call)?;
@@ -493,7 +495,11 @@ impl Harness {
 					return Ok(());
 				}
 				let index = index.index(self.cameras.live.len());
-				self.cameras.live.remove(index).close()
+				let camera = self.cameras.live.remove(index);
+				if !self.cameras.live.iter().any(|other| other.stream == camera.stream) {
+					self.devices[camera.stream] = None;
+				}
+				camera.close()
 			}
 			Op::Call(index, call) => {
 				if self.cameras.live.is_empty() {
@@ -650,7 +656,7 @@ impl Harness {
 		// descriptors all came from the pairs above.
 		let source = unsafe { gpu_bridge_source_open(bridge, ptr, slots.as_mut_ptr(), slots.len() as u32) };
 		if !source.is_null() {
-			let camera = Camera::new(source, slots.len(), peers);
+			let camera = Camera::new(source, slots.len(), peers, stream);
 			// Registered before any assertion, so a failure still closes it.
 			self.cameras.live.push(camera);
 			self.devices[stream] = Some(device);
@@ -706,6 +712,7 @@ fn lifecycle_matches_its_model() {
 		assert!(child.status.success(), "{:?}\n{log}", child.status);
 		return;
 	}
+	active_worker_shutdown();
 	let ops = prop::collection::vec(op(), 1..80);
 	TestRunner::new(settings(256))
 		.run(&ops, |ops| {
@@ -726,4 +733,68 @@ fn lifecycle_matches_its_model() {
 			Ok(())
 		})
 		.unwrap();
+}
+
+/// Run inside the isolated lifecycle child so the descriptor count is exact.
+fn active_worker_shutdown() {
+	use crate::protocol::{self, Event, Request, VERSION};
+
+	let before = descriptors();
+	let dir = tempfile::tempdir().unwrap();
+	let mut harness = Harness {
+		socket: CString::new(dir.path().join("active.sock").into_os_string().into_encoded_bytes()).unwrap(),
+		bridge: std::ptr::null_mut(),
+		cameras: Cameras::default(),
+		devices: [None; 2],
+	};
+	harness.open_bridge(BridgeFlaw::None, Some((1, 1))).unwrap();
+	harness
+		.open_camera(CameraFlaw::None, 0, 1, &[(Fd::Fresh, Fd::Fresh)])
+		.unwrap();
+	// SAFETY: the harness owns this bridge until close_bridge below.
+	let bridge = unsafe { &*harness.bridge };
+	let shared = Arc::downgrade(&bridge.shared);
+	let output = Arc::downgrade(&bridge.shared.output);
+	let mut peer = UnixStream::connect(bridge.path()).unwrap();
+	peer.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+	let mut send = |request: Request| peer.write_all(&request.encode().unwrap()).unwrap();
+	send(Request::Hello { version: VERSION });
+	for id in 1..=64 {
+		send(Request::Open {
+			id,
+			name: format!("ephemeral-{id}"),
+			renditions: crate::fleet_profiles().into(),
+		});
+		send(Request::Close { id });
+	}
+	send(Request::Open {
+		id: 65,
+		name: "pending".into(),
+		renditions: crate::fleet_profiles().into(),
+	});
+	send(Request::Demand { id: 65, renditions: 3 });
+	let mut receive = || {
+		let (kind, body) = protocol::read(&mut peer).unwrap().unwrap();
+		Event::decode(kind, body).unwrap()
+	};
+	assert_eq!(receive(), Event::Hello { version: VERSION });
+	assert!(matches!(
+		receive(),
+		Event::Status {
+			id: 65,
+			reply: true,
+			sd: false,
+			hd: false,
+			..
+		}
+	));
+	assert_eq!(bridge.shared.streams.lock().len(), 2);
+	// Leave the reader blocked in a partial header and the writer parked.
+	peer.write_all(&[1]).unwrap();
+	harness.close_bridge().unwrap();
+	assert!(shared.upgrade().is_none(), "listener or reader still live");
+	assert!(output.upgrade().is_none(), "writer or stream thread still live");
+	assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+	drop(peer);
+	assert_eq!(descriptors(), before);
 }

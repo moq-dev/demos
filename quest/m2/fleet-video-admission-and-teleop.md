@@ -37,6 +37,5 @@ Verification when executing:
 
 ## Related
 
-- [Fix gpu-bridge v2 lifecycle and Godot Vulkan synchronization hazards](/quest/m2/gpu-bridge-vulkan-and-lifecycle.md) - bridge-side admission and failure-signaling fixes
 - [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - deletes Fleet E-Stop end-to-end instead of patching E-Stop paths
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - redesigns `fleet/web` views and controls

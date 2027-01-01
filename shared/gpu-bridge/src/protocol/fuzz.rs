@@ -47,7 +47,13 @@ fn event() -> impl Strategy<Value = Event> {
 			})
 		),
 		(any::<u32>(), name()).prop_map(|(id, message)| Event::Error { id, message }),
-		(any::<(u32, bool, bool)>(), name()).prop_map(|((id, sd, hd), message)| Event::Status { id, sd, hd, message }),
+		(any::<(u32, bool, bool, bool)>(), name()).prop_map(|((id, reply, sd, hd), message)| Event::Status {
+			id,
+			reply,
+			sd,
+			hd,
+			message
+		}),
 	]
 }
 
@@ -92,7 +98,7 @@ fn drain(mut wire: &[u8]) -> Result<(), TestCaseError> {
 
 /// Bytes behind a plausible header, so most cases get past the framing.
 fn hostile() -> impl Strategy<Value = Vec<u8>> {
-	let kind = prop_oneof![4 => HELLO..=CLOSE, 4 => EVENT_HELLO..=EVENT_STATUS, 1 => any::<u8>()];
+	let kind = prop_oneof![4 => HELLO..=CLOSE, 4 => EVENT_HELLO..=EVENT_STATUS_CHANGED, 1 => any::<u8>()];
 	let body = prop::collection::vec(prop_oneof![2 => 0..4u8, 1 => any::<u8>()], 0..64);
 	let length = prop_oneof![8 => Just(None), 1 => (0..80u32).prop_map(Some), 1 => (MAX_MESSAGE - 1..).prop_map(Some)];
 	(length, kind, body).prop_map(|(length, kind, body)| {
