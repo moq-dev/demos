@@ -133,14 +133,17 @@ export class Volume {
 		parent.run((effect) => {
 			DOM.setClass(effect, panel, effect.get(side) === "left" ? "right-full" : "left-full");
 		});
-		this.#broadcast.overlay(parent, root, (tile, area) => {
+		this.#broadcast.overlay(parent, root, (tile, area, canvas) => {
 			const left = Math.max(area.left, Math.min(tile.right, area.right) - INSET - VOLUME_SIZE);
 			// Prefer the tile, but stay above the toolbar even on a very short stage.
 			const top = Math.min(area.bottom - VOLUME_SIZE, Math.max(area.top, tile.top, tile.bottom - INSET - VOLUME_SIZE));
 			// Across a gap the mouse loses tile hover before it can reach the button.
-			this.#detached.set(
-				top + VOLUME_SIZE < tile.top || top > tile.bottom || left + VOLUME_SIZE < tile.left || left > tile.right,
-			);
+			// A joining tile starts offscreen, where it needs no floating button.
+			const onscreen =
+				tile.right > canvas.left && tile.left < canvas.right && tile.bottom > canvas.top && tile.top < canvas.bottom;
+			const detached =
+				top + VOLUME_SIZE < tile.top || top > tile.bottom || left + VOLUME_SIZE < tile.left || left > tile.right;
+			this.#detached.set(onscreen && detached);
 			root.style.left = `${Math.round(left)}px`;
 			root.style.top = `${Math.round(top)}px`;
 			side.set(left - SLIDER < area.left ? "right" : "left");
