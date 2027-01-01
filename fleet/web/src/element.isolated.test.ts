@@ -484,6 +484,17 @@ test("the stage shows video latency while the network pill is off screen", async
 	videoLatency.mockReturnValue(55);
 	await clock.advance(Duration.secs(1));
 	expect(find(".latency").textContent).toBe("video latency 55 ms");
+	// A hidden tab stops reading, and catches up at once when it shows again.
+	onTestFinished(() => hideTab(false));
+	hideTab(true);
+	await settle();
+	videoLatency.mockClear();
+	videoLatency.mockReturnValue(70);
+	await clock.advance(Duration.secs(3));
+	expect(videoLatency).not.toHaveBeenCalled();
+	hideTab(false);
+	await settle();
+	expect(find(".latency").textContent).toBe("video latency 70 ms");
 });
 
 test("video waits for status, keeps demand during failure and drops the HD hold on switch or teardown", async () => {

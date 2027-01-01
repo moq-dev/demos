@@ -30,6 +30,7 @@ export class PovView {
 		controller: FleetController,
 		connection: BorrowedConnection,
 		toggle: HTMLButtonElement,
+		compact: boolean,
 	) {
 		this.element = create("section", { className: "fleet-pov" });
 		const canvas = create("canvas", {
@@ -116,7 +117,10 @@ export class PovView {
 		// Match echoes as status arrives. Sampling the echo on the next HUD tick would inflate RTT.
 		let controlMs: number | undefined;
 		const latency = new Moq.Signals.Signal(millis(undefined));
+		const visible = new Moq.Signals.Signal(!document.hidden);
+		effect.event(document, "visibilitychange", () => visible.set(!document.hidden));
 		effect.run((inner) => {
+			if (!inner.get(visible)) return;
 			const age = () => latency.set(millis(controller.videoLatency()));
 			age();
 			if (inner.get(controller.displayed) !== undefined) inner.interval(age, Duration.secs(1));
@@ -132,6 +136,10 @@ export class PovView {
 					delay: player.sync.out.delay.peek(),
 					extra: {
 						"Yard capacity": capacity?.degraded ? "Limited" : undefined,
+						// A narrow compact stage has no room for the HUD's own rendition.
+						Rendition: compact
+							? (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase()
+							: undefined,
 						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
 						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
 					},
