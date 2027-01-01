@@ -1,5 +1,6 @@
 //! Demo-specific conventions for watching and controlling a live producer.
 
+pub mod cli;
 mod demand;
 mod lease;
 mod viewer;

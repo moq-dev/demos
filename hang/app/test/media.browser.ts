@@ -631,11 +631,14 @@ Test.test(
 			Test.expect(retryBottom).toBeLessThanOrEqual(chatTop);
 			Test.expect(retryBottom).toBeLessThanOrEqual(muteTop);
 			// Opening a context menu during a drag can swallow mouseup. The first click must still retry.
-			await bob.evaluate(() => {
-				window.dispatchEvent(new MouseEvent("mousedown", { button: 2 }));
+			const duringDrag = await retry.evaluate((button) => {
+				window.dispatchEvent(new MouseEvent("mousedown", { button: 0 }));
+				const passthrough = getComputedStyle(button).pointerEvents;
 				window.dispatchEvent(new MouseEvent("contextmenu"));
 				window.roomTest.decoding("working");
+				return passthrough;
 			});
+			Test.expect(duringDrag).toBe("none");
 			await retry.click();
 			await plays();
 			await failed.waitFor({ state: "detached" });

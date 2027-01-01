@@ -113,7 +113,7 @@ const PositionSchema: z.ZodMiniType<Position> = z.object(PositionShape);
 
 // Handles and request IDs are normally 11 characters. Bound both lists of outstanding moves per snapshot.
 const MAX_ID_LENGTH = 64;
-const MAX_MOVES = 128;
+export const MAX_MOVES = 128;
 const IdSchema = z.string().check(z.maxLength(MAX_ID_LENGTH));
 const RequestSchema: z.ZodMiniType<Request> = z.object({ ...PositionShape, id: IdSchema });
 

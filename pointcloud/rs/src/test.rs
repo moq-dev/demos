@@ -8,7 +8,7 @@ fn parse(args: &[&str]) -> Config {
 #[test]
 fn matches_the_recipe() {
 	let config = parse(&["--connect", "http://localhost:4443"]);
-	config.check_deprecated().expect("the recipe uses current spellings");
+	cli::check_deprecated(&config.client, &config.quic).expect("the recipe uses current spellings");
 	let url = config
 		.client
 		.target

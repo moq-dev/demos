@@ -2,7 +2,7 @@ import { Effect } from "@moq/signals";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Camera, Microphone } from "./controls";
-import { Audio } from "./room/audio";
+import { Audio, meterLevel } from "./room/audio";
 import type { Local } from "./room/local";
 import Settings from "./settings";
 import { solid } from "./util/solid";
@@ -78,7 +78,7 @@ export function Prejoin(props: {
 							aria-label="Microphone level"
 							min="0"
 							max="1"
-							value={Math.min(1, level())}
+							value={meterLevel(level())}
 						/>
 					</Show>
 				</section>

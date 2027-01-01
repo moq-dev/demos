@@ -20,6 +20,7 @@ export function pixels(slot: Slot, ratio: number): number {
 
 // Leave room for the volume ring. In a crowded strip, shrink the gutter along with the picture.
 function fit(center: Vector, cell: Vector, aspect: number): Bounds {
+	if (!Number.isFinite(aspect) || aspect <= 0) aspect = 1;
 	const gap = Math.min(24, cell.x / 5, cell.y / 5);
 	const height = Math.min(cell.y - gap, (cell.x - gap) / aspect);
 	const size = new Vector(height * aspect, height);
