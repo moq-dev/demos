@@ -11,6 +11,7 @@ in
 rustPlatform.buildRustPackage {
   pname = "moq-boy";
   version = (lib.importTOML ./Cargo.toml).package.version;
+  # List every input in the `boy` filter of .github/workflows/check.yml too, or its changes go unbuilt.
   src = lib.fileset.toSource {
     inherit root;
     # Cargo resolves the whole workspace, but only compiles Boy and its path dependency.

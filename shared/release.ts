@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { Duration, sleep } from "@moq/clock";
+import { git } from "./invariants/published.ts";
 import { discover, pack } from "./package.ts";
 
 // npm's metadata CDN can take five minutes to expose a newly published version.
@@ -36,65 +37,158 @@ export function publishAllowed(event = process.env.GITHUB_EVENT_NAME, ref = proc
 	return event === "push" && ref === "refs/heads/release";
 }
 
+const siblings = (pkg: Candidate["manifest"]) =>
+	Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).filter((name) => name.startsWith("@moq/demo-"));
+
+/** Order packages so each follows the siblings it depends on. */
+export function ordered<T extends Pick<Candidate, "name" | "manifest">>(candidates: T[]): T[] {
+	const order = new Set<T>();
+	const visit = (candidate: T, path: string[]) => {
+		if (path.includes(candidate.name))
+			throw new Error(`Circular release dependency: ${[...path, candidate.name].join(" -> ")}`);
+		for (const name of siblings(candidate.manifest)) {
+			const sibling = candidates.find((other) => other.name === name);
+			if (sibling) visit(sibling, [...path, candidate.name]);
+		}
+		order.add(candidate);
+	};
+	for (const candidate of candidates) visit(candidate, []);
+	return [...order];
+}
+
+/** Each packed file by path, with its mode, since npm's integrity covers both. */
+type Files = Map<string, { mode: number; data: Buffer }>;
+
+export function unpack(tarball: string): Files {
+	const directory = mkdtempSync(join(tmpdir(), "moq-embed-unpack-"));
+	try {
+		execFileSync("tar", ["-xpzf", tarball, "-C", directory]);
+		const files: Files = new Map();
+		for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+			if (entry.isDirectory()) continue;
+			const path = join(entry.parentPath, entry.name);
+			assert(entry.isFile(), `Unexpected ${relative(directory, path)} in ${tarball}`);
+			files.set(relative(directory, path), { mode: lstatSync(path).mode, data: readFileSync(path) });
+		}
+		return files;
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+/** Download the published tarball and prove that it is the one `integrity` names. */
+function download(spec: string, integrity: string): Files {
+	const directory = mkdtempSync(join(tmpdir(), "moq-embed-published-"));
+	try {
+		const [result] = JSON.parse(
+			execFileSync("npm", ["pack", spec, "--json", "--pack-destination", directory, "--ignore-scripts"], {
+				cwd: directory,
+				encoding: "utf8",
+			}),
+		) as [{ filename: string; integrity?: string }];
+		assert.equal(result.integrity, integrity, `npm served a different ${spec}`);
+		return unpack(join(directory, result.filename));
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+/**
+ * Packing rewrites each `workspace:` range to `^version`, so bumping a sibling changes package.json alone.
+ * Undo exactly that, and require every other byte of the manifest to match.
+ */
+function onlyRangesMoved(before: string, after: string, versions: Map<string, string>) {
+	const old = JSON.parse(before) as Candidate["manifest"];
+	const now = JSON.parse(after) as Candidate["manifest"];
+	for (const kind of ["dependencies", "peerDependencies"] as const) {
+		const ranges = old[kind] ?? {};
+		for (const [name, range] of Object.entries(ranges)) {
+			const packed = `^${versions.get(name)}`;
+			if (name.startsWith("@moq/demo-") && /^\^[\w.+-]+$/.test(range) && now[kind]?.[name] === packed)
+				ranges[name] = packed;
+		}
+	}
+	return `${JSON.stringify(old, null, 2)}\n` === after;
+}
+
+/** What differs from npm beyond moved sibling ranges. Anything listed needs a version bump. */
+export function changes(before: Files, after: Files, versions: Map<string, string>): string[] {
+	const moved = [...new Set([...before.keys(), ...after.keys()])].sort().filter((file) => {
+		const [old, now] = [before.get(file), after.get(file)];
+		return !old || !now || old.mode !== now.mode || !old.data.equals(now.data);
+	});
+	// The bytes of the archive itself changed, which no sibling bump explains.
+	if (!moved.length) return ["tarball metadata"];
+	return moved.filter((file) => {
+		const [old, now] = [before.get(file), after.get(file)];
+		if (file !== "package/package.json" || !old || !now || old.mode !== now.mode) return true;
+		return !onlyRangesMoved(old.data.toString(), now.data.toString(), versions);
+	});
+}
+
 /** Verify versions and recover any package omitted by a canceled release run. */
 export function preflight(
 	candidates: Omit<Candidate, "path">[],
 	previous: Map<string, string>,
 	lookup = (spec: string) => view(spec, "dist.integrity"),
+	published = download,
 ) {
 	const publish: Record<string, string> = {};
-	const changed = new Set<string>();
-	const siblings = (pkg: Candidate["manifest"]) =>
-		Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).filter((name) => name.startsWith("@moq/demo-"));
-	for (const { name, version, tarball, integrity, manifest } of candidates) {
+	const versions = new Map(candidates.map(({ name, version }) => [name, version]));
+	const skipped = new Set<string>();
+	const stale: string[] = [];
+	for (const { name, version, tarball, integrity } of candidates) {
 		const old = previous.get(name);
 		if (old !== undefined && Bun.semver.order(version, old) < 0)
 			throw new Error(`Refusing downgrade of ${name} from ${old} to ${version}`);
 
 		const spec = `${name}@${version}`;
-		const published = lookup(spec);
-		if (published === undefined) {
-			if (old === version) console.log(`Recovering unpublished ${spec}`);
+		const registry = lookup(spec);
+		if (registry === undefined) {
+			console.log(old === version ? `Recovering unpublished ${spec}` : `Publishing ${spec}`);
 			publish[spec] = tarball;
 			continue;
 		}
-		if (typeof published !== "string" || !published) throw new Error(`Missing registry integrity for ${spec}`);
-		// Bumping @moq/demo-ui rewrites the sibling range packed into unchanged dependents.
-		if (old === version && published !== integrity) {
-			if (!siblings(manifest).length) throw new Error(`Changed integrity for ${spec}: bump its version`);
-			changed.add(name);
-			console.log(`::warning::Skipping ${spec}: its contents differ from npm but its version was not bumped`);
+		if (typeof registry !== "string" || !registry) throw new Error(`Missing registry integrity for ${spec}`);
+		if (registry === integrity) {
+			console.log(`Already published identical ${spec}`);
 			continue;
 		}
-		if (published !== integrity)
-			throw new Error(`Cannot publish ${spec}: registry integrity ${published} differs from ${integrity}`);
-		if (old !== version) console.log(`Already published identical ${spec}`);
+		if (old !== version)
+			throw new Error(`Cannot publish ${spec}: registry integrity ${registry} differs from ${integrity}`);
+		const changed = changes(published(spec, registry), unpack(tarball), versions);
+		if (changed.length) {
+			stale.push(`${spec} changed since it was published: ${changed.join(", ")}`);
+			continue;
+		}
+		skipped.add(name);
+		console.log(`::warning::Skipping ${spec}: only its sibling ranges moved since it was published`);
 	}
+	// Report every package at once, so one run shows all the bumps a release needs.
+	if (stale.length) throw new Error(`Bump the version of each changed package:\n${stale.join("\n")}`);
 	for (const { name, version, manifest } of candidates) {
 		if (!publish[`${name}@${version}`]) continue;
 		for (const dependency of siblings(manifest)) {
-			if (changed.has(dependency)) throw new Error(`Cannot publish ${name}: bump changed dependency ${dependency}`);
+			if (skipped.has(dependency)) throw new Error(`Cannot publish ${name}: bump changed dependency ${dependency}`);
 		}
 	}
 	return publish;
 }
 
 /** Versions at the previous release. A package added since then has none. */
-export function baseline(base: string | undefined, packages: { path: string }[], dry = dryRun) {
+export async function baseline(base: string | undefined, packages: { path: string }[], dry = dryRun) {
 	const previous = new Map<string, string>();
 	if (!base || /^0+$/.test(base)) return previous;
-	const git = (...args: string[]) =>
-		execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 	try {
-		git("rev-parse", "--verify", `${base}^{commit}`);
+		await git(repo, "rev-parse", "--quiet", "--verify", `${base}^{commit}`);
 	} catch (error) {
 		if (dry) return previous;
 		throw new Error(`Cannot read release baseline ${base}`, { cause: error });
 	}
 	for (const { path } of packages) {
 		const file = `${path}/package.json`;
-		if (!git("ls-tree", "--name-only", base, "--", file).trim()) continue;
-		const pkg = JSON.parse(git("show", `${base}:${file}`)) as { name: string; version: string };
+		if (!(await git(repo, "ls-tree", "--name-only", base, "--", file)).trim()) continue;
+		const pkg = JSON.parse(await git(repo, "show", `${base}:${file}`)) as { name: string; version: string };
 		previous.set(pkg.name, pkg.version);
 	}
 	return previous;
@@ -124,17 +218,6 @@ function view(spec: string, field: "version" | "dist.integrity"): unknown {
 function registryHas(spec: string) {
 	const version = view(spec, "version");
 	return typeof version === "string" ? version.length > 0 : Array.isArray(version) && version.length > 0;
-}
-
-export async function waitForVersion(
-	spec: string,
-	expected: string,
-	delays: Duration[] = DELAYS,
-	found = (value: string) => view(value, "version") === expected,
-) {
-	const missing = await settle([spec], found, delays);
-	if (missing.length)
-		throw new Error(`npm did not serve ${spec} after ${delays.reduce((total, delay) => total + delay.asSecs(), 0)}s`);
 }
 
 function dependencySpecs(pkg: Candidate["manifest"]) {
@@ -169,16 +252,21 @@ function publishTarball(tarball: string) {
 	execFileSync("npm", ["publish", tarball, "--access", "public", "--provenance"], { cwd: repo, stdio: "inherit" });
 }
 
-export async function publishUI(
-	ui: Pick<Candidate, "name" | "version">,
+/** Publish in dependency order. Checking each package's ranges waits for npm to serve the siblings before it. */
+export async function publishAll(
+	candidates: Omit<Candidate, "path" | "tarball" | "integrity">[],
 	publish: Record<string, string>,
+	dry: boolean,
 	send = publishTarball,
-	wait = waitForVersion,
+	found = registryHas,
+	delays?: Duration[],
 ) {
-	const spec = `${ui.name}@${ui.version}`;
-	if (!publish[spec]) return;
-	send(publish[spec]);
-	await wait(spec, ui.version);
+	const versions = new Map(candidates.map(({ name, version }) => [name, version]));
+	for (const { name, version, manifest } of ordered(candidates)) {
+		await checkDependencies(dependencySpecs(manifest), versions, dry, found, delays);
+		const tarball = publish[`${name}@${version}`];
+		if (tarball && !dry) send(tarball);
+	}
 }
 
 async function release() {
@@ -188,28 +276,13 @@ async function release() {
 	const directory = mkdtempSync(join(tmpdir(), "moq-embed-release-"));
 	try {
 		const candidates = pack(packages, directory);
-		const previous = baseline(process.env.RELEASE_BASE ?? "origin/release", packages);
+		const previous = await baseline(process.env.RELEASE_BASE ?? "origin/release", packages);
 		const publish = preflight(candidates, previous);
 
 		// This gate consumes the exact tarballs that would be published.
 		checkTarballs(directory);
-		const siblings = new Map(candidates.map(({ name, version }) => [name, version]));
-		const ui = candidates.find(({ name }) => name === "@moq/demo-ui");
-		assert(ui, "Missing @moq/demo-ui");
-		await checkDependencies(dependencySpecs(ui.manifest), siblings, dryRun);
-		if (dryRun) {
-			for (const candidate of candidates) await checkDependencies(dependencySpecs(candidate.manifest), siblings, true);
-			console.log("Dry run complete. No npm publish was attempted.");
-			return;
-		}
-
-		await publishUI(ui, publish);
-
-		for (const candidate of candidates.filter(({ name }) => name !== "@moq/demo-ui")) {
-			await checkDependencies(dependencySpecs(candidate.manifest), siblings, false);
-			const tarball = publish[`${candidate.name}@${candidate.version}`];
-			if (tarball) publishTarball(tarball);
-		}
+		await publishAll(candidates, publish, dryRun);
+		if (dryRun) console.log("Dry run complete. No npm publish was attempted.");
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
