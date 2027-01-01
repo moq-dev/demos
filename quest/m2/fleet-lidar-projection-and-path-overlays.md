@@ -7,7 +7,7 @@ Layer real-time sensor fusion and autonomy telemetry onto Fleet's per-agent MoQ 
 ## Plan
 
 Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit):
-- ✅ Split the original multi-sensor LiDAR + overlay monolith into two independently landable `[M]` quests: [Fleet LiDAR](https://github.com/moq-dev/demos/pull/188) ships per-agent manifests, binary `sensor.sock`, LiDAR-only robots, WebGL2 3D LiDAR view, and the Layer Switcher first (immediately unblocking [retire-pointcloud.md](/quest/m2/retire-pointcloud.md)); this quest adds RGB+LiDAR projection, the minimap LiDAR sweep, and the `overlay` path/proximity track (rejected: keeping both halves in one `[XL]` PR).
+- ✅ Split the original multi-sensor LiDAR + overlay monolith into two independently landable `[M]` quests: [Fleet LiDAR](https://github.com/moq-dev/demos/pull/188) ships per-agent manifests, binary `sensor.sock`, LiDAR-only robots, WebGL2 3D LiDAR view, and the Layer Switcher first; this quest adds RGB+LiDAR projection, the minimap LiDAR sweep, and the `overlay` path/proximity track (rejected: keeping both halves in one `[XL]` PR).
 
 Implementation guidance:
 - **On-demand `overlay` track (`fleet/WIRE.md`, `fleet/fixtures/`, `fleet/sim/`, `fleet/worker/`):**
