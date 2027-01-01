@@ -6,6 +6,7 @@
  * @module
  */
 
+import { Duration } from "@moq/clock";
 import { Attr, type BorrowedConnection, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
 import { Game } from "./game.ts";
@@ -17,6 +18,8 @@ const attributes = {
 	"prefix-game": Attr.path(),
 	"prefix-viewer": Attr.path(),
 };
+
+const GRACE = Duration.secs(1);
 
 /**
  * `<moq-boy>` web component - discovers and manages Game Boy and NES streaming sessions,
@@ -47,7 +50,7 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 			connect: (enabled) => new Moq.Connection({ enabled, share: false }),
 			play: ({ root, connection, compact }) => {
 				const effect = new Moq.Signals.Effect();
-				effect.run((inner) => this.#runDiscovery(connection, inner));
+				effect.run((inner) => this.#runDiscovery(connection, compact, inner));
 				effect.cleanup(mount({ games: this.games, expanded: this.expanded, connection }, root, compact));
 				return () => effect.close();
 			},
@@ -81,7 +84,7 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 		this.setValue("prefix-viewer", value);
 	}
 
-	#runDiscovery(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
+	#runDiscovery(connection: BorrowedConnection, compact: boolean, effect: Moq.Signals.Effect) {
 		const base = effect.get(this.values.prefix);
 		const gamePrefix = effect.get(this.values["prefix-game"]) ?? Moq.Path.from(base, "game");
 		const viewerPrefix = effect.get(this.values["prefix-viewer"]) ?? Moq.Path.from(base, "viewer");
@@ -121,6 +124,11 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 						game.close();
 						sessions.delete(id);
 						this.games.set(new Map(sessions));
+						if (!compact && this.expanded.peek() === id) {
+							effect.timer(() => {
+								if (!sessions.has(id) && this.expanded.peek() === id) this.expanded.set(undefined);
+							}, GRACE);
+						}
 					}
 				}
 			}

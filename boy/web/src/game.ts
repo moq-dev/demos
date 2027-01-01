@@ -7,6 +7,7 @@
  * @module
  */
 import { Duration } from "@moq/clock";
+import { ControlPublisher } from "@moq/demo-ui/control";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
@@ -40,9 +41,6 @@ interface Catalog {
 interface Command {
 	cmd: Record<string, unknown>;
 	timestamps: { label: string; ts: number }[];
-	// Counts the commands sent, so a repeated one, such as a second reset while the video is
-	// stalled, is a new value the snapshot producer publishes rather than skips as unchanged.
-	seq: number;
 }
 
 // Stop publishing commands after 60s of no input.
@@ -107,7 +105,6 @@ export class Game {
 
 	/** The session currently expanded, shared by every game on the page. */
 	readonly expanded: Moq.Signals.Signal<string | undefined>;
-	readonly #viewerPrefix: string;
 
 	/** Whether the pointer is over this game's tile. */
 	readonly hovered = new Moq.Signals.Signal(false);
@@ -121,6 +118,7 @@ export class Game {
 	readonly volume = new Moq.Signals.Signal(0.25);
 	/** The latest status the emulator published, or undefined before the first. */
 	readonly status = new Moq.Signals.Signal<GameStatus | undefined>(undefined);
+	#statusRead = false;
 	/** How many controllers viewers can pick between. */
 	readonly controllers = new Moq.Signals.Signal(1);
 	/** The controller this viewer plays, counted from 0. */
@@ -159,19 +157,37 @@ export class Game {
 	readonly heldButtons = new Set<string>();
 	/** Snapshot of heldButtons at the last send, for immediate local feedback. */
 	readonly localButtons = new Moq.Signals.Signal<readonly string[]>([]);
+	/** The input source currently holding each button. */
+	readonly #holds = new Map<string, string>();
 
 	// The newest command, which the command broadcast publishes once it is open.
 	#command = new Moq.Signals.Signal<Command | undefined>(undefined);
-	#seq = 0;
 	readonly #connection: BorrowedConnection;
-	#feedbackActive = new Moq.Signals.Signal(false);
+	readonly #publisher: ControlPublisher<Record<string, unknown>>;
 
 	constructor(config: GameConfig) {
 		const { sessionId, connection, expanded, gamePrefix } = config;
 		this.sessionId = sessionId;
 		this.expanded = expanded;
-		this.#viewerPrefix = config.viewerPrefix;
 		this.#connection = connection;
+		this.#publisher = new ControlPublisher({
+			origin: new Moq.Signals.Signal(config.origin),
+			viewerPrefix: new Moq.Signals.Signal(Moq.Path.from(config.viewerPrefix, sessionId)),
+			track: "command",
+			timescale: Moq.Time.Timescale.MILLI,
+			idle: FEEDBACK_IDLE,
+			snapshot: (stamp) => {
+				const command = this.#command.peek();
+				return {
+					...(command?.cmd ?? { type: "buttons", buttons: [] }),
+					timestamps: command?.timestamps ?? [],
+					seq: stamp.sequence,
+				};
+			},
+			onStop: () => this.#command.set(undefined),
+		});
+		this.#signals.cleanup(() => this.#publisher.close());
+		this.#signals.run((effect) => this.viewerId.set(effect.get(this.#publisher.viewer)));
 
 		// Derive active state from expanded + hovered.
 		this.#signals.run(this.#runActive.bind(this));
@@ -226,8 +242,7 @@ export class Game {
 		this.#signals.run(this.#runControllers.bind(this));
 
 		// The command broadcast, published while this viewer gives input.
-		this.#signals.run(this.#runCommands.bind(this, connection, config.origin));
-		this.#signals.run(this.#runFeedbackIdle.bind(this));
+		this.#signals.run(this.#runCommands.bind(this, connection));
 	}
 
 	/** Send a button state update. */
@@ -237,6 +252,28 @@ export class Game {
 		// Named only where there is a choice, so a single-controller game's commands stay as they always were.
 		const controller = this.controllers.peek() > 1 ? { controller: this.controller.peek() } : {};
 		this.sendCommand({ type: "buttons", buttons, ...controller });
+	}
+
+	/** Hold a button for one input source. A source replaces its previous button. */
+	hold(source: string, button: string): void {
+		const previous = this.#holds.get(source);
+		if (previous === button) return;
+		if (previous !== undefined) {
+			this.#holds.delete(source);
+			if (![...this.#holds.values()].includes(previous)) this.heldButtons.delete(previous);
+		}
+		this.#holds.set(source, button);
+		this.heldButtons.add(button);
+		this.sendButtons();
+	}
+
+	/** Release the button held by one input source, preserving other sources' holds. */
+	release(source: string): void {
+		const button = this.#holds.get(source);
+		if (button === undefined) return;
+		this.#holds.delete(source);
+		if (![...this.#holds.values()].includes(button)) this.heldButtons.delete(button);
+		this.sendButtons();
 	}
 
 	/** Play another controller, taking any held buttons along. */
@@ -250,10 +287,7 @@ export class Game {
 	sendCommand(cmd: Record<string, unknown>) {
 		if (this.#connection.status.peek() !== "connected") return;
 
-		// Publish commands on input, with idle timeout.
-		this.#feedbackActive.set(true);
-
-		this.#command.set({ cmd, timestamps: this.#timestamps(), seq: ++this.#seq }, true);
+		this.#command.set({ cmd, timestamps: this.#timestamps() }, true);
 	}
 
 	/** Collect media timestamps, in milliseconds, at each pipeline stage for latency measurement. */
@@ -270,6 +304,9 @@ export class Game {
 
 	/** Stop playback and input for this session. */
 	close() {
+		this.#holds.clear();
+		this.heldButtons.clear();
+		this.localButtons.set([]);
 		this.#signals.close();
 	}
 
@@ -304,7 +341,13 @@ export class Game {
 
 	#runStatus(effect: Moq.Signals.Effect) {
 		const active = effect.get(this.broadcast.out.active);
-		if (!active) return;
+		if (!active) {
+			if (this.#statusRead) {
+				this.status.set(undefined);
+				this.#statusRead = false;
+			}
+			return;
+		}
 
 		// Reconstruct each status from snapshots and deltas, validated against the schema.
 		const consumer = new Json.Snapshot.Consumer({
@@ -324,6 +367,7 @@ export class Game {
 					const status = (await consumer.latest())?.value;
 					if (!status) break;
 
+					this.#statusRead = true;
 					this.status.set(status);
 				}
 			} finally {
@@ -332,61 +376,21 @@ export class Game {
 		});
 	}
 
-	#runFeedbackIdle(effect: Moq.Signals.Effect) {
-		if (!effect.get(this.#feedbackActive)) return;
-		// Every command restarts the idle timer.
-		effect.get(this.#command);
-		effect.timer(() => this.#feedbackActive.set(false), FEEDBACK_IDLE);
-	}
-
-	#runCommands(connection: BorrowedConnection, origin: Moq.Origin.Table, effect: Moq.Signals.Effect) {
+	#runCommands(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
 		// Publishing goes through the origin, but gate on a live connection anyway: a command broadcast
 		// for a game nobody is connected to is feedback into the void. Losing it or deactivating drops
 		// pending input, which would otherwise replay on the next broadcast.
 		if (effect.get(connection.status) !== "connected" || !effect.get(this.active)) {
-			this.#feedbackActive.set(false);
+			this.#publisher.stop();
 			this.#command.set(undefined);
 			return;
 		}
 
-		if (!effect.get(this.#feedbackActive)) return;
-
-		// A new id per activation: the emulator keys this viewer's buttons and latency by it.
-		const viewerId = randomId();
-		this.viewerId.set(viewerId);
-
-		const route = origin.route(Moq.Path.from(this.#viewerPrefix, this.sessionId, viewerId));
-		effect.cleanup(() => {
-			route.close();
-			this.viewerId.set(undefined);
-		});
-
-		const track = route.broadcast.createTrack("command", { timescale: Moq.Time.Timescale.MILLI });
-		if (!track) throw new Error("the track already exists");
-		const producer = new Json.Snapshot.Producer<Record<string, unknown>>({ track });
-		effect.cleanup(() => producer.finish());
-		effect.run(this.#runCommandTrack.bind(this, track, producer));
+		if (!effect.get(this.#command)) return;
+		if (this.#publisher.viewer.peek() === undefined) {
+			this.#publisher.start({ held: this.heldButtons.size > 0 });
+		} else {
+			this.#publisher.send({ held: this.heldButtons.size > 0 });
+		}
 	}
-
-	#runCommandTrack(
-		track: Moq.Track.Producer,
-		producer: Json.Snapshot.Producer<Record<string, unknown>>,
-		effect: Moq.Signals.Effect,
-	) {
-		if (effect.get(track.closed) !== undefined) return;
-
-		const command = effect.get(this.#command);
-		if (!command) return;
-
-		producer.update(
-			{ ...command.cmd, timestamps: command.timestamps, seq: command.seq },
-			Json.next(track, Moq.Time.Timestamp.now()),
-		);
-	}
-}
-
-// Six random base-36 characters: unique enough among one game's viewers.
-function randomId(): string {
-	const bytes = crypto.getRandomValues(new Uint8Array(6));
-	return Array.from(bytes, (byte) => (byte % 36).toString(36)).join("");
 }

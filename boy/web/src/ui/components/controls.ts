@@ -36,7 +36,10 @@ export function controls(parent: Effect, state: CardState, details: Signal<boole
 		reset.textContent = current ? `Reset ${current.votes}/${current.needed}` : "Reset";
 	});
 	parent.run((effect) => {
-		reset.title = effect.get(game.controllers) > 1 ? "Resets once most players ask to" : "";
+		reset.title =
+			effect.get(game.controllers) > 1
+				? "Requires every player to vote. Votes expire after 30 seconds. Resets have a 30-second cooldown."
+				: "";
 	});
 
 	const disclosureLabel = DOM.create("span", { className: "boy__disclosure-label" }, "Audio & stats");
@@ -149,29 +152,30 @@ function gameButton(
 		count,
 	);
 
-	const press = () => {
-		game.heldButtons.add(name);
-		game.sendButtons();
+	const pointers = new Set<number>();
+	const source = (event: Event) => `pointer:${(event as PointerEvent).pointerId}`;
+	const press = (event: Event) => {
+		event.preventDefault();
+		const pointer = (event as PointerEvent).pointerId;
+		if (Number.isInteger(pointer)) {
+			pointers.add(pointer);
+			button.setPointerCapture?.(pointer);
+		}
+		game.hold(source(event), name);
 	};
-	const release = () => {
-		game.heldButtons.delete(name);
-		game.sendButtons();
+	const release = (event: Event) => {
+		event.preventDefault();
+		pointers.delete((event as PointerEvent).pointerId);
+		game.release(source(event));
 	};
 
-	parent.event(button, "mousedown", press);
-	parent.event(button, "mouseup", release);
-	parent.event(button, "mouseleave", () => {
-		if (game.heldButtons.has(name)) release();
+	parent.event(button, "pointerdown", press);
+	parent.event(button, "pointerup", release);
+	parent.event(button, "pointercancel", release);
+	parent.event(button, "lostpointercapture", release);
+	parent.cleanup(() => {
+		for (const pointer of pointers) game.release(`pointer:${pointer}`);
 	});
-
-	// Cancelling a touch stops the browser from emulating the mouse events above.
-	const touch = (handler: () => void) => (e: Event) => {
-		e.preventDefault();
-		handler();
-	};
-	parent.event(button, "touchstart", touch(press));
-	parent.event(button, "touchend", touch(release));
-	parent.event(button, "touchcancel", touch(release));
 
 	const input = parent.computed((effect) => effect.get(players).button(name));
 	parent.run((effect) => {

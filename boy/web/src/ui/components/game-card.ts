@@ -68,31 +68,28 @@ export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLE
  * aimed within it, and gamepads only while it has focus.
  */
 function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTMLElement) {
-	// The button each key holds. An arrow, its WASD alias and a gamepad can hold the same one at once.
-	const held = new Map<string, string>();
+	// Each physical key and gamepad button has its own source, so a pointer or another device can
+	// continue holding the same console button independently.
+	const sources = new Set<string>();
 	const hold = (key: string, button: string) => {
-		held.set(key, button);
-		game.heldButtons.add(button);
-		game.sendButtons();
+		const source = key.startsWith("gamepad:") ? key : `keyboard:${key}`;
+		sources.add(source);
+		game.hold(source, button);
 	};
 	const drop = (key: string) => {
-		const button = held.get(key);
-		if (!button) return;
-		held.delete(key);
-		if ([...held.values()].includes(button)) return;
-		game.heldButtons.delete(button);
-		game.sendButtons();
+		const source = key.startsWith("gamepad:") ? key : `keyboard:${key}`;
+		sources.delete(source);
+		game.release(source);
 	};
 	const release = () => {
-		held.clear();
-		if (game.heldButtons.size === 0) return;
-		game.heldButtons.clear();
-		game.sendButtons();
+		for (const source of sources) game.release(source);
+		sources.clear();
 	};
 
 	parent.event(document, "keydown", (e) => {
 		if (!game.active.peek()) return;
 		if (scope && !e.composedPath().includes(scope)) return;
+		if (isEditable(e.target) || isEditable(e.composedPath()[0])) return;
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 
 		const button = KEY_MAP[e.key];
@@ -110,7 +107,8 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 		if (!game.active.peek()) return;
 
 		const key = e.code || e.key.toLowerCase();
-		if (!held.has(key)) return;
+		const source = `keyboard:${key}`;
+		if (!sources.has(source)) return;
 		e.preventDefault();
 		drop(key);
 	});
@@ -146,6 +144,14 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 		};
 		effect.animate(poll);
 	});
+}
+
+/** Host-page editors must retain their keyboard shortcuts when a full Boy element is mounted. */
+function isEditable(target: EventTarget | null | undefined): boolean {
+	if (!target || typeof target !== "object") return false;
+	const element = target as HTMLElement;
+	const tag = typeof element.tagName === "string" ? element.tagName.toLowerCase() : "";
+	return tag === "input" || tag === "textarea" || tag === "select" || element.isContentEditable === true;
 }
 
 const arrows = new Map([

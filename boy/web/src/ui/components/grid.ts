@@ -50,5 +50,19 @@ export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElem
 		}
 	});
 
+	// A disconnect can retract the expanded card before its grace period expires. Keep a usable
+	// escape hatch visible during that interval instead of leaving the full layout blank.
+	parent.run((effect) => {
+		const id = effect.get(boy.expanded);
+		if (id === undefined || effect.get(boy.games).has(id)) return;
+		const back = DOM.create(
+			"button",
+			{ type: "button", className: "boy__back-btn", attributes: { "aria-label": "Back" } },
+			"← Back",
+		);
+		effect.event(back, "click", () => boy.expanded.set(undefined));
+		DOM.render(effect, root, back);
+	});
+
 	return root;
 }

@@ -106,6 +106,9 @@ test.each(["fails the schema", "errors"] as const)("status ends when the value %
 		await settle(30);
 		expect(error.mock.calls.filter(([msg]) => msg === "spawn error")).toHaveLength(1);
 		expect(game.status.peek()).toEqual(valid);
+		publication.close();
+		await settle(30);
+		expect(game.status.peek()).toBeUndefined();
 	} finally {
 		game.close();
 		origin.close();
@@ -184,6 +187,39 @@ test("input publishes a command broadcast until the idle timer or deactivation c
 		await settle();
 		expect(game.viewerId.peek()).toBeUndefined();
 		expect(await again.next()).toBeUndefined();
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
+
+test("source-counted holds keep a command route alive until every source releases", async () => {
+	const clock = new Manual();
+	onTestFinished(clock.install().close);
+	const connection = new Moq.Connection({ enabled: false });
+	Object.defineProperty(connection, "status", { value: new Moq.Signals.Signal("connected") });
+	const origin = new Moq.Origin.Producer();
+	const game = new Game({
+		sessionId: "test",
+		connection,
+		origin,
+		expanded: new Moq.Signals.Signal("test"),
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+	try {
+		game.hold("keyboard:KeyX", "a");
+		game.hold("pointer:7", "a");
+		await settle();
+		const viewer = game.viewerId.peek();
+		expect(viewer).toBeDefined();
+		game.release("pointer:7");
+		await clock.advance(Duration.secs(60));
+		expect(game.viewerId.peek()).toBe(viewer);
+		game.release("keyboard:KeyX");
+		await clock.advance(Duration.secs(60));
+		expect(game.viewerId.peek()).toBeUndefined();
 	} finally {
 		game.close();
 		origin.close();
