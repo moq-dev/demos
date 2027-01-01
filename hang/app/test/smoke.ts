@@ -167,7 +167,11 @@ function measureWatch() {
 
 async function watch(a: Playwright.Page, b: Playwright.Page) {
 	await a.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	// The live region must already be in the accessibility tree before its text changes.
+	const notice = a.locator("nav").getByRole("status");
+	assert.equal(await notice.count(), 1);
 	await a.getByRole("button", { name: "Copy watch link" }).click();
+	await notice.filter({ hasText: /Viewers won’t appear/ }).waitFor();
 	assert.equal(await a.evaluate(() => navigator.clipboard.readText()), new URL("?watch", url).href);
 	await a.getByRole("switch", { name: "Toggle microphone", exact: true }).click();
 	await a.locator('[aria-label="Toggle microphone"][data-state="live"]').waitFor();

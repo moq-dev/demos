@@ -193,8 +193,9 @@ export class Canvas {
 				this.#draw = undefined;
 			});
 
-			// Without a scene, the background is a still frame redrawn only on resize.
+			// Without a scene, redraw the still background only on resize or layout changes.
 			if (!scene) {
+				effect.get(Settings.layout);
 				draw(timestamp());
 				return;
 			}

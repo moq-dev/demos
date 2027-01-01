@@ -122,7 +122,11 @@ export function RoomNav(props: { watching?: boolean }) {
 			{/* Mounted even while empty, since a screen reader only announces changes to a region it already knows. */}
 			<span
 				role="status"
-				class="absolute top-full right-0 w-max max-w-[calc(100vw-2rem)] rounded-lg bg-black/90 text-sm leading-snug text-right empty:hidden px-3 py-2"
+				class={
+					notice()
+						? "absolute top-full right-0 w-max max-w-[calc(100vw-2rem)] rounded-lg bg-black/90 text-sm leading-snug text-right px-3 py-2"
+						: "sr-only"
+				}
 			>
 				{notice()}
 			</span>

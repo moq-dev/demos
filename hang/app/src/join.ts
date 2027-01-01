@@ -4,7 +4,7 @@ import { type Getter, Signal } from "@moq/signals";
 import type * as Protocol from "./protocol";
 import * as Relay from "./relay";
 
-/** The relay grant `/join or /watch` returns, with `lifetime` optional for non-renewing grants. */
+/** The relay grant `/join` or `/watch` returns, with `lifetime` optional for non-renewing grants. */
 export type Grant = Omit<Protocol.Grant, "lifetime"> & { lifetime?: number };
 
 /** Where the active join attempt stands: awaiting its grant, holding one, or refused one. */

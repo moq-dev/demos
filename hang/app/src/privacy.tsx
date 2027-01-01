@@ -26,9 +26,9 @@ export default function Privacy() {
 							microphone, and volume) are stored in your browser's local storage until you clear site data.
 						</li>
 						<li>
-							<strong>Relay Cache</strong>: Relays cache what you share so others can catch up. Someone joining can
-							replay up to 30 seconds of your video and audio, chat from the last 10 seconds, your current tile
-							positions, and your name and avatar from up to a day before.
+							<strong>Relay Cache</strong>: Relays cache what you share so others can catch up. Anyone joining or
+							watching can replay up to 30 seconds of your video and audio, chat from the last 10 seconds, your current
+							tile positions, and your name and avatar from up to a day before.
 						</li>
 					</ul>
 				</section>
@@ -90,7 +90,7 @@ export default function Privacy() {
 				<section class="mb-8">
 					<h2 class="text-2xl font-semibold mb-4 underline decoration-link-hue underline-offset-2">Data Sharing</h2>
 					<ul class="list-disc pl-6 space-y-2">
-						<li>Everything you share in a hang, including your name and avatar, goes to everyone else in it</li>
+						<li>Everything you share in a hang, including your name and avatar, goes to participants and viewers</li>
 						<li>We do not sell or rent your information</li>
 						<li>The service providers above process it only to run hang.live and measure its traffic</li>
 						<li>We do not display ads or work with advertisers</li>
