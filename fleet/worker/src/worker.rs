@@ -355,9 +355,9 @@ impl Worker {
 			return Ok(());
 		}
 		let fault = match event {
-			Event::Status { sd, hd, .. } => {
+			Event::Status { reply, sd, hd, .. } => {
 				let granted = (u8::from(sd) << SD) | (u8::from(hd) << HD);
-				camera.admission.status(granted);
+				camera.admission.status(granted, reply);
 				return camera.video.stop(granted);
 			}
 			Event::Frame(frame) => {

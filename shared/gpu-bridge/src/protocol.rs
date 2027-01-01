@@ -32,6 +32,7 @@ const EVENT_CONFIG: u8 = 0x82;
 const EVENT_FRAME: u8 = 0x83;
 const EVENT_ERROR: u8 = 0x84;
 const EVENT_STATUS: u8 = 0x85;
+const EVENT_STATUS_CHANGED: u8 = 0x86;
 
 /// One encoded size of a stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +85,9 @@ pub enum Event {
 	/// Actual demand after admission. Only sent with an explicit capacity.
 	Status {
 		id: u32,
+		/// Only a Demand reply consumes one outstanding request. A camera
+		/// change can update the grant between any two replies.
+		reply: bool,
 		sd: bool,
 		hd: bool,
 		message: String,
@@ -207,8 +211,14 @@ impl Event {
 				out.buf.put_u8(u8::from(frame.keyframe));
 				out.blob(&frame.payload);
 			}
-			Self::Status { id, sd, hd, message } => {
-				out.kind(EVENT_STATUS);
+			Self::Status {
+				id,
+				reply,
+				sd,
+				hd,
+				message,
+			} => {
+				out.kind(if *reply { EVENT_STATUS } else { EVENT_STATUS_CHANGED });
 				out.buf.put_u32_le(*id);
 				out.buf.put_u8(u8::from(*sd));
 				out.buf.put_u8(u8::from(*hd));
@@ -244,7 +254,8 @@ impl Event {
 				},
 				payload: blob(body)?,
 			}),
-			EVENT_STATUS => Self::Status {
+			EVENT_STATUS | EVENT_STATUS_CHANGED => Self::Status {
+				reply: kind == EVENT_STATUS,
 				id: u32_le(body)?,
 				sd: flag(body)?,
 				hd: flag(body)?,
@@ -448,6 +459,17 @@ mod tests {
 			(Event::Hello { version: 1 }, EVENT_HELLO_HEX),
 			(
 				Event::Status {
+					reply: false,
+					id: 7,
+					sd: false,
+					hd: false,
+					message: String::new(),
+				},
+				"09000000860700000000000000",
+			),
+			(
+				Event::Status {
+					reply: true,
 					id: 7,
 					sd: true,
 					hd: false,

@@ -124,6 +124,7 @@ impl Bridge {
 
 	async fn status(&mut self, id: u32, granted: u8) {
 		self.send(Event::Status {
+			reply: true,
 			id,
 			sd: granted & SD != 0,
 			hd: granted & HD != 0,

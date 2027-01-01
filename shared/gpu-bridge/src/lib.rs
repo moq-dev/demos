@@ -39,8 +39,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, bail};
@@ -81,7 +81,7 @@ pub(crate) struct Shared {
 	admission: Admission,
 	path: PathBuf,
 	output: Arc<Output>,
-	streams: Mutex<HashMap<String, Arc<Stream>>>,
+	streams: Mutex<HashMap<String, Weak<Stream>>>,
 	closing: AtomicBool,
 }
 
@@ -176,8 +176,8 @@ impl Drop for Bridge {
 			unsafe { libc::shutdown(self.socket.as_raw_fd(), libc::SHUT_RDWR) };
 			let _ = listener.join();
 		}
-		self.shared.output.shutdown();
-		for stream in self.shared.streams.lock().drain().map(|(_, stream)| stream) {
+		let streams = std::mem::take(&mut *self.shared.streams.lock());
+		for stream in streams.into_values().filter_map(|stream| stream.upgrade()) {
 			stream.shutdown();
 		}
 		let _ = std::fs::remove_file(&self.shared.path);
@@ -190,13 +190,13 @@ impl Shared {
 	}
 
 	/// The stream called `name`, started on first use by either side.
-	fn stream(&self, name: &str) -> Result<Arc<Stream>> {
+	fn stream(self: &Arc<Self>, name: &str) -> Result<Arc<Stream>> {
 		let mut streams = self.streams.lock();
-		if let Some(stream) = streams.get(name) {
-			return Ok(stream.clone());
+		if let Some(stream) = streams.get(name).and_then(Weak::upgrade) {
+			return Ok(stream);
 		}
-		let stream = Stream::spawn(name.to_owned(), self.output.clone())?;
-		streams.insert(name.to_owned(), stream.clone());
+		let stream = Stream::start(name.to_owned(), self.output.clone(), Arc::downgrade(self))?;
+		streams.insert(name.to_owned(), Arc::downgrade(&stream));
 		Ok(stream)
 	}
 }

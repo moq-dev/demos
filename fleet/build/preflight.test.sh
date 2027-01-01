@@ -34,4 +34,10 @@ grep -q 'modules/register_module_types.h' "$register_header" || fail "Godot modu
 grep -q 'ExternalCopy' "$patch" || fail "Godot submission boundary does not carry bridge completion"
 grep -q 'VK_IMAGE_LAYOUT_UNDEFINED' "$module" || fail "fresh slots are not transitioned before copy"
 grep -q 'a18ce0ccec3ecc40b0dd6c4f5132ca934e9fb7c2979717940ff32aee1eb35481' "$here/default.nix" || fail "Godot source hash is not pinned"
+grep -q 'vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT' "$module" || fail "external acquire must chain to the timeline wait"
+grep -q 'wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)' "$patch" || fail "external wait stage changed"
+test_bin=$(mktemp)
+trap 'rm -f "$test_bin"' EXIT
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror "$here/external_copies.test.cpp" -o "$test_bin"
+"$test_bin"
 echo "fleet bridge preflight: ok"
