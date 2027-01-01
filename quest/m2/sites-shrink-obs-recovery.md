@@ -13,6 +13,7 @@ Implementation guidance:
 - Bump `@moq/watch` and `@moq/net` in `sites/package.json` once [moq-dev/moq#15021](https://github.com/moq-dev/moq/issues/15021) publishes on npm.
 - Delete the manual `waitOnline`, `retry`, `rebuild("renderer" | "decoder")`, and session-error classification shims in `sites/watch/src/obs.ts` and `sites/watch/src/obs-runtime.ts` in favor of `@moq/watch` `Player` unattended recovery and `@moq/net` `Connection` online-aware reconnect.
 - Preserve every OBS Browser Source contract: `?obs=1` transparent background until first frame, `#jwt=` fragment-only auth (failing closed on `?jwt=`), try-token renewal before expiry, and zero UI chrome.
+- Recover from a silent start too. In [this Check run](https://github.com/moq-dev/demos/actions/runs/53163754838) the OBS page connected, received the catalog and subscribed to both tracks, but drew no frame for 30 s. Its canvas stayed hidden and no error was reported, so none of today's recovery paths ran, and a stuck OBS source would stay blank. The cause is unknown: 160 fresh page loads and four full smokes did not reproduce it. Confirm that upstream recovery covers subscribed video that never paints, or add it there, and test it with a fake player that stays live without a timestamp.
 - Verify with `bun run --cwd sites test`, `just ci`, and `just sites-smoke`.
 
 ## Waiting
