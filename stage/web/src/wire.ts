@@ -28,19 +28,9 @@ const box = z
 		}
 	});
 
-function unitQuaternion(quat: readonly number[]): boolean {
-	return quat.length === 4 && quat.every(Number.isFinite) && Math.hypot(...quat) > 0;
-}
-
-function normalizedQuat(values: readonly number[]): [number, number, number, number] {
-	if (!unitQuaternion(values)) throw new Error("quat must be finite and non-zero");
-	// Math.hypot rounds differently per engine. Encoders must agree to the last bit.
-	const [x, y, z, w] = values;
+function normalizedQuat([x, y, z, w]: readonly number[]): [number, number, number, number] {
 	const length = Math.sqrt(x * x + y * y + z * z + w * w);
-	if (length === 0 || !Number.isFinite(length)) {
-		const scale = 2 ** (length === 0 ? 768 : -768);
-		return normalizedQuat(values.map((v) => v * scale));
-	}
+	if (!(length > 0 && Number.isFinite(length))) throw new Error("quat must be finite and non-zero");
 	return [x / length, y / length, z / length, w / length];
 }
 

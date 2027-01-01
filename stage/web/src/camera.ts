@@ -52,6 +52,26 @@ function clamp(value: number, bounds: Box | undefined, axis: number): number {
 	return bounds ? Math.min(bounds.max[axis], Math.max(bounds.min[axis], value)) : value;
 }
 
+const equal = (a: readonly number[], b: readonly number[]) => a.every((value, i) => value === b[i]);
+
+function sameEntity(a: StateEntity | undefined, b: StateEntity): boolean {
+	return (
+		!!a && equal(a.pos, b.pos) && equal(a.quat, b.quat) && a.uniformScale === b.uniformScale && a.flags === b.flags
+	);
+}
+
+function sameCamera(a: StateCamera | undefined, b: StateCamera): boolean {
+	return (
+		!!a &&
+		equal(a.pos, b.pos) &&
+		equal(a.quat, b.quat) &&
+		a.fovDeg === b.fovDeg &&
+		a.near === b.near &&
+		a.far === b.far &&
+		a.flags === b.flags
+	);
+}
+
 /** State-aware camera and entity pose controller shared by the renderer and future teleop UI. */
 export class CameraController {
 	readonly visibility = new Map<number, boolean>();
@@ -68,13 +88,23 @@ export class CameraController {
 	#manual?: string;
 	#free?: CameraView;
 	#ready = false;
+	#moving = false;
 	wasdCaptured = false;
+	/**
+	 * Called when the view or a pose changes. State that repeats the current scene does not count.
+	 * @internal The renderer drawing this controller owns it.
+	 */
+	onChange?: () => void;
 
 	constructor(readonly manifest: Manifest) {
 		for (const entity of manifest.entities) this.#definitions.set(entity.id, entity);
 	}
 	get ready() {
 		return this.#ready;
+	}
+	/** @internal Whether poses are still interpolating towards their latest state, so the next draw will differ. */
+	get moving() {
+		return this.#moving;
 	}
 	get activeCamera() {
 		return (
@@ -99,21 +129,27 @@ export class CameraController {
 			throw new Error("Unknown camera");
 		this.#manual = id;
 		this.#free = undefined;
+		this.onChange?.();
 	}
 	setFreeCam(enabled: boolean) {
 		if (!enabled) {
 			this.#free = undefined;
+			this.onChange?.();
 			return;
 		}
 		if (!this.manifest.cameraPolicy.allowFreeCam || this.#free) return;
 		this.#free = { ...this.view };
 		this.moveFreeCam([0, 0, 0]);
+		this.onChange?.();
 	}
 	moveFreeCam(delta: Vec3, quat?: Quat) {
 		if (!this.#free) return;
 		const bounds = this.manifest.cameraPolicy.freeCamBounds;
-		this.#free.pos = this.#free.pos.map((v, i) => clamp(v + delta[i], bounds, i)) as Vec3;
+		const pos = this.#free.pos.map((v, i) => clamp(v + delta[i], bounds, i)) as Vec3;
+		const changed = !equal(pos, this.#free.pos) || (!!quat && !equal(quat, this.#free.quat));
+		this.#free.pos = pos;
 		if (quat) this.#free.quat = quat;
+		if (changed) this.onChange?.();
 	}
 	/** Carry visitor-selected controls across an immutable manifest revision. */
 	adoptInteraction(previous: CameraController) {
@@ -165,6 +201,15 @@ export class CameraController {
 				director = c.cameraIndex;
 			}
 
+		// The first keyframe after a gap also lets video feeds start, even if nothing moved.
+		const changed =
+			!wasReady ||
+			director !== this.#director ||
+			next.size !== this.#targets.size ||
+			cameras.size !== this.#cameras.size ||
+			frame.entities.some((entity) => !sameEntity(this.#targets.get(entity.entityId), entity)) ||
+			frame.cameras.some((camera) => !sameCamera(this.#cameras.get(camera.cameraIndex), camera));
+
 		this.update(at);
 		this.#fromEntities = wasReady
 			? new Map([...this.#targets.keys()].map((id) => [id, this.worldTransform(id)]))
@@ -185,12 +230,15 @@ export class CameraController {
 		this.#timestamp = frame.timestampUs;
 		this.#lastAt = at;
 		this.#ready = true;
+		this.#moving ||= changed;
 		this.update(at);
+		if (changed) this.onChange?.();
 		return true;
 	}
 
 	update(at = nowMs()): CameraView {
 		this.#factor = Math.max(0, Math.min(1, ((at - this.#lastAt) * this.manifest.targetHz) / 1000));
+		if (this.#factor === 1) this.#moving = false;
 		this.#world.clear();
 		return this.view;
 	}
