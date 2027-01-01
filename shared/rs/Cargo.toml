@@ -13,8 +13,10 @@ publish = false
 anyhow = "1"
 kio = { version = "0.7.4", features = ["runtime"] }
 moq-net = { version = "0.22.6", features = ["async"] }
+moq-tokio = "0.22.6"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 tracing = "0.1"
+usage-rs = { version = "7.3.0", features = ["completions", "config"] }
 
 [dev-dependencies]
 proptest = { version = "1.12", default-features = false, features = ["std"] }

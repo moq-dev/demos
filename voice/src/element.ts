@@ -3,7 +3,7 @@
 import { create } from "@moq/demo-ui/dom";
 import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import { Net } from "@moq/publish";
-import { Derived } from "@moq/signals";
+import { Derived, Effect } from "@moq/signals";
 import { parseSameOriginUrl } from "./lib.ts";
 import { VoiceSession } from "./session.ts";
 import css from "./stage.css?inline";
@@ -32,35 +32,47 @@ declare global {
 
 const TURNSTILE_SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
-let turnstilePromise: Promise<Turnstile> | undefined;
+// Share one script across embeds, but let each caller cancel independently.
+let loading: HTMLScriptElement | undefined;
+let waiting = 0;
 
-function loadTurnstile(): Promise<Turnstile> {
-	if (window.turnstile) return Promise.resolve(window.turnstile);
-	turnstilePromise ??= new Promise((resolve, reject) => {
-		const script = document.createElement("script");
-		script.src = TURNSTILE_SCRIPT;
-		script.async = true;
-		script.addEventListener(
-			"load",
-			() => (window.turnstile ? resolve(window.turnstile) : reject(new Error("Turnstile has no browser API."))),
-			{ once: true },
-		);
-		script.addEventListener(
-			"error",
-			() => {
-				turnstilePromise = undefined;
-				script.remove();
-				reject(new Error("Turnstile failed to load."));
-			},
-			{ once: true },
-		);
-		document.head.append(script);
-	});
-	return turnstilePromise;
+async function loadTurnstile(signal: AbortSignal): Promise<Turnstile> {
+	signal.throwIfAborted();
+	if (window.turnstile) return window.turnstile;
+	loading ??= document.createElement("script");
+	const script = loading;
+	waiting++;
+	const listeners = new AbortController();
+	try {
+		return await new Promise<Turnstile>((resolve, reject) => {
+			const options = { signal: listeners.signal };
+			signal.addEventListener("abort", () => reject(signal.reason), options);
+			script.addEventListener(
+				"load",
+				() => {
+					if (window.turnstile) resolve(window.turnstile);
+					else reject(new Error("Turnstile has no browser API."));
+				},
+				options,
+			);
+			script.addEventListener("error", () => reject(new Error("Turnstile failed to load.")), options);
+			if (!script.isConnected) {
+				script.src = TURNSTILE_SCRIPT;
+				script.async = true;
+				document.head.append(script);
+			}
+		});
+	} finally {
+		listeners.abort();
+		if (--waiting === 0) {
+			loading = undefined;
+			if (!window.turnstile) script.remove();
+		}
+	}
 }
 
 async function verify(container: HTMLElement, sitekey: string, signal: AbortSignal): Promise<string> {
-	const api = await loadTurnstile();
+	const api = await loadTurnstile(signal);
 	signal.throwIfAborted();
 	return new Promise((resolve, reject) => {
 		const id = api.render(container, {
@@ -71,9 +83,14 @@ async function verify(container: HTMLElement, sitekey: string, signal: AbortSign
 			"error-callback": () => reject(new Error("Turnstile failed")),
 			"expired-callback": () => reject(new Error("Turnstile expired")),
 		});
+		if (!id) return reject(new Error("Turnstile did not render a widget."));
 		const remove = () => {
-			api.remove(id);
 			reject(signal.reason);
+			try {
+				api.remove(id);
+			} catch {
+				// A widget removed by Turnstile may already be gone.
+			}
 		};
 		if (signal.aborted) remove();
 		else signal.addEventListener("abort", remove, { once: true });
@@ -99,20 +116,24 @@ export default class MoqVoice extends EmbedElement<typeof attributes> {
 			connect: (enabled) => new Net.Connection({ enabled }),
 			play: (stage) => {
 				const container = create("div", { slot: "challenge" });
-				this.append(container);
-				const session = new VoiceSession({
-					connection: stage.connection,
-					tokenUrl: this.values["token-url"],
-					challenge: new Derived([this.values["site-key"]], (key) =>
-						key ? (signal: AbortSignal) => verify(container, key, signal) : undefined,
-					),
-				});
-				const dispose = mountStage(stage, session);
-				return () => {
-					dispose();
-					session.close();
-					container.remove();
-				};
+				const effects = new Effect();
+				try {
+					this.append(container);
+					effects.cleanup(() => container.remove());
+					const session = new VoiceSession({
+						connection: stage.connection,
+						tokenUrl: this.values["token-url"],
+						challenge: new Derived([this.values["site-key"]], (key) =>
+							key ? (signal: AbortSignal) => verify(container, key, signal) : undefined,
+						),
+					});
+					effects.cleanup(() => session.close());
+					mountStage(effects, stage, session);
+					return () => effects.close();
+				} catch (error) {
+					effects.close();
+					throw error;
+				}
 			},
 		});
 	}

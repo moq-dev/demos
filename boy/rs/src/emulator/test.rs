@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use super::Button::*;
 use super::*;
+use crate::input::{Buttons, Change};
 
 /// What a [`FakeCore`] was told, shared with the test.
 #[derive(Default)]
@@ -60,11 +61,58 @@ fn emulator(controllers: u8) -> (Emulator, Arc<Mutex<Log>>) {
 	(Emulator::with_core(Box::new(core)), log)
 }
 
+impl Emulator {
+	pub(crate) fn for_test(controllers: u8) -> Self {
+		emulator(controllers).0
+	}
+}
+
+fn buttons(controller: u8, held: impl IntoIterator<Item = Button>) -> Change {
+	Change {
+		buttons: Some(Buttons {
+			controller,
+			buttons: held.into_iter().collect(),
+			timestamps: vec![],
+		}),
+		..Default::default()
+	}
+}
+
+fn left() -> Change {
+	Change {
+		left: true,
+		..Default::default()
+	}
+}
+
+fn vote() -> Change {
+	Change {
+		reset: true,
+		..Default::default()
+	}
+}
+
+fn frame<const N: usize>(emu: &mut Emulator, now: Instant, status: &mut Status, changes: [(&str, Change); N]) -> bool {
+	emu.apply(
+		changes.into_iter().map(|(id, change)| (id.into(), change)).collect(),
+		now,
+		Duration::ZERO,
+		Duration::ZERO,
+		status,
+	)
+	.unwrap()
+}
+
+fn send(emu: &mut Emulator, id: &str, change: Change) {
+	let mut status = Status::new(emu, crate::stats::Stats::new().report(), None);
+	frame(emu, Instant::now(), &mut status, [(id, change)]);
+}
+
 #[test]
 fn overlapping_inputs_follow_their_viewers() {
 	let (mut emu, log) = emulator(1);
-	emu.set_buttons("two", 0, [B, A, Up].into());
-	emu.set_buttons("one", 0, [Start, A].into());
+	send(&mut emu, "two", buttons(0, [B, A, Up]));
+	send(&mut emu, "one", buttons(0, [Start, A]));
 	assert_eq!(
 		emu.viewer_buttons(),
 		BTreeMap::from([("one".into(), vec![A, Start]), ("two".into(), vec![Up, A, B])])
@@ -72,14 +120,14 @@ fn overlapping_inputs_follow_their_viewers() {
 	assert_eq!(emu.pressed_buttons().into_iter().collect::<Vec<_>>(), [Up, A, B, Start]);
 	assert_eq!(log.lock().unwrap().held[&0], [Up, A, B, Start]);
 
-	emu.set_buttons("two", 0, Default::default());
+	send(&mut emu, "two", buttons(0, []));
 	assert_eq!(emu.viewer_buttons(), BTreeMap::from([("one".into(), vec![A, Start])]));
 	assert_eq!(emu.pressed_buttons(), [A, Start].into());
-	emu.viewer_left("one");
+	send(&mut emu, "one", left());
 	assert!(emu.viewer_buttons().is_empty());
 	assert!(log.lock().unwrap().held[&0].is_empty());
 
-	emu.set_buttons("one", 0, [Down].into());
+	send(&mut emu, "one", buttons(0, [Down]));
 	emu.reset().unwrap();
 	assert!(emu.viewer_buttons().is_empty());
 	assert!(log.lock().unwrap().held[&0].is_empty());
@@ -88,9 +136,9 @@ fn overlapping_inputs_follow_their_viewers() {
 #[test]
 fn each_controller_is_its_own_union() {
 	let (mut emu, log) = emulator(3);
-	emu.set_buttons("one", 0, [Left, A].into());
-	emu.set_buttons("two", 1, [Right].into());
-	emu.set_buttons("three", 1, [Right, B].into());
+	send(&mut emu, "one", buttons(0, [Left, A]));
+	send(&mut emu, "two", buttons(1, [Right]));
+	send(&mut emu, "three", buttons(1, [Right, B]));
 	assert_eq!(
 		log.lock().unwrap().held,
 		BTreeMap::from([(0, vec![Left, A]), (1, vec![Right, B]), (2, vec![])])
@@ -111,83 +159,135 @@ fn each_controller_is_its_own_union() {
 	assert_eq!(emu.viewer_buttons()["three"], [Right, B]);
 
 	// One of two holders letting go changes nothing, and stays listed as an idle player.
-	emu.set_buttons("two", 1, Default::default());
+	send(&mut emu, "two", buttons(1, []));
 	assert_eq!(log.lock().unwrap().held[&1], [Right, B]);
 	assert_eq!(emu.slots()[&1]["two"], []);
 	assert!(!emu.viewer_buttons().contains_key("two"));
 
 	// Switching controllers takes the held buttons along.
-	emu.set_buttons("three", 2, [B].into());
+	send(&mut emu, "three", buttons(2, [B]));
 	assert_eq!(
 		log.lock().unwrap().held,
 		BTreeMap::from([(0, vec![Left, A]), (1, vec![]), (2, vec![B])])
 	);
 
-	emu.viewer_left("three");
+	send(&mut emu, "three", left());
 	assert!(log.lock().unwrap().held[&2].is_empty());
 	assert!(emu.slots()[&2].is_empty());
 
 	// A controller that isn't plugged in releases what the viewer held.
-	emu.set_buttons("one", 3, [Up].into());
+	send(&mut emu, "one", buttons(3, [Up]));
 	assert!(log.lock().unwrap().held.values().all(Vec::is_empty));
 	assert_eq!(emu.slots().len(), 3);
 }
 
 #[test]
-fn a_shared_controller_resets_for_anyone() {
-	let (mut emu, log) = emulator(1);
+fn invalid_controllers_and_departures_evict_latency_and_votes() {
+	let (mut emu, _) = emulator(2);
+	let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
 	let now = Instant::now();
-	for viewer in ["one", "two", "three"] {
-		emu.set_buttons(viewer, 0, [A].into());
-	}
-	assert!(emu.vote_reset("stranger".into(), now).unwrap());
-	assert_eq!(log.lock().unwrap().resets, 1);
-	assert_eq!(emu.reset_votes(), None);
+	frame(
+		&mut emu,
+		now,
+		&mut status,
+		[("a", buttons(0, [A])), ("b", buttons(1, [])), ("c", buttons(255, []))],
+	);
+	assert_eq!(status.latency.keys().collect::<Vec<_>>(), ["a", "b"]);
+	assert!(!frame(&mut emu, now, &mut status, [("a", vote())]));
+	assert!(status.reset.is_some());
+	assert!(!frame(
+		&mut emu,
+		now,
+		&mut status,
+		[("a", buttons(2, [])), ("b", left())]
+	));
+	assert!(status.latency.is_empty());
+	assert!(status.buttons.is_empty());
+	assert!(status.reset.is_none());
 }
 
 #[test]
-fn a_multiplayer_reset_takes_a_majority() {
-	let (mut emu, log) = emulator(2);
-	let now = Instant::now();
-	let votes = |votes, needed| Some(ResetVotes { votes, needed });
-
-	// Alone, there is nobody to ask, even before pressing any other button.
-	assert!(emu.vote_reset("one".into(), now).unwrap());
-	assert_eq!(emu.reset_votes(), None);
-
-	emu.set_buttons("one", 0, [A].into());
-	emu.set_buttons("two", 1, Default::default());
-	// A stranger counts as a player, and asking repeatedly is still one vote.
-	for _ in 0..3 {
-		assert!(!emu.vote_reset("stranger".into(), now).unwrap());
+fn cooldown_survives_identity_churn_departures_and_parking() {
+	for controllers in [1, 2] {
+		let (mut emu, log) = emulator(controllers);
+		let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
+		let now = Instant::now();
+		if controllers == 1 {
+			frame(&mut emu, now, &mut status, [("player", buttons(0, [A]))]);
+		}
+		assert!(frame(&mut emu, now, &mut status, [("first", vote())]));
+		emu.park();
+		for i in 1..1000 {
+			let id = i.to_string();
+			assert!(!frame(
+				&mut emu,
+				now.saturating_add(Duration::from_millis(i)),
+				&mut status,
+				[(&id, vote())]
+			));
+			assert!(status.reset.is_none());
+		}
+		let later = now.saturating_add(VOTE_WINDOW);
+		assert!(!frame(&mut emu, later, &mut status, []));
+		assert!(frame(&mut emu, later, &mut status, [("second", vote())]));
+		assert_eq!(log.lock().unwrap().resets, 2);
 	}
-	assert_eq!(emu.reset_votes(), votes(1, 2));
+}
+
+#[test]
+fn reset_can_be_the_first_command_and_repeats_do_not_extend_the_window() {
+	let (mut emu, log) = emulator(2);
+	let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
+	let now = Instant::now();
+	assert!(!frame(
+		&mut emu,
+		now,
+		&mut status,
+		[("idle", vote()), ("one", buttons(0, [A])), ("two", buttons(1, []))]
+	));
+	assert_eq!(status.reset, Some(ResetVotes { votes: 1, needed: 3 }));
+	assert!(!frame(
+		&mut emu,
+		now.saturating_add(Duration::from_secs(29)),
+		&mut status,
+		[("idle", vote())]
+	));
+	let later = now.saturating_add(VOTE_WINDOW);
+	assert!(!frame(&mut emu, later, &mut status, []));
+	assert_eq!(status.reset, None);
+	assert!(!frame(
+		&mut emu,
+		later,
+		&mut status,
+		[("one", vote()), ("idle", vote())]
+	));
+	assert_eq!(status.reset, Some(ResetVotes { votes: 2, needed: 3 }));
+	assert!(frame(&mut emu, later, &mut status, [("two", vote())]));
+	assert_eq!(status.reset, None);
+	assert!(status.buttons.is_empty());
+	assert!(status.slots[&0].contains_key("one"));
 	assert_eq!(log.lock().unwrap().resets, 1);
-	assert_eq!(emu.viewer_buttons().len(), 1);
+}
 
-	assert!(emu.vote_reset("two".into(), now).unwrap());
-	assert_eq!(log.lock().unwrap().resets, 2);
-	assert_eq!(emu.reset_votes(), None);
-	// Players keep their controllers, so the next vote counts them.
-	assert!(emu.viewer_buttons().is_empty());
-	assert!(emu.slots()[&0].contains_key("one"));
-	assert!(!emu.vote_reset("one".into(), now).unwrap());
-
-	// A vote expires.
-	assert!(!emu.settle_votes(now.saturating_add(VOTE_WINDOW)).unwrap());
-	assert_eq!(emu.reset_votes(), None);
-
-	// A voter takes the vote along, and a player leaving can settle one.
-	assert!(!emu.vote_reset("one".into(), now).unwrap());
-	emu.viewer_left("one");
-	assert!(!emu.settle_votes(now).unwrap());
-	assert_eq!(emu.reset_votes(), None);
-	assert_eq!(log.lock().unwrap().resets, 2);
-	emu.set_buttons("one", 0, Default::default());
-	assert!(!emu.vote_reset("one".into(), now).unwrap());
-	emu.viewer_left("two");
-	assert!(emu.settle_votes(now).unwrap());
-	assert_eq!(log.lock().unwrap().resets, 3);
+#[test]
+fn a_departure_can_settle_a_vote_but_a_park_discards_it() {
+	let (mut emu, _) = emulator(2);
+	let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
+	let now = Instant::now();
+	for park in [true, false] {
+		frame(
+			&mut emu,
+			now,
+			&mut status,
+			[("one", buttons(0, [A])), ("two", buttons(1, []))],
+		);
+		assert!(!frame(&mut emu, now, &mut status, [("one", vote())]));
+		if park {
+			emu.park();
+			assert!(emu.pressed_buttons().is_empty());
+		}
+		assert_eq!(frame(&mut emu, now, &mut status, [("two", left())]), !park);
+	}
 }
 
 #[test]

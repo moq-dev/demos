@@ -4,6 +4,7 @@
 // per name in SHAPES. Each is a 200x120 box whose point (100,50) is the center of the mouth, and
 // the box sits at (108,265) in the cat's 420x420 favicon box, just under the eyes. Draw on
 // transparent: the cat's slate shows through.
+import { Duration } from "@moq/clock";
 import theme from "@moq/demo-ui/theme.css?inline";
 import { Effect, type GetterInit, getter } from "@moq/signals";
 import bigD from "../public/voice/mouth/big-d.svg?raw";
@@ -111,7 +112,7 @@ export function mountCat(
 	// The previous frame's time, or undefined when the loop starts or resumes.
 	let last: number | undefined;
 	let mouthAt = 0;
-	let blinkAt = 0;
+	let stopBlink: (() => void) | undefined;
 	let frame = 0;
 	let disposed = false;
 	const reduce = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
@@ -121,7 +122,7 @@ export function mountCat(
 
 	// Schedule frames only while something can move. Safe to call any time.
 	const syncLoop = () => {
-		const idle = still && !tap;
+		const idle = !tap && (still || !props.babble);
 		// A closing mouth only approaches zero, so finish once it looks shut.
 		if (idle && open < REST) {
 			open = 0;
@@ -137,9 +138,22 @@ export function mountCat(
 	};
 	const syncStill = () => {
 		still = isStill();
-		if (still) {
+		if (still || document.hidden) {
+			stopBlink?.();
+			stopBlink = undefined;
 			setBlink(false);
-			if (!tap) open = 0;
+			if (still && !tap) open = 0;
+		} else {
+			stopBlink ??= effects.run((effect) => {
+				const blink = () => {
+					setBlink(true);
+					effect.timer(() => {
+						setBlink(false);
+						effect.timer(blink, Duration.millis(2000 + Math.random() * 4000));
+					}, Duration.millis(BLINK_MS));
+				};
+				effect.timer(blink, Duration.millis(2500));
+			});
 		}
 		syncLoop();
 	};
@@ -150,7 +164,6 @@ export function mountCat(
 			// Time spent stopped does not count.
 			last = now;
 			mouthAt = 0;
-			blinkAt = now + 2500;
 		}
 		const dt = now - last;
 		last = now;
@@ -191,8 +204,6 @@ export function mountCat(
 			mouthAt = now;
 			setShape(pick(open, tone));
 		}
-		setBlink(!still && now >= blinkAt);
-		if (now >= blinkAt + BLINK_MS) blinkAt = now + 2000 + Math.random() * 4000;
 
 		syncLoop();
 	};
@@ -204,7 +215,7 @@ export function mountCat(
 		document.removeEventListener("visibilitychange", syncStill);
 		reduce?.removeEventListener("change", syncStill);
 	});
-	syncLoop();
+	syncStill();
 
 	// A side branch off the player's output: nothing downstream of the analyser, so playback is
 	// untouched.
@@ -249,6 +260,7 @@ if (typeof customElements !== "undefined") {
 		class extends HTMLElement {
 			#dispose?: () => void;
 			connectedCallback() {
+				this.#dispose?.();
 				const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
 				const style = document.createElement("style");
 				style.textContent = `${theme}:host { display: block } :host > svg { display: block; width: 100%; height: 100% }`;

@@ -1894,9 +1894,11 @@ dependencies = [
  "anyhow",
  "kio",
  "moq-net",
+ "moq-tokio",
  "proptest",
  "tokio",
  "tracing",
+ "usage-rs",
 ]
 
 [[package]]
