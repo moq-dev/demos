@@ -41,6 +41,22 @@ test("Worker isolation follows re-exports, dynamic imports and declaration impor
 	expect(() => validate(pkg, files)).toThrow("DOM in Worker");
 });
 
+test("Worker isolation reads real imports, not comments or strings", () => {
+	checkWorker("worker.js", '// See node:fs and @moq/watch.\nexport const hint = "use node:fs or @moq/publish";');
+	checkWorker("worker.d.ts", '/** Unlike "@moq/watch". */ export type Hint = "node:fs";');
+	for (const js of [
+		'import "node:fs";',
+		'export * from "@moq/publish";',
+		'await import("@moq/watch/element");',
+		'require("node:fs");',
+		'var fs = __require("node:fs");',
+		'var fs = __require2("node:fs");',
+	])
+		expect(() => checkWorker("worker.js", js), js).toThrow("dependency");
+	for (const ts of ['export type U = import("@moq/demo-ui/embed").U;', 'import fs = require("node:fs");'])
+		expect(() => checkWorker("worker.d.ts", ts), ts).toThrow("dependency");
+});
+
 test("the package rejects missing files, undeclared types and build-only syntax", () => {
 	const files = fixture();
 	files.set("src/cat.d.ts", 'export type T = import("@moq/other/types").T;');

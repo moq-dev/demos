@@ -200,6 +200,76 @@ async function scrollPreview(page: Page) {
 	assert.equal(scrolled.roster, "drone-01");
 }
 
+/** An idle stage draws nothing, a gamepad plays only the focused one, and a tap acts once. */
+async function inputs(page: Page) {
+	await page.evaluate(() => {
+		const request = window.requestAnimationFrame;
+		const pad = { connected: true, index: 0, mapping: "standard", axes: [0, 0, 0, 0], buttons: [] };
+		const state = { frames: 0, pads: [] as object[], pad, respawns: 0 };
+		Object.assign(window, { state });
+		window.requestAnimationFrame = (callback) => {
+			state.frames++;
+			return request.call(window, callback);
+		};
+		Object.defineProperty(navigator, "getGamepads", { value: () => state.pads });
+	});
+	await mount(page, 1080, "car", false);
+	await page.evaluate(async () => {
+		const module = "/src/controls.ts";
+		const { FleetControl } = await import(/* @vite-ignore */ module);
+		const { respawn } = FleetControl.prototype;
+		FleetControl.prototype.respawn = function () {
+			window.state.respawns++;
+			return respawn.call(this);
+		};
+	});
+	const canvas = page.locator(".fleet-stage > canvas:first-child");
+	await canvas.focus();
+	const frames = async () => {
+		// Let the last change paint.
+		await page.waitForTimeout(200);
+		return page.evaluate(async () => {
+			const { frames } = window.state;
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			return window.state.frames - frames;
+		});
+	};
+	assert.equal(await frames(), 0, "an idle stage schedules frames");
+	await page.evaluate(() => {
+		window.state.pads = [window.state.pad];
+		window.dispatchEvent(new Event("gamepadconnected"));
+	});
+	assert((await frames()) > 1, "a connected gamepad is not polled");
+	await page.evaluate(() => {
+		window.state.pad.axes[1] = -1;
+	});
+	await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();
+	await page.locator(".agent").first().focus();
+	assert.equal(await frames(), 0, "a stage without focus still polls");
+	await canvas.focus();
+	assert((await frames()) > 1, "a refocused stage does not poll");
+	await page.evaluate(() => {
+		window.state.pad.connected = false;
+		window.dispatchEvent(new Event("gamepaddisconnected"));
+		window.state.pads = [];
+	});
+	assert.equal(await frames(), 0, "a disconnected gamepad is still polled");
+
+	const respawn = page.getByRole("button", { name: "Respawn", exact: true });
+	const respawns = () => page.evaluate(() => window.state.respawns);
+	await respawn.tap();
+	await page.waitForTimeout(400);
+	assert.equal(await respawns(), 1, "a tap must respawn once");
+	await respawn.press("Enter");
+	assert.equal(await respawns(), 2, "a key press must still respawn after a tap");
+}
+
+declare global {
+	interface Window {
+		state: { frames: number; pads: object[]; pad: { connected: boolean; axes: number[] }; respawns: number };
+	}
+}
+
 const web = await createServer({
 	root: import.meta.dir,
 	server: { host: "127.0.0.1", port: 0, headers: { "Content-Security-Policy": "img-src 'none'" } },
@@ -227,6 +297,10 @@ try {
 	assert.equal(await short.locator(".yard .aisle").count(), 5);
 	assert.equal(await short.locator(".yard .marker").count(), 16);
 	await short.close();
+	const touched = await browser.newPage({ viewport: { width: 1100, height: 900 }, hasTouch: true });
+	await touched.goto(new URL("test/blank.html", site).href);
+	await inputs(touched);
+	await touched.close();
 	if (shots) await mkdir(shots, { recursive: true });
 	for (const touch of [true, false]) {
 		// The page stays wide, so only the element's own width can narrow the layout.

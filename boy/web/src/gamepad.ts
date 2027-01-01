@@ -4,6 +4,8 @@
  * @module
  */
 
+import { connectedGamepads } from "@moq/demo-ui/gamepad";
+
 /** The subset of `Gamepad` this module reads, so tests can pass plain objects. */
 export interface PadLike {
 	index: number;
@@ -36,16 +38,6 @@ const DPAD: readonly (readonly [index: number, button: string])[] = [
 	[15, "right"],
 ];
 
-/** Read the connected pads, tolerating browsers and embedding pages that offer none. */
-function scanPads(): readonly (PadLike | null)[] {
-	try {
-		return navigator.getGamepads?.() ?? [];
-	} catch {
-		// An iframe without the gamepad permission throws.
-		return [];
-	}
-}
-
 function stick(pad: PadLike): string[] {
 	const [x = 0, y = 0] = pad.axes;
 	const held: string[] = [];
@@ -63,7 +55,7 @@ export class Gamepads {
 	readonly #centered = new Set<number>();
 
 	/** The buttons held right now on any pad. */
-	poll(pads: readonly (PadLike | null)[] = scanPads()): Set<string> {
+	poll(pads: readonly (PadLike | null)[] = connectedGamepads()): Set<string> {
 		const held = new Set<string>();
 		const connected = new Set<number>();
 

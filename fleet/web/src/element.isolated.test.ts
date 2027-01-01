@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
+import { afterEach, beforeEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import { focusWindow, restingPad, stubFrames, stubPads } from "../../../shared/test/gamepad.ts";
 import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
+import scans from "../../fixtures/lidar.json";
+import { FleetControl } from "./controls.ts";
 import { FleetController } from "./fleet.ts";
 import type { ControlInput, FleetAgent, FleetStatus } from "./schemas.ts";
 
@@ -352,33 +355,262 @@ test("browser shortcuts neither drive nor leave a key held", async () => {
 	expect(live.size).toBe(1);
 });
 
-test("a gamepad drives only while the window and the stage have focus", async () => {
-	let forward = 0;
-	let focused = true;
-	const { hasFocus } = document;
-	document.hasFocus = () => focused;
-	const pads = () => [null, { index: 1, axes: [0, -forward], buttons: [] }];
-	Object.defineProperty(navigator, "getGamepads", { value: pads, configurable: true });
-	onTestFinished(() => {
-		document.hasFocus = hasFocus;
-		Reflect.deleteProperty(navigator, "getGamepads");
-	});
-	const frames = async () => {
-		for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-		await settle();
-	};
-	const { origin, publish, find } = await fleet();
+/** A focused car, and the commands this viewer publishes for it. */
+async function pilot(video: "ok" | "unavailable" = "ok") {
+	const opened = await fleet();
+	const { origin, publish, find } = opened;
 	const live = claims(origin, "car-1");
-	await publish(agent("car-1"));
+	await publish(agent("car-1", {}, video));
 	find(".agent").click();
-	await frames();
-	focused = false;
-	forward = 1;
-	await frames();
+	await settle();
+	/** What the worker would read now. */
+	const command = async () => {
+		await settle();
+		const [viewer] = live;
+		if (!viewer) return undefined;
+		const broadcast = await origin.request(Moq.Path.from("viewer/fleet/car-1", viewer)).broadcast();
+		const commands = new Json.Snapshot.Consumer<ControlInput>({ track: broadcast.track("control") });
+		try {
+			return (await commands.next())?.value;
+		} finally {
+			commands.close();
+		}
+	};
+	return { ...opened, live, command };
+}
+
+test("a focused stage schedules no frame until a gamepad connects, nor after the last one leaves", async () => {
+	const frames = stubFrames();
+	const pads = stubPads();
+	const { el } = await pilot();
+	expect(frames.pending).toBe(0);
+	const pad = restingPad();
+	const other = restingPad(1);
+	pads.plug(pad);
+	pads.plug(other);
+	await settle();
+	for (let i = 0; i < 3; i++) expect(frames.run()).toBe(1);
+	pads.unplug(other);
+	expect(frames.run()).toBe(1);
+	pads.unplug(pad);
+	await settle();
+	expect(frames.pending).toBe(0);
+
+	// Nor does anything poll for a stage that has gone.
+	pads.plug(restingPad());
+	await settle();
+	expect(frames.pending).toBe(1);
+	el.remove();
+	await settle();
+	expect(frames.pending).toBe(0);
+	pads.plug(restingPad());
+	expect(frames.pending).toBe(0);
+});
+
+test("a gamepad connected before the stage mounted, or while the tab was hidden, still drives", async () => {
+	onTestFinished(() => hideTab(false));
+	const frames = stubFrames();
+	const first = restingPad();
+	const pads = stubPads(first);
+	const { command } = await pilot();
+	expect(frames.run()).toBe(1);
+	first.axes[1] = -1;
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 1 });
+
+	pads.unplug(first);
+	expect(await command()).toMatchObject({ throttle: 0 });
+	hideTab(true);
+	const second = restingPad();
+	pads.plug(second, false);
+	expect(frames.pending).toBe(0);
+	hideTab(false);
+	await settle();
+	expect(frames.run()).toBe(1);
+	second.axes[1] = -0.5;
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 0.5 });
+});
+
+test("a frame that may not read gamepads never polls", async () => {
+	const frames = stubFrames();
+	stubPads(restingPad()).denied = true;
+	await pilot();
+	window.dispatchEvent(new Event("gamepadconnected"));
+	await settle();
+	expect(frames.pending).toBe(0);
+});
+
+for (const [why, leave] of [
+	["a disconnect", (pads, pad) => pads.unplug(pad)],
+	["losing the window", () => focusWindow(false)],
+	["hiding the tab", () => hideTab(true)],
+	["leaving the stage", (_pads, _pad, canvas) => canvas.blur()],
+] as [string, (pads: ReturnType<typeof stubPads>, pad: ReturnType<typeof restingPad>, canvas: HTMLElement) => void][]) {
+	test(`${why} lets go of a deflected stick at once and stops polling`, async () => {
+		onTestFinished(() => hideTab(false));
+		const frames = stubFrames();
+		const pad = restingPad();
+		const pads = stubPads(pad);
+		const { command, find } = await pilot();
+		frames.run();
+		pad.axes[1] = -1;
+		frames.run();
+		expect(await command()).toMatchObject({ throttle: 1 });
+		leave(pads, pad, find("canvas"));
+		// No frame has run since.
+		expect(await command()).toMatchObject({ throttle: 0 });
+		expect(frames.pending).toBe(0);
+	});
+}
+
+test("a gamepad drives only while the window and the stage have focus", async () => {
+	const frames = stubFrames();
+	const pad = restingPad(1);
+	stubPads(pad);
+	const { live, find } = await pilot();
+	frames.run();
+	focusWindow(false);
+	pad.axes[1] = -1;
+	await settle();
+	expect(frames.run()).toBe(0);
 	expect(live.size).toBe(0);
-	focused = true;
-	await frames();
+	find("canvas").blur();
+	focusWindow(true);
+	await settle();
+	expect(frames.run()).toBe(0);
+	find("canvas").focus();
+	frames.run();
+	await settle();
 	expect(live.size).toBe(1);
+});
+
+test("without video, neither touch, keys nor a gamepad drive", async () => {
+	const frames = stubFrames();
+	const pad = restingPad();
+	stubPads(pad);
+	const { live, command, press, publish, find } = await pilot("unavailable");
+	const drive = async () => {
+		const held = { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch" };
+		find('[data-touch-group="pedal"][data-touch="forward"]').dispatchEvent(new PointerEvent("pointerdown", held));
+		await settle();
+		const touched = live.size;
+		// Not left to scroll the page.
+		expect(press("keydown", "KeyW")).toBe(false);
+		await settle();
+		const keyed = live.size;
+		press("keyup", "KeyW");
+		frames.run();
+		pad.axes[1] = -1;
+		frames.run();
+		await settle();
+		pad.axes[1] = 0;
+		frames.run();
+		return { touched, keyed, steered: live.size };
+	};
+	expect(await drive()).toEqual({ touched: 0, keyed: 0, steered: 0 });
+	expect(find(".status").textContent).toBe("Waiting for video");
+	expect(find(".hints").textContent).toBe("");
+
+	// Losing the picture lets go of what is held.
+	await publish(agent("car-1"));
+	press("keydown", "KeyW");
+	expect(await command()).toMatchObject({ throttle: 1 });
+	await publish(agent("car-1", {}, "unavailable"));
+	expect(await command()).toMatchObject({ throttle: 0 });
+	press("keyup", "KeyW");
+	await publish(agent("car-1"));
+	frames.run();
+	pad.axes[1] = -1;
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 1 });
+	await publish(agent("car-1", {}, "unavailable"));
+	expect(await command()).toMatchObject({ throttle: 0 });
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 0 });
+
+	// Statuses without video are not input, so the idle lease still ends.
+	expect(live.size).toBe(1);
+	await clock.advance(Duration.secs(20));
+	await publish(agent("car-1", {}, "unavailable"));
+	await clock.advance(Duration.secs(11));
+	await settle();
+	expect(live.size).toBe(0);
+});
+
+test("a touch tap acts once, and only when the same finger pressed the button", async () => {
+	const acted = {
+		Respawn: spyOn(FleetControl.prototype, "respawn"),
+		Release: spyOn(FleetControl.prototype, "release"),
+	};
+	onTestFinished(() => {
+		for (const spy of Object.values(acted)) spy.mockRestore();
+	});
+	const { find, press } = await pilot();
+	for (const name of ["Respawn", "Release"] as const) {
+		press("keydown", "KeyW");
+		press("keyup", "KeyW");
+		await settle();
+		const button = find<HTMLButtonElement>(`[aria-label="${name}"]`);
+		const spy = acted[name];
+		button.getBoundingClientRect = () => new DOMRect(0, 0, 40, 40);
+		const touch = (type: string, pointerId: number, clientX = 20, target: Element = button) =>
+			target.dispatchEvent(
+				new PointerEvent(type, {
+					bubbles: true,
+					composed: true,
+					pointerId,
+					pointerType: "touch",
+					clientX,
+					clientY: 20,
+				}),
+			);
+		// Safari's click is a plain MouseEvent, without a pointerType.
+		const safari = () => button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+
+		touch("pointerdown", 1, 200, find("canvas"));
+		touch("pointerup", 1);
+		expect(spy).toHaveBeenCalledTimes(0);
+		// Another finger's press is not this one's.
+		touch("pointerdown", 2);
+		touch("pointerup", 1);
+		expect(spy).toHaveBeenCalledTimes(0);
+		// Sliding off, or scrolling, takes it back.
+		touch("pointerup", 2, 200);
+		touch("pointerdown", 3);
+		touch("pointercancel", 3);
+		touch("pointerup", 3);
+		expect(spy).toHaveBeenCalledTimes(0);
+
+		touch("pointerdown", 4);
+		touch("pointerup", 4);
+		// Before effects can disable the button.
+		safari();
+		expect(spy).toHaveBeenCalledTimes(1);
+		await settle();
+
+		// A finger beside one on a pad gets no click, which must not cost the next mouse or key press.
+		for (const click of [
+			() => {
+				button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, pointerType: "mouse" }));
+				button.dispatchEvent(new PointerEvent("click", { bubbles: true, pointerType: "mouse", detail: 1 }));
+			},
+			() => button.click(),
+		]) {
+			press("keydown", "KeyW");
+			press("keyup", "KeyW");
+			await settle();
+			touch("pointerdown", 5);
+			touch("pointerup", 5);
+			press("keydown", "KeyW");
+			press("keyup", "KeyW");
+			await settle();
+			spy.mockClear();
+			click();
+			expect(spy).toHaveBeenCalledTimes(1);
+			await settle();
+		}
+	}
 });
 
 test("hovering previews another agent, but never while piloting", async () => {
@@ -730,7 +962,10 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	const rgb = camera.createTrack("catalog.json")?.demand().wanted;
 	const hd = camera.createTrack("hd")?.demand().wanted;
 	const lidar = route("car-1", "sensors").createTrack("lidar")?.demand().wanted;
-	const robot = route("robot-04", "sensors").createTrack("lidar")?.demand().wanted;
+	const track = route("robot-04", "sensors").createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
+	const robot = track?.demand().wanted;
+	// Drive the real MoQ decoder. Shader compilation and rendering run in the GPU smoke.
+	Object.assign(find(".cloud"), { getContext: () => new Proxy({}, { get: () => () => true }) });
 	const live = claims(origin, "robot-04");
 	const car = agent("car-1", {}, "sd_fallback");
 	await publish(car);
@@ -758,10 +993,21 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	expect(wanted()).toEqual([false, false, false, true]);
 	expect(find(".rendition").textContent).toBe("LiDAR");
 	expect(find('[data-layer="rgb"]').hidden).toBe(true);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+	track?.writeFrame({
+		timestamp: Moq.Time.Timestamp.fromMicros(33999),
+		payload: Buffer.from(scans.valid, "hex").subarray(6),
+	});
+	await settle();
 	expect(find(".fleet-touch").hidden).toBe(false);
 	press("keydown", "KeyW");
 	await settle();
 	expect(live.size).toBe(1);
+	await clock.advance(Duration.secs(2));
+	await settle();
+	expect(find(".fleet-touch").hidden).toBe(true);
 	el.remove();
 	await settle();
 	expect(wanted()).toEqual([false, false, false, false]);

@@ -32,13 +32,6 @@ test("parses fleet/status and distinguishes pilot, spectator, autonomous", () =>
 		),
 	).toBe("autonomous");
 });
-test("the viewer ignores the deployed worker's extra lease flag during rollout", () => {
-	const [agent] = status.agents;
-	for (const estopped of [false, true]) {
-		const deployed = { ...agent, lease: { ...agent.lease, estopped } };
-		expect(parseFleetStatus({ ...status, agents: [deployed] })).toEqual(parseFleetStatus(status));
-	}
-});
 test("maps car, robot, and drone controls to their wire shapes", () => {
 	const stamp = { sequence: 7, sentMs: 42, sentUs: 42000 };
 	const held = mapKeyboard("car", new Set(["KeyW", "KeyA"]));

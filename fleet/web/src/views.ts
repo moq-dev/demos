@@ -1,7 +1,9 @@
 import { create } from "@moq/demo-ui/dom";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import { pollGamepads } from "@moq/demo-ui/gamepad";
 import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import * as Moq from "@moq/net";
+import { drivingKeys } from "./controls.ts";
 import type { FleetController } from "./fleet.ts";
 import { Hints } from "./hints.ts";
 import { icon } from "./icons.ts";
@@ -9,15 +11,6 @@ import { layers } from "./layers.ts";
 import { displayedLease, measurement, pilotTag, update, video } from "./presence.ts";
 import { type AgentKind, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
-
-function gamepads(): readonly (Gamepad | null)[] {
-	try {
-		return navigator.getGamepads?.() ?? [];
-	} catch {
-		// An iframe without the gamepad permission throws.
-		return [];
-	}
-}
 
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
 
@@ -84,6 +77,17 @@ export class PovView {
 			controller.setFocused(free.id);
 			controller.focusCanvas();
 		};
+		/** Nobody drives blind, or over another pilot, whatever they hold. */
+		const canDrive = () => {
+			const control = controller.control.peek();
+			const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
+			return Boolean(
+				control &&
+					!control.isSpectator() &&
+					agent &&
+					(controller.lidar.peek() ? track.ready.peek() === agent.id : video(agent) !== "unavailable"),
+			);
+		};
 		const controls = create("div", { className: "fleet-actions" });
 		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
 
@@ -102,14 +106,29 @@ export class PovView {
 				action();
 			};
 			// A finger beside one already holding a pad gets no click, so handle touch taps on pointerup.
+			let pressed: number | undefined;
+			let tapped = false;
+			effect.event(button, "pointerdown", (event) => {
+				tapped = false;
+				pressed = event.pointerType === "touch" && !button.disabled ? event.pointerId : undefined;
+			});
+			effect.event(button, "pointercancel", (event) => {
+				if (event.pointerId === pressed) pressed = undefined;
+			});
 			effect.event(button, "pointerup", (event) => {
-				if (event.pointerType !== "touch" || button.disabled) return;
+				if (event.pointerId !== pressed) return;
+				pressed = undefined;
+				if (button.disabled) return;
 				const { left, right, top, bottom } = button.getBoundingClientRect();
 				if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
+				tapped = true;
 				act();
 			});
 			effect.event(button, "click", (event) => {
-				if ((event as PointerEvent).pointerType !== "touch") act();
+				// The click that follows a tap, which Safari does not mark as touch. Keys click with no detail.
+				const repeat = tapped && event.detail > 0;
+				tapped = false;
+				if (!repeat) act();
 			});
 			effect.run((inner) => {
 				const control = inner.get(controller.control);
@@ -193,16 +212,7 @@ export class PovView {
 		let touchControl = controller.control.peek();
 		const touch = new TouchControls({
 			container: touchHost,
-			canDrive: () => {
-				const control = controller.control.peek();
-				const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
-				return Boolean(
-					control &&
-						!control.isSpectator() &&
-						agent &&
-						(agent.id === controller.lidar.peek() || video(agent) !== "unavailable"),
-				);
-			},
+			canDrive,
 			onChange: (held) => controller.control.peek()?.setTouch(held),
 		});
 		effect.cleanup(() => touch.dispose());
@@ -216,10 +226,12 @@ export class PovView {
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
 			if (touchHost.dataset.kind !== (agent?.kind ?? "none")) touchHost.dataset.kind = agent?.kind ?? "none";
-			const unavailable = !agent || (agent.id !== inner.get(controller.lidar) && video(agent) === "unavailable");
+			const unavailable =
+				!agent || (inner.get(controller.lidar) ? inner.get(track.ready) !== agent.id : video(agent) === "unavailable");
 			touchHost.hidden = unavailable || control?.isSpectator() === true;
 			if (control !== touchControl || control?.isSpectator() || unavailable) {
 				touch.clear();
+				control?.clear();
 				touchControl = control;
 			}
 		});
@@ -258,7 +270,11 @@ export class PovView {
 							: viewer
 								? "Claiming…"
 								: focused
-									? "Ready to drive"
+									? lidar && !inner.get(track.ready)
+										? "Waiting for LiDAR"
+										: camera === "unavailable"
+											? "Waiting for video"
+											: "Ready to drive"
 									: "Select camera",
 			);
 			if (header.dataset.state !== state) header.dataset.state = state ?? "";
@@ -268,7 +284,7 @@ export class PovView {
 				update(tag, `Spectating live driver · ${pilotTag(agent?.lease.driver_id ?? "")}`);
 				jump.disabled = !freeAgent();
 			}
-			hints.update(watching ? undefined : kind, control && inner.get(control.held));
+			hints.update(watching || camera === "unavailable" ? undefined : kind, control && inner.get(control.held));
 			telemetry.hidden = !agent;
 			latencyChip.hidden = !!lidar;
 			update(quality, lidar ? "LiDAR" : rendition === "hd" ? "HD" : "SD");
@@ -291,25 +307,19 @@ export class PovView {
 			// Leave the browser its shortcuts. macOS sends no keyup while Cmd is down, so let go of everything.
 			if (event.metaKey) controller.control.peek()?.clear();
 			if (event.ctrlKey || event.metaKey || event.altKey) return;
-			if (controller.control.peek()?.setKey(event.code, true)) event.preventDefault();
+			const control = controller.control.peek();
+			// Without video a driving key does nothing, yet must not scroll the page either.
+			const blind = control && !control.isSpectator() && !canDrive();
+			if (blind ? drivingKeys.has(event.code) : control?.setKey(event.code, true)) event.preventDefault();
 		});
 		effect.event(canvas, "keyup", (event) => {
 			controller.control.peek()?.setKey(event.code, false);
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
-		const aimed = new Moq.Signals.Signal(false);
-		effect.event(canvas, "focus", () => aimed.set(true));
-		effect.event(canvas, "blur", () => aimed.set(false));
-		effect.event(document, "visibilitychange", () =>
-			aimed.set(!document.hidden && (canvas.getRootNode() as ShadowRoot).activeElement === canvas),
-		);
-		effect.run((inner) => {
-			if (!inner.get(aimed)) return;
-			const poll = () => {
-				if (document.hasFocus()) controller.control.peek()?.setGamepads(gamepads());
-				inner.animate(poll);
-			};
-			inner.animate(poll);
+		pollGamepads(effect, {
+			within: canvas,
+			onPoll: (pads) => controller.control.peek()?.setGamepads(canDrive() ? pads : []),
+			onStop: () => controller.control.peek()?.setGamepads([]),
 		});
 	}
 }

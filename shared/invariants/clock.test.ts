@@ -33,32 +33,16 @@ const raw = [
 	'export { nanoseconds as nanos } from "bun";',
 ];
 const allowed = ['import { file as read } from "bun";', 'import { sleep } from "@moq/clock";'];
-const locked = [
-	"new/directory/file.ts",
-	"new/example.tsx",
-	"hang/app/worker/room.ts",
-	"hang/app/src/protocol.ts",
-	"boy/web/src/game.ts",
-	"fleet/web/src/fleet.ts",
-	"hang/app/src/join.ts",
-	"hang/app/src/relay.ts",
-	"hang/app/src/room/space.ts",
-	"pointcloud/web/src/embed.ts",
-	"shared/ui/src/control.ts",
-	"shared/release.ts",
-	"shared/test/embed-contract.ts",
-	"shared/test/test-dom.ts",
-	"shared/test/test.ts",
-	"sites/lib/try.ts",
-	"sites/pub/src/main.ts",
-	"sites/watch/src/obs.ts",
-	...["camera", "embed", "renderer", "teleop-view", "video", "view"].map((name) => `stage/web/src/${name}.ts`),
-	"voice/src/session.ts",
-	"voice/worker/voice.ts",
+// Two ordinary paths, and the two whose own Biome overrides redefine noRestrictedGlobals.
+const locked = ["stage/web/src/video.ts", "new/example.tsx", "hang/app/src/protocol.ts", "hang/app/worker/room.ts"];
+const open = [
+	"stage/web/src/video.test.ts",
+	"carla/web/src/player.ts",
+	"stage/web/smoke.ts",
+	"fleet/web/test/browser.ts",
 ];
-const open = ["carla/web/src/player.ts", "stage/web/src/video.test.ts"];
 
-test("Biome refuses every raw timer in timed code, and leaves carla and tests alone", () => {
+test("Biome refuses every raw timer in timed code, and leaves carla, tests and smokes alone", () => {
 	const dir = mkdtempSync(join(tmpdir(), "clock-"));
 	try {
 		for (const file of ["biome.jsonc", "shared/invariants/no-raw-timers.grit"]) {

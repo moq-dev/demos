@@ -281,7 +281,13 @@ test("a card keeps its nodes while other games come and go, and releases its but
 test("a multiplayer game offers its controllers, and a gamepad plays the active card", async () => {
 	const clock = new Manual().install();
 	onTestFinished(() => clock.close());
-	const pad = { index: 0, mapping: "standard", axes: [0, 0], buttons: [{ pressed: false }, { pressed: false }] };
+	const pad = {
+		connected: true,
+		index: 0,
+		mapping: "standard",
+		axes: [0, 0],
+		buttons: [{ pressed: false }, { pressed: false }],
+	};
 	using dom = stubDom({ getGamepads: () => [pad] });
 
 	const connection = new Moq.Connection({ enabled: false });
@@ -362,10 +368,10 @@ test("a multiplayer game offers its controllers, and a gamepad plays the active 
 		dom.frame();
 		expect(game.localButtons.peek()).toEqual(["b"]);
 		document.hasFocus = () => false;
-		dom.frame();
+		window.dispatchEvent(new Event("blur"));
 		expect(game.localButtons.peek()).toEqual([]);
 		document.hasFocus = () => true;
-		dom.frame();
+		window.dispatchEvent(new Event("focus"));
 		expect(game.localButtons.peek()).toEqual(["b"]);
 
 		// Leaving the game lets go and stops polling.

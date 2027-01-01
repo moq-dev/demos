@@ -6,6 +6,7 @@ import { Cloud, ramps } from "./lidar.ts";
 import { hasLidar } from "./schemas.ts";
 
 export function layers(effect: Effect, controller: FleetController, input: HTMLCanvasElement, compact: boolean) {
+	const ready = new Signal<string | undefined>(undefined);
 	const available = new Signal(false);
 	const visibility = () => controller.lidarVisible.set(!document.hidden);
 	effect.event(document, "visibilitychange", visibility);
@@ -70,8 +71,13 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 		lidar.button.setAttribute("aria-pressed", String(!!id));
 		message.textContent = "";
 		if (!id || !e.get(controller.lidarVisible)) return;
+		let rendered = false;
+		let fresh = false;
+		const refresh = () => ready.set(rendered && fresh ? id : undefined);
 		const cloud = new Cloud(e, canvas, input, compact, (text) => {
 			message.textContent = text;
+			rendered = !text;
+			refresh();
 		});
 		let index = 0;
 		mode.textContent = ramps[index];
@@ -82,11 +88,19 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 		};
 		reset.onclick = () => cloud.reset();
 		e.cleanup(() => {
+			ready.set(undefined);
 			mode.onclick = reset.onclick = null;
 		});
 		e.run((frame) => {
 			const scan = frame.get(controller.scan);
 			if (scan) cloud.push(scan);
+			fresh = !!scan?.count;
+			refresh();
+			if (fresh)
+				frame.timer(() => {
+					fresh = false;
+					refresh();
+				}, Duration.secs(1));
 		});
 	});
 	effect.run((e) => {
@@ -108,5 +122,5 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 			at = end;
 		}, Duration.millis(1000));
 	});
-	return { stage, controls };
+	return { stage, controls, ready };
 }

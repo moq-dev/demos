@@ -3,8 +3,7 @@
 set -euo pipefail
 hook=$PWD/.githooks/pre-push
 real_just=$(command -v just)
-mkdir -p .tmp
-tmp=$(mktemp -d "$PWD/.tmp/pre-push.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/repo"
 cp justfile "$tmp/repo"
