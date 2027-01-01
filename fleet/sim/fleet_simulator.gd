@@ -335,8 +335,13 @@ func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void
     body.add_child(chassis)
     var visual := _load_visual(asset, chassis, visual_scale, correction)
     var rear := _dress(chassis, visual, id, kind, at.y)
-    var light := Paint.glow(Color.CYAN, 5)
-    var beacon := _cylinder(chassis, 0.23, 0.13, Vector3.UP * (0.98 if kind == "robot" else 0.73), light, "pilot")
+    var light := Paint.glow(Color("#00eaff"), 0.85)
+    light.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    # Keep the pilot light ahead of the number when seen from the chase arm.
+    var mount := Vector3(0, 0.73, -0.42)
+    if kind == "robot": mount = Vector3(0, 0.98, -0.34)
+    if kind == "drone": mount = Vector3(0, 0.63, -0.28)
+    var beacon := _cylinder(chassis, 0.15 if kind == "drone" else 0.19, 0.13, mount, light, "pilot")
     beacon.visible = false
     add_child(body)
     var camera := _make_agent_camera(id)
@@ -721,7 +726,8 @@ func _step_agent(agent: Dictionary, delta: float) -> void:
 
     if car:
         var brake: float = control.get("brake", 0)
-        var energy := 2.0 + 6.0 * brake
+        var slowing: bool = not agent.teleop and speed < agent.speed - 0.05
+        var energy := 8.0 if slowing else 2.0 + 6.0 * brake
         if agent.rear.emission_energy_multiplier != energy:
             agent.rear.emission_energy_multiplier = energy
         var acceleration := 3.2 if not is_zero_approx(speed) else 2.5
@@ -827,7 +833,7 @@ func _capture_demo_views() -> void:
         camera.transform = _find_agent(kind + "-01").camera.hd.camera.transform
         if not await _capture_pair(view, kind + "_pov"): return
     var robot: Node3D = _find_agent("robot-01").body
-    camera.position = robot.position + Vector3(5, 2.3, 0)
+    camera.position = robot.position + robot.basis.x * 4.2 + Vector3.UP * 1.6
     camera.look_at(robot.position + Vector3.UP * 0.45)
     if not await _capture_pair(view, "robot_side"): return
     camera.position = Vector3(0, 34, 42)

@@ -125,6 +125,7 @@ func check_patrol(sim: Node, blocked: bool) -> void:
         sim._control_agent({"agent": parked_car.id, "brake": 1})
     var previous := {}
     var passed := {}
+    var saw_braking := false
     var waited := {}
     var travelled := {}
     var velocities := {}
@@ -153,6 +154,8 @@ func check_patrol(sim: Node, blocked: bool) -> void:
             velocities[a.id] = velocity
             previous[a.id] = body.transform
             travelled[a.id] += velocity.length() * STEP
+            if a.kind == "car" and not a.teleop and a.rear.emission_energy_multiplier > 2:
+                saw_braking = true
             if a.patrol.waiting >= 3.0:
                 waited[a.id] = true
             if waited.has(a.id) and at.x > parked_car.home.x + 5 and absf(at.z - parked_car.home.z) < 0.75:
@@ -161,6 +164,7 @@ func check_patrol(sim: Node, blocked: bool) -> void:
         if not a.teleop:
             check(travelled[a.id] > 75, "%s failed to patrol (%f m)" % [a.id, travelled[a.id]])
     if blocked:
+        check(saw_braking, "no patrol brake lights behind the blocker")
         check(parked_car.body.position.is_equal_approx(parked_car.home), "the blocker moved")
         for id in ["car-02", "car-03", "car-04"]:
             check(passed.has(id), id + " did not wait, pass the pilot and rejoin")

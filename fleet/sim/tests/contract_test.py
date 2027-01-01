@@ -26,7 +26,10 @@ def check_assets() -> None:
         assert COMMIT.search(evidence), f"{name} licence evidence is not pinned to a commit"
         assert author and license_ in COMPATIBLE, f"{name} has no compatible licence: {license_!r}"
         assert digest == f"`{asset['sha256']}`", f"{name} checksum differs"
-    loaded = set(re.findall(r'res://assets/([^"]+)', (ROOT / "fleet_simulator.gd").read_text()))
+    loaded = {
+        name for script in ROOT.glob("*.gd")
+        for name in re.findall(r"""res://assets/([^"']+)""", script.read_text())
+    }
     assert loaded == assets.keys(), f"the scene loads {sorted(loaded)}"
 
 def check_layout() -> None:

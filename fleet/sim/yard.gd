@@ -146,18 +146,19 @@ func _container(at: Vector3, size: Vector3, color: Color) -> void:
             _part(Vector3(0.08, 0.25, 0.022), at + Vector3(1.86 + x, 0.74, side * size.z / 2), STEEL)
 
 func _canopy(at: Vector3, size: Vector3) -> void:
-    # Recess the deck between the fascia and cooling units, all within the roof envelope.
+    # Flush fan grilles keep the flight surface within 3 cm of the roof collider.
     var bottom := at - Vector3.UP * size.y / 2
-    _part(Vector3(size.x, 0.22, size.z), bottom + Vector3.UP * 0.11, Color("#72899b"), ribs)
+    var deck := size.y - 0.03
+    _part(Vector3(size.x, deck, size.z), bottom + Vector3.UP * deck / 2, Color("#72899b"), ribs)
     for side in [-1, 1]:
         var edge: Vector3 = at + Vector3.BACK * side * (size.z / 2 - 0.08)
         _part(Vector3(size.x, size.y, 0.16), edge, STEEL)
         _part(Vector3(size.x, 0.14, 0.17), edge + Vector3.UP * 0.08, YELLOW)
     for x in [-10, -6, 6, 10]:
-        var unit := bottom + Vector3(x, 0.43, -2)
-        _part(Vector3(3, 0.42, 2), unit, WHITE)
+        var unit := bottom + Vector3(x, deck + 0.008, -2)
+        _part(Vector3(3, 0.016, 2), unit, WHITE)
         for offset in [-0.72, 0.72]:
-            _part(Vector3(1.12, 0.06, 1.12), unit + Vector3(offset, 0.24, 0), STEEL, trim, 0, post)
+            _part(Vector3(1.12, 0.014, 1.12), unit + Vector3(offset, 0.015, 0), STEEL, trim, 0, post)
 
 func _bay(at: Vector3, size: Vector3, number: int, shutter: Material) -> void:
     _part(size, at, Color.WHITE, shutter)

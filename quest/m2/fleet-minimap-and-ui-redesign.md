@@ -13,7 +13,7 @@ Settled decisions (2026-12-31, maintainer `/quest-plan` Fleet review):
 Implementation guidance:
 - **Interactive MoQ Yard Minimap (`fleet/web/src/map.ts`):**
   - Project Godot right-handed Y-up world coordinates (`x`, `z`, `yaw`) onto the yard bounds from the shared layout spec (`fleet/sim/yard_layout.json` / baked aerial bbox, using the same distortion-free aspect-matched projection pattern proven in `carla/web/src/map.ts`).
-  - Render the calibrated top-down yard image (when available from `fleet-visual-overhaul`) with a crisp SVG vector yard layer (roads, loading bays, warehouse, containers, scale bar) so the map is legible immediately even before/without an image.
+  - Render the calibrated top-down yard image (`fleet/sim/yard_aerial.webp` and `fleet/sim/yard_aerial.json`, registered as in `fleet/sim/VISUAL_REVIEW.md`) with a crisp SVG vector yard layer (roads, loading bays, warehouse, containers, scale bar) so the map is legible immediately even before/without an image.
   - Smoothly interpolate all 16 agent markers between 30 Hz `fleet/status` snapshots (`requestAnimationFrame` parked automatically when hidden/paused/unchanged), showing distinct rotated SVG silhouettes for **car**, **robot**, and **drone** (with subtle altitude shadow/badge for drones), a camera FOV cone on the focused agent, and distinct high-contrast state rings:
     - Autonomous (`leaseState === "autonomous"`): clean kind accent (`#6de3ff` car, `#ffc14a` robot, `#c084fc` drone).
     - Piloted by you (`leaseState === "piloted"`): glowing active ring + `"You"` badge (remove the old `.agent--piloted { opacity: 0.7 }` dimming).

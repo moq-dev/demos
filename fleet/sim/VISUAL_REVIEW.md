@@ -1,14 +1,16 @@
 # Fleet visual review
 
-Render the parked starting poses from the repository root on a Vulkan host with a Wayland
-display and `cwebp` (libwebp) on PATH. With no desktop session, start Weston with
-`--backend=headless --renderer=gl --width=1600 --height=900 --idle-time=0` and point
-`WAYLAND_DISPLAY` at its socket. Godot's own `--headless` driver has no render target.
+From the repository root, enter `nix develop .#fleet` on a Linux Vulkan host with a
+Wayland display. Put `cwebp` (libwebp) on PATH for the offline image export. On AMD
+the shell provides the packaged drivers used below. If there is no desktop session, start
+`__EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL" weston --backend=headless --renderer=gl --width=1600 --height=900 --idle-time=0`
+in the same shell environment and point `WAYLAND_DISPLAY` at its socket. Godot's
+own `--headless` driver has no render target.
 
 ```sh
-engine=$(nix build --no-link --print-out-paths .#fleet-godot)
+export VK_DRIVER_FILES="$FLEET_RADV"  # AMD only
 scene=$(nix build --no-link --print-out-paths .#fleet-sim)
-"$engine/bin/godot" --display-driver wayland --rendering-method forward_plus \
+"$GODOT_BIN" --display-driver wayland --rendering-method forward_plus \
   --rendering-driver vulkan --audio-driver Dummy --disable-vsync --path "$scene" -- \
   --capture-dir "$PWD/.tmp/fleet-captures"
 ```
@@ -30,8 +32,8 @@ Compared with main at 3a8f1a7 using Godot 4.7.2 Forward+ and Mesa 26.3.2 at both
   the bays in shade. The nearest sign extends past the left of the frame.
 - [Drone](visual-review/drone_pov.svg) — the yellow hull and navigation lights stand out over
   the road. At SD the tiny roof number is harder to read than the hull color.
-- [Robot inspection](visual-review/robot_side.svg) — the front LED, tires and contact patch
-  remain visible under the canopy. This fixed camera faces the robot at its starting heading.
+- [Robot inspection](visual-review/robot_side.svg) — the camera follows the local X axis,
+  showing both wheel stations and clearance under the chassis.
 - [Overview](visual-review/yard_overview.svg) — trees and industrial buildings replace the
   empty perimeter. Their silhouettes are intentionally simple and repeat in the distance.
 - [Aerial](visual-review/yard_aerial.svg) — lane arrows, containers and the canopy line up
