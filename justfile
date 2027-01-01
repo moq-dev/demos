@@ -11,7 +11,7 @@ install:
 _check-js-deps:
     @[[ -x node_modules/.bin/tsc && -x node_modules/.bin/biome ]] || { echo "missing JS dependencies; run 'just install'" >&2; exit 1; }
 
-# Run all offline checks (Rust, JS/TS, Python, CARLA C/C++/shell tests).
+# Check Rust, Rattle, JS/TS, Python and CARLA C/C++/shell tests.
 check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
@@ -62,7 +62,7 @@ fuzz-wire cases="10000" seed="2": _check-js-deps
         ./stage/web/src/fuzz.test.ts ./pointcloud/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
     finish_jobs
 
-# Include native simulation and in-process MoQ demand tests skipped by offline CI.
+# Include native simulation and in-process MoQ demand tests skipped by just ci.
 stage-mujoco-test:
     PYTHONPATH=stage/mujoco UV_PYTHON_PREFERENCE=managed uv run --isolated --no-project --python 3.12 \
         --with-editable ./stage/mujoco --with pytest --with hypothesis python -m pytest -q stage/mujoco/tests
@@ -119,6 +119,7 @@ ci mode="offline":
 
 # Auto-fix formatting and lint issues.
 fix:
+    snek fmt rattle
     bunx biome check --write .
     cargo fmt
     cd shared/gpu-bridge && cargo fmt
@@ -152,7 +153,12 @@ check-rattle:
         "Linux x86_64"|"Linux aarch64"|"Darwin arm64")
             snek fmt --check rattle
             snek prove --check ;;
-        *) snek fetch ;;
+        *)
+            command -v snek >/dev/null || {
+                echo "Install snek for MIR verification or run just check-rattle on x86-64/ARM64 Linux or ARM64 macOS." >&2
+                exit 1
+            }
+            snek fetch ;;
     esac
     programs=$(snek list)
     while read -r crate; do

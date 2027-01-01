@@ -105,7 +105,7 @@ jobs:
       - name: Build and test the Linux emulator
         run: nix build --no-link --print-build-logs .#moq-boy
 
-  # Live browsers, relays and producers, kept out of `just ci` so local pushes stay offline and fast.
+  # Live browsers, relays and producers, kept out of `just ci` to keep local pushes fast.
   smoke:
     needs: changes
     if: needs.changes.outputs.code == 'true'
