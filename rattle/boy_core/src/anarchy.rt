@@ -65,6 +65,20 @@ pub struct Crowd {
     last_reset: Option<u64>,
 }
 
+// Editing one path cannot revive a player evicted earlier this frame.
+fn remove(players: &mut BTreeMap<String, Player>, id: &String)
+    ensures { specs.has (specs.text_cmp id.now) players.new ≡ false }
+    ensures others { (other : List ℕ) → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+{
+    players.remove(id);
+}
+
+fn insert(players: &mut BTreeMap<String, Player>, id: String, player: Player)
+    ensures others { (other : List ℕ) → specs.Different other id → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+{
+    players.insert(id, player);
+}
+
 impl Crowd {
     pub fn new(controllers: u8) -> Crowd
         ensures console { result.controllers ≡ controllers }
@@ -90,12 +104,13 @@ impl Crowd {
 
     // A crash also resets the console, without starting a new cooldown.
     pub fn reset(&mut self)
+        ensures released { self.new.players ≡ specs.released self.old.players }
         ensures console { self.new.controllers ≡ self.old.controllers }
         ensures votes { self.new.votes ≡ [] }
         ensures cooldown { self.new.last_reset ≡ self.old.last_reset }
     {
         self.votes.clear();
-        for player in self.players.values_mut() {
+        'release: for (_, player) in self.players.iter_mut() {
             player.buttons.mask = 0;
         }
     }
@@ -118,6 +133,7 @@ impl Crowd {
     fn apply(&mut self, id: String, change: Change, now: u64, elapsed: u128, encode: u128)
         ensures { self.new.last_reset ≡ self.old.last_reset }
         ensures console { self.new.controllers ≡ self.old.controllers }
+        ensures others { (other : List ℕ) → specs.Different other id → specs.has (specs.text_cmp other) self.old.players ≡ false → specs.has (specs.text_cmp other) self.new.players ≡ false }
         ensures evicted {
             (input : _) → change.buttons ≡ Some input → self.old.controllers ≤ input.controller
             → specs.has (specs.text_cmp id) self.new.players ≡ false
@@ -128,16 +144,17 @@ impl Crowd {
         }
     {
         if change.left {
-            self.players.remove(&id);
+            remove(&mut self.players, &id);
             self.votes.remove(&id);
         }
         if let Some(buttons) = change.buttons {
             if buttons.controller >= self.controllers {
-                self.players.remove(&id);
+                remove(&mut self.players, &id);
                 self.votes.remove(&id);
                 return;
             }
-            self.players.insert(
+            insert(
+                &mut self.players,
                 id.clone(),
                 Player {
                     buttons,
@@ -171,6 +188,7 @@ impl Crowd {
     // to drive the console and suppress a completed vote on the status track.
     pub fn frame(&mut self, changes: Batch, now: u64, elapsed: u128, encode: u128) -> Tally
         ensures console { self.new.controllers ≡ self.old.controllers }
+        ensures evicted { (id : List ℕ) → specs.Rejects self.old.controllers id changes.changes → specs.has (specs.text_cmp id) self.new.players ≡ false }
         ensures settled { self.new.last_reset ≡ cond (not (eqb result.votes 0) && leb result.needed result.votes) (Some now) self.old.last_reset }
         ensures quorum { self.new.last_reset ≡ Some now → self.old.last_reset ≢ Some now → result.needed ≤ result.votes }
     {

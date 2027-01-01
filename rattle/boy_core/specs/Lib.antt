@@ -3,10 +3,12 @@ from Rattle.boy_core.types use
     anarchy-Player as Player, input-Change as Change, input-Command as Command,
     playback-Track as Track, playback-Wake as Wake
 pub from Rattle.core.specs.Sequences.Search use HasAny
+from Rattle.core.specs.Traits.Cmp use is_eq
 pub from Rattle.core.specs.Traits.Cmp use text_cmp
 pub from Rattle.std.specs.Collections.BTree use has
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, max, min, true, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌∷◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, max, min, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌^◌,
+    ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 abbrev pub active : Track → Bool
 active Track.Start = true
@@ -69,3 +71,25 @@ union _ held [] = held
 union slot held (entry ∷ rest) =
     let buttons = entry.1.buttons in
     union slot (cond (matches slot buttons.controller) (bit_or held buttons.mask) held) rest
+
+-- Reset keeps the players, slots and media data, replacing just the masks.
+abbrev pub released : List (List ℕ × Player) → List (List ℕ × Player)
+released [] = []
+released (p ∷ ps) = (p.0, record p.1 { buttons = record p.1.buttons { mask = 0 } }) ∷ released ps
+
+-- A batch has one edit per path. Even for a list of edits with repeats
+-- only the final edit to that path needs to reject the controller.
+abbrev pub Different : List ℕ → List ℕ → Type 0
+Different a b = is_eq (text_cmp a b) ≡ false
+
+abbrev pub Untouched : List ℕ → List (List ℕ × Change) → Type 0
+Untouched _ [] = ⊤
+Untouched id (edit ∷ rest) = Different id edit.0 × Untouched id rest
+
+abbrev pub Rejects : ℕ → List ℕ → List (List ℕ × Change) → Type 0
+Rejects _ _ [] = ⊥
+Rejects n id (edit ∷ rest) =
+    Rejects n id rest
+    ⊎ ((id ≡ edit.0)
+        × Untouched id rest
+        × elim edit.1.buttons [ None ↦ ⊥ | Some b ↦ n ≤ b.controller ])
