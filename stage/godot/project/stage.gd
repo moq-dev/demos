@@ -14,6 +14,7 @@ var pending := PackedByteArray()
 var actors: Array[Node3D] = []
 var entities: Array[Dictionary] = []
 var cameras: Array[Camera3D] = []
+var screen_id: int
 var rover: CharacterBody3D
 var pilot := false
 var drive := Vector2.ZERO
@@ -177,6 +178,7 @@ func _build_yard() -> void:
 		_box(yard, Vector3(7.9, 0.01, 0.05), Vector3(0, 0, z), Color.WHITE)
 	_box(yard, Vector3(4, 2.4, 0.2), Vector3(0, 1.7, -4.6), STEEL)
 	var screen := _actor("Screen", "screen", Vector3(0, 1.7, -4.46))
+	screen_id = entities.back().id
 	_box(screen, Vector3(3.84, 2.16, 0.04), Vector3.ZERO, Color("126172"))
 	_vehicle("Courier", Vector3(-1, 0.25, -2), AMBER)
 	_vehicle("Carrier", Vector3(3, 0.25, 1.5), Color("f16c63"))
@@ -229,7 +231,7 @@ func _export_scene() -> bool:
 		environment["splatAssetId"] = "environment"
 	var videos := []
 	if not video_broadcast.is_empty():
-		videos.append({"id": "screen", "targetEntityId": entities[1].id,
+		videos.append({"id": "screen", "targetEntityId": screen_id,
 			"broadcast": video_broadcast, "aspect": 16.0 / 9.0})
 	var views := []
 	for camera in cameras:
@@ -259,6 +261,8 @@ func _physics_process(delta: float) -> void:
 	$Carrier.position.z = 1.25 + 1.35 * cos(simulation_time * 0.8)
 	if pilot:
 		rover.rotate_y(drive.y * delta)
+		if samples == 0:
+			rover.basis = rover.basis.orthonormalized()
 		rover.translate(Vector3(0, 0, -drive.x * delta))
 		rover.position = rover.position.clamp(Vector3(-3.5, 0.25, -3.7), Vector3(3.5, 0.25, 4.2))
 	else:
@@ -284,7 +288,7 @@ func _physics_process(delta: float) -> void:
 		"entities": poses, "cameras": views})
 	wake = false
 	samples += 1
-	if samples >= HZ:
+	if samples >= HZ and now > sample_start:
 		# Match the contract fixture's 1080p30 video estimate. Only tickHz is measured.
 		_send({"type": "telemetry", "tickHz": samples * 1e6 / (now - sample_start),
 			"equivalentVideoKbps": 6000})

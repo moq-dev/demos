@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from math import dist, radians
@@ -76,6 +77,7 @@ class Publisher:
         import moq  # type: ignore[import-not-found]
 
         self.scene = scene
+        self.wake = asyncio.Event()
         self.leases = {"arm": Lease(), "rover": Lease()}
         self.catalog = moq.media.CatalogProducer(broadcast)
         self.stream = Stream()
@@ -104,14 +106,19 @@ class Publisher:
         self._last_state_us: int | None = None
         self._last_status_us: int | None = None
 
+    def demands(self) -> tuple[Any, ...]:
+        tracks = (self.state_demand, self.status_demand)
+        return (*tracks, self.wrist.demand) if self.wrist else tracks
+
+    def wanted(self) -> bool:
+        return any(demand.wanted() for demand in self.demands())
+
     def tick(self, now: float) -> None:
         import moq  # type: ignore[import-not-found]
 
         for lease in self.leases.values():
             lease.expire(now)
-        watching = (
-            self.state_demand.wanted() or self.status_demand.wanted() or bool(self.wrist and self.wrist.demand.wanted())
-        )
+        watching = self.wanted()
         if watching:
             stamp = self.catalog.now()
             us = stamp.to_timedelta() // timedelta(microseconds=1)

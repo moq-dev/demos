@@ -1,6 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -15,7 +14,7 @@ use tokio::sync::mpsc;
 
 use moq_stage_godot::protocol::{AssetKind, EngineMessage, Lod, Telemetry, decode_asset, read_message, write_message};
 use moq_stage_godot::teleop::{self, Agent, Event, Followers};
-use moq_stage_godot::wire::{MAX_CAMERAS, MAX_ENTITIES, StateEncoder, StateFrame};
+use moq_stage_godot::wire::{StateEncoder, StateFrame};
 
 #[derive(usage_rs::Cli, Clone)]
 #[usage(unknown_flags = "error", args_override_self = false)]
@@ -110,79 +109,8 @@ impl Catalog {
 	}
 }
 
-struct Scene {
-	revision: u32,
-	dynamic: HashSet<u32>,
-	cameras: usize,
-	controls: Arc<teleop::Controls>,
-}
-
-impl Scene {
-	fn parse(manifest: &Value, catalog: &Catalog) -> Result<Self> {
-		ensure!(
-			manifest["version"] == 1 && manifest["environment"].is_object() && manifest["targetHz"] == 30,
-			"expected a Stage v1 scene at 30 Hz"
-		);
-		ensure!(
-			catalog.assets.values().all(|a| a["lods"]["fine"].is_object()),
-			"missing fine LOD"
-		);
-		if let Some(id) = manifest["environment"].get("splatAssetId") {
-			ensure!(
-				catalog
-					.assets
-					.get(id.as_str().context("invalid SPZ id")?)
-					.is_some_and(|a| a["kind"] == "spz"),
-				"unregistered SPZ"
-			);
-		}
-		let entities = manifest["entities"].as_array().context("missing entities")?;
-		let cameras = manifest["cameras"].as_array().context("missing cameras")?;
-		ensure!(
-			entities.len() <= MAX_ENTITIES && (1..=MAX_CAMERAS).contains(&cameras.len()),
-			"invalid scene counts"
-		);
-		let mut ids = HashSet::new();
-		let mut dynamic = HashSet::new();
-		for entity in entities {
-			let id = u32::try_from(entity["id"].as_u64().context("missing entity id")?)?;
-			ensure!(ids.insert(id), "duplicate entity ID");
-			if matches!(entity["kind"].as_str(), Some("dynamic" | "robot")) {
-				dynamic.insert(id);
-			}
-			if let Some(name) = entity.get("assetId") {
-				ensure!(
-					catalog
-						.assets
-						.get(name.as_str().context("invalid asset id")?)
-						.is_some_and(|a| a["kind"] == "glb"),
-					"unregistered GLB"
-				);
-			}
-		}
-		let mut views = HashSet::new();
-		for camera in cameras {
-			ensure!(
-				views.insert(camera["id"].as_str().context("missing camera id")?),
-				"duplicate camera ID"
-			);
-		}
-		ensure!(
-			views.contains(
-				manifest["cameraPolicy"]["defaultCamera"]
-					.as_str()
-					.context("missing default camera")?
-			),
-			"unknown camera"
-		);
-		Ok(Self {
-			revision: 1,
-			dynamic,
-			cameras: cameras.len(),
-			controls: Arc::new(teleop::controls(entities)?),
-		})
-	}
-}
+mod scene;
+use scene::Scene;
 
 struct Tracks {
 	_manifest: moq_json::snapshot::Producer<Value>,
@@ -196,6 +124,7 @@ struct Tracks {
 	gate: DemandGate,
 	start: Instant,
 	last_status: u64,
+	last_state: Option<u64>,
 	scene: Scene,
 }
 
@@ -231,6 +160,7 @@ impl Tracks {
 			gate,
 			start: clock::now(),
 			last_status: 0,
+			last_state: None,
 			scene,
 		})
 	}
@@ -266,7 +196,7 @@ impl Tracks {
 		Ok(())
 	}
 
-	fn pose(&mut self, frame: StateFrame) -> Result<()> {
+	fn pose(&mut self, mut frame: StateFrame) -> Result<()> {
 		ensure!(
 			frame.entities.len() == self.scene.dynamic.len()
 				&& frame.entities.iter().all(|e| self.scene.dynamic.contains(&e.id)),
@@ -277,9 +207,16 @@ impl Tracks {
 				&& frame.cameras.iter().all(|c| usize::from(c.index) < self.scene.cameras),
 			"pose must cover all cameras"
 		);
+		if let Some(last) = self.last_state {
+			frame.timestamp_us = frame
+				.timestamp_us
+				.max(last.checked_add(1).context("timestamp overflow")?);
+		}
+		let timestamp = Timestamp::from_micros(frame.timestamp_us)?;
 		let bytes = self.encoder.encode(&frame)?;
+		self.last_state = Some(frame.timestamp_us);
 		let keyframe = bytes[1] & 1 != 0;
-		let frame = frame::Frame::new(Timestamp::from_micros(frame.timestamp_us)?, bytes);
+		let frame = frame::Frame::new(timestamp, bytes);
 		if keyframe {
 			if let Some(group) = self.group.take() {
 				group.finish()?;
@@ -309,50 +246,50 @@ async fn stream(
 		.collect();
 	let mut active = false;
 	let mut telemetry = Telemetry::default();
-	let mut deadline = clock::now().saturating_add(teleop::HEARTBEAT);
+
 	tracks.status(active, &telemetry, &agents)?;
 	write_message(&mut writer, &json!({"type":"Demand","active":false})).await?;
 	loop {
-		let message = loop {
-			let mut event = None;
-			tokio::select! {
-				incoming = messages.recv() => break incoming.context("engine reader stopped")??,
-				changed = tracks.changed(active) => changed?,
-				Some(next) = input.recv() => event = Some(next),
-				_ = clock::sleep_until(deadline) => deadline = clock::now().saturating_add(teleop::HEARTBEAT),
-			}
-			let mut dirty = false;
-			let now = clock::now();
-			for (name, agent) in &mut agents {
-				if agent.expire(now) {
-					write_message(&mut writer, &teleop::release(name)).await?;
-					dirty = true;
-				}
-			}
-			if let Some(event) = event {
-				let viewer = match &event {
-					Event::Left(v, _) | Event::Command(v, _) => v,
-				};
-				let id = viewer.id.split_once('/').context("missing agent")?.0.to_owned();
-				let agent = agents.get_mut(&id).context("unknown agent")?;
-				for message in agent.apply(&id, event, now) {
-					write_message(&mut writer, &message).await?;
-					dirty = true;
-				}
-			}
-			if tracks.wanted() != active {
-				active = !active;
-				telemetry.tick_hz = 0.;
-				if !active && let Some(group) = tracks.group.take() {
-					group.finish()?;
-				}
-				write_message(&mut writer, &json!({"type":"Demand","active":active})).await?;
+		let mut message = None;
+		let mut event = None;
+		tokio::select! {
+			incoming = messages.recv() => message = Some(incoming.context("engine reader stopped")??),
+			changed = tracks.changed(active) => changed?,
+			Some(next) = input.recv() => event = Some(next),
+			_ = clock::sleep(teleop::HEARTBEAT), if agents.values().any(Agent::held) => {},
+		}
+		let mut dirty = false;
+		let now = clock::now();
+		for (name, agent) in &mut agents {
+			if agent.expire(now) {
+				write_message(&mut writer, &teleop::release(name)).await?;
 				dirty = true;
 			}
-			if dirty {
-				tracks.status(active, &telemetry, &agents)?;
+		}
+		if let Some(event) = event {
+			let viewer = match &event {
+				Event::Left(v, _) | Event::Command(v, _) => v,
+			};
+			let id = viewer.id.split_once('/').context("missing agent")?.0.to_owned();
+			let agent = agents.get_mut(&id).context("unknown agent")?;
+			for message in agent.apply(&id, event, now) {
+				write_message(&mut writer, &message).await?;
+				dirty = true;
 			}
-		};
+		}
+		if tracks.wanted() != active {
+			active = !active;
+			telemetry.tick_hz = 0.;
+			if !active && let Some(group) = tracks.group.take() {
+				group.finish()?;
+			}
+			write_message(&mut writer, &json!({"type":"Demand","active":active})).await?;
+			dirty = true;
+		}
+		if dirty {
+			tracks.status(active, &telemetry, &agents)?;
+		}
+		let Some(message) = message else { continue };
 		match message {
 			EngineMessage::PoseFrame {
 				timestamp_us,
@@ -411,7 +348,8 @@ async fn publish(socket: TcpStream, route: &moq_net::origin::Route, viewers: &mo
 		let mut reader = reader;
 		loop {
 			let result = read_message(&mut reader).await;
-			if messages_tx.send(result).await.is_err() {
+			let failed = result.is_err();
+			if messages_tx.send(result).await.is_err() || failed {
 				break;
 			}
 		}
@@ -503,6 +441,38 @@ mod tests {
 		}
 		assert_eq!(chunks["fine.glb"], json!(lengths));
 		assert_eq!(received, bytes);
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn state_time_increases_across_stalls_and_parking() -> Result<()> {
+		let stage = broadcast::Producer::new(Default::default());
+		let mut manifest: Value = serde_json::from_str(include_str!("../../../fixtures/manifest.json"))?;
+		let catalog = Catalog {
+			assets: manifest["assets"].take().as_object().unwrap().clone(),
+			..Default::default()
+		};
+		let mut tracks = Tracks::new(&stage, catalog, manifest)?;
+		let mut sub = stage.consume().track("state")?.subscribe(None).await?;
+		let bytes = include_bytes!("../../../fixtures/state-keyframe.bin");
+		let mut pose = moq_stage_godot::wire::decode_state(bytes, &tracks.scene.dynamic, tracks.scene.cameras)?;
+		let mut wrist = pose.cameras[0];
+		wrist.index = 1;
+		wrist.flags = 0;
+		pose.cameras.push(wrist);
+		for (raw, expected) in [(7, 7), (7, 8), (1, 9)] {
+			pose.timestamp_us = raw;
+			tracks.pose(pose.clone())?;
+			let mut group = sub.newest_group().await?.unwrap();
+			let frame = group.read_frame().await?.unwrap();
+			assert_eq!(frame.timestamp, Timestamp::from_micros(expected)?);
+			let decoded =
+				moq_stage_godot::wire::decode_state(&frame.payload, &tracks.scene.dynamic, tracks.scene.cameras)?;
+			assert_eq!(decoded.timestamp_us, expected);
+			if raw == 7 && expected == 8 {
+				tracks.group.take().unwrap().finish()?;
+			}
+		}
 		Ok(())
 	}
 

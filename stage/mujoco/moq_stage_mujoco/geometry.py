@@ -26,8 +26,12 @@ def normalize_quat(quat: Iterable[float]) -> Quat:
     # Stage encoders must agree to the last bit, and sum() compensates for rounding where they do not.
     x, y, z, w = values
     length = sqrt(x * x + y * y + z * z + w * w)
-    if length == 0:
-        raise ValueError("quaternion must be non-zero")
+    if length == 0 or not isfinite(length):
+        if not any(values):
+            raise ValueError("quaternion must be non-zero")
+        # Move even the smallest subnormal or largest finite value into squaring range.
+        scale = 2.0 ** (768 if length == 0 else -768)
+        return normalize_quat(v * scale for v in values)
     return tuple(value / length for value in values)  # type: ignore[return-value]
 
 

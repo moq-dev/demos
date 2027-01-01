@@ -37,7 +37,11 @@ function normalizedQuat(values: readonly number[]): [number, number, number, num
 	// Math.hypot rounds differently per engine. Encoders must agree to the last bit.
 	const [x, y, z, w] = values;
 	const length = Math.sqrt(x * x + y * y + z * z + w * w);
-	return [values[0] / length, values[1] / length, values[2] / length, values[3] / length];
+	if (length === 0 || !Number.isFinite(length)) {
+		const scale = 2 ** (length === 0 ? 768 : -768);
+		return normalizedQuat(values.map((v) => v * scale));
+	}
+	return [x / length, y / length, z / length, w / length];
 }
 
 const transform = z
@@ -234,7 +238,14 @@ export const statusSchema = z
 
 export const controlSchema = z.discriminatedUnion("type", [
 	z
-		.object({ type: z.literal("ik_target"), ...echo, x: finite, y: finite, z: finite, gripper: finite.min(0).max(1) })
+		.object({
+			type: z.literal("ik_target"),
+			...echo,
+			x: finite,
+			y: finite,
+			z: finite,
+			gripper: finite.transform((v) => Math.max(0, Math.min(1, v))),
+		})
 		.strict(),
 	z.object({ type: z.literal("drive"), ...echo, linear: finite, angular: finite }).strict(),
 	...(["estop", "reset_estop", "respawn"] as const).map((type) =>

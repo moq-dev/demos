@@ -7,6 +7,7 @@
  */
 import { deepStrictEqual } from "node:assert/strict";
 import * as fc from "fast-check";
+import { checkHandback, type LeaseCase, leases, model, pinned, stopped } from "./differential-control.ts";
 import { decodeState, encodeState, MAX_CAMERAS, MAX_ENTITIES, type Manifest, type StateFrame } from "./src/wire.ts";
 
 /** Position, quaternion, then scale. Every float is its binary32 bit pattern. */
@@ -15,6 +16,7 @@ type Entity = [id: number, flags: number, bits: number[]];
 type Camera = [index: number, flags: number, bits: number[]];
 type Frame = { revision: number; timestamp: string; keyframe: boolean; entities: Entity[]; cameras: Camera[] };
 type Case =
+	| LeaseCase
 	| { op: "encode"; frame: Frame }
 	| { op: "decode"; hex: string; entities: number[]; cameras: number }
 	| { op: "delta"; frames: Frame[] };
@@ -352,6 +354,17 @@ const sample = <T>(arbitrary: fc.Arbitrary<T>, offset: number) =>
 	fc.sample(arbitrary, { numRuns, seed: seed + offset });
 
 const valid = await sample(frame, 0);
+for (const magnitude of [1e200, 1e-200, Number.MAX_VALUE, Number.MIN_VALUE]) {
+	const pose = parse({
+		revision: 1,
+		timestamp: "0",
+		keyframe: true,
+		entities: [[1, 1, [0, 0, 0, 0, 0, 0, 1, 1].map(bitsOf)]],
+		cameras: [],
+	});
+	pose.entities[0].quat = [magnitude, -magnitude, magnitude, -magnitude];
+	deepStrictEqual(decodeState(encodeState(pose)).entities[0].quatI16, [16384, -16384, 16384, -16384]);
+}
 const limits = (entities: number, cameras: number): Frame => ({
 	...valid[0],
 	entities: Array.from({ length: entities }, (_, id) => [id, 1, [0, 0, 0, 0, 0, 0, 1, 1].map(bitsOf)]),
@@ -378,6 +391,8 @@ const decodes = valid.flatMap((frame, i): Case[] => {
 });
 
 const cases: Case[] = [
+	...pinned,
+	...(await sample(leases, 5)),
 	...[...valid, ...hostile].map((frame): Case => ({ op: "encode", frame })),
 	...decodes,
 	...[...(await sample(session, 2)), ...(await sample(threshold, 4))].map((frames): Case => ({ op: "delta", frames })),
@@ -403,6 +418,13 @@ for (const [i, item] of cases.entries()) {
 				);
 		}
 	};
+	if (item.op === "lease") {
+		const expected = model(item);
+		if (item === stopped) checkHandback(expected);
+		check("Rust", peers.Rust[i], expected);
+		check("Python", peers.Python[i], expected);
+		continue;
+	}
 	if (item.op === "delta") {
 		// Only producers filter, so compare them with each other and have the viewer read the result.
 		check("Python", peers.Python[i], peers.Rust[i]);

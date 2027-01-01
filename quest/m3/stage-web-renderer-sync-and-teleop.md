@@ -28,7 +28,3 @@ Implementation guidance:
 
 Verification when executing:
 - Run `just ci` and `just stage-smoke`.
-
-## Related
-
-- [Fix Stage producer bugs and prove cross-engine wire/lease parity](/quest/m3/stage-producers-and-wire-parity.md) - producer-side Stage fixes and cross-language wire/lease differential tests
