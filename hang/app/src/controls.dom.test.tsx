@@ -98,7 +98,7 @@ async function showControls() {
 	} as unknown as Local;
 	const room = { local } as Room;
 	const canvas = new Canvas(document.createElement("canvas"));
-	const unmount = render(() => <Controls name="test" local={local} room={room} canvas={canvas} />, document.body);
+	const unmount = render(() => <Controls name="test" room={room} canvas={canvas} />, document.body);
 	dispose = () => {
 		unmount();
 		canvas.close();

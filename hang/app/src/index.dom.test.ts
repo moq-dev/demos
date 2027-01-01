@@ -6,11 +6,11 @@ import type { Canvas } from "./room/canvas";
 const events: string[] = [];
 const canvases = new Set<Canvas>();
 mock.module("./sup", () => ({
-	Sup: (props: { canvas: Canvas; room: string }) => {
+	Sup: (props: { canvas: Canvas; room: string; watch: boolean }) => {
 		// Read once, so a room swapped under a live page would go unrecorded.
 		const { canvas, room } = props;
 		canvases.add(canvas);
-		events.push(`open ${room}`);
+		events.push(`${props.watch ? "watch" : "open"} ${room}`);
 		onCleanup(() => events.push(`leave ${room}`));
 		return document.createTextNode(`room ${room}`);
 	},
@@ -59,5 +59,13 @@ test("switching rooms leaves the first before opening the second, on the same ca
 	await visit("/@a");
 	await visit("/@b");
 	expect(events).toEqual(["open a", "leave a", "open b"]);
+	expect(canvases.size).toBe(1);
+});
+
+test("changing watch mode alone replaces the session without remounting for unrelated parameters", async () => {
+	for (const query of ["", "?watch=0", "?watch=false", "?watch", "?watch=1", "?watch=yes&extra", ""]) {
+		await visit(`/@a${query}`);
+	}
+	expect(events).toEqual(["open a", "leave a", "watch a", "leave a", "open a"]);
 	expect(canvases.size).toBe(1);
 });

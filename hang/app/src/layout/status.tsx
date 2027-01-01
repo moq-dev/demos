@@ -92,7 +92,7 @@ function RoundTrip(props: { connection: Connection; connected: boolean }): JSX.E
 }
 
 /** The connection's state and transport beside the logo, which toggles Inspect MoQ when pressed. */
-export function StatusPill(props: { connection: Connection }): JSX.Element {
+export function StatusPill(props: { connection: Connection; compact?: boolean }): JSX.Element {
 	const status = trackStatus(props.connection);
 	const view = createMemo(() => describe(status()));
 	const inspecting = solid(Settings.debug.tracks);
@@ -103,7 +103,12 @@ export function StatusPill(props: { connection: Connection }): JSX.Element {
 
 	return (
 		// Its own row on mobile, where it doesn't fit beside the logo and navigation.
-		<div class="flex items-center gap-2 text-sm max-md:order-last max-md:mt-2 max-md:basis-full md:ml-3 md:mr-auto">
+		<div
+			class={[
+				"flex items-center gap-2 text-sm md:ml-3 md:mr-auto",
+				!props.compact && "max-md:order-last max-md:mt-2 max-md:basis-full",
+			]}
+		>
 			<button
 				type="button"
 				aria-pressed={inspecting() ? "true" : "false"}

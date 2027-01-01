@@ -17,7 +17,7 @@ import { WatchBroadcast } from "./watch";
 interface RoomProps {
 	connection: Moq.Connection;
 	canvas: Canvas;
-	local: Local;
+	local?: Local;
 	/** Dials the demo stream's relay, the public one by default. */
 	dialDemo?: () => Moq.Connection;
 }
@@ -25,7 +25,7 @@ interface RoomProps {
 // A joined room, which watches every peer and lays them out beside our own tiles.
 export class Room {
 	connection: Moq.Connection;
-	local: Local;
+	readonly local?: Local;
 	space: Space;
 	/** One name per participant, even while they share a screen. */
 	readonly names = new Signal(new Map<Moq.Path.Valid, string>());
@@ -42,37 +42,15 @@ export class Room {
 	constructor(props: RoomProps) {
 		this.connection = props.connection;
 		this.local = props.local;
-		this.#signals.cleanup(this.local.publish());
 		this.space = new Space(props.canvas);
-
-		// Our camera's tile is up for as long as we're in the room, and our screen's while we share it.
-		for (const [source, shown] of [
-			[this.local.camera, () => true],
-			[this.local.share, (effect: Effect) => !!effect.get(this.local.screen.out.source)],
-		] as const) {
-			this.#signals.run((effect) => {
-				if (!shown(effect)) return;
-
-				const identity = effect.get(this.local.identity);
-				if (identity === undefined) return;
-				const path = effect.get(source.name);
-				if (path !== Paths.broadcastPath(identity, source === this.local.share ? "screen" : "camera")) return;
-				const broadcast = this.space.add(path, source, source === this.local.share);
-				effect.cleanup(() => void this.space.remove(path));
-
-				// Point out the new tile, briefly.
-				const locator = new Locator(broadcast);
-				effect.cleanup(() => locator.close());
-				effect.timer(() => locator.close(), Clock.Duration.millis(8000));
-			});
-		}
+		if (props.local) this.#publish(props.local);
 
 		// The connection URL already carries the room, so the whole origin is the room.
 		const room = new MoqRoom({
 			origin: this.connection.origin,
 			// Keep filtering our own announcements until the publisher has withdrawn them.
-			identity: this.local.core.in.identity,
-			enabled: this.local.core.enabled,
+			identity: props.local?.core.in.identity,
+			enabled: props.local?.core.enabled,
 			viewers: this.connection.viewers,
 		});
 		this.#signals.cleanup(() => room.close());
@@ -111,14 +89,41 @@ export class Room {
 		const active = this.#signals.computed((effect) => {
 			if (!effect.get(this.space.canvas.visible)) return false;
 			return (
-				!!effect.get(this.local.webcam.out.source) ||
-				!!effect.get(this.local.microphone.out.source) ||
-				!!effect.get(this.local.screen.out.source) ||
-				effect.get(this.names).size > 0
+				effect.get(this.names).size > 0 ||
+				(!!props.local &&
+					(!!effect.get(props.local.webcam.out.source) ||
+						!!effect.get(props.local.microphone.out.source) ||
+						!!effect.get(props.local.screen.out.source)))
 			);
 		});
 		const wakeLock = new WakeLock(active);
 		this.#signals.cleanup(() => wakeLock.close());
+	}
+
+	#publish(local: Local) {
+		this.#signals.cleanup(local.publish());
+
+		// Our camera's tile is up for as long as we're in the room, and our screen's while we share it.
+		for (const [source, shown] of [
+			[local.camera, () => true],
+			[local.share, (effect: Effect) => !!effect.get(local.screen.out.source)],
+		] as const) {
+			this.#signals.run((effect) => {
+				if (!shown(effect)) return;
+
+				const identity = effect.get(local.identity);
+				if (identity === undefined) return;
+				const path = effect.get(source.name);
+				if (path !== Paths.broadcastPath(identity, source === local.share ? "screen" : "camera")) return;
+				const broadcast = this.space.add(path, source, source === local.share);
+				effect.cleanup(() => void this.space.remove(path));
+
+				// Point out the new tile, briefly.
+				const locator = new Locator(broadcast);
+				effect.cleanup(() => locator.close());
+				effect.timer(() => locator.close(), Clock.Duration.millis(8000));
+			});
+		}
 	}
 
 	#remote(effect: Effect, remote: Remote) {
@@ -173,6 +178,7 @@ export class Room {
 			update();
 		});
 
+		if (!this.local) return watch;
 		// Follow the moves this peer asks of each local window, while Remote Control allows it.
 		for (const local of [this.local.camera, this.local.share]) {
 			const target = local.location.window;

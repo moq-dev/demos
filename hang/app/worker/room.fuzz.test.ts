@@ -4,7 +4,7 @@
 import { expect, spyOn, test } from "bun:test";
 import * as MoqAuth from "@moq/auth";
 import * as fc from "fast-check";
-import { isValidRoom, parseExternal, parseGrant } from "../src/protocol";
+import { isValidRoom, parseExternal, parseGrant, parseWatch } from "../src/protocol";
 import worker from "./index";
 
 fc.configureGlobal({ seed: Number(process.env.FUZZ_SEED ?? 1), numRuns: Number(process.env.FUZZ_CASES ?? 300) });
@@ -47,7 +47,7 @@ const hostile = fc.oneof(
 );
 const valid = fc.stringMatching(/^[A-Za-z0-9._-]{1,20}$/);
 const segment = fc.oneof({ weight: 2, arbitrary: valid }, { weight: 3, arbitrary: hostile });
-const action = fc.oneof({ weight: 8, arbitrary: fc.constantFrom("join", "external") }, hostile);
+const action = fc.oneof({ weight: 8, arbitrary: fc.constantFrom("join", "watch", "external") }, hostile);
 const path = fc.oneof(
 	{ weight: 6, arbitrary: fc.tuple(segment, action).map(([room, action]) => `/room/${room}/${action}`) },
 	{ weight: 1, arbitrary: fc.array(segment, { maxLength: 5 }).map((parts) => `/${parts.join("/")}`) },
@@ -73,7 +73,7 @@ const method = fc.oneof({ weight: 8, arbitrary: fc.constant("POST") }, fc.consta
 function target(url: string) {
 	const parts = new URL(url).pathname.split("/");
 	if (parts.length !== 4 || parts[0] !== "" || parts[1] !== "room" || parts[2] === "") return undefined;
-	if (parts[3] !== "join" && parts[3] !== "external") return undefined;
+	if (parts[3] !== "join" && parts[3] !== "watch" && parts[3] !== "external") return undefined;
 	let room: string | undefined;
 	try {
 		room = decodeURIComponent(parts[2]);
@@ -138,6 +138,10 @@ test("a hostile request mints for exactly its own valid room, or not at all", as
 				await confined(grant.token, room, grant.path, true, true);
 				const { secret } = JSON.parse(body.text);
 				if (secret) expect(exposed).not.toContain(secret);
+			} else if (action === "watch") {
+				const grant = parseWatch(JSON.parse(text));
+				expect([grant.relay, signed]).toEqual([relay, 1]);
+				await confined(grant.token, room, "guest/anyone", false, true);
 			} else {
 				const grant = parseExternal(JSON.parse(text));
 				expect([grant.relay, signed]).toEqual([relay, 2]);
@@ -181,7 +185,7 @@ test("a broken binding fails closed without quoting itself", async () => {
 		text.map((url) => ({ RELAY_URL: `javascript:${url}` })),
 	);
 	await fc.assert(
-		fc.asyncProperty(broken, fc.constantFrom("join", "external"), async (overrides, action) => {
+		fc.asyncProperty(broken, fc.constantFrom("join", "watch", "external"), async (overrides, action) => {
 			const request = new Request(`https://hang.example/room/friends/${action}`, { method: "POST", body: "{}" });
 			const { response, exposed, signed } = await observe(request, { ...env, ...overrides });
 			expect([response.status, signed]).toEqual([503, 0]);

@@ -101,6 +101,23 @@ test("an abandoned attempt's late answer changes nothing", async () => {
 	expect(connection.url.peek()?.href).toBe("https://relay.test/b");
 });
 
+test("watching clears the previous identity and stays anonymous on renewal", async () => {
+	const clock = new Manual();
+	installed = clock.install();
+	const { join, tokens, identity } = harness();
+	abort = new AbortController();
+	join.start(async () => grant("a"));
+	await clock.advance(Clock.Duration.ZERO);
+	expect(identity.peek()).toBe(Moq.Path.from("alice"));
+	let signed = 0;
+	join.start(async () => ({ relay: "https://relay.test/a", token: `watch-${++signed}`, lifetime: 10 }), abort.signal);
+	await clock.advance(Clock.Duration.ZERO);
+	expect(identity.peek()).toBeUndefined();
+	await clock.advance(Clock.Duration.secs(5));
+	expect(tokens.peek()).toEqual(["watch-2"]);
+	expect(identity.peek()).toBeUndefined();
+});
+
 test("a renewed token wakes a connection waiting to redial, and only that", async () => {
 	const clock = new Manual();
 	installed = clock.install();

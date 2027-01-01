@@ -18,6 +18,29 @@ const gl = new Proxy({} as WebGL2RenderingContext, {
 	get: (_, name) => (name === "getAttribLocation" ? () => 0 : name === "getExtension" ? () => null : () => ({})),
 });
 
+test("an empty room redraws once per layout change without starting a scene", async () => {
+	const element = document.createElement("canvas");
+	element.getContext = (() => gl) as unknown as typeof element.getContext;
+	canvas = new Canvas(element);
+	const context = canvas.context.peek();
+	if (!context) throw new Error("missing WebGL context");
+	const initial = Settings.layout.peek();
+	Settings.layout.set("spatial");
+	canvas.visible.set(true);
+	await yieldNow();
+	using clear = spyOn(context, "clear");
+	try {
+		Settings.layout.set("grid");
+		await yieldNow();
+		Settings.layout.set("spatial");
+		await yieldNow();
+		expect(clear.mock.calls).toEqual([[false], [true]]);
+		expect(canvas.scene.peek()).toBeUndefined();
+	} finally {
+		Settings.layout.set(initial);
+	}
+});
+
 test("a lost context reports the outage until one is restored, even after a restore that failed", async () => {
 	const element = document.createElement("canvas");
 	let available: WebGL2RenderingContext | null = gl;
