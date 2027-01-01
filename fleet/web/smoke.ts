@@ -151,6 +151,9 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	const watchdog = performance.now() - hung;
 	assert(watchdog > 600 && watchdog < 1800, `the watchdog took ${watchdog} ms`);
 	await hang;
+	// Only the monitor saw the handback while the pilot was hung. Let the pilot
+	// retire its old control track before asking it to claim the agent again.
+	await button(pilot, "Release").and(pilot.locator(":disabled")).waitFor();
 
 	// Leaving hands it back too.
 	await pilot.keyboard.up("KeyW");
