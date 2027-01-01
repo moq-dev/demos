@@ -1,11 +1,18 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::pin::Pin;
 
-use moq_net::{Identity, Path, announce::Event, broadcast, origin};
-use tokio::{
-	sync::{mpsc, oneshot},
-	task::JoinHandle,
+use futures_util::{
+	StreamExt,
+	future::{AbortHandle, abortable},
+	stream::FuturesUnordered,
 };
+use moq_net::{
+	Identity, Path,
+	announce::Event,
+	broadcast,
+	origin::{self, Following},
+};
+use tokio::{sync::oneshot, task::JoinSet};
 
 /// One publishing run. `id` is the whole path relative to the follower origin.
 /// Scope it to one agent to get a pilot ID. Never expose `identity` in status.
@@ -36,48 +43,57 @@ pub trait ViewerHandler: Clone + Send + Sync + 'static {
 	fn read(&self, viewer: &Viewer, broadcast: broadcast::Consumer) -> impl Future<Output = anyhow::Result<()>> + Send;
 
 	/// Called exactly once for each viewer whose [`read`](Self::read) was entered, after that
-	/// read stopped and before the next one at this path starts.
+	/// read stopped and before the next one at this path starts. Waiting here
+	/// blocks neither the announcements nor other slots, but keeps this viewer's slot taken.
 	fn left(&self, viewer: Viewer, reason: Departure) -> impl Future<Output = ()> + Send;
 }
 
 /// Follow announced paths, including changes of publisher beneath a continuous announcement.
 #[derive(Default)]
 pub struct ViewerFollower {
-	/// Excess viewers wait for a slot. None admits every viewer, as for crowd-controlled games.
+	/// Excess viewers wait for a slot, first come first served. None admits every viewer, as for
+	/// crowd-controlled games.
 	pub max_viewers: Option<usize>,
 }
 
 impl ViewerFollower {
 	pub async fn run(&self, origin: &origin::Consumer, handler: impl ViewerHandler) -> anyhow::Result<()> {
 		let mut announced = origin.announced();
-		let (signals, mut signalled) = mpsc::unbounded_channel();
-		let mut started = 0;
-		let mut start = |path: &Path| {
-			started += 1;
-			Reader::start(origin, path, handler.clone(), started, signals.clone())
-		};
-		// Each reader holds a slot until its read finishes. Its path can stay announced, and a
-		// takeover beneath that announcement is only visible to the reader, so keep it watching.
-		let mut readers = HashMap::<Path, Reader>::new();
-		let mut finished = HashMap::<Path, Reader>::new();
-		let mut waiting = BTreeSet::new();
+		// One task per slot, returning its path once the slot can go to someone else.
+		let mut tasks = JoinSet::<(Path, Following)>::new();
+		let mut slots = HashMap::<Path, Slot>::new();
+		// A read can finish while its path stays announced, and a takeover beneath that announcement
+		// is only visible to the path's own follow handle. Watch those here instead of in a task each.
+		let mut watches = FuturesUnordered::new();
+		let mut finished = HashMap::<Path, AbortHandle>::new();
+		let mut waiting = Waiting::default();
 		loop {
 			tokio::select! {
-				// Free slots first. Each reader signals at most twice, so this cannot starve the rest.
+				// Free slots first. Each slot ends once and each watch fires once, so neither can
+				// starve the rest.
 				biased;
-				Some((path, id, signal)) = signalled.recv() => match signal {
-					// A reader stopped since it signalled has already been removed.
-					Signal::Finished => {
-						if readers.get(&path).is_some_and(|reader| reader.id == id)
-							&& let Some(reader) = readers.remove(&path)
-						{
-							finished.insert(path, reader);
+				Some(ended) = tasks.join_next() => {
+					let (path, following) = ended?;
+					let slot = slots.remove(&path).expect("one slot per task");
+					match slot.next {
+						Next::Watch => {
+							let (watch, abort) = abortable(changed(path.clone(), following));
+							finished.insert(path, abort);
+							watches.push(watch);
+						}
+						Next::Free => {}
+						Next::Wait => waiting.push(path),
+						Next::Read => {
+							slots.insert(path.clone(), Slot::start(&mut tasks, origin, path, &handler)?);
 						}
 					}
-					Signal::Changed => {
-						if finished.get(&path).is_some_and(|reader| reader.id == id) {
-							finished.remove(&path);
-							waiting.insert(path);
+				},
+				Some(watched) = watches.next() => {
+					// An aborted watch was already removed, and its path may have a newer one.
+					if let Ok((path, changed)) = watched {
+						finished.remove(&path);
+						if changed {
+							waiting.push(path);
 						}
 					}
 				},
@@ -91,54 +107,141 @@ impl ViewerFollower {
 					if !handler.accepts(&path) {
 						continue;
 					}
-					if let Some(old) = finished.remove(&path) {
-						old.stop(&handler, Departure::Disconnected).await?;
-					}
-					if let Some(old) = readers.remove(&path) {
-						let reason = if present {
-							Departure::Replaced
-						} else {
-							Departure::Disconnected
-						};
-						old.stop(&handler, reason).await?;
+					if let Some(slot) = slots.get_mut(&path) {
 						if present {
-							// A replacement keeps its slot, but cannot race the old reader's cleanup.
-							let reader = start(&path)?;
-							readers.insert(path, reader);
+							slot.replace();
+						} else {
+							slot.free();
 						}
-					} else if present {
-						waiting.insert(path);
+						continue;
+					}
+					if let Some(watch) = finished.remove(&path) {
+						watch.abort();
+					}
+					if present {
+						waiting.push(path);
 					} else {
 						waiting.remove(&path);
 					}
 				}
 			}
-			while self.max_viewers.is_none_or(|max| readers.len() < max)
-				&& let Some(path) = waiting.pop_first()
+			while self.max_viewers.is_none_or(|max| slots.len() < max)
+				&& let Some(path) = waiting.pop()
 			{
-				let reader = start(&path)?;
-				readers.insert(path, reader);
+				slots.insert(path.clone(), Slot::start(&mut tasks, origin, path, &handler)?);
 			}
 		}
-		for reader in readers.into_values().chain(finished.into_values()) {
-			reader.stop(&handler, Departure::Disconnected).await?;
+		for slot in slots.values_mut() {
+			slot.free();
+		}
+		while let Some(ended) = tasks.join_next().await {
+			ended?;
 		}
 		anyhow::bail!("viewer origin closed")
 	}
 }
 
-enum Signal {
-	/// The read ended or the path refused to resolve, so nothing here needs the slot.
-	Finished,
-	/// A finished path has something new to read, and this reader is done.
-	Changed,
+/// Paths without a slot, in arrival order. A path that leaves gives up its place.
+#[derive(Default)]
+struct Waiting {
+	/// The next ticket.
+	next: u64,
+	tickets: HashMap<Path, u64>,
+	order: BTreeMap<u64, Path>,
 }
 
-struct Reader {
-	/// Tells a signal from this reader apart from one sent by an earlier reader of the path.
-	id: u64,
-	cancel: Option<oneshot::Sender<()>>,
-	task: JoinHandle<Option<Viewer>>,
+impl Waiting {
+	/// A path already waiting keeps its place.
+	fn push(&mut self, path: Path) {
+		if self.tickets.contains_key(&path) {
+			return;
+		}
+		self.tickets.insert(path.clone(), self.next);
+		self.order.insert(self.next, path);
+		self.next += 1;
+	}
+
+	fn remove(&mut self, path: &Path) {
+		if let Some(ticket) = self.tickets.remove(path) {
+			self.order.remove(&ticket);
+		}
+	}
+
+	fn pop(&mut self) -> Option<Path> {
+		let (_, path) = self.order.pop_first()?;
+		self.tickets.remove(&path);
+		Some(path)
+	}
+}
+
+/// Wait for something new to read at a finished path. False once the origin closes.
+async fn changed(path: Path, mut following: Following) -> (Path, bool) {
+	loop {
+		match following.available().await {
+			Ok(Some(_)) => return (path, true),
+			Err(moq_net::Error::Closed) => return (path, false),
+			// Refusal is retried by the follower on a route change.
+			Ok(None) | Err(_) => {}
+		}
+	}
+}
+
+/// What to do with a path once its slot's task ends.
+enum Next {
+	/// The read ended or the path refused to resolve while still announced.
+	Watch,
+	/// The path is gone.
+	Free,
+	/// The path went away and came back during the cleanup, so it queues like any other arrival.
+	Wait,
+	/// The path was announced afresh, which keeps its slot.
+	Read,
+}
+
+/// One viewer's claim to be read, held until its departure is handled.
+struct Slot {
+	/// Present until the task is told to stop.
+	cancel: Option<oneshot::Sender<Departure>>,
+	next: Next,
+}
+
+impl Slot {
+	fn start(
+		tasks: &mut JoinSet<(Path, Following)>,
+		origin: &origin::Consumer,
+		path: Path,
+		handler: &impl ViewerHandler,
+	) -> anyhow::Result<Self> {
+		let following = origin.follow(&path, None)?;
+		let (cancel, cancelled) = oneshot::channel();
+		tasks.spawn(read(path, following, handler.clone(), cancelled));
+		Ok(Self {
+			cancel: Some(cancel),
+			next: Next::Watch,
+		})
+	}
+
+	/// Read the path again once the current publisher is released.
+	fn replace(&mut self) {
+		self.stop(Departure::Replaced);
+		self.next = match self.next {
+			Next::Watch | Next::Read => Next::Read,
+			Next::Free | Next::Wait => Next::Wait,
+		};
+	}
+
+	fn free(&mut self) {
+		self.stop(Departure::Disconnected);
+		self.next = Next::Free;
+	}
+
+	/// The task releases its own viewer, so a slow cleanup never blocks the follower. Only the
+	/// first reason counts. The task may also have ended already.
+	fn stop(&mut self, reason: Departure) {
+		if let Some(cancel) = self.cancel.take() {
+			let _ = cancel.send(reason);
+		}
+	}
 }
 
 struct Reading<F> {
@@ -160,110 +263,62 @@ impl<F: Future<Output = anyhow::Result<()>>> Reading<F> {
 	}
 }
 
-impl Reader {
-	fn start(
-		origin: &origin::Consumer,
-		path: &Path,
-		handler: impl ViewerHandler,
-		id: u64,
-		signals: mpsc::UnboundedSender<(Path, u64, Signal)>,
-	) -> anyhow::Result<Self> {
-		let mut following = origin.follow(path, None)?;
-		let path = path.clone();
-		let (cancel, mut cancelled) = oneshot::channel();
-		let task = tokio::spawn(async move {
-			let mut reading: Option<Reading<_>> = None;
-			loop {
-				// `finished` is the end of this reader's claim to a slot, even while still announced.
-				let (next, finished) = tokio::select! {
-					biased;
-					_ = &mut cancelled => return reading.and_then(Reading::stop),
-					change = following.available() => match change {
-						Ok(next) => (next, false),
-						Err(moq_net::Error::Closed) => (None, true),
-						Err(err) => {
-							tracing::debug!(%path, %err, "viewer not resolved");
-							if reading.is_some() {
-								continue;
-							}
-							(None, true)
-						}
-					},
-					result = async { reading.as_mut().expect("guarded").finish().await }, if reading.is_some() => {
-						if let Err(err) = result {
-							tracing::warn!(%path, %err, "viewer track failed");
-						}
-						(None, true)
+/// Read whoever serves `path` until a read ends, the path refuses to resolve, or the follower
+/// cancels. Every viewer entered has been released by the time this returns.
+async fn read(
+	path: Path,
+	mut following: Following,
+	handler: impl ViewerHandler,
+	mut cancelled: oneshot::Receiver<Departure>,
+) -> (Path, Following) {
+	let mut reading: Option<Reading<_>> = None;
+	loop {
+		// Without a successor the slot is done, even while the path is still announced.
+		let (next, reason, done) = tokio::select! {
+			biased;
+			reason = &mut cancelled => (None, reason.unwrap_or(Departure::Disconnected), true),
+			change = following.available() => match change {
+				Ok(Some(next)) => (Some(next), Departure::Replaced, false),
+				Ok(None) => (None, Departure::Disconnected, false),
+				Err(moq_net::Error::Closed) => (None, Departure::Disconnected, true),
+				Err(err) => {
+					tracing::debug!(%path, %err, "viewer not resolved");
+					if reading.is_some() {
+						continue;
 					}
-				};
-				// Drop a pending read before releasing any input it held.
-				if let Some(old) = reading.take().and_then(Reading::stop) {
-					let reason = if next.is_some() {
-						Departure::Replaced
-					} else {
-						Departure::Disconnected
-					};
-					handler.left(old, reason).await;
+					(None, Departure::Disconnected, true)
 				}
-				if finished {
-					break;
+			},
+			result = async { reading.as_mut().expect("guarded").finish().await }, if reading.is_some() => {
+				if let Err(err) = result {
+					tracing::warn!(%path, %err, "viewer track failed");
 				}
-				if let Some(broadcast) = next {
-					let identity = broadcast
-						.info()
-						.identity
-						.clone()
-						.expect("origin stamps every resolution");
-					let viewer = Viewer {
-						id: path.to_string(),
-						identity,
-					};
-					let handler = &handler;
-					reading = Some(Reading {
-						viewer: viewer.clone(),
-						entered: false,
-						read: Box::pin(async move { handler.read(&viewer, broadcast).await }),
-					});
-				}
+				(None, Departure::Disconnected, true)
 			}
-			let _ = signals.send((path.clone(), id, Signal::Finished));
-			loop {
-				let change = tokio::select! {
-					biased;
-					_ = &mut cancelled => return None,
-					change = following.available() => change,
-				};
-				match change {
-					Ok(Some(_)) => break,
-					Err(moq_net::Error::Closed) => return None,
-					// Refusal is retried by the follower on a route change.
-					Ok(None) | Err(_) => {}
-				}
-			}
-			let _ = signals.send((path, id, Signal::Changed));
-			None
-		});
-		Ok(Self {
-			id,
-			cancel: Some(cancel),
-			task,
-		})
-	}
-
-	// A task can still be running on another worker when signalled. Join before releasing
-	// its state, even if it was midway through sending input to a bounded channel.
-	async fn stop(mut self, handler: &impl ViewerHandler, reason: Departure) -> anyhow::Result<()> {
-		drop(self.cancel.take());
-		if let Some(viewer) = (&mut self.task).await? {
-			handler.left(viewer, reason).await;
+		};
+		// Drop a pending read before releasing any input it held.
+		if let Some(old) = reading.take().and_then(Reading::stop) {
+			handler.left(old, reason).await;
 		}
-		Ok(())
-	}
-}
-
-impl Drop for Reader {
-	fn drop(&mut self) {
-		// Cancelling the entire follower must not detach its subscriptions.
-		self.task.abort();
+		if done {
+			return (path, following);
+		}
+		if let Some(broadcast) = next {
+			let identity = broadcast
+				.info()
+				.identity
+				.clone()
+				.expect("origin stamps every resolution");
+			let viewer = Viewer {
+				id: path.to_string(),
+				identity,
+			};
+			let handler = &handler;
+			reading = Some(Reading {
+				viewer: viewer.clone(),
+				entered: false,
+				read: Box::pin(async move { handler.read(&viewer, broadcast).await }),
+			});
+		}
 	}
 }

@@ -6,7 +6,7 @@
  *
  * @module
  */
-import { Duration } from "@moq/clock";
+import { Duration, sleep } from "@moq/clock";
 import { ControlPublisher } from "@moq/demo-ui/control";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
@@ -45,6 +45,10 @@ interface Command {
 
 // Stop publishing commands after 60s of no input.
 const FEEDBACK_IDLE = Duration.secs(60);
+
+// How soon to read the status again after a read fails, doubling up to the max.
+const STATUS_RETRY_MS = 1_000;
+const STATUS_RETRY_MAX_MS = 30_000;
 
 // The most controllers any supported console has.
 const MAX_CONTROLLERS = 4;
@@ -359,39 +363,53 @@ export class Game {
 			return;
 		}
 
-		// Reconstruct each status from snapshots and deltas, validated against the schema.
-		const consumer = new Json.Snapshot.Consumer({
-			track: active.track("status"),
-			schema: GameStatusSchema,
-			priority: 10,
-		});
-		effect.cleanup(() => consumer.close());
-
-		// Closing the consumer on cleanup unblocks a pending latest() (it returns undefined), so the loop
-		// ends without racing the teardown. A rejection, whether a status that fails the schema or a
-		// track closed with an error, ends the loop.
+		// A read can fail while the broadcast is still up, from a status that fails the schema or a track
+		// closed with an error. Keep the last good status and retry until the broadcast goes away.
+		let consumer: Json.Snapshot.Consumer<GameStatus> | undefined;
+		// Unblocks a pending latest(), which then returns undefined.
+		effect.cleanup(() => consumer?.close());
 		effect.spawn(async () => {
-			// A failed read ends the loop, so release the subscription instead of downloading what nothing reads.
-			try {
-				for (;;) {
-					const status = (await consumer.latest())?.value;
-					if (!status) break;
-
-					const viewer = this.#publisher.viewer.peek();
-					const echo = viewer && status.echoes?.[viewer];
-					if (viewer && echo) {
-						const ms = this.#publisher.echo(viewer, echo.seq, echo.sent_ms);
-						if (ms !== undefined) this.controlMs.set(ms);
-					} else {
-						this.controlMs.set(undefined);
+			for (let backoff = STATUS_RETRY_MS; ; backoff = Math.min(backoff * 2, STATUS_RETRY_MAX_MS)) {
+				// Reconstruct each status from snapshots and deltas, validated against the schema.
+				consumer = new Json.Snapshot.Consumer({
+					track: active.track("status"),
+					schema: GameStatusSchema,
+					priority: 10,
+				});
+				try {
+					for (;;) {
+						const status = (await consumer.latest())?.value;
+						if (effect.abort.aborted || !status) return;
+						this.#updateStatus(status);
+						backoff = STATUS_RETRY_MS;
 					}
-					this.#statusRead = true;
-					this.status.set(status);
+				} catch (error) {
+					if (effect.abort.aborted) return;
+					console.warn("boy: status read failed, retrying", error);
+				} finally {
+					// Release the subscription instead of downloading what nothing reads.
+					consumer.close();
 				}
-			} finally {
-				consumer.close();
+				try {
+					await sleep(Duration.millis(backoff), { signal: effect.abort });
+				} catch {
+					return;
+				}
 			}
 		});
+	}
+
+	#updateStatus(status: GameStatus) {
+		const viewer = this.#publisher.viewer.peek();
+		const echo = viewer && status.echoes?.[viewer];
+		if (viewer && echo) {
+			const ms = this.#publisher.echo(viewer, echo.seq, echo.sent_ms);
+			if (ms !== undefined) this.controlMs.set(ms);
+		} else {
+			this.controlMs.set(undefined);
+		}
+		this.#statusRead = true;
+		this.status.set(status);
 	}
 
 	#runCommands(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
