@@ -135,6 +135,7 @@ fn video_budget_is_per_stream_and_rendition_with_a_connection_limit() {
 		output.send(
 			1,
 			Event::Status {
+				reply: true,
 				id,
 				sd: true,
 				hd: true,

@@ -37,6 +37,9 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// One camera feeding a stream.
 pub struct Source {
+	// Jobs may finish on the encoder thread. Only a producer or worker can
+	// drop the last Stream handle and join that thread.
+	stream: Arc<Stream>,
 	inner: Arc<Inner>,
 }
 
@@ -45,7 +48,6 @@ pub(crate) struct Inner {
 	pub size: Size,
 	format: Format,
 	device: Device,
-	pub stream: Arc<Stream>,
 	/// Set by the stream: whether this camera is the one it wants pictures from.
 	pub wanted: Arc<AtomicBool>,
 	slots: Mutex<Slots>,
@@ -184,7 +186,6 @@ impl Source {
 			size,
 			format,
 			device,
-			stream,
 			wanted: Arc::new(AtomicBool::new(false)),
 			slots: Mutex::new(Slots {
 				states: imports
@@ -202,8 +203,8 @@ impl Source {
 			settled: Condvar::new(),
 			dropped: AtomicU64::new(0),
 		});
-		inner.stream.attach(inner.id, device, size, inner.wanted.clone())?;
-		Ok(Self { inner })
+		stream.attach(inner.id, device, size, inner.wanted.clone())?;
+		Ok(Self { stream, inner })
 	}
 
 	/// Import slot `index`'s image memory and timeline semaphore. The
@@ -317,7 +318,7 @@ impl Source {
 			unreachable!()
 		};
 		slots.values[index] = complete;
-		let generation = self.inner.stream.generation();
+		let generation = self.stream.generation();
 		slots.states[index] = State::Acquired {
 			token,
 			slot,
@@ -382,7 +383,7 @@ impl Source {
 		};
 		// A stream thread that has shut down drops the job, which hands the
 		// slot straight back.
-		self.inner.stream.send(Work::Frame(job));
+		self.stream.send(Work::Frame(job));
 		Ok(())
 	}
 
@@ -411,7 +412,7 @@ impl Source {
 		}
 		slots.failed = true;
 		drop(slots);
-		self.inner.stream.fail_producer(self.inner.id, message);
+		self.stream.fail_producer(self.inner.id, message);
 	}
 
 	/// How many slots are idle and acquired, once every submitted one has left the queue.
@@ -445,7 +446,7 @@ impl Source {
 
 impl Drop for Source {
 	fn drop(&mut self) {
-		self.inner.stream.detach(self.inner.id);
+		self.stream.detach(self.inner.id);
 		let mut slots = self.inner.slots.lock();
 		if slots.states.iter().any(|state| matches!(state, State::Acquired { .. })) {
 			tracing::error!(source = self.inner.id, "closing source with outstanding acquisition");

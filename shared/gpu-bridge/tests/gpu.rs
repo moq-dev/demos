@@ -292,6 +292,7 @@ fn step(camera: &mut Camera, worker: &mut Worker, latency: &mut Latency, number:
 
 fn expect_failed_open(bridge: &Bridge) {
 	let mut worker = Worker::connect(bridge.path());
+	worker.socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
 	worker.request_open(9);
 	let Event::Error { id: 9, message } = worker.next() else {
 		panic!("expected the producer error before any config");
@@ -310,6 +311,10 @@ fn failed_open_needs_no_gpu() {
 	};
 	let source = bridge.source(STREAM, device, SD, gpu_bridge::Format::Bgra8, 1).unwrap();
 	source.fail("the copy could not be submitted");
+	drop(source);
+	// Neither a camera nor a worker kept the failed stream alive. Even
+	// after reaping its thread, every Open must still receive the error.
+	expect_failed_open(&bridge);
 	expect_failed_open(&bridge);
 }
 
@@ -324,7 +329,7 @@ fn limited_demand(gpu: &Gpu) {
 		dir.path().join("limited.sock"),
 		Options {
 			hardware,
-			capacity: gpu_bridge::Capacity::Limited(gpu_bridge::EncoderCapacity { hd: 0, sd: 1 }),
+			capacity: gpu_bridge::Capacity::Limited(gpu_bridge::EncoderCapacity { hd: 1, sd: 1 }),
 		},
 	)
 	.unwrap();
@@ -339,6 +344,7 @@ fn limited_demand(gpu: &Gpu) {
 		worker.next(),
 		Event::Status {
 			id: 1,
+			reply: true,
 			sd: true,
 			hd: false,
 			..
@@ -365,6 +371,61 @@ fn limited_demand(gpu: &Gpu) {
 			keyframe: true,
 			..
 		})
+	));
+	// The HD permit was free all along, but only SD was attached. Recheck
+	// the subscription on source changes, without consuming another Demand.
+	let mut hd = Camera::new(gpu, &bridge, STREAM, HD, 1);
+	assert!(matches!(
+		worker.next(),
+		Event::Status {
+			id: 1,
+			reply: false,
+			sd: false,
+			hd: true,
+			..
+		}
+	));
+	assert!(hd.wanted());
+	// Receiving HD proves the previous SD encoder has drained, so the
+	// fallback can take its permit immediately when HD detaches.
+	render(&mut hd, 2, 2 * STEP_US);
+	assert!(matches!(
+		worker.next(),
+		Event::Config {
+			id: 1,
+			rendition: 1,
+			..
+		}
+	));
+	assert!(matches!(
+		worker.next(),
+		Event::Frame(Frame {
+			rendition: 1,
+			keyframe: true,
+			..
+		})
+	));
+	drop(hd);
+	assert!(matches!(
+		worker.next(),
+		Event::Status {
+			id: 1,
+			reply: false,
+			sd: true,
+			hd: false,
+			..
+		}
+	));
+	drop(sd);
+	assert!(matches!(
+		worker.next(),
+		Event::Status {
+			id: 1,
+			reply: false,
+			sd: false,
+			hd: false,
+			..
+		}
 	));
 }
 
@@ -483,8 +544,8 @@ fn gpu_video_reaches_the_worker() {
 	let in_flight = next();
 	render(&mut hd, in_flight, in_flight * STEP_US);
 	drop(hd);
-	// Nothing left covers hd, so nothing renders.
-	until("the sd camera to park", || !sd.wanted());
+	// Only SD is still covered. Unlimited bridges never send Status.
+	until("the sd camera to resume", || sd.wanted());
 	worker.send(Request::Demand {
 		id: 7,
 		renditions: 0b01,
@@ -580,7 +641,7 @@ fn gpu_video_reaches_the_worker() {
 }
 
 #[test]
-fn capacity_is_shared_between_streams_and_released_on_close_and_park() {
+fn demand_before_attach_reserves_nothing() {
 	let dir = tempfile::tempdir().unwrap();
 	let bridge = Bridge::start(
 		dir.path().join("bridge.sock"),
@@ -591,8 +652,7 @@ fn capacity_is_shared_between_streams_and_released_on_close_and_park() {
 	)
 	.unwrap();
 	let mut worker = Worker::connect(bridge.path());
-	// No attached GPU yet. Admission must already work and report the
-	// actual masks in Open order, even for reordered and HD-only streams.
+	// Open can precede the first camera, but cannot reserve a session.
 	for id in 1..=3 {
 		let mut tracks = renditions();
 		tracks.reverse();
@@ -613,12 +673,8 @@ fn capacity_is_shared_between_streams_and_released_on_close_and_park() {
 			"{event:?}"
 		);
 	};
-	demand(&mut worker, 1, 1, false, true);
-	demand(&mut worker, 3, 1, false, false); // no SD in Open
-	demand(&mut worker, 2, 3, true, false); // HD falls back to the same SD
-	demand(&mut worker, 2, 1, true, false);
-	worker.send(Request::Close { id: 1 });
-	demand(&mut worker, 2, 3, true, true);
-	demand(&mut worker, 2, 0, false, false);
-	demand(&mut worker, 3, 1, false, true);
+	for id in 1..=3 {
+		demand(&mut worker, id, 1, false, false);
+		worker.send(Request::Close { id });
+	}
 }
