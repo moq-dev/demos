@@ -150,7 +150,7 @@ h1 {
 }
 
 .featured > [url][paused] {
-	background: url("/posters/fleet.jpg") center / cover;
+	background: var(--poster) center / cover;
 }
 
 .featured > div {
@@ -284,13 +284,6 @@ h1 {
 	border-bottom: 1px solid var(--color-line);
 }
 
-.demo--stage moq-stage {
-	display: block;
-	aspect-ratio: auto;
-	height: calc(100svh - var(--bar) - 6rem);
-	min-height: 20rem;
-}
-
 .demo--fleet .stage,
 .demo--boy .stage {
 	padding: clamp(0.75rem, 2vw, 1.5rem) var(--gutter);
@@ -309,6 +302,12 @@ h1 {
 	min-width: 0;
 }
 
+/* A row of its own, since code wraps badly in a column. */
+.about > .embed {
+	grid-column: 1 / -1;
+	max-width: 44rem;
+}
+
 .about h2 {
 	margin-bottom: 0.6rem;
 	font-size: 1.05rem;
@@ -324,7 +323,7 @@ h1 {
 }
 
 .about pre {
-	margin: 0 0 0.6rem;
+	margin: 0.6rem 0;
 	padding: 0.75rem 1rem;
 	border: 1px solid var(--color-line);
 	border-radius: 0.5rem;
