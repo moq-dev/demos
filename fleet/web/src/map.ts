@@ -86,7 +86,7 @@ export class Yard {
 	constructor(effect: Effect) {
 		this.element.append(backdrop());
 		const visible = new Signal(false);
-		const observer = new IntersectionObserver(([entry]) => visible.set(entry.isIntersecting));
+		const observer = new IntersectionObserver((entries) => visible.set(entries[entries.length - 1].isIntersecting));
 		observer.observe(this.element);
 		effect.cleanup(() => observer.disconnect());
 		const hidden = new Signal(document.hidden);

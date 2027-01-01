@@ -3,14 +3,13 @@ import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { lend } from "../../../shared/test/lend.ts";
 import "../src/element.ts";
+import type { AgentKind, FleetStatus } from "../src/embed.ts";
 import yard from "../src/yard_layout.json";
 
 let snapshot: (driver: string | null) => void;
 export function spectate() {
 	snapshot("other-driver");
 }
-
-import type { AgentKind, FleetStatus } from "../src/embed.ts";
 
 /** Mount a fleet in a column `width` pixels wide, with an agent of `kind` first. */
 export function mount(width: number, kind: AgentKind, compact: boolean): void {
@@ -42,7 +41,7 @@ export function mount(width: number, kind: AgentKind, compact: boolean): void {
 				id,
 				kind: id.split("-")[0] as AgentKind,
 				cameras: [{ id: "front", video_state: i === 7 ? "unavailable" : i === 8 ? "sd_fallback" : "ok" }],
-				pose: { x, y, z, yaw: (i * Math.PI) / 4, pitch: 0, roll: 0, speed: 3 },
+				pose: { x: i === 3 ? -40.9 : x, y, z: i === 3 ? 28.9 : z, yaw: (i * Math.PI) / 4, pitch: 0, roll: 0, speed: 3 },
 				lease: {
 					mode: i === 3 ? "piloted" : "autonomous",
 					driver_id: i === 3 ? "visitor" : null,

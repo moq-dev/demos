@@ -6,17 +6,23 @@ import * as Watch from "@moq/watch";
 import { FleetControl } from "./controls.ts";
 import { type FleetStatus, FleetStatusSchema } from "./schemas.ts";
 
-// Keep the public wire decoder permissive. Only bounded, distinct path segments
-// from this fleet may select a camera, create controls or allocate DOM nodes.
+// Mirror the worker's single-component route check. Names are independent of kind.
+function segment(name: string) {
+	if (name.length > 255) return false;
+	try {
+		return Moq.Path.parts(Moq.Path.from(name)).length === 1;
+	} catch {
+		return false;
+	}
+}
+
 const viewerStatus = FleetStatusSchema.refine(
 	({ agents }) =>
-		agents.length <= 16 &&
 		new Set(agents.map((agent) => agent.id)).size === agents.length &&
 		agents.every(
-			({ id, kind, cameras, lease }) =>
-				/^(car|robot|drone)-?[0-9]{1,2}$/.exec(id)?.[1] === kind &&
-				cameras.length <= 16 &&
-				cameras.every((camera) => /^[A-Za-z0-9_-]{1,32}$/.test(camera.id)) &&
+			({ id, cameras, lease }) =>
+				segment(id) &&
+				cameras.every((camera) => segment(camera.id)) &&
 				(lease.mode === "piloted") === (lease.driver_id !== null),
 		),
 );
@@ -50,6 +56,7 @@ export class FleetController {
 	readonly #target = new Moq.Signals.Derived([this.rendition], (rendition) => ({ name: rendition }));
 	readonly #canvas = new Moq.Signals.Signal<HTMLCanvasElement | undefined>(undefined);
 	#controlAgent?: string;
+	#controlKind?: string;
 
 	constructor(props: FleetControllerProps) {
 		this.#connection = props.connection;
@@ -182,7 +189,12 @@ export class FleetController {
 						this.#display();
 					}
 				} catch {
-					if (!session.abort.aborted) this.message.set("Invalid fleet status");
+					if (!session.abort.aborted) {
+						this.status.set(undefined);
+						this.hovered.set(undefined);
+						this.#display();
+						this.message.set("Invalid fleet status");
+					}
 				}
 			});
 		});
@@ -198,7 +210,7 @@ export class FleetController {
 			return;
 		}
 		const current = this.control.peek();
-		if (current && this.#controlAgent === agent.id) return;
+		if (current && this.#controlAgent === agent.id && this.#controlKind === agent.kind) return;
 		if (current) {
 			current.close();
 			this.control.set(undefined);
@@ -211,6 +223,7 @@ export class FleetController {
 			kind: new Moq.Signals.Signal(agent.kind),
 		});
 		this.#controlAgent = agent.id;
+		this.#controlKind = agent.kind;
 		this.control.set(control);
 		this.#updateLease();
 	}

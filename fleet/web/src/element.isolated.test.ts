@@ -153,7 +153,8 @@ test("the map stays a named region of agent buttons in every status state", asyn
 	await publish(agent("car-1"));
 	await publishRaw({ version: "invalid" });
 	expect(find(".notice").textContent).toBe("Invalid fleet status");
-	expectMap("car car-1");
+	expectMap();
+	expect(find(".status").textContent).toBe("Invalid fleet status");
 });
 
 test("the element plays a lent connection and leaves it open", async () => {
@@ -524,7 +525,7 @@ test("spectating exposes only a safe pilot tag and jumps to a free camera of the
 	expect(el.shadowRoot?.innerHTML).not.toContain("secret-visitor");
 	expect(find(".marker .badge").textContent).toBe("Live pilot");
 	expect(find(".agent .pill").textContent).toBe("Live pilot");
-	expect(find(".marker.no-video").title).toContain("No video");
+	expect(find(".marker.no-video").getAttribute("aria-label")).toContain("No video");
 	expect(jump.disabled).toBe(false);
 	jump.click();
 	await settle();
@@ -539,10 +540,9 @@ test("unsupported IDs, malformed kinds, duplicated agents and unsafe camera name
 	for (const agents of [
 		[good, good],
 		[agent("../car-1")],
-		[{ ...good, kind: "robot" }],
+		[agent("x".repeat(256))],
 		[{ ...good, kind: "<svg>" }],
 		[{ ...good, cameras: [{ id: "../other", video_state: "ok" }] }],
-		Array.from({ length: 17 }, (_, i) => agent(`car-${i}`)),
 	]) {
 		const { el, publishRaw, find } = await fleet();
 		await publishRaw({
@@ -639,4 +639,52 @@ test("the map coalesces frames and parks when unchanged, hidden, offscreen or pa
 	el.paused = true;
 	await settle();
 	expect(pending.size).toBe(0);
+});
+
+test("worker names are independent of kind and only the DOM has a roster budget", async () => {
+	const { el, connection, publish, find } = await fleet();
+	const headless = new FleetController({ connection });
+	onTestFinished(() => headless.close());
+	const agents = [
+		agent("car1"),
+		{ ...agent("bot1"), kind: "robot" as const },
+		{ ...agent("fly1"), kind: "drone" as const },
+		...Array.from({ length: 63 }, (_, i) => agent(`custom ${i}`)),
+	];
+	await publish(...agents);
+	expect(headless.status.peek()?.agents).toEqual(agents);
+	expect(el.shadowRoot?.querySelectorAll(".marker")).toHaveLength(64);
+	find('[data-agent="bot1"]').click();
+	await settle();
+	expect(find(".identity .icon").dataset.icon).toBe("robot");
+	await publish(agent("bot1"));
+	expect(find(".identity .icon").dataset.icon).toBe("car");
+	expect(find(".marker .icon").dataset.icon).toBe("car");
+});
+
+test("compact map hover leaves camera demand alone, clicking selects, and malformed status clears stale controls", async () => {
+	const { el, publish, publishRaw, find, press, origin } = await fleet("compact");
+	scroll(el, true);
+	await settle();
+	await publish(agent("car1"), agent("car2"));
+	find("canvas").click();
+	await settle();
+	find(".map-toggle").click();
+	const marker = find('[data-marker="car2"]');
+	marker.dispatchEvent(new MouseEvent("mouseenter"));
+	await settle();
+	expect(marker.title).toContain("3.0 m/s");
+	expect(find(".identity").textContent).toBe("car1");
+	expect(find(".rendition").textContent).toBe("HD");
+	marker.click();
+	await settle();
+	expect(find(".fleet-map").hidden).toBe(true);
+	expect(find(".identity").textContent).toBe("car2");
+	const live = claims(origin, "car2");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	await publishRaw({ version: "invalid" });
+	expect(live.size).toBe(0);
+	expect(find(".status").textContent).toBe("Invalid fleet status");
 });

@@ -201,6 +201,18 @@ try {
 								.screenshot({ path: resolve(shots, `${what.replaceAll(/[ ,]+/g, "-")}-${suffix}.png`) });
 					};
 					await capture("auto");
+					if (!compact && !touch) {
+						for (const selector of [".marker.agent--spectator", ".agent.agent--spectator"]) {
+							const target = page.locator(selector);
+							await target.scrollIntoViewIfNeeded();
+							const before = await target.boundingBox();
+							await target.hover({ position: { x: 8, y: 4 } });
+							await page.locator(".spectating").waitFor();
+							assert.deepEqual(await target.boundingBox(), before, `${what}: preview moved ${selector}`);
+							await page.mouse.move(0, 0);
+							await page.locator(".spectating").waitFor({ state: "hidden" });
+						}
+					}
 					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
 					const canvas = page.locator(".fleet-pov > canvas");
 					await canvas.focus();
@@ -231,7 +243,8 @@ try {
 					const yard = await page.locator(".yard").boundingBox();
 					assert(yard && Math.abs(yard.width / yard.height - 1.4) < 0.01, what);
 					const cropped = await page.locator(".yard").evaluate((yard) => {
-						const area = yard.getBoundingClientRect();
+						const area = yard.closest(".fleet-map")?.getBoundingClientRect();
+						if (!area) return true;
 						return [...yard.querySelectorAll(".marker,.badge:not(:empty)")].some((marker) => {
 							const box = marker.getBoundingClientRect();
 							return box.left < area.left || box.right > area.right || box.top < area.top || box.bottom > area.bottom;
@@ -256,6 +269,16 @@ try {
 
 					await pill.press("Escape");
 					await panel.waitFor({ state: "detached" });
+					if (touch && compact) {
+						await page.locator(".map-toggle").click();
+						const edge = page.locator(".marker").nth(3);
+						const box = await edge.boundingBox();
+						assert(box);
+						// A tap just outside the silhouette still selects the closest centre.
+						await page.touchscreen.tap(box.x + box.width / 2 + 17, box.y + box.height / 2);
+						await page.locator(".yard").waitFor({ state: "hidden" });
+						assert.equal(await page.locator(".identity").textContent(), await edge.getAttribute("data-marker"));
+					}
 				}
 		await context.close();
 	}

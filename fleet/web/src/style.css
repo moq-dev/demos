@@ -176,7 +176,6 @@ button:focus-visible {
 	order: -1;
 	padding: 12px;
 }
-.identity-line,
 .telemetry,
 .spectating,
 .hints {
@@ -186,6 +185,7 @@ button:focus-visible {
 	gap: 6px 10px;
 }
 .identity {
+	min-width: 0;
 	color: var(--_ink);
 	font: 700 17px / 1.4 var(--_font-display);
 }
@@ -195,6 +195,7 @@ button:focus-visible {
 	height: 22px;
 }
 .vehicle {
+	flex-shrink: 0;
 	color: var(--_ink-3);
 	font-size: 14px;
 }
@@ -266,7 +267,7 @@ button:focus-visible {
 	border-color: var(--_accent);
 }
 .hints {
-	padding: 0 10px 10px;
+	padding: 4px 10px;
 	gap: 8px 16px;
 	color: var(--_ink-3);
 	font-size: 12px;
@@ -299,10 +300,13 @@ kbd.held {
 	margin-left: auto;
 	color: var(--_ink-3);
 }
+.fleet-map {
+	overflow: hidden;
+}
 .yard {
 	position: relative;
 	container-type: inline-size;
-	overflow: hidden;
+	margin: 4px 16px 16px;
 	border-radius: 0 0 13px 13px;
 	background-color: var(--_bg);
 	background-image:
@@ -473,8 +477,12 @@ kbd.held {
 .agent .icon {
 	color: var(--kind);
 }
-.agent strong {
+bdi {
+	min-width: 0;
+	font-weight: 700;
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .agent[aria-pressed="true"] {
 	border-color: var(--kind);
@@ -487,6 +495,26 @@ kbd.held {
 	text-align: right;
 }
 
+/* Previewing another kind or a live driver must not move the target under the pointer. */
+@media (pointer: fine) {
+	:host(:not([compact])) .guidance {
+		display: grid;
+		align-content: center;
+		min-height: 52px;
+		order: 2;
+	}
+	@container embed (max-width: 576px) {
+		:host(:not([compact])) .guidance {
+			min-height: 88px;
+		}
+	}
+	@container embed (max-width: 576px) or (951px <= width < 1100px) {
+		:host(:not([compact])) .telemetry {
+			min-height: 52px;
+			align-content: center;
+		}
+	}
+}
 @container embed (max-width: 950px) {
 	.board {
 		grid-template-columns: minmax(0, 1fr);
@@ -574,7 +602,8 @@ kbd.held {
 	justify-content: center;
 }
 :host([compact]) .yard {
-	width: min(140cqh, 100cqw - 68px);
+	margin: 12px;
+	width: min(140cqh - 34px, 100cqw - 92px);
 	border-radius: 8px;
 }
 :host([compact]) .summary {
@@ -631,7 +660,12 @@ kbd.held {
 	margin: 0;
 }
 @container embed (max-width: 650px) {
-	:host([compact]) :is(.vehicle, .telemetry, .hints) {
+	:host([compact]) :is(.vehicle, .hints) {
+		display: none;
+	}
+}
+@container embed (max-width: 510px) {
+	:host([compact]) .telemetry {
 		display: none;
 	}
 }

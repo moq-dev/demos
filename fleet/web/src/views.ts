@@ -39,7 +39,7 @@ export class PovView {
 		});
 		this.element.append(canvas);
 		controller.setCanvas(canvas);
-		const id = create("span");
+		const id = create("bdi");
 		const identity = create("strong", { className: "identity" });
 		const label = create("span", { className: "vehicle" });
 		const statusPill = create("span", { className: "status" });
@@ -128,6 +128,7 @@ export class PovView {
 					video: player.video.out.stats.peek(),
 					delay: player.sync.out.delay.peek(),
 					extra: {
+						"Yard capacity": capacity?.degraded ? "Limited" : undefined,
 						Rendition: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase(),
 						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
 						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
@@ -152,10 +153,9 @@ export class PovView {
 		}
 		this.element.append(
 			hud,
-			banner,
 			create("div", { className: "fleet-tools" }, controls, switcher, toggle, network.element),
 			touchHost,
-			hints.element,
+			create("div", { className: "guidance" }, banner, hints.element),
 		);
 		const touchButton = (label: string, value: TouchControl, group: string) => {
 			const button = create("button", {
@@ -250,16 +250,7 @@ export class PovView {
 									: "Select camera",
 			);
 			if (header.dataset.state !== state) header.dataset.state = state ?? "";
-			update(
-				warning,
-				camera === "unavailable"
-					? "No video"
-					: camera === "sd_fallback"
-						? "SD fallback"
-						: status?.capacity.degraded
-							? "HD limited"
-							: "",
-			);
+			update(warning, camera === "unavailable" ? "No video" : camera === "sd_fallback" ? "SD fallback" : "");
 			if (banner.hidden === watching) banner.hidden = !watching;
 			if (watching) {
 				update(tag, `Spectating live driver · ${pilotTag(agent?.lease.driver_id ?? "")}`);

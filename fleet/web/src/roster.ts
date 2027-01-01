@@ -66,37 +66,74 @@ export class MapView {
 				"button",
 				{ type: "button", dataset: { agent: id }, attributes: { "aria-label": `${kind} ${id}` } },
 				icon(kind),
-				create("strong", {}, id),
+				create("bdi", {}, id),
 				pill,
 				metric,
 				camera,
 			);
 			const badge = create("span", { className: "badge" });
 			const marker = create("button", { type: "button", dataset: { marker: id, kind } }, icon(kind), badge);
+			const item = { button, pill, metric, camera, marker, badge, kind, title: "" };
 			for (const target of [button, marker]) {
 				target.onclick = () => {
 					controller.setFocused(id);
 					if (compact) show(false);
 					else controller.focusCanvas();
 				};
-				target.onmouseenter = () => controller.setHovered(id);
-				target.onmouseleave = () => controller.setHovered(undefined);
+				target.onmouseenter = () => {
+					target.title = item.title;
+					// The compact map covers the camera. Don't consume a preview stream behind it.
+					if (!compact) controller.setHovered(id);
+				};
+				if (!compact) target.onmouseleave = () => controller.setHovered(undefined);
 			}
 			list.append(button);
 			yard.element.append(marker);
-			return { button, pill, metric, camera, marker, badge };
+			return item;
 		};
 		const entries = new Map<string, ReturnType<typeof entry>>();
+		// On small touch maps use the closest centre within a 44 px target, even
+		// when another marker at a different altitude is painted on top.
+		yard.element.addEventListener(
+			"click",
+			(event) => {
+				if (event.pointerType !== "touch") return;
+				let nearest: HTMLButtonElement | undefined;
+				let radius = 22;
+				for (const { marker } of entries.values()) {
+					const rect = marker.getBoundingClientRect();
+					const distance = Math.hypot(
+						event.clientX - rect.left - rect.width / 2,
+						event.clientY - rect.top - rect.height / 2,
+					);
+					if (distance < radius) {
+						nearest = marker;
+						radius = distance;
+					}
+				}
+				if (nearest) {
+					event.stopPropagation();
+					nearest.click();
+				}
+			},
+			{ capture: true },
+		);
 		effect.run((inner) => {
 			const agents = inner.get(controller.status)?.agents ?? [];
 			const live = new Set<string>();
 			const selected = inner.get(filter);
 			let pilots = 0;
-			for (const agent of agents) {
+			// Bound DOM work for custom fleets without restricting the headless controller.
+			for (const agent of agents.slice(0, 64)) {
 				const { id, kind, pose } = agent;
 				live.add(id);
 				// Retain buttons across snapshots, including between pointerdown and click.
 				let item = entries.get(id);
+				if (item && item.kind !== kind) {
+					item.button.remove();
+					yard.remove(item.marker);
+					item = undefined;
+				}
 				if (!item) {
 					item = entry(id, kind);
 					entries.set(id, item);
@@ -109,7 +146,7 @@ export class MapView {
 				const altitude = measurement(pose.y, "m");
 				const available = video(agent);
 				const cue = available === "unavailable" ? "No video" : available === "sd_fallback" ? "SD fallback" : "";
-				const title = [`${id} · ${kind}`, speed, kind === "drone" && altitude, label, cue].filter(Boolean).join(" · ");
+				item.title = [`${id} · ${kind}`, speed, kind === "drone" && altitude, label, cue].filter(Boolean).join(" · ");
 				const active = inner.get(controller.displayed) === id;
 				const hidden = selected !== undefined && selected !== kind;
 				if (button.hidden !== hidden) button.hidden = hidden;
@@ -122,11 +159,8 @@ export class MapView {
 					button.setAttribute("aria-pressed", String(active));
 					marker.setAttribute("aria-pressed", String(active));
 				}
-				if (button.title !== title) {
-					button.title = title;
-					marker.title = title;
-					marker.setAttribute("aria-label", title);
-				}
+				const name = [id, kind, label, cue].filter(Boolean).join(" · ");
+				if (marker.getAttribute("aria-label") !== name) marker.setAttribute("aria-label", name);
 				update(pill, label);
 				update(metric, kind === "drone" ? `↑ ${altitude}` : speed);
 				update(camera, cue);
