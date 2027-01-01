@@ -1,0 +1,86 @@
+{
+	"bounds": { "minX": -42, "maxX": 42, "minZ": -30, "maxZ": 30, "floor": 0, "ceiling": 21 },
+	"wall": { "height": 3, "thickness": 0.4 },
+	"apron": { "size": [76, 0.04, 10], "center": [0, 0.015, -16] },
+	"boxes": [
+		{ "kind": "warehouse", "size": [30, 8.5, 0.55], "centers": [[22, 4.25, -25]] },
+		{ "kind": "roof", "size": [30.5, 0.7, 14], "centers": [[22, 8.85, -18]] },
+		{
+			"kind": "door",
+			"size": [4.5, 4.2, 0.18],
+			"centers": [[11, 2.1, -24.64], [17, 2.1, -24.64], [23, 2.1, -24.64], [29, 2.1, -24.64]]
+		},
+		{
+			"kind": "bumper",
+			"size": [4.1, 0.14, 0.5],
+			"centers": [[11, 0.2, -23.9], [17, 0.2, -23.9], [23, 0.2, -23.9], [29, 0.2, -23.9]]
+		},
+		{
+			"kind": "dock",
+			"size": [4.8, 0.21, 3.2],
+			"centers": [[11, 0.105, -22.5], [17, 0.105, -22.5], [23, 0.105, -22.5], [29, 0.105, -22.5]]
+		},
+		{
+			"kind": "container",
+			"size": [5.4, 2.45, 2.35],
+			"centers": [
+				[-32, 1.225, -22],
+				[-26, 1.225, -22],
+				[-20, 1.225, -22],
+				[-32, 1.225, -17],
+				[-26, 1.225, -17],
+				[-20, 1.225, -17]
+			]
+		},
+		{
+			"kind": "pallet",
+			"size": [1.2, 0.16, 1.1],
+			"centers": [[-2, 0.08, 21], [2, 0.08, 21], [-2, 0.08, 2], [2, 0.08, 2]]
+		},
+		{
+			"kind": "crate",
+			"size": [1.05, 0.55, 0.95],
+			"centers": [[-2, 0.435, 21], [2, 0.435, 21], [-2, 0.435, 2], [2, 0.435, 2]]
+		}
+	],
+	"posts": [
+		{
+			"kind": "bollard",
+			"radius": 0.18,
+			"height": 1.22,
+			"z": 16,
+			"xs": [-34, -30, -26, -22, -18, -14, -10, -6, -2, 2, 6, 10, 14, 18, 22, 26, 30, 34]
+		},
+		{ "kind": "pole", "radius": 0.12, "height": 9, "z": 2, "xs": [-20, -8, 8, 20] }
+	],
+	"lanes": {
+		"outer": { "rect": [-35, -9, 35, 14], "radius": 7 },
+		"inner": { "rect": [-28, -3, 28, 8], "radius": 5 },
+		"westBay": { "rect": [7, -19, 19, -13], "radius": 2, "stopX": 16 },
+		"eastBay": { "rect": [22, -19, 35, -13], "radius": 2, "stopX": 29 },
+		"freight": { "rect": [-13, -20, 3, -13], "radius": 2, "stopX": -4 },
+		"westAisle": { "rect": [-33, 19, -6, 26], "radius": 2, "stopX": -16 },
+		"eastAisle": { "rect": [6, 19, 33, 26], "radius": 2, "stopX": 22 },
+		"low": { "rect": [-25, -10, 25, 12], "radius": 6 },
+		"high": { "rect": [-32, -21, 32, 22], "radius": 9 },
+		"central": { "rect": [-17, -13, 17, 14], "radius": 7 }
+	},
+	"agents": {
+		"car-01": { "home": [-20, 0.55, -9], "lane": "outer" },
+		"car-02": { "home": [23, 0.55, -9], "lane": "outer" },
+		"car-03": { "home": [20, 0.55, 14], "lane": "outer" },
+		"car-04": { "home": [-23, 0.55, 14], "lane": "outer" },
+		"car-05": { "home": [-12, 0.55, -3], "lane": "inner" },
+		"car-06": { "home": [12, 0.55, 8], "lane": "inner" },
+		"robot-01": { "home": [10, 0.46, -19], "lane": "westBay" },
+		"robot-02": { "home": [25, 0.46, -19], "lane": "eastBay" },
+		"robot-03": { "home": [-10, 0.46, -20], "lane": "freight" },
+		"robot-04": { "home": [-29, 0.46, 19], "lane": "westAisle" },
+		"robot-05": { "home": [10, 0.46, 19], "lane": "eastAisle" },
+		"drone-01": { "home": [-16, 6, -10], "lane": "low" },
+		"drone-02": { "home": [16, 10.5, 22], "lane": "high" },
+		"drone-03": { "home": [0, 13, -13], "lane": "central" },
+		"drone-04": { "home": [0, 15.5, 12], "lane": "low" },
+		"drone-05": { "home": [-16, 18, -21], "lane": "high" }
+	}
+}

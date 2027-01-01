@@ -37,7 +37,7 @@
 		"check": "tsc --noEmit",
 		"test": "bun test --only-failures --path-ignore-patterns='**/*.isolated.test.*' && bun test --only-failures --isolate .isolated.test.",
 		"smoke": "bun run smoke.ts",
-		"build:pkg": "bun ../../shared/package.ts",
+		"build:pkg": "bun ../../shared/package.ts && cp src/yard_layout.json pkg/src/ && chmod 644 pkg/src/yard_layout.json",
 		"release": "bun ../../shared/release.ts"
 	},
 	"dependencies": {

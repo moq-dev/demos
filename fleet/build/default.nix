@@ -121,7 +121,7 @@ let
       HOME=$(mktemp -d)
       export FLEET_IPC_FIXTURE=${../fixtures/ipc.json}
       export HOME FLEET_SIM_SOCKET="$HOME/fleet/sim.sock"
-      exec timeout 120 ${lib.getExe fleet-godot} --headless --path ${fleet-sim} --script tests/sanity.gd
+      exec timeout 120 ${lib.getExe fleet-godot} --headless --fixed-fps 30 --path ${fleet-sim} --script tests/sanity.gd
     '';
   };
 
@@ -151,6 +151,8 @@ let
         root = ../sim;
         fileset = lib.fileset.unions [
           ../sim/fleet_simulator.gd
+          ../sim/yard_layout.json
+          ../sim/patrol.gd
           ../sim/main.tscn
           ../sim/project.godot
           ../sim/tests/sanity.gd

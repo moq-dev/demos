@@ -42,10 +42,6 @@ Verification when executing:
 
 - linux - `just fleet-smoke` requires a Linux GPU host to verify the updated browser selectors and remote-smoke helpers end-to-end
 
-## Required
-
-- [Add Fleet yard collisions, smooth physics, chase cameras, and calm routes](/quest/m2/fleet-physics-collision-and-autonomy.md) - provides the shared `yard_layout.json` coordinates for the 2D MoQ minimap
-
 ## Related
 
 - [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - supplies the calibrated orthographic yard map image (minimap works with its vector layer before or alongside it)

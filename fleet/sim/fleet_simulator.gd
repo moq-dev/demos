@@ -8,11 +8,14 @@ const STEP := 1.0 / SIM_HZ
 const MAX_AGENTS := 24
 const IPC_MAX_LINE := 256 * 1024
 const DEFAULT_SOCKET := "fleet-sim/sim.sock"
-const DEFAULT_BOUNDS := AABB(Vector3(-42.0, -0.2, -30.0), Vector3(84.0, 22.0, 60.0))
-const CAR_SPEED := 6.0
-const ROBOT_SPEED := 2.8
+const Patrol = preload("res://patrol.gd")
+const CAR_SPEED := 5.5
+const MAX_STEER := 0.53
+const WHEELBASE := 1.35
+const ROBOT_SPEED := 2.5
 const DRONE_SPEED := 4.5
 
+var layout: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://yard_layout.json"))
 var socket_path := ""
 var bridge_socket := ""
 var bridge_backend := "vulkan"
@@ -161,76 +164,98 @@ func _cylinder(parent: Node3D, radius: float, height: float, at: Vector3, materi
     mesh.radial_segments = 16
     return _mesh_instance(parent, mesh, at, material, name)
 
+func _vector(values: Array) -> Vector3:
+    return Vector3(values[0], values[1], values[2])
+
+func _solid(parent: Node3D, mesh: MeshInstance3D, shape: Shape3D) -> void:
+    var body := StaticBody3D.new()
+    body.name = mesh.name + " collision"
+    var collision := CollisionShape3D.new()
+    collision.shape = shape
+    body.position = mesh.position
+    body.add_child(collision)
+    parent.add_child(body)
+
+func _solid_box(yard: Node3D, size: Vector3, at: Vector3, material: Material, kind: String) -> void:
+    var shape := BoxShape3D.new()
+    shape.size = size
+    _solid(yard, _box(yard, size, at, material, kind), shape)
+
 func _build_yard() -> void:
     var yard := Node3D.new()
     yard.name = "UrbanWarehouseYard"
     add_child(yard)
-    var asphalt := _pbr("asphalt", Color("#252c31"), 0.05, 0.88)
     var concrete := _pbr("concrete", Color("#7b8587"), 0.0, 0.74)
-    var warehouse := _pbr("warehouse cladding", Color("#65727b"), 0.28, 0.42)
-    var roof := _pbr("roof steel", Color("#30383e"), 0.72, 0.31)
+    var steel := _pbr("roof steel", Color("#30383e"), 0.72, 0.31)
     var yellow := _pbr("safety yellow", Color("#f3b523"), 0.1, 0.38)
-    var white := _pbr("lane paint", Color("#e8e2cc"), 0.0, 0.36)
-    var red := _pbr("warning red", Color("#c74231"), 0.18, 0.38)
     var wood := _pbr("pallet wood", Color("#9e7048"), 0.0, 0.65)
-    var glass := _pbr("warehouse windows", Color("#226179"), 0.45, 0.18)
+    var materials := {
+        "warehouse": _pbr("warehouse cladding", Color("#65727b"), 0.28, 0.42),
+        "roof": steel, "door": steel, "bumper": yellow, "dock": concrete, "pallet": wood, "crate": wood
+    }
+    var b: Dictionary = layout.bounds
+    var width: float = b.maxX - b.minX
+    var depth: float = b.maxZ - b.minZ
+    var center := Vector3(b.minX + width / 2, b.floor, b.minZ + depth / 2)
+    _box(yard, Vector3(width, 0.22, depth), center - Vector3.UP * 0.11, _pbr("asphalt", Color("#252c31"), 0.05, 0.88), "asphalt yard")
+    _box(yard, _vector(layout.apron.size), _vector(layout.apron.center), concrete, "loading apron")
+    # The airspace boundary continues vertically above the visible concrete barrier.
+    var t: float = layout.wall.thickness
+    var h: float = layout.wall.height
+    for axis in [Vector3.RIGHT, Vector3.BACK]:
+        var size := Vector3(t, h, depth) if axis == Vector3.RIGHT else Vector3(width, h, t)
+        for signum in [-1, 1]:
+            var distance := (width if axis == Vector3.RIGHT else depth) / 2 + t / 2
+            var at: Vector3 = center + axis * distance * signum
+            var wall := _box(yard, size, at + Vector3.UP * h / 2, concrete, "perimeter")
+            var shape := BoxShape3D.new()
+            shape.size = Vector3(size.x, 2 * b.ceiling, size.z)
+            _solid(yard, wall, shape)
 
-    _box(yard, Vector3(76, 0.22, 54), Vector3(0, -0.11, 0), asphalt, "asphalt yard")
-    _box(yard, Vector3(76, 0.04, 10), Vector3(0, 0.015, -16), concrete, "loading apron")
-    for x in range(-36, 37, 6):
-        _box(yard, Vector3(2.8, 0.025, 0.16), Vector3(x, 0.13, -4.0), white, "road lane marking")
-        _box(yard, Vector3(2.8, 0.025, 0.16), Vector3(x, 0.13, 4.0), white, "road lane marking")
-    for z in range(-14, 15, 5):
-        _box(yard, Vector3(0.15, 0.028, 2.2), Vector3(-12.0, 0.14, z), yellow, "robot lane marking")
-        _box(yard, Vector3(0.15, 0.028, 2.2), Vector3(12.0, 0.14, z), yellow, "robot lane marking")
+    for group in layout.boxes:
+        var size := _vector(group.size)
+        for point in group.centers:
+            var at := _vector(point)
+            if group.kind == "container":
+                var i := int(at.x / 6) % 3
+                var paint := _pbr("container%d" % i, Color.from_hsv(0.52 - i * 0.035, 0.56, 0.5), 0.34, 0.47)
+                _solid_box(yard, size, at, paint, group.kind)
+                for rib in range(-2, 3):
+                    _box(yard, Vector3(0.035, size.y * 0.9, size.z + 0.01), at + Vector3.RIGHT * rib, steel, "container rib")
+            else:
+                _solid_box(yard, size, at, materials[group.kind], group.kind)
+    for post in layout.posts:
+        for x in post.xs:
+            var at := Vector3(x, post.height / 2, post.z)
+            var shape := CylinderShape3D.new()
+            shape.height = post.height
+            shape.radius = post.radius
+            var pole: bool = post.kind == "pole"
+            _solid(yard, _cylinder(yard, post.radius, post.height, at, steel if pole else yellow, post.kind), shape)
+            if not pole:
+                _cylinder(yard, post.radius + 0.001, 0.2, Vector3(x, post.height - 0.1, post.z), _pbr("red", Color("#c74231")), "bollard cap")
+                continue
+            var lamp := OmniLight3D.new()
+            lamp.name = "yard sodium light"
+            lamp.position = Vector3(x, post.height - 0.3, post.z)
+            lamp.light_color = Color("#ffd18c")
+            lamp.light_energy = 5.0
+            lamp.omni_range = 18.0
+            # The sun supplies contact shadows. Avoid four extra shadow passes per moving view.
+            lamp.shadow_enabled = false
+            yard.add_child(lamp)
 
-    # Warehouse shell, loading bays and translucent windows.
-    _box(yard, Vector3(30, 8.5, 0.55), Vector3(22, 4.25, -25), warehouse, "warehouse facade")
-    _box(yard, Vector3(30.5, 0.7, 14), Vector3(22, 8.85, -18), roof, "warehouse roof")
-    _box(yard, Vector3(0.8, 2.5, 0.08), Vector3(10, 3.0, -24.68), glass, "warehouse window")
-    _box(yard, Vector3(0.8, 2.5, 0.08), Vector3(15, 3.0, -24.68), glass, "warehouse window")
-    _box(yard, Vector3(0.8, 2.5, 0.08), Vector3(20, 3.0, -24.68), glass, "warehouse window")
-    for x in [11.0, 17.0, 23.0, 29.0]:
-        _box(yard, Vector3(4.5, 4.2, 0.18), Vector3(x, 2.1, -24.64), roof, "loading bay door")
-        _box(yard, Vector3(4.1, 0.14, 0.5), Vector3(x, 0.2, -23.9), yellow, "dock bumper")
-        _box(yard, Vector3(4.8, 0.18, 3.2), Vector3(x, 0.12, -22.5), concrete, "dock platform")
-
-    # Shipping containers, pallets, barriers and safety signs give the yard scale.
-    for i in 6:
-        var x := -32.0 + float(i % 3) * 6.0
-        var z := -22.0 + float(i / 3) * 5.0
-        _box(yard, Vector3(5.4, 2.45, 2.35), Vector3(x, 1.23, z), _pbr("container%d" % (i % 3), Color.from_hsv(0.52 + i * 0.035, 0.56, 0.5), 0.34, 0.47), "shipping container")
-        for rib in range(-2, 3):
-            _box(yard, Vector3(0.035, 2.15, 2.38), Vector3(x + rib * 1.0, 1.23, z - 1.2), roof, "container rib")
-    for x in [-7.0, -2.5, 2.0, 6.5]:
-        _box(yard, Vector3(1.2, 0.16, 1.1), Vector3(x, 0.25, 17.0), wood, "pallet")
-        _box(yard, Vector3(1.05, 0.55, 0.95), Vector3(x, 0.6, 17.0), wood, "cargo crate")
-    for x in range(-34, 35, 4):
-        _cylinder(yard, 0.14, 1.1, Vector3(x, 0.55, 11.0), yellow, "bollard")
-        _cylinder(yard, 0.18, 0.2, Vector3(x, 1.12, 11.0), red, "bollard cap")
-
-    # Area lights produce readable PBR specular highlights at night and in captures.
-    for x in [-28.0, -8.0, 12.0, 32.0]:
-        var pole := _cylinder(yard, 0.12, 9.0, Vector3(x, 4.5, 8.0), roof, "yard light pole")
-        var lamp := OmniLight3D.new()
-        lamp.name = "yard sodium light"
-        lamp.position = Vector3(x, 8.7, 8.0)
-        lamp.light_color = Color("#ffd18c")
-        lamp.light_energy = 5.0
-        lamp.omni_range = 18.0
-        lamp.shadow_enabled = true
-        yard.add_child(lamp)
-
-    # Static collision keeps autonomous vehicles from driving through the apron.
-    var body := StaticBody3D.new()
-    body.name = "warehouse collision"
-    var shape := CollisionShape3D.new()
-    var box_shape := BoxShape3D.new()
-    box_shape.size = Vector3(30, 8.5, 0.55)
-    shape.shape = box_shape
-    shape.position = Vector3(22, 4.25, -25)
-    body.add_child(shape)
-    add_child(body)
+func _mark_lane(path: Curve3D, car: bool) -> void:
+    var paint: Material = _pbr("lane paint", Color("#e8e2cc")) if car else _materials["safety yellow"]
+    var spacing := 6 if car else 4
+    for offset in range(0, int(path.get_baked_length()) - 2, spacing):
+        var start := path.sample_baked(offset)
+        var end := path.sample_baked(offset + spacing * 0.45)
+        var center := (start + end) / 2
+        center.y = 0.045
+        var dash := _box(self, Vector3(0.12, 0.01, start.distance_to(end)), center, paint, "lane")
+        dash.rotation.y = atan2(end.x - start.x, end.z - start.z)
+        dash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 0.0) -> Node3D:
     # GLTFDocument keeps headless/server builds independent of editor import caches.
@@ -279,76 +304,78 @@ func _fallback_visual(parent: Node3D, path: String) -> Node3D:
             wheel.rotation_degrees = Vector3(90, 0, 0)
     return fallback
 
-func _route(points: Array[Vector3]) -> Array[Vector3]:
-    return points
-
 func _build_agents() -> void:
-    var car_routes := [
-        _route([Vector3(-34, 0.55, -4), Vector3(34, 0.55, -4), Vector3(34, 0.55, 4), Vector3(-34, 0.55, 4)]),
-        _route([Vector3(-30, 0.55, 6), Vector3(30, 0.55, 6), Vector3(30, 0.55, 10), Vector3(-30, 0.55, 10)]),
-        _route([Vector3(-24, 0.55, -4), Vector3(24, 0.55, -4), Vector3(24, 0.55, 4), Vector3(-24, 0.55, 4)]),
-        _route([Vector3(16, 0.55, 4), Vector3(-16, 0.55, 4), Vector3(-16, 0.55, -4), Vector3(16, 0.55, -4)]),
-        _route([Vector3(-5, 0.55, -4), Vector3(5, 0.55, -4), Vector3(5, 0.55, 4), Vector3(-5, 0.55, 4)]),
-        _route([Vector3(29, 0.55, -4), Vector3(29, 0.55, 4), Vector3(-29, 0.55, 4), Vector3(-29, 0.55, -4)])
-    ]
-    for index in car_routes.size():
-        _spawn_agent("car-%02d" % (index + 1), "car", car_routes[index][0] + Vector3(0, 0.0, float(index) * 0.4), car_routes[index], "res://assets/vehicle_cesium_milk_truck.glb", 0.42, PI)
+    var marked := {}
+    for id in layout.agents:
+        var spec: Dictionary = layout.agents[id]
+        var kind: String = id.get_slice("-", 0)
+        var at := _vector(spec.home)
+        var patrol := Patrol.new(layout.lanes[spec.lane], at.y)
+        if kind != "drone" and not marked.has(spec.lane):
+            _mark_lane(patrol.path, kind == "car")
+            marked[spec.lane] = true
+        _spawn_agent(id, kind, at, patrol)
 
-    var robot_routes := [
-        _route([Vector3(-15, 0.46, -18), Vector3(-15, 0.46, 15), Vector3(-9, 0.46, 15), Vector3(-9, 0.46, -18)]),
-        _route([Vector3(-5, 0.46, -18), Vector3(-5, 0.46, 15), Vector3(3, 0.46, 15), Vector3(3, 0.46, -18)]),
-        _route([Vector3(9, 0.46, 15), Vector3(9, 0.46, -18), Vector3(15, 0.46, -18), Vector3(15, 0.46, 15)]),
-        _route([Vector3(20, 0.46, 15), Vector3(20, 0.46, -18), Vector3(28, 0.46, -18), Vector3(28, 0.46, 15)]),
-        _route([Vector3(-4, 0.46, 15), Vector3(28, 0.46, 15), Vector3(28, 0.46, 20), Vector3(-4, 0.46, 20)])
-    ]
-    for index in robot_routes.size():
-        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_amr.glb", 1.0, PI / 2.0)
-
-    var drone_routes := [
-        _route([Vector3(-24, 6.0, -13), Vector3(24, 7.0, -13), Vector3(24, 8.0, 13), Vector3(-24, 7.0, 13)]),
-        _route([Vector3(-15, 9.0, 12), Vector3(15, 8.0, 12), Vector3(15, 10.0, -12), Vector3(-15, 8.0, -12)]),
-        _route([Vector3(0, 12.0, -18), Vector3(30, 10.0, 0), Vector3(0, 11.0, 18), Vector3(-30, 10.0, 0)]),
-        _route([Vector3(-30, 5.0, 0), Vector3(-18, 11.0, 18), Vector3(18, 11.0, 18), Vector3(30, 5.0, 0)]),
-        _route([Vector3(0, 7.0, 0), Vector3(0, 13.0, -20), Vector3(25, 9.0, 0), Vector3(0, 13.0, 20)])
-    ]
-    for index in drone_routes.size():
-        _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_aerometric.glb", 3.0, PI)
-
-func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], asset: String, visual_scale: float, yaw_correction := 0.0) -> void:
+func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void:
     var body := CharacterBody3D.new()
     body.name = id
     body.position = at
-    if route.size() > 1:
-        var initial_direction := (route[1] - at).normalized()
-        body.rotation.y = atan2(-initial_direction.x, -initial_direction.z)
-    body.collision_layer = 1
-    body.collision_mask = 1
+    var direction := patrol.ahead(at, 0.5) - at
+    body.rotation.y = atan2(-direction.x, -direction.z)
+    body.safe_margin = 0.02
+    body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
     var collision := CollisionShape3D.new()
+    var asset: String
+    var visual_scale := 1.0
+    var correction := PI
+    # Bounds in body space, including the AMR wheels and spinning rotor tips.
     if kind == "drone":
-        var sphere := SphereShape3D.new()
-        sphere.radius = 0.55
-        collision.shape = sphere
+        asset = "res://assets/quadcopter_aerometric.glb"
+        visual_scale = 3.0
+        var disk := CylinderShape3D.new()
+        disk.radius = 1.1
+        disk.height = 0.8
+        collision.shape = disk
+        collision.position.y = 0.25
     else:
-        var capsule := CapsuleShape3D.new()
-        capsule.radius = 0.52 if kind == "car" else 0.48
-        capsule.height = 1.25 if kind == "car" else 0.85
-        collision.shape = capsule
-    collision.position.y = 0.55
+        var box := BoxShape3D.new()
+        if kind == "car":
+            asset = "res://assets/vehicle_cesium_milk_truck.glb"
+            visual_scale = 0.42
+            box.size = Vector3(1.2, 1.14, 2.08)
+        else:
+            asset = "res://assets/robot_amr.glb"
+            correction = PI / 2
+            box.size = Vector3(1.36, 1.32, 1.52)
+        collision.shape = box
+        collision.position.y = box.size.y / 2 - at.y
     body.add_child(collision)
-    var visual := _load_visual(asset, body, visual_scale, yaw_correction)
+    var chassis := Node3D.new()
+    body.add_child(chassis)
+    var visual := _load_visual(asset, chassis, visual_scale, correction)
+    var light := _pbr("pilot", Color.CYAN)
+    light.emission_enabled = true
+    light.emission = Color.CYAN
+    light.emission_energy_multiplier = 5
+    var beacon := _cylinder(chassis, 0.23, 0.13, Vector3.UP * (0.98 if kind == "robot" else 0.73), light, "pilot")
+    beacon.visible = false
     add_child(body)
-    var camera := _make_agent_camera(body, id, kind)
+    var camera := _make_agent_camera(id)
     var rotor_nodes: Array[Node] = []
     for node in visual.find_children("ROTOR_*", "Node3D", true, false):
         rotor_nodes.append(node)
+    var query := PhysicsShapeQueryParameters3D.new()
+    query.shape = collision.shape
+    query.exclude = [body.get_rid()]
     agents.append({
-        "id": id, "kind": kind, "body": body, "home": at, "home_rotation": body.rotation, "route": route, "route_index": 0,
-        "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes,
-        "teleop": false, "control": {}, "cmd_seq": null,
-        "stuck": 0.0, "last_progress": at, "last_yaw": 0.0, "respawns": 0
+        "id": id, "kind": kind, "body": body, "home": at, "patrol": patrol,
+        "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes, "collision": collision,
+        "chassis": chassis, "beacon": beacon, "query": query, "arm": Vector3.ZERO,
+        "teleop": false, "control": {}, "cmd_seq": null, "speed": 0.0, "steer": 0.0, "yaw_rate": 0.0,
+        "stuck": 0.0, "last_progress": at, "respawns": 0
     })
 
-func _make_agent_camera(body: Node3D, id: String, kind: String) -> Dictionary:
+func _make_agent_camera(id: String) -> Dictionary:
     var result := {}
     for rendition in ["sd", "hd"]:
         var viewport := SubViewport.new()
@@ -360,14 +387,12 @@ func _make_agent_camera(body: Node3D, id: String, kind: String) -> Dictionary:
         viewport.transparent_bg = false
         var camera := Camera3D.new()
         camera.name = "%s %s POV" % [id, rendition]
-        camera.fov = 72.0 if kind != "drone" else 78.0
+        camera.fov = 60.0
         camera.near = 0.05
         camera.far = 180.0
-        camera.position = Vector3(0, 1.25 if kind != "drone" else 0.35, -2.1 if kind != "drone" else -0.55)
-        camera.rotation_degrees = Vector3(-5.0 if kind != "drone" else -12.0, 0, 0)
         viewport.add_child(camera)
         add_child(viewport)
-        result[rendition] = {"viewport": viewport, "camera": camera, "mount": camera.transform, "active": false}
+        result[rendition] = {"viewport": viewport, "camera": camera, "active": false}
     return result
 
 func _build_overview_camera() -> void:
@@ -578,6 +603,7 @@ func _control_agent(message: Dictionary) -> void:
     else:
         _send_error("unsupported agent kind")
         return
+    agent.beacon.visible = true
     agent["teleop"] = true
     agent["control"] = values
     agent["cmd_seq"] = int(message.get("cmd_seq", 0))
@@ -585,23 +611,44 @@ func _control_agent(message: Dictionary) -> void:
 func _release_agent(id: String) -> void:
     var agent := _find_agent(id)
     if agent.is_empty(): return
+    agent.beacon.visible = false
+    agent.patrol.reset()
     agent["teleop"] = false
     agent["control"] = {}
     agent["cmd_seq"] = null
 
+func _clear(agent: Dictionary, pose: Transform3D) -> bool:
+    var query: PhysicsShapeQueryParameters3D = agent.query
+    query.transform = pose * agent.collision.transform
+    return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
 func _respawn_agent(id: String) -> void:
     var agent := _find_agent(id)
     if agent.is_empty(): return
-    var body: CharacterBody3D = agent["body"]
-    body.position = agent["home"]
-    body.velocity = Vector3.ZERO
-    body.rotation = agent["home_rotation"]
-    agent["route_index"] = 0
-    agent["stuck"] = 0.0
-    agent["last_progress"] = body.position
-    # A pilot keeps the agent, which waits for their next command.
-    agent["control"] = {}
-    agent["respawns"] += 1
+    var body: CharacterBody3D = agent.body
+    var patrol: Patrol = agent.patrol
+    # Search on the same one-way lane. Never force placement when every candidate is occupied.
+    for index in 17:
+        var distance := ceili(index / 2.0) * 3.0 * (-1 if index % 2 else 1)
+        var at := patrol.ahead(agent.home, distance)
+        var direction := patrol.ahead(at, 0.5) - at
+        var pose := Transform3D(Basis.looking_at(direction), at)
+        if not _clear(agent, pose):
+            continue
+        body.transform = pose
+        body.velocity = Vector3.ZERO
+        patrol.reset()
+        agent.speed = 0.0
+        agent.yaw_rate = 0.0
+        agent.steer = 0.0
+        agent.arm = Vector3.ZERO
+        agent.chassis.rotation = Vector3.ZERO
+        agent.stuck = 0.0
+        agent.last_progress = at
+        # A pilot keeps the agent, which waits for their next command.
+        agent.control = {}
+        agent.respawns += 1
+        return
 
 func _park_world() -> void:
     if parked: return
@@ -627,114 +674,158 @@ func _wake_world() -> void:
 
 func _disconnect_safety() -> void:
     for agent in agents:
-        agent["teleop"] = false
-        agent["control"] = {}
-        agent["cmd_seq"] = null
+        _release_agent(agent.id)
     _park_world()
 
 func _sync_cameras() -> void:
+    var space := get_world_3d().direct_space_state
     for agent in agents:
-        var body: Node3D = agent["body"]
-        for rendition in ["sd", "hd"]:
-            var camera: Dictionary = agent["camera"][rendition]
-            var target: Camera3D = camera["camera"]
-            target.global_transform = body.global_transform * camera["mount"]
+        var body: CharacterBody3D = agent.body
+        var drone: bool = agent.kind == "drone"
+        var pivot := body.position + Vector3.UP * 0.4
+        var desired := body.basis * (Vector3(0, 3.0, 3.8) if drone else Vector3(1.35, 2.8, 4.2))
+        var arm: Vector3 = agent.arm
+        arm = desired if arm.is_zero_approx() else arm.lerp(desired, 0.23)
+        # Snap inward before a cut, then ease out. Lift the boom over the roof when backed up.
+        var ray := PhysicsRayQueryParameters3D.create(pivot, pivot + arm, 1, [body.get_rid()])
+        var hit := space.intersect_ray(ray)
+        # Under an overhang, first flatten the arm so a low ceiling cannot push the
+        # eye inside the rotor disk. Still check the new line against walls and peers.
+        if drone and not hit.is_empty() and hit.normal.y < -0.5:
+            arm.y = hit.position.y - pivot.y - 0.22
+            ray.to = pivot + arm
+            hit = space.intersect_ray(ray)
+        if not hit.is_empty():
+            var safe := maxf(0, pivot.distance_to(hit.position) - 0.22)
+            arm = arm.limit_length(safe)
+            if safe < 3.0:
+                ray.to = pivot + arm + Vector3.UP * (3.0 - safe)
+                hit = space.intersect_ray(ray)
+                arm = ray.to - pivot
+                if not hit.is_empty():
+                    arm = arm.limit_length(maxf(0, pivot.distance_to(hit.position) - 0.22))
+        agent.arm = arm
+        var pose := Transform3D(Basis.IDENTITY, pivot + arm)
+        var lead := (1.2 if drone else 1.7) * smoothstep(1.0, 4.0, arm.dot(body.basis.z))
+        pose = pose.looking_at(pivot - body.basis.z * maxf(0.12, lead))
+        for camera in agent.camera.values():
+            camera.camera.global_transform = pose
 
-func _physics_process(delta: float) -> void:
-    # Engine.physics_ticks_per_second is fixed above. Do not use wall-clock delta for autonomy.
+func _physics_process(_delta: float) -> void:
     simulation_seconds += STEP
     simulation_us += 33333
-    for index in agents.size():
-        _step_agent(agents[index], STEP, index)
+    for agent in agents:
+        _step_agent(agent, STEP)
     _sync_cameras()
     sequence += 1
     _send_pose()
 
-func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
-    var body: CharacterBody3D = agent["body"]
-    var kind: String = agent["kind"]
-    var control: Dictionary = agent["control"]
-    if agent["teleop"]:
-        if control.is_empty():
-            body.velocity = Vector3.ZERO
-            return
-        if kind == "car":
-            var forward_speed := float(control["throttle"]) * CAR_SPEED * (1.0 - float(control["brake"]))
-            body.rotation.y += float(control["steer"]) * 1.5 * delta * sign(forward_speed)
-            var drive := -body.global_transform.basis.z * forward_speed
-            body.velocity = Vector3(drive.x, 0, drive.z)
-        elif kind == "robot":
-            body.rotation.y += float(control["angular"]) * 2.4 * delta
-            var drive_robot := -body.global_transform.basis.z * float(control["linear"]) * ROBOT_SPEED
-            body.velocity = Vector3(drive_robot.x, 0, drive_robot.z)
+func _step_agent(agent: Dictionary, delta: float) -> void:
+    var body: CharacterBody3D = agent.body
+    var control: Dictionary = agent.control
+    var patrol: Patrol = agent.patrol
+    var car: bool = agent.kind == "car"
+    var drone: bool = agent.kind == "drone"
+    var previous := body.velocity
+    var drive := Vector3.ZERO
+    var turn := 0.0
+    var speed := 0.0
+    if agent.teleop:
+        if drone:
+            drive = body.basis * Vector3(control.get("vx", 0), control.get("vy", 0), control.get("vz", 0)).limit_length(1) * DRONE_SPEED
+            turn = control.get("yaw_rate", 0) * 1.8
+        elif car:
+            speed = control.get("throttle", 0) * CAR_SPEED * (1.0 - control.get("brake", 0))
+            turn = control.get("steer", 0) * MAX_STEER
         else:
-            body.rotation.y += float(control["yaw_rate"]) * 1.8 * delta
-            var local_velocity := Vector3(float(control["vx"]), float(control["vy"]), float(control["vz"])) * DRONE_SPEED
-            body.velocity = body.global_transform.basis * local_velocity
-        _animate_rotors(agent, delta)
-        if kind == "drone":
-            body.position += body.velocity * delta
-        else:
-            body.move_and_slide()
-        _clamp_to_bounds(agent)
-        return
+            speed = control.get("linear", 0) * ROBOT_SPEED
+            turn = control.get("angular", 0) * 2.4
+    else:
+        drive = patrol.desired(body, agent.kind, agents, delta)
+        speed = drive.length()
+        if speed > 0.001:
+            var angle := angle_difference(body.rotation.y, atan2(-drive.x, -drive.z))
+            if car:
+                # Pure pursuit: the arc through a lookahead point has curvature 2 sin(a) / L.
+                turn = clampf(atan(2 * WHEELBASE * sin(clampf(angle, -PI / 2, PI / 2)) / 3.5), -MAX_STEER, MAX_STEER)
+                speed *= 1 - 0.45 * minf(absf(angle), 1)
+            else:
+                turn = clampf(angle * 2.8, -1.8, 1.8)
+                speed *= maxf(0, cos(angle))
 
-    var route: Array[Vector3] = agent["route"]
-    var route_index: int = agent["route_index"]
-    var target: Vector3 = route[route_index]
-    if body.position.distance_to(target) < (1.2 if kind == "drone" else 1.0):
-        route_index = (route_index + 1) % route.size()
-        agent["route_index"] = route_index
-        target = route[route_index]
-    var desired := target - body.position
-    if kind != "drone": desired.y = 0
-    var direction := desired.normalized()
-    var avoidance := Vector3.ZERO
-    for other in agents:
-        if other["id"] == agent["id"]: continue
-        var offset: Vector3 = body.position - other["body"].position
-        if kind != "drone": offset.y = 0
-        var distance := offset.length()
-        var clearance := 2.4 if kind == "car" else 1.5
-        if distance > 0.01 and distance < clearance:
-            avoidance += offset.normalized() * ((clearance - distance) / clearance)
-    direction = (direction + avoidance * 1.8).normalized()
-    var speed := CAR_SPEED if kind == "car" else (ROBOT_SPEED if kind == "robot" else DRONE_SPEED)
-    var desired_velocity := direction * speed
-    if kind == "drone":
-        body.velocity = body.velocity.lerp(desired_velocity, minf(1.0, delta * 2.5))
-        body.position += body.velocity * delta
+    if car:
+        var brake: float = control.get("brake", 0)
+        var acceleration := 3.2 if not is_zero_approx(speed) else 2.5
+        agent.speed = move_toward(agent.speed, speed, (acceleration + 4.0 * brake) * delta)
+        agent.steer = move_toward(agent.steer, turn, 1.7 * delta)
+        agent.yaw_rate = agent.speed * tan(agent.steer) / WHEELBASE
     else:
-        body.velocity = Vector3(desired_velocity.x, 0, desired_velocity.z)
-        body.move_and_slide()
-    if direction.length() > 0.01:
-        var desired_yaw := atan2(-direction.x, -direction.z)
-        body.rotation.y = lerp_angle(body.rotation.y, desired_yaw, minf(1.0, delta * 4.0))
+        agent.yaw_rate = move_toward(agent.yaw_rate, turn, (4.5 if drone else 6.0) * delta)
+        if not drone:
+            agent.speed = move_toward(agent.speed, speed, 2.6 * delta)
+
+    # move_and_slide sweeps translations only. Test rotations first to keep corners out of walls.
+    var pose := body.transform
+    pose.basis = pose.basis.rotated(Vector3.UP, agent.yaw_rate * delta)
+    if not drone and not is_zero_approx(agent.yaw_rate) and not _clear(agent, pose):
+        # At grazing contact, a full tick swings the rear corner through the wall.
+        # Keep as much of the turn as fits, so the next translation opens clearance.
+        var low := 0.0
+        var high := 1.0
+        for iteration in 8:
+            var fraction := (low + high) / 2
+            pose.basis = body.basis.rotated(Vector3.UP, agent.yaw_rate * delta * fraction)
+            if _clear(agent, pose):
+                low = fraction
+            else:
+                high = fraction
+        agent.yaw_rate *= low
+        pose.basis = body.basis.rotated(Vector3.UP, agent.yaw_rate * delta)
+    body.transform = pose
+    if drone:
+        body.velocity = previous.move_toward(drive, (4.0 if drive.is_zero_approx() else 5.0) * delta)
+        body.velocity.y = clampf(body.velocity.y, (1.5 - body.position.y) / delta, (layout.bounds.ceiling - body.position.y) / delta)
+    else:
+        body.velocity = -body.basis.z * agent.speed
+    var start := body.position
+    body.move_and_slide()
+    # Floating bodies can retain full commanded velocity even after a dead-on stop.
+    for index in body.get_slide_collision_count():
+        var normal := body.get_slide_collision(index).get_normal()
+        if body.velocity.dot(normal) < 0:
+            body.velocity = body.velocity.slide(normal)
+        if body.velocity.length() < 0.05:
+            body.velocity = Vector3.ZERO
+    if not drone:
+        body.position.y = agent.home.y
+        if body.get_slide_collision_count() > 0:
+            agent.speed = body.velocity.dot(-body.basis.z)
+            body.velocity = -body.basis.z * agent.speed
+
+    # A cylinder sweep can end millimetres inside a thin face. Discard that
+    # translation rather than relying on next tick's depenetration (visible jitter).
+    if body.get_slide_collision_count() and not _clear(agent, body.transform):
+        body.position = start
+        body.velocity = Vector3.ZERO
+        agent.speed = 0.0
+
+    var local_accel := body.basis.inverse() * (body.velocity - previous) / delta
+    var lean := 0.04 if drone else (0.009 if car else 0.0)
+    var bank := Vector3(local_accel.z, 0, -local_accel.x).limit_length(5.0) * lean
+    agent.chassis.rotation = agent.chassis.rotation.lerp(bank, 0.18)
     _animate_rotors(agent, delta)
-    _clamp_to_bounds(agent)
-    if body.position.distance_to(agent["last_progress"]) < 0.025:
-        agent["stuck"] += delta
+    if agent.teleop or patrol.yielding or body.position.distance_to(agent.last_progress) > 0.15:
+        agent.stuck = 0.0
+        agent.last_progress = body.position
     else:
-        agent["stuck"] = 0.0
-        agent["last_progress"] = body.position
-    if agent["stuck"] > 2.5:
-        _respawn_agent(agent["id"])
+        agent.stuck += delta
+        if agent.stuck > 7:
+            _respawn_agent(agent.id)
 
 func _animate_rotors(agent: Dictionary, delta: float) -> void:
     for rotor in agent["rotors"]:
         if is_instance_valid(rotor):
             rotor.rotate_y(18.0 * delta)
-
-func _clamp_to_bounds(agent: Dictionary) -> void:
-    var body: CharacterBody3D = agent["body"]
-    var pos := body.position
-    pos.x = clampf(pos.x, DEFAULT_BOUNDS.position.x + 1.0, DEFAULT_BOUNDS.end.x - 1.0)
-    pos.z = clampf(pos.z, DEFAULT_BOUNDS.position.z + 1.0, DEFAULT_BOUNDS.end.z - 1.0)
-    if agent["kind"] == "drone":
-        pos.y = clampf(pos.y, 2.0, DEFAULT_BOUNDS.end.y - 1.0)
-    else:
-        pos.y = 0.55 if agent["kind"] == "car" else 0.46
-    body.position = pos
 
 func _send_pose() -> void:
     if ipc_peer == null:
@@ -761,6 +852,7 @@ func _capture_demo_views() -> void:
         var body: Node3D = agent["body"]
         var camera: Camera3D = agent["camera"]["hd"]["camera"]
         overview_camera.global_transform = camera.global_transform
+        overview_camera.fov = camera.fov
         overview_camera.current = true
         await get_tree().process_frame
         _save_capture(directory.path_join("%s_pov.png" % kind))

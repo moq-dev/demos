@@ -1,9 +1,8 @@
 # Fleet visual review
 
-The scene has four POV targets plus a robot side inspection target in `fleet_simulator.gd`. The capture command writes
+The scene has three chase cameras, a yard overview and a robot side inspection target in `fleet_simulator.gd`. The capture command writes
 `car_pov.png`, `drone_pov.png`, `robot_pov.png`, `robot_side.png`, and `yard_overview.png` to
-`--capture-dir` after the first rendered frames. The agent camera mounts follow their bodies, and the capture path wakes
-a parked scene before taking the views.
+`--capture-dir` after the first rendered frames. Each chase arm pulls in at obstacles. The capture path wakes a parked scene before taking the views.
 
 Run this on a machine with the pinned Forward+ Vulkan renderer and the Fleet bridge module.
 
@@ -13,6 +12,19 @@ GODOT_BIN=/path/to/patched-godot \
   --capture-dir "$PWD/.tmp/fleet-captures" \
   --bridge-socket "${FLEET_BRIDGE_SOCKET:-$XDG_RUNTIME_DIR/fleet-sim/bridge.sock}"
 ```
+
+## Chase camera inspection
+
+On the RX 9070 with Godot 4.7.2 Forward+, the offset rear views showed the truck box and cab edge,
+the robot payload and wheels by the loading docks, and all four drone rotors against the yard.
+Backing the truck against the perimeter lifted the camera over the truck with the cyan pilot
+beacon still in view. See [the chase camera PR](https://github.com/moq-dev/demos/pull/170) for
+the test conditions and costs.
+
+## Historical captures
+
+The digests and SVGs below document the earlier forward-mounted cameras and yard. They predate
+the shared layout and cannot be reproduced from the current scene.
 
 The five views were rendered and inspected on the `desktop` Radeon Vulkan host with Godot
 4.4.1 Forward+. The capture set was written to `/var/tmp/fleet-captures4` and has these SHA-256
