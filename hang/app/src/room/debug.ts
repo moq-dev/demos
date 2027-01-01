@@ -476,7 +476,7 @@ export class Debug {
 		// Start from the counters as they stand, so turning Inspect MoQ on mid-call draws no spike.
 		const received = () => {
 			const video = source.video.stats.peek();
-			return { when: at(), frames: video?.frames ?? 0, bytes: video?.bytes ?? 0, video };
+			return { when: at(), frames: video?.frames, bytes: video?.bytes, video };
 		};
 		let previous = received();
 		parent.interval(() => {
@@ -484,9 +484,11 @@ export class Debug {
 			const current = received();
 			const elapsed = (current.when - previous.when) / 1000;
 
-			// A decoder that restarted counts from zero, which reads as no rate rather than a negative one.
-			const rate = (count: number, before: number) =>
-				elapsed > 0 && count > before ? (count - before) / elapsed : undefined;
+			// A stalled video reads as zero. One that started or restarted since the last reading has no rate yet.
+			const rate = (count?: number, before?: number) =>
+				elapsed > 0 && count !== undefined && before !== undefined && count >= before
+					? (count - before) / elapsed
+					: undefined;
 			const bytes = rate(current.bytes, previous.bytes);
 			bitrate.push(bytes !== undefined ? bytes * 8 : undefined);
 			fps.push(rate(current.frames, previous.frames));

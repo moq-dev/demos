@@ -102,6 +102,19 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 `EmbedElement` prepends [`embed.css`](src/embed.css) to every demo stylesheet. Its [`theme.css`](src/theme.css) reads each token once into a private alias (`--_bg: var(--color-bg, #06121f)`). Style with the aliases. The constructor rejects demo stylesheets that declare `--color-*` or `--font-*`, since a declaration on `:host` overrides the page's branding. References and comments are fine.
 
+A demo that mounts `NetworkStatsHud` places it with these properties, set on any ancestor of the HUD.
+
+| Property | Default |
+| --- | --- |
+| `--_stats-position`, `--_stats-inset` | `absolute`, in the top right corner |
+| `--_stats-pill-height` | `2rem`, or `44px` on a touch screen |
+| `--_stats-pill-radius` | `2rem` |
+| `--_stats-label` | `inline`. Set `none` to show only the pill's icon. |
+| `--_stats-panel-inset` | Below the pill, aligned to its right edge |
+| `--_stats-panel-height` | The tallest the open panel may grow |
+
+Its styles are in `@layer network-stats`, so an unlayered rule in the demo's stylesheet always wins. That includes a bare `button` rule: put resets like it in a layer of their own.
+
 ## Host build
 
 ### Use published npm packages

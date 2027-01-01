@@ -56,7 +56,8 @@ export function gameCard(parent: Effect, game: Game, connection: BorrowedConnect
 					video: game.videoDecoder.out.stats.peek(),
 					audio: game.audioDecoder.out.stats.peek(),
 					delay: game.sync.out.delay.peek(),
-					extra: { Emulator: status?.location, Uptime: status?.stats && `${status.stats.wall_secs} s` },
+					// The full layout shows these in its stats panel.
+					extra: stage && { Emulator: status?.location, Uptime: status?.stats && `${status.stats.wall_secs} s` },
 				};
 			},
 		});

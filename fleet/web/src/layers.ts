@@ -8,7 +8,7 @@ import { hasLidar } from "./schemas.ts";
 export function layers(effect: Effect, controller: FleetController, input: HTMLCanvasElement, compact: boolean) {
 	const ready = new Signal<string | undefined>(undefined);
 	const available = new Signal(false);
-	const visibility = () => controller.lidarVisible.set(!document.hidden);
+	const visibility = () => controller.visible.set(!document.hidden);
 	effect.event(document, "visibilitychange", visibility);
 	visibility();
 	const canvas = create("canvas", { width: 1280, height: 720, hidden: true, className: "cloud" });
@@ -70,7 +70,7 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 		rgb.button.setAttribute("aria-pressed", String(!id));
 		lidar.button.setAttribute("aria-pressed", String(!!id));
 		message.textContent = "";
-		if (!id || !e.get(controller.lidarVisible)) return;
+		if (!id || !e.get(controller.visible)) return;
 		let rendered = false;
 		let fresh = false;
 		const refresh = () => ready.set(rendered && fresh ? id : undefined);
@@ -104,7 +104,7 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 		});
 	});
 	effect.run((e) => {
-		if (!e.get(available) || !e.get(controller.displayed) || !e.get(controller.lidarVisible)) return;
+		if (!e.get(available) || !e.get(controller.displayed) || !e.get(controller.visible)) return;
 		open(false);
 		const active = e.get(controller.lidar);
 		rgb.rate.textContent = lidar.rate.textContent = "0 kbps";
@@ -122,5 +122,5 @@ export function layers(effect: Effect, controller: FleetController, input: HTMLC
 			at = end;
 		}, Duration.millis(1000));
 	});
-	return { stage, controls, ready };
+	return { stage, controls, ready, bitrate: () => lidar.rate.textContent ?? undefined };
 }

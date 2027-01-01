@@ -12,7 +12,7 @@ export interface GraphOptions {
 export interface Graph {
 	/** The root element to mount. */
 	el: HTMLElement;
-	/** Append a sample. Pass undefined to record a gap (drawn as zero). */
+	/** Append a sample. Pass undefined to record a gap, which breaks the line. */
 	push(value: number | undefined): void;
 }
 
@@ -45,7 +45,7 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 
 	el.append(header, canvas);
 
-	const samples: number[] = [];
+	const samples: (number | undefined)[] = [];
 	// Smoothed autoscale ceiling so the baseline doesn't jump every frame.
 	let scale = 1;
 
@@ -68,7 +68,7 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 
 			if (w > 0 && h > 0) {
 				// Target the rolling peak with headroom.
-				const peak = samples.length ? Math.max(...samples) : 0;
+				const peak = Math.max(0, ...samples.filter((v) => v !== undefined));
 				const target = Math.max(1, peak * 1.2);
 				// Ease toward the target to avoid jitter.
 				scale += (target - scale) * 0.1;
@@ -81,33 +81,44 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 				// Offset so the newest sample sits at the right edge.
 				const offset = CAPACITY - samples.length;
 
-				if (samples.length > 1) {
-					ctx.beginPath();
-					ctx.moveTo(x(offset), y(samples[0]));
-					for (let i = 1; i < samples.length; i++) ctx.lineTo(x(offset + i), y(samples[i]));
+				// Runs of consecutive readings. A missing one ends the run.
+				const runs: [number, number][][] = [];
+				samples.forEach((v, i) => {
+					if (v === undefined) return;
+					const point: [number, number] = [x(offset + i), y(v)];
+					if (i > 0 && samples[i - 1] !== undefined) runs.at(-1)?.push(point);
+					else runs.push([point]);
+				});
 
+				if (runs.length) {
 					// Let CSS resolve inherited theme aliases and fallbacks after mount,
 					// including a host theme change between samples.
 					const resolved = getComputedStyle(canvas).color;
 					ctx.strokeStyle = resolved;
+					ctx.lineWidth = 1.5;
+					ctx.lineJoin = "round";
 					const grad = ctx.createLinearGradient(0, 0, 0, h);
 					grad.addColorStop(0, `rgb(from ${resolved} r g b / 0.33)`);
 					grad.addColorStop(1, `rgb(from ${resolved} r g b / 0)`);
-					ctx.save();
-					ctx.lineTo(x(offset + samples.length - 1), h);
-					ctx.lineTo(x(offset), h);
-					ctx.closePath();
 					ctx.fillStyle = grad;
-					ctx.fill();
-					ctx.restore();
 
-					// Stroke the line.
-					ctx.beginPath();
-					ctx.moveTo(x(offset), y(samples[0]));
-					for (let i = 1; i < samples.length; i++) ctx.lineTo(x(offset + i), y(samples[i]));
-					ctx.lineWidth = 1.5;
-					ctx.lineJoin = "round";
-					ctx.stroke();
+					for (const run of runs) {
+						const [[left, top]] = run;
+						const [right] = run[run.length - 1];
+						const line = () => {
+							ctx.beginPath();
+							// A lone reading has no neighbor to join, so give it a pixel of its own.
+							ctx.moveTo(run.length > 1 ? left : left - 1, top);
+							for (const point of run.length > 1 ? run.slice(1) : run) ctx.lineTo(...point);
+						};
+						line();
+						ctx.lineTo(right, h);
+						ctx.lineTo(left, h);
+						ctx.closePath();
+						ctx.fill();
+						line();
+						ctx.stroke();
+					}
 				}
 			}
 		}
@@ -116,9 +127,10 @@ export function graph(parent: Effect, title: string, opts?: GraphOptions): Graph
 	// Redraw when a new sample lands (the data rate is the frame rate for a
 	// sparkline) and when the canvas is resized. No idle animation loop.
 	const push = (v: number | undefined) => {
-		samples.push(v !== undefined && Number.isFinite(v) ? Math.max(0, v) : 0);
+		const known = v !== undefined && Number.isFinite(v) ? v : undefined;
+		samples.push(known === undefined ? undefined : Math.max(0, known));
 		while (samples.length > CAPACITY) samples.shift();
-		value.textContent = v !== undefined && Number.isFinite(v) ? (opts?.format?.(v) ?? v.toFixed(0)) : "-";
+		value.textContent = known === undefined ? "-" : (opts?.format?.(known) ?? known.toFixed(0));
 		draw();
 	};
 

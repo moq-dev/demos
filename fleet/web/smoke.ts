@@ -141,9 +141,9 @@ export async function takeoverAndRelease(page: Page, monitor: Page, id: string):
 	await page.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over", piloted);
 	await page.keyboard.up("KeyW");
-	await hud(page)
-		.locator(".fleet-control-rtt")
-		.filter({ hasText: /control RTT \d+ ms/ })
+	await page
+		.locator(".network-pill")
+		.filter({ hasText: /Control \d+ ms/ })
 		.waitFor();
 	await button(page, "Release").click();
 	await until(monitor, id, "returned to autonomy", autonomous);

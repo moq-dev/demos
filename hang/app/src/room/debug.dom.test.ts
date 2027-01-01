@@ -174,7 +174,7 @@ function received() {
 		},
 		overlay: () => () => {},
 	};
-	return { connection, debug: new Debug(broadcast as unknown as Broadcast) };
+	return { connection, video, debug: new Debug(broadcast as unknown as Broadcast) };
 }
 
 test("a remote tile shows its latency and what it receives", async () => {
@@ -211,6 +211,26 @@ test("a remote tile claims no live latency until a round trip is measured", asyn
 			expect(text()).toContain("buf 52 ms");
 			expect(text()).not.toContain("live");
 		}
+	} finally {
+		debug.close();
+	}
+});
+
+test("a stalled video graphs as zero and a restarted decoder as a gap", async () => {
+	Settings.debug.tracks.set(true);
+	const { video, debug } = received();
+	try {
+		await flush();
+		const receive = async (frames: number, bytes: number) => {
+			video.stats.update((stats) => ({ ...stats, frames, bytes }));
+			await clock.advance(ms(250));
+			const graph = [...document.querySelectorAll(".graph")].find((graph) => graph.textContent?.includes("Frame rate"));
+			return graph?.querySelector(".graph-value")?.textContent;
+		};
+		expect(await receive(6, 1000)).toBe("24.0 fps");
+		expect(await receive(6, 1000)).toBe("0.0 fps");
+		expect(await receive(2, 300)).toBe("-");
+		expect(await receive(8, 1300)).toBe("24.0 fps");
 	} finally {
 		debug.close();
 	}

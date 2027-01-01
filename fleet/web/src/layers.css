@@ -91,9 +91,15 @@
 		display: none;
 	}
 }
-/* Reserve the same row for previews with or without sensor controls. */
-@container embed (min-width: 577px) {
-	.fleet-tools:has(.fleet-layers:not([hidden])) .network-pill span + span {
-		display: none;
+/* Leave room for Control RTT next to the layer buttons. */
+.fleet-tools:has(.fleet-layers:not([hidden])) .action-name {
+	display: none;
+}
+.fleet-tools:has([data-layer="lidar"][aria-pressed="true"]) {
+	--_stats-label: none;
+}
+@container embed (951px <= width <= 1100px) {
+	.fleet-tools:has(.fleet-layers:not([hidden])) {
+		--_stats-label: none;
 	}
 }

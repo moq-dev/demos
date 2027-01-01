@@ -48,7 +48,7 @@ export class FleetController {
 	readonly displayed = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly lidar = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly scan = new Moq.Signals.Signal<Scan | undefined>(undefined);
-	readonly lidarVisible = new Moq.Signals.Signal(true);
+	readonly visible = new Moq.Signals.Signal(true);
 	#lidarBytes = 0;
 	get lidarBytes() {
 		return this.#lidarBytes;
@@ -222,7 +222,7 @@ export class FleetController {
 	#runLidar(effect: Moq.Signals.Effect): void {
 		const id = effect.get(this.lidar);
 		const origin = effect.get(this.#connection.origin);
-		if (!origin || !id || !effect.get(this.lidarVisible)) return;
+		if (!origin || !id || !effect.get(this.visible)) return;
 		const following = origin.follow(Moq.Path.from("fleet", id, "sensors"));
 		effect.cleanup(() => following.close());
 		effect.run((session) => {
