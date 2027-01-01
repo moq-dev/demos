@@ -172,7 +172,7 @@ export class PovView {
 		effect.run((inner) => {
 			const focused = inner.get(controller.focused);
 			const control = inner.get(controller.control);
-			const viewer = control?.viewer.peek();
+			const viewer = control && inner.get(control.viewer);
 			if (viewer === undefined && lastViewer !== undefined) touch.clear();
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);

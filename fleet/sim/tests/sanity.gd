@@ -63,10 +63,76 @@ func _init() -> void:
     simulator._wake_world()
     simulator._park_world()
     check(simulator.parked and not simulator.is_physics_processing(), "park did not stop physics")
+    check_commands(simulator)
     await check_ipc(simulator)
+    check_camera_failure(simulator)
     if failures == 0:
         print("Fleet headless sanity passed: %s" % report)
     quit(mini(failures, 1))
+
+## Replay the worker's wire vectors, mapping fixture IDs to this scene's zero-padded IDs.
+func check_commands(simulator: Node) -> void:
+    var path := OS.get_environment("FLEET_IPC_FIXTURE")
+    if path.is_empty():
+        path = ProjectSettings.globalize_path("res://").path_join("../fixtures/ipc.json")
+    var fixture = JSON.parse_string(FileAccess.get_file_as_string(path))
+    if not fixture is Dictionary or fixture.get("commands", []).is_empty():
+        check(false, "missing IPC fixture at " + path)
+        return
+    simulator._wake_world()
+    for line in fixture["commands"]:
+        var command: Dictionary = JSON.parse_string(line)
+        if command["type"] == "park":
+            simulator._handle_message(command)
+            check(simulator.parked == command["active"], "wrong park state for " + line)
+            continue
+        command["agent"] = command["agent"].replace("-1", "-01")
+        var target: Dictionary = simulator._find_agent(command["agent"])
+        var respawns: int = target["respawns"]
+        simulator._handle_message(command)
+        match command["type"]:
+            "control":
+                check(target["teleop"], "ignored " + line)
+                # Godot parses JSON numbers as floats. The u64::MAX wire vector exceeds its integer range.
+                if command["cmd_seq"] < 9007199254740992:
+                    check(target["cmd_seq"] == command["cmd_seq"], "wrong sequence for " + line)
+                for field in ["agent", "kind", "type", "cmd_seq"]:
+                    command.erase(field)
+                check(target["control"] == command, "wrong axes for " + line)
+            "release":
+                check(not target["teleop"] and target["cmd_seq"] == null, "ignored " + line)
+            "respawn":
+                check(target["respawns"] == respawns + 1, "ignored " + line)
+            _:
+                check(false, "unrecognized fixture " + line)
+    simulator._disconnect_safety()
+
+class BrokenBridge:
+    var failed := false
+    var demand := 1
+
+    func healthy() -> bool:
+        return not failed
+
+    func camera_wanted(_rid: RID) -> int:
+        return demand
+
+func check_camera_failure(simulator: Node) -> void:
+    simulator._wake_world()
+    var bridge := BrokenBridge.new()
+    simulator.bridge = bridge
+    simulator.gpu_bridge_ready = true
+    var camera: Dictionary = simulator.agents[0]["camera"]["sd"]
+    var viewport: SubViewport = camera["viewport"]
+    for failed in [false, true]:
+        bridge.failed = false
+        bridge.demand = 1
+        check(simulator._poll_bridge_demand() and viewport.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "no active camera")
+        bridge.failed = failed
+        bridge.demand = -1 if not failed else 1
+        check(not simulator._poll_bridge_demand(), "fatal camera failure did not request exit")
+        check(not camera["active"] and viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED, "failed camera still rendering")
+    simulator.gpu_bridge_ready = false
 
 ## The next pose that satisfies `accept`, or an empty dictionary after five seconds.
 func pose(client: StreamPeerUDS, accept: Callable) -> Dictionary:

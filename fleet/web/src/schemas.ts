@@ -8,7 +8,7 @@ const finite = z.number().finite();
 export const FleetStatusSchema = z.object({
 	version: z.literal(1),
 	seq: z.number().int().nonnegative(),
-	timestamp_us: z.number().nonnegative(),
+	timestamp_us: z.number().int().nonnegative(),
 	parked: z.boolean(),
 	capacity: z.object({
 		hd_active: z.number().int().nonnegative(),
@@ -27,7 +27,7 @@ export const FleetStatusSchema = z.object({
 				mode: LeaseModeSchema,
 				driver_id: z.string().nullable(),
 				cmd_seq: z.number().int().nonnegative().nullable(),
-				cmd_sent_ms: z.number().nonnegative().nullable(),
+				cmd_sent_ms: z.number().int().nonnegative().nullable(),
 			}),
 		}),
 	),

@@ -2,6 +2,9 @@
 
 use crate::status::VideoState;
 
+#[cfg(test)]
+mod model;
+
 /// Rendition indices in the bridge's `Open`, in [`gpu_bridge::fleet_profiles`] order.
 pub const SD: usize = 0;
 pub const HD: usize = 1;
@@ -32,8 +35,10 @@ impl Admission {
 		if self.requested == mask {
 			return false;
 		}
+		// A viewer joining the fallback adds SD. That does not cure the HD
+		// shortfall. Advertising Ok before the answer would send it back to HD.
+		self.settled = self.state() == VideoState::SdFallback && mask & (1 << HD) != 0;
 		self.requested = mask;
-		self.settled = false;
 		self.outstanding += 1;
 		true
 	}

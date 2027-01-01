@@ -119,6 +119,7 @@ let
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
       HOME=$(mktemp -d)
+      export FLEET_IPC_FIXTURE=${../fixtures/ipc.json}
       export HOME FLEET_SIM_SOCKET="$HOME/fleet/sim.sock"
       exec timeout 120 ${lib.getExe fleet-godot} --headless --path ${fleet-sim} --script tests/sanity.gd
     '';
