@@ -84,7 +84,6 @@ export class Teleop {
 	#robots = new Map<string, Robot>();
 	#robot?: Robot;
 	#status?: Status;
-	#viewer?: string;
 	#confirmed = false;
 	#target?: Vec3;
 	#clamped = false;
@@ -125,8 +124,7 @@ export class Teleop {
 		if (this.holding) return this.#confirmed ? "piloting" : "claiming";
 		if (!this.#robot || !this.#agent || !viewerPrefix(this.#props.broadcast.peek(), this.#robot.agentId))
 			return "unavailable";
-		// Status can still name the route this viewer just withdrew.
-		return this.owner === undefined || this.owner === this.#viewer ? "available" : "spectating";
+		return this.#client.isSpectator(this.owner) ? "spectating" : "available";
 	}
 	/** Whether this viewer asked for a stop and has not resumed. */
 	get stopping(): boolean {
@@ -205,9 +203,11 @@ export class Teleop {
 		this.#prefix.set(prefix);
 		// Hold the tool where it is until the first drag.
 		this.#target ??= this.#tool();
-		this.#client.start();
-		this.#viewer = this.#client.viewer.peek() ?? this.#viewer;
-		if (!this.holding) this.#reset();
+		try {
+			this.#client.start();
+		} finally {
+			if (!this.holding) this.#reset();
+		}
 		this.#capture();
 		return this.holding;
 	}

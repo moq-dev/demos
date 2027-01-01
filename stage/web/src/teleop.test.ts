@@ -159,6 +159,20 @@ test("repeats current input every 250 ms with a fresh sequence and timestamp", a
 	commands.close();
 });
 
+test("failed publication clears the stop request and allows a new claim", () => {
+	teleop.select("rover");
+	const initial = connected.peek();
+	connected.set({
+		route() {
+			throw new Error("offline");
+		},
+	});
+	expect(() => teleop.estop()).toThrow("offline");
+	expect(teleop.stopping).toBe(false);
+	connected.set(initial);
+	expect(teleop.claim()).toBe(true);
+});
+
 test("lease state follows status through claim, takeover, spectating and handback", () => {
 	expect(teleop.phase).toBe("unavailable");
 	teleop.select("rover");
