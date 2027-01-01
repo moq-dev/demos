@@ -153,6 +153,7 @@ export class FleetController {
 			session.cleanup(() => {
 				snapshots.close();
 				this.status.set(undefined);
+				this.hovered.set(undefined);
 				this.#display();
 			});
 			session.spawn(async () => {

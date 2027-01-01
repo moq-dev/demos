@@ -55,6 +55,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	// reader, then backpressure senders in FIFO order even under a command flood.
 	let (events, mut inputs) = mpsc::channel(MAX_VIEWERS * 2);
 	let followers = Followers {
+		idle: options.idle,
 		kinds: Arc::new(
 			first
 				.agents

@@ -474,7 +474,11 @@ test("video waits for status, keeps demand during failure and drops the HD hold 
 	expect(first.hd.peek()).toBe(false);
 	expect(second.catalog.peek()).toBe(true);
 	expect(second.hd.peek()).toBe(false);
-	other?.dispatchEvent(new MouseEvent("mouseleave"));
+	// Disconnect removes the hovered card without a mouseleave. Resume the focused camera.
+	el.status = "fleet/other-status";
+	await settle();
+	expect(second.catalog.peek()).toBe(false);
+	el.status = "fleet/status";
 	await settle();
 	expect(first.hd.peek()).toBe(true);
 	await publish(agent("car-1"));

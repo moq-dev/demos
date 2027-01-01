@@ -274,7 +274,9 @@ A focused viewer plays SD during `sd_fallback` and keeps an HD subscription open
 worker can retry HD. An `unavailable` camera keeps its subscribers too. A failed stream
 reopens after a second while wanted. A failed simulator capture exits for the supervisor
 to restart. The worker reads up to 64 control publications across the fleet. Additional
-publications wait for a free slot. This limit does not apply to video viewers.
+publications wait for a free slot. A control publication that sends no valid command
+or heartbeat for 30 seconds yields its slot and must announce afresh to drive again.
+This limit does not apply to video viewers.
 
 The worker numbers the commands it sends the simulator itself, and `fleet/status`
 translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent_ms`.

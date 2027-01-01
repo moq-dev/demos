@@ -860,3 +860,23 @@ async fn control_readers_share_a_fleet_limit_and_departures_free_slots() {
 	})
 	.await;
 }
+
+#[tokio::test]
+async fn silent_control_publications_yield_their_slots_while_still_announced() {
+	let rig = start_with(&[("car1", "car")], Duration::from_secs(1)).await;
+	let mut silent: Vec<_> = (0..64)
+		.map(|i| Driver::new(&rig.viewers, &format!("car1/silent{i}")))
+		.collect();
+	soon("silent readers", async {
+		for driver in &mut silent {
+			while !driver.demand.wanted_changed().await.unwrap() {}
+		}
+	})
+	.await;
+	let mut next = Driver::new(&rig.viewers, "car1/next");
+	soon("admission after silence", async {
+		while !next.demand.wanted_changed().await.unwrap() {}
+	})
+	.await;
+	assert!(silent.iter().any(|driver| !driver.demand.wanted()));
+}
