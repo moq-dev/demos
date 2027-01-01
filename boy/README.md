@@ -7,7 +7,7 @@ Crowd-controlled Game Boy Color and NES emulators streamed over [Media over QUIC
 └── web/   # Web: <moq-boy> element (@moq/demo-boy) and rom.moq.dev R2 Worker
 ```
 
-Viewers watch the stream with sub-second latency and collectively hold buttons on shared controllers (union semantics, "anarchy mode"). Each emulator auto-pauses when nobody is watching and preserves state across pauses.
+Viewers watch the stream with sub-second latency and collectively hold buttons on shared controllers (union semantics, "anarchy mode"). Each emulator auto-pauses when nobody is watching and preserves game state across pauses. Pausing releases all buttons and clears pending votes.
 
 ## Consoles
 
@@ -18,7 +18,7 @@ The ROM's file extension selects the console:
 | `.gb`, `.gbc` | Game Boy Color | 160×144 | 1 |
 | `.nes` | NES | 256×240 | 2 by default (1–4 via `--controllers`) |
 
-With multiple controllers, viewers pick which controller to play, and resetting the game requires a majority vote (with a 30-second vote window). On a single controller, any player can reset.
+With multiple controllers, viewers pick which controller to play. Every active player must vote within 30 seconds to reset the game. A viewer can vote before pressing any buttons. Each extra anonymous viewer adds one required vote, so opening more connections cannot override another player. One player can also block a reset until they leave. With a single controller, anyone can reset. After a viewer reset, the game ignores reset requests for 30 seconds, even across pauses.
 
 ## Running locally
 
@@ -41,6 +41,8 @@ By default (`--prefix boy`):
 
 - **Game:** `{prefix}/game/{name}` (override with `--prefix-game`) — H.264 video, Opus audio, and a `status` JSON snapshot track.
 - **Viewer:** `{prefix}/viewer/{name}/{viewer}` (override with `--prefix-viewer`) — `command` JSON snapshot track published while a viewer is giving input (stops after 60 seconds idle).
+
+Button snapshots can include a `seq` (u32) and `sent_ms` (nonnegative safe integer on the viewer’s monotonic clock). The emulator returns the last applied pair under `status.echoes[viewer]`. Both fields are optional. Older emulators ignore them and older viewers ignore the extra status field. Control RTT measures the round trip through the emulator, independently of media buffering.
 
 ## Controls
 

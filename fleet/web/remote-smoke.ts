@@ -25,6 +25,10 @@ await withBrowser(async (browser, site, relay) => {
 		try {
 			await select(pilot, id, true);
 			await plays(pilot);
+			await pilot
+				.locator(".network-pill")
+				.filter({ hasText: /QUIC|QMux/ })
+				.waitFor();
 			assert.equal((await now(monitor, id)).lease.mode, "autonomous");
 
 			await takeoverAndRelease(pilot, monitor, id);

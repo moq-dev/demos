@@ -55,7 +55,7 @@
 	/* As tall as the picture, not the cards beside it, so the HUD sits on the picture. */
 	align-self: start;
 }
-canvas {
+.fleet-pov > canvas {
 	display: block;
 	width: 100%;
 	aspect-ratio: 16 / 9;
@@ -63,7 +63,7 @@ canvas {
 	border-radius: 0.5rem;
 	outline: none;
 }
-canvas:focus {
+.fleet-pov > canvas:focus {
 	outline: 2px solid var(--_accent);
 	outline-offset: 3px;
 }
@@ -78,9 +78,22 @@ canvas:focus {
 	color: var(--_ink);
 	font-size: 0.75rem;
 }
-.fleet-actions {
+.fleet-tools {
 	position: absolute;
-	inset: 0.5rem auto auto 0.5rem;
+	inset: 0.5rem 0.5rem auto;
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+	gap: 0.25rem;
+	pointer-events: none;
+}
+.fleet-tools .network-stats {
+	position: relative;
+	inset: auto;
+	pointer-events: auto;
+}
+.fleet-actions {
+	pointer-events: auto;
 	display: flex;
 	gap: 0.25rem;
 	flex-wrap: wrap;
@@ -152,7 +165,7 @@ button {
 :host([compact]) .fleet-pov {
 	height: 100%;
 }
-:host([compact]) canvas {
+:host([compact]) .fleet-pov > canvas {
 	height: 100%;
 	object-fit: contain;
 	border-radius: 0;
@@ -186,7 +199,7 @@ button {
 		margin-top: 0.4rem;
 		overflow-wrap: anywhere;
 	}
-	:host(:not([compact])) .fleet-actions {
+	:host(:not([compact])) .fleet-tools {
 		position: static;
 		margin-top: 0.4rem;
 	}
@@ -201,6 +214,21 @@ button {
 	),
 .fleet-touch[data-kind="drone"] [data-touch-group="pedal"] {
 	display: none;
+}
+@media (pointer: fine) {
+	/* The switcher sits in the top right on a mouse-sized compact stage. */
+	:host([compact]) .fleet-tools {
+		right: 6rem;
+	}
+	:host([compact]) .network-panel {
+		right: -5.5rem;
+	}
+	@container embed (max-width: 24rem) {
+		:host([compact]) .fleet-actions button {
+			padding-inline: 0.3rem;
+			font-size: 0.75rem;
+		}
+	}
 }
 @media (pointer: coarse) {
 	.fleet-actions button,
@@ -224,7 +252,7 @@ button {
 		order: 1;
 	}
 	:host(:not([compact])) .fleet-hud,
-	:host(:not([compact])) .fleet-actions {
+	:host(:not([compact])) .fleet-tools {
 		position: static;
 		display: flex;
 		margin-top: 0.4rem;
@@ -233,7 +261,7 @@ button {
 		margin-top: 0.6rem;
 	}
 	/* The compact stage keeps its size, so its rows are: actions, HUD, then pads around the switcher. */
-	:host([compact]) .fleet-actions {
+	:host([compact]) .fleet-tools {
 		inset: 0.25rem 0.25rem auto;
 		flex-wrap: nowrap;
 	}
@@ -270,6 +298,16 @@ button {
 		transform: translateX(-50%);
 	}
 	:host([compact]) .fleet-actions button:disabled {
+		display: none;
+	}
+}
+
+/* Keep the same hittable corners as the buttons beside it. */
+.fleet-tools .network-stats .network-pill {
+	border-radius: 0.6rem;
+}
+@container embed (min-width: 36.01rem) {
+	:host(:not([compact])) .fleet-control-rtt {
 		display: none;
 	}
 }

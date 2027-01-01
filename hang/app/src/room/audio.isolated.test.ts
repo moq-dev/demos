@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Signal } from "@moq/signals";
-import { Audio, detach } from "./audio";
+import { Audio, detach, meterLevel } from "./audio";
 import type { BroadcastSource } from "./broadcast";
 
 // A source node whose `disconnect` records the target and optionally throws.
@@ -70,14 +70,20 @@ test("our level and ring follow the microphone, and fall silent with it", async 
 	microphone.sample = 255;
 	audio.tick();
 	const spoken = audio.volume;
-	expect(spoken).toBeGreaterThan(0);
-	expect(level.peek()).toBe(spoken);
+	expect(spoken).toBeCloseTo((0.3 * 127) / 128);
+	expect(meterLevel(spoken)).toBe(1);
+	expect(meterLevel(0.01)).toBeCloseTo(0.04);
+	microphone.sample = 0;
+	for (let i = 0; i < 100; i++) audio.tick();
+	expect(audio.volume).toBeCloseTo(1);
+	expect(audio.volume).toBeLessThanOrEqual(1);
+	expect(level.peek()).toBe(audio.volume);
 
 	root.set(undefined);
 	await settle();
 	expect(level.peek()).toBe(0);
 	audio.tick();
 	expect(level.peek()).toBe(0);
-	expect(audio.volume).toBeLessThan(spoken);
+	expect(audio.volume).toBeCloseTo(0.7);
 	audio.close();
 });

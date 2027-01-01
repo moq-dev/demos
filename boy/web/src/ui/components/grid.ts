@@ -8,7 +8,7 @@ import { gameCard } from "./game-card.ts";
 export interface GridSource {
 	games: Getter<ReadonlyMap<string, Game>>;
 	expanded: Signal<string | undefined>;
-	connection: Pick<BorrowedConnection, "status">;
+	connection: BorrowedConnection;
 }
 
 /** Every discovered game, or why there is none. When `compact`, it takes focus and the game's keys. */
@@ -45,9 +45,23 @@ export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElem
 			if (cards.has(game)) continue;
 			cards.set(
 				game,
-				parent.run((card) => DOM.render(card, root, gameCard(card, game, compact ? root : undefined))),
+				parent.run((card) => DOM.render(card, root, gameCard(card, game, boy.connection, compact ? root : undefined))),
 			);
 		}
+	});
+
+	// A disconnect can retract the expanded card before its grace period expires. Keep a usable
+	// escape hatch visible during that interval instead of leaving the full layout blank.
+	parent.run((effect) => {
+		const id = effect.get(boy.expanded);
+		if (id === undefined || effect.get(boy.games).has(id)) return;
+		const back = DOM.create(
+			"button",
+			{ type: "button", className: "boy__back-btn", attributes: { "aria-label": "Back" } },
+			"← Back",
+		);
+		effect.event(back, "click", () => boy.expanded.set(undefined));
+		DOM.render(effect, root, back);
 	});
 
 	return root;

@@ -133,11 +133,12 @@ export async function fixture() {
 	const state = track("state");
 	let group: Moq.Group.Producer | undefined;
 	let tick = 0;
+	let revision = manifest.revision;
 	const step = () => {
-		const first = tick % manifest.targetHz === 0;
+		const first = !group || tick % manifest.targetHz === 0;
 		const timestamp = Math.round((++tick * 1e6) / manifest.targetHz);
 		const pose = first ? key : delta;
-		const payload = encodeState({ ...pose, timestampUs: BigInt(timestamp) });
+		const payload = encodeState({ ...pose, manifestRevision: revision, timestampUs: BigInt(timestamp) });
 		const frame = { timestamp: time(timestamp), payload };
 		if (first || !group) {
 			group?.finish();
@@ -157,6 +158,13 @@ export async function fixture() {
 		connection,
 		/** Every command accepted from a visitor. */
 		commands,
+		revise() {
+			group?.finish();
+			group = undefined;
+			revision++;
+			manifests.update({ ...manifest, revision }, time(revision));
+			step();
+		},
 		close() {
 			effects.close();
 			stopWrist();

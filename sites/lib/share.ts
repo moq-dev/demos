@@ -1,5 +1,6 @@
 import { renderSVG } from "uqr";
 import * as Broadcast from "./broadcast";
+import * as Try from "./try";
 
 /**
  * The public watch URL for a private try broadcast, or undefined when moq.watch
@@ -9,7 +10,7 @@ import * as Broadcast from "./broadcast";
  * publish token, so none of them are ever copied into the URL.
  */
 export function url(broadcast: Broadcast.Broadcast, params: URLSearchParams, site: string): URL | undefined {
-	if (broadcast.project !== "try" || params.has("relay") || params.has("cloudflare")) return undefined;
+	if (!Try.isBroadcast(broadcast) || params.has("relay") || params.has("cloudflare")) return undefined;
 	return new URL(Broadcast.path(broadcast), site);
 }
 

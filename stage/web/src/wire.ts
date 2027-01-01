@@ -37,7 +37,11 @@ function normalizedQuat(values: readonly number[]): [number, number, number, num
 	// Math.hypot rounds differently per engine. Encoders must agree to the last bit.
 	const [x, y, z, w] = values;
 	const length = Math.sqrt(x * x + y * y + z * z + w * w);
-	return [values[0] / length, values[1] / length, values[2] / length, values[3] / length];
+	if (length === 0 || !Number.isFinite(length)) {
+		const scale = 2 ** (length === 0 ? 768 : -768);
+		return normalizedQuat(values.map((v) => v * scale));
+	}
+	return [x / length, y / length, z / length, w / length];
 }
 
 const transform = z
@@ -234,7 +238,14 @@ export const statusSchema = z
 
 export const controlSchema = z.discriminatedUnion("type", [
 	z
-		.object({ type: z.literal("ik_target"), ...echo, x: finite, y: finite, z: finite, gripper: finite.min(0).max(1) })
+		.object({
+			type: z.literal("ik_target"),
+			...echo,
+			x: finite,
+			y: finite,
+			z: finite,
+			gripper: finite.transform((v) => Math.max(0, Math.min(1, v))),
+		})
 		.strict(),
 	z.object({ type: z.literal("drive"), ...echo, linear: finite, angular: finite }).strict(),
 	...(["estop", "reset_estop", "respawn"] as const).map((type) =>
@@ -301,8 +312,8 @@ function decodeQuat(
 	return { quatI16, quat };
 }
 
-/** Decode one complete Stage v1 state frame, rejecting malformed lengths and records. */
-export function decodeState(input: ArrayBuffer | Uint8Array, manifest?: Manifest): StateFrame {
+/** Check the fixed header and record lengths without walking or allocating the records. */
+export function decodeStateHeader(input: ArrayBuffer | Uint8Array) {
 	const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
 	if (bytes.byteLength < 20) throw new Error("truncated");
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -321,6 +332,12 @@ export function decodeState(input: ArrayBuffer | Uint8Array, manifest?: Manifest
 	if (bytes.byteLength < expected) throw new Error("truncated record");
 	if (bytes.byteLength > expected) throw new Error("trailing bytes");
 
+	return { view, flags, keyframe: (flags & 1) !== 0, manifestRevision, timestampUs, entityCount, cameraCount };
+}
+
+/** Decode one complete Stage v1 state frame, rejecting malformed lengths and records. */
+export function decodeState(input: ArrayBuffer | Uint8Array, manifest?: Manifest): StateFrame {
+	const { view, flags, keyframe, manifestRevision, timestampUs, entityCount, cameraCount } = decodeStateHeader(input);
 	const entities: StateEntity[] = [];
 	const known = manifest && new Set(manifest.entities.map((e) => e.id));
 	const entityIds = new Set<number>();
@@ -369,7 +386,7 @@ export function decodeState(input: ArrayBuffer | Uint8Array, manifest?: Manifest
 		offset += 36;
 	}
 	if (cameras.filter((camera) => camera.flags !== 0).length > 1) throw new Error("multiple directors");
-	return { version: 1, flags, keyframe: (flags & 1) !== 0, manifestRevision, timestampUs, entities, cameras };
+	return { version: 1, flags, keyframe, manifestRevision, timestampUs, entities, cameras };
 }
 
 /** Encode a state frame using normalized signed int16 quaternions. */

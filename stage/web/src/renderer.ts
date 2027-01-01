@@ -16,6 +16,10 @@ function transform(object: THREE.Object3D, pose: Pose) {
 
 function dispose(object: THREE.Object3D) {
 	object.removeFromParent();
+	releaseGpu(object);
+}
+
+function releaseGpu(object: THREE.Object3D) {
 	object.traverse((child) => {
 		if (!(child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.Points)) return;
 		child.geometry.dispose();
@@ -26,20 +30,34 @@ function dispose(object: THREE.Object3D) {
 	});
 }
 
-/** Bound a worker-backed decode. Its worker may never start, such as under a CSP without `blob:`,
- * and neither Spark nor DRACOLoader reports that. */
-export function decoded<T>(work: Promise<T>, closed: AbortSignal, limit = Duration.secs(30)): Promise<T> {
-	const signal = timeoutSignal(limit, { signal: closed, ref: false });
-	return new Promise((resolve, reject) => {
-		if (signal.aborted) reject(signal.reason);
-		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-		work.then(resolve, reject);
-	});
+/** A worker may never start under CSP. Cancel the deadline on settlement and
+ * release results from non-cancellable decoders that finish after the deadline. */
+export function decoded<T>(
+	work: Promise<T>,
+	closed: AbortSignal,
+	limit = Duration.secs(30),
+	discard?: (value: T) => void,
+): Promise<T> {
+	const done = new AbortController();
+	const signal = timeoutSignal(limit, { signal: AbortSignal.any([closed, done.signal]), ref: false });
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(signal.reason);
+		if (signal.aborted) abort();
+		else signal.addEventListener("abort", abort, { once: true });
+		work.then((value) => {
+			if (signal.aborted) discard?.(value);
+			else resolve(value);
+		}, reject);
+	}).finally(() => done.abort());
 }
 
-/** One scene per manifest. Entity groups stay stable as their children upgrade. */
+/** One WebGL renderer per canvas. Replace the scene contents on each revision. */
 export class StageRenderer {
 	readonly scene = new THREE.Scene();
+	#controller: CameraController;
+	#revision = new AbortController();
+	#lost = false;
+	#meshOnly = false;
 	readonly camera = new THREE.PerspectiveCamera();
 	readonly levels = new Map<string, AssetLevel>();
 	readonly #entities = new Map<number, THREE.Group>();
@@ -49,20 +67,131 @@ export class StageRenderer {
 	readonly #keys = new Set<string>();
 	#renderer?: THREE.WebGLRenderer;
 	#spark?: SparkRenderer;
+	#splatAsset?: LoadedAsset;
 	#splats?: SplatMesh;
+	#sorting = false;
+	#sortedMesh?: SplatMesh;
+	readonly #sortedView = new THREE.Matrix4();
 	#controls?: OrbitControls;
+	#flightSpeed = 0;
+	#pivotClipped = false;
 	#orbitEnabled = true;
 	#last = nowMs();
 	#raf?: number;
 	/** Drawn onto this scene each frame. Its owner closes it. */
 	videos?: VideoTextures;
-	warning = "";
+	#warning = "";
+	set warning(message: string) {
+		this.#warning = message;
+	}
+	get warning() {
+		return this.#lost ? "WebGL context lost · waiting for recovery" : this.#warning;
+	}
 	frames = 0;
 
 	constructor(
-		readonly controller: CameraController,
+		controller: CameraController,
 		readonly canvas?: HTMLCanvasElement,
 	) {
+		this.#controller = controller;
+		this.#build(controller);
+		if (!canvas) return;
+		try {
+			this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+		} catch {
+			this.#warning = "WebGL2 unavailable";
+			return;
+		}
+		const { signal } = this.#events;
+		// Three's listeners run first and rebuild its internal GL state on restore.
+		canvas.addEventListener(
+			"webglcontextlost",
+			(event) => {
+				event.preventDefault();
+				this.#lost = true;
+				this.#pause();
+				this.#keys.clear();
+				this.videos?.stop();
+				this.videos?.unbind();
+				// Detach Three's old disposal listeners while their GL handles
+				// still belong to this context. Geometry keeps its CPU arrays.
+				this.#clearSplats();
+				const id = this.controller.manifest.environment.splatAssetId;
+				if (id) this.levels.delete(id);
+				releaseGpu(this.scene);
+			},
+			{ signal },
+		);
+		canvas.addEventListener(
+			"webglcontextrestored",
+			() => {
+				if (!this.#lost) return;
+				this.#lost = false;
+				// Spark's sorted textures and render targets cannot be reused.
+				const id = this.controller.manifest.environment.splatAssetId;
+				if (id && this.#splatAsset) {
+					const { signal } = this.#revision;
+					this.setAsset(id, this.#splatAsset).catch(() => {
+						if (!signal.aborted) this.#fallback();
+					});
+				}
+				this.resize(canvas.clientWidth, canvas.clientHeight);
+				this.#render();
+			},
+			{ signal },
+		);
+		canvas.addEventListener(
+			"keydown",
+			(e) => {
+				if (
+					!this.controller.freeCam ||
+					this.controller.wasdCaptured ||
+					e.ctrlKey ||
+					e.metaKey ||
+					e.altKey ||
+					!["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)
+				)
+					return;
+				this.#keys.add(e.code);
+				e.preventDefault();
+			},
+			{ signal },
+		);
+		canvas.addEventListener(
+			"keyup",
+			(e) => {
+				this.#keys.delete(e.code);
+			},
+			{ signal },
+		);
+		canvas.addEventListener("blur", () => this.#keys.clear(), { signal });
+		this.resize(canvas.clientWidth, canvas.clientHeight);
+		this.#render();
+	}
+
+	get controller() {
+		return this.#controller;
+	}
+
+	/** Abort old decodes and replace the manifest without replacing the canvas context. */
+	setScene(controller: CameraController) {
+		if (this.#events.signal.aborted) return;
+		this.#clearScene();
+		this.#revision = new AbortController();
+		this.#controller = controller;
+		this.#entities.clear();
+		this.#geometry.clear();
+		this.#models.clear();
+		this.levels.clear();
+		this.#meshOnly = false;
+		this.#build(controller);
+		if (this.#renderer) {
+			this.#warning = "";
+			if (!this.#lost && this.#raf === undefined) this.#render();
+		}
+	}
+
+	#build(controller: CameraController) {
 		const { entities, environment } = controller.manifest;
 		this.scene.background = new THREE.Color(...(environment.skyColor ?? [0.03, 0.06, 0.1]));
 		this.scene.add(new THREE.AmbientLight(0xffffff, environment.ambientIntensity ?? 0.5));
@@ -89,41 +218,6 @@ export class StageRenderer {
 				this.#geometry.set(entity.id, proxy);
 			}
 		}
-		if (!canvas) return;
-		try {
-			this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-		} catch {
-			this.warning = "WebGL2 unavailable";
-			return;
-		}
-		const { signal } = this.#events;
-		canvas.addEventListener(
-			"keydown",
-			(e) => {
-				if (
-					!controller.freeCam ||
-					controller.wasdCaptured ||
-					e.ctrlKey ||
-					e.metaKey ||
-					e.altKey ||
-					!["KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)
-				)
-					return;
-				this.#keys.add(e.code);
-				e.preventDefault();
-			},
-			{ signal },
-		);
-		canvas.addEventListener(
-			"keyup",
-			(e) => {
-				this.#keys.delete(e.code);
-			},
-			{ signal },
-		);
-		canvas.addEventListener("blur", () => this.#keys.clear(), { signal });
-		this.resize(canvas.clientWidth, canvas.clientHeight);
-		this.#render();
 	}
 
 	/** Turn off while a gizmo owns the pointer, even midway through an orbit. */
@@ -152,24 +246,33 @@ export class StageRenderer {
 
 	async setAsset(id: string, loaded: LoadedAsset) {
 		const { manifest } = this.controller;
-		if (this.#events.signal.aborted) return;
+		const { signal } = this.#revision;
+		if (signal.aborted) return;
 		if (manifest.assets[id].kind === "spz") {
-			if (manifest.environment.splatAssetId !== id || !this.#renderer) return;
+			if (manifest.environment.splatAssetId !== id || !this.#renderer || this.#meshOnly) return;
+			this.#splatAsset = loaded;
+			if (this.#lost) return;
 			const { SparkRenderer, SplatMesh, SplatFileType } = await import("@sparkjsdev/spark");
-			if (this.#events.signal.aborted) return;
+			if (signal.aborted || this.#meshOnly || this.#lost || this.#splatAsset !== loaded) return;
 			if (!this.#spark) {
-				this.#spark = new SparkRenderer({ renderer: this.#renderer, depthTest: true, depthWrite: false });
+				this.#spark = new SparkRenderer({
+					renderer: this.#renderer,
+					autoUpdate: false,
+					depthTest: true,
+					depthWrite: false,
+				});
 				this.scene.add(this.#spark);
 			}
+			const spark = this.#spark;
 			// Spark transfers its buffer to a worker. Preserve the immutable asset cache.
 			const mesh = new SplatMesh({ fileBytes: new Uint8Array(loaded.bytes), fileType: SplatFileType.SPZ });
 			try {
-				await decoded(mesh.initialized, this.#events.signal);
+				await decoded(mesh.initialized, signal);
 			} catch (error) {
 				mesh.dispose();
 				throw error;
 			}
-			if (this.#events.signal.aborted) {
+			if (signal.aborted || this.#spark !== spark || this.#splatAsset !== loaded) {
 				mesh.dispose();
 				return;
 			}
@@ -179,23 +282,24 @@ export class StageRenderer {
 			this.#splats = mesh;
 			this.scene.add(mesh);
 		} else {
-			const [{ GLTFLoader }, { MeshoptDecoder }, { DRACOLoader }] = await Promise.all([
+			const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
 				import("three/addons/loaders/GLTFLoader.js"),
 				import("three/addons/libs/meshopt_decoder.module.js"),
-				import("three/addons/loaders/DRACOLoader.js"),
 			]);
 			// Only GLTFLoader's own embedded-image object URLs may be resolved.
 			const manager = new THREE.LoadingManager().setURLModifier((url) => {
 				if (!url.startsWith("blob:")) throw new Error("External GLB resource");
 				return url;
 			});
-			const draco = new DRACOLoader();
-			const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
+			if (signal.aborted) return;
+			const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
 			const { scene, parser } = await decoded(
 				loader.parseAsync(new Uint8Array(loaded.bytes).buffer, ""),
-				this.#events.signal,
-			).finally(() => draco.dispose());
-			if (this.#events.signal.aborted) {
+				signal,
+				undefined,
+				({ scene }) => dispose(scene),
+			);
+			if (signal.aborted) {
 				dispose(scene);
 				return;
 			}
@@ -210,7 +314,12 @@ export class StageRenderer {
 				if (!group) continue;
 				const next = cloneSkeleton(scene);
 				const previous = this.#geometry.get(entity.id);
-				if (previous) dispose(previous);
+				if (previous) {
+					this.videos?.detach(entity.id);
+					// GLB clones borrow their geometry and materials from the source.
+					if (this.#models.has(id)) previous.removeFromParent();
+					else dispose(previous);
+				}
 				group.add(next);
 				this.#geometry.set(entity.id, next);
 			}
@@ -228,6 +337,36 @@ export class StageRenderer {
 		this.#renderer?.setSize(width, height, false);
 	}
 
+	/** Clip along the viewing ray. Clamping target coordinates independently
+	 * would change the viewing direction on the next pointer movement. */
+	#aim(orbit: OrbitControls, requested: number) {
+		let radius = requested;
+		const eye = this.camera.position;
+		const forward = this.camera.getWorldDirection(new THREE.Vector3());
+		const bounds = this.controller.manifest.cameraPolicy.freeCamBounds;
+		if (bounds) {
+			for (let i = 0; i < 3; i++) {
+				const d = forward.getComponent(i);
+				if (!d) continue;
+				const face = d > 0 ? bounds.max[i] : bounds.min[i];
+				radius = Math.min(radius, (face - eye.getComponent(i)) / d);
+			}
+		}
+		this.#pivotClipped = radius < requested;
+		// At a wall leave a millimetre between the eye and pivot so the
+		// controls can still orbit. Shift both together to keep the heading.
+		orbit.target.copy(eye).addScaledVector(forward, Math.max(0.001, radius));
+		if (bounds && radius < 0.001) {
+			const shift = orbit.target
+				.clone()
+				.clamp(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max))
+				.sub(orbit.target);
+			this.controller.moveFreeCam(shift.toArray());
+			eye.set(...this.controller.view.pos);
+			orbit.target.add(shift);
+		}
+	}
+
 	update(now = nowMs()) {
 		const view = this.controller.update(now);
 
@@ -242,24 +381,27 @@ export class StageRenderer {
 		}
 		if (this.canvas && this.controller.freeCam) {
 			if (!this.#controls) {
-				const forward = camera.getWorldDirection(new THREE.Vector3());
 				const bounds = this.controller.manifest.bounds;
 				const center = new THREE.Vector3(...bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
 				const orbit = new OrbitControls(camera);
 				orbit.enabled = this.#orbitEnabled;
 				camera.position.set(...view.pos);
-				orbit.target
-					.copy(camera.position)
-					.addScaledVector(forward, Math.max(camera.near, camera.position.distanceTo(center)));
-				orbit.update();
-				orbit.connect(this.canvas);
+				camera.quaternion.set(...view.quat);
+				// Keep the original scale for flight even as the orbit radius is clipped.
+				this.#flightSpeed = Math.max(camera.near, camera.position.distanceTo(center));
+				this.#aim(orbit, this.#flightSpeed);
 				orbit.addEventListener("change", () => {
+					const radius = camera.position.distanceTo(orbit.target);
 					const current = this.controller.view;
 
 					const delta = camera.position.clone().sub(new THREE.Vector3(...current.pos));
 					this.controller.moveFreeCam(delta.toArray(), camera.quaternion.toArray());
 					camera.position.set(...this.controller.view.pos);
+					// Regain normal pan and wheel sensitivity when turning away from a wall.
+					this.#aim(orbit, this.#pivotClipped ? this.#flightSpeed : radius);
 				});
+				orbit.update();
+				orbit.connect(this.canvas);
 				this.#controls = orbit;
 			}
 			if (this.controller.wasdCaptured) this.#keys.clear();
@@ -268,11 +410,10 @@ export class StageRenderer {
 				const movement = new THREE.Vector3(down("D") - down("A"), 0, down("S") - down("W"))
 					.normalize()
 					.applyQuaternion(camera.quaternion);
-				// Fly at one orbit radius per second.
-				movement.multiplyScalar((camera.position.distanceTo(this.#controls.target) * (now - this.#last)) / 1000);
+				movement.multiplyScalar((this.#flightSpeed * THREE.MathUtils.clamp(now - this.#last, 0, 100)) / 1000);
 				this.controller.moveFreeCam(movement.toArray());
-				this.#controls.target.add(new THREE.Vector3(...view.pos).sub(camera.position));
 				camera.position.set(...view.pos);
+				this.#aim(this.#controls, this.#flightSpeed);
 			}
 		} else if (this.#controls) {
 			this.#controls.dispose();
@@ -284,44 +425,96 @@ export class StageRenderer {
 			transform(group, this.controller.worldTransform(id));
 			group.visible = this.controller.visibility.get(id) ?? true;
 		}
-		this.videos?.update(this, now);
+		if (!this.#lost) this.videos?.update(this, now);
 	}
 	#render = () => {
-		if (this.#events.signal.aborted) return;
+		this.#raf = undefined;
+		if (this.#events.signal.aborted || this.#lost) return;
 		this.update();
 		try {
 			this.#renderer?.render(this.scene, this.camera);
 			this.frames++;
+			// Drawing updates the camera world matrix and Spark's viewport.
+			if (this.#spark && this.#splats && !this.#sorting) {
+				if (this.#sortedMesh !== this.#splats || !this.#sortedView.equals(this.camera.matrixWorld))
+					void this.#sort(this.#spark, this.#splats);
+			}
 		} catch (error) {
 			console.warn("Stage rendering failed", error);
 			if (!this.#spark) {
-				this.warning = "WebGL2 rendering failed";
+				this.#warning = "WebGL2 rendering failed";
 				this.videos?.stop();
 				return;
 			}
-			const splats = this.#splats;
-			this.#splats = undefined;
-			splats?.removeFromParent();
-			splats?.dispose();
-			const spark = this.#spark;
-			this.#spark = undefined;
-			spark.removeFromParent();
-			spark.dispose();
-			this.warning = "Splats unavailable · mesh view";
+			this.#fallback();
 		}
 		this.#raf = requestAnimationFrame(this.#render);
 	};
+
+	// Spark's automatic update rethrows failed GPU reads before the browser
+	// dispatches webglcontextlost. Own the promise and serialize depth sorts
+	// so movement during a read is picked up by the next draw.
+	async #sort(spark: SparkRenderer, mesh: SplatMesh) {
+		this.#sorting = true;
+		this.#sortedMesh = mesh;
+		this.#sortedView.copy(this.camera.matrixWorld);
+		try {
+			await spark.update({ scene: this.scene, camera: this.camera });
+		} catch (error) {
+			if (spark !== this.#spark || spark.renderer.getContext().isContextLost()) return;
+			console.warn("Stage splat update failed", error);
+			this.#fallback();
+		} finally {
+			if (spark === this.#spark) this.#sorting = false;
+		}
+	}
+
+	#pause() {
+		if (this.#raf !== undefined) cancelAnimationFrame(this.#raf);
+		this.#raf = undefined;
+	}
+
+	#fallback() {
+		this.#meshOnly = true;
+		const id = this.controller.manifest.environment.splatAssetId;
+		if (id) this.levels.delete(id);
+		this.#splatAsset = undefined;
+		this.#clearSplats();
+		this.#warning = "Splats unavailable · mesh view";
+	}
+
+	#clearSplats() {
+		this.#sorting = false;
+		this.#sortedMesh = undefined;
+		this.#splats?.removeFromParent();
+		this.#splats?.dispose();
+		this.#splats = undefined;
+		this.#spark?.removeFromParent();
+		this.#spark?.dispose();
+		this.#spark = undefined;
+	}
+
+	#clearScene() {
+		this.#revision.abort();
+		this.#splatAsset = undefined;
+		this.#controls?.dispose();
+		this.#controls = undefined;
+		this.#keys.clear();
+		this.videos?.unbind();
+		this.#clearSplats();
+		for (const { id, assetId } of this.controller.manifest.entities) {
+			const object = this.#geometry.get(id);
+			if (object && !(assetId && this.#models.has(assetId))) dispose(object);
+		}
+		for (const source of this.#models.values()) dispose(source);
+		this.scene.clear();
+	}
+
 	close(releaseContext = true) {
 		if (this.#events.signal.aborted) return;
 		this.#events.abort();
-		if (this.#raf !== undefined) cancelAnimationFrame(this.#raf);
-		this.#controls?.dispose();
-		this.videos?.unbind();
-		this.#splats?.dispose();
-		this.#spark?.dispose();
-		for (const object of this.#geometry.values()) dispose(object);
-		for (const source of this.#models.values()) dispose(source);
-		this.scene.clear();
+		this.#pause();
+		this.#clearScene();
 		this.#renderer?.dispose();
 		if (releaseContext) this.#renderer?.forceContextLoss();
 	}

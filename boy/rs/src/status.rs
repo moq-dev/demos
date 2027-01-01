@@ -6,10 +6,12 @@
 //! deltas between snapshots so frequent small changes stay cheap.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::emulator::{Button, ResetVotes};
+use crate::emulator::{Button, Emulator, ResetVotes};
+use crate::input::TimestampEntry;
 use crate::stats::StatsReport;
 
 /// A single latency component measurement.
@@ -17,6 +19,24 @@ use crate::stats::StatsReport;
 pub struct LatencyEntry {
 	pub label: String,
 	pub ms: u32,
+}
+
+impl LatencyEntry {
+	pub fn breakdown(encode: Duration, elapsed: Duration, timestamps: Vec<TimestampEntry>) -> Vec<Self> {
+		let entry = |label: &str, duration: Duration| Self {
+			label: label.to_owned(),
+			ms: u32::try_from(duration.as_millis()).unwrap_or(u32::MAX),
+		};
+		let mut entries = vec![entry("encode", encode)];
+		let oldest = timestamps.iter().map(|t| t.ts).min();
+		for t in timestamps {
+			entries.push(entry(t.label, elapsed.saturating_sub(t.ts)));
+		}
+		if let Some(ts) = oldest {
+			entries.push(entry("input", elapsed.saturating_sub(ts)));
+		}
+		entries
+	}
 }
 
 /// Per-frame status broadcast to all viewers on the "status" track.
@@ -37,11 +57,36 @@ pub struct Status {
 	/// Per-viewer latency breakdown: viewer id to its ordered components. The player count is
 	/// the number of keys.
 	pub latency: BTreeMap<crate::input::ViewerId, Vec<LatencyEntry>>,
+	/// Last applied button stamp per viewer, independent of media latency.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub echoes: BTreeMap<crate::input::ViewerId, crate::input::Echo>,
 	/// Encoding and emulation performance stats.
 	pub stats: StatsReport,
 	/// Optional server location label (e.g. "Dallas, TX").
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub location: Option<String>,
+}
+
+impl Status {
+	pub fn new(emu: &Emulator, stats: StatsReport, location: Option<String>) -> Self {
+		Self {
+			buttons: Vec::new(),
+			inputs: BTreeMap::new(),
+			controllers: emu.core().controllers(),
+			slots: emu.slots(),
+			reset: None,
+			latency: BTreeMap::new(),
+			echoes: BTreeMap::new(),
+			stats,
+			location,
+		}
+	}
+
+	pub fn update_buttons(&mut self, emu: &Emulator) {
+		self.inputs = emu.viewer_buttons();
+		self.slots = emu.slots();
+		self.buttons = emu.pressed_buttons().into_iter().collect();
+	}
 }
 
 /// Manages the status track, publishing snapshots and deltas via [`moq_json`].

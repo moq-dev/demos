@@ -24,7 +24,11 @@ const settle = async () => {
 	for (let i = 0; i < 10; i++) await yieldNow();
 };
 
-function agent(id: string, lease: Partial<FleetAgent["lease"]> = {}, video: "ok" | "unavailable" = "ok"): FleetAgent {
+function agent(
+	id: string,
+	lease: Partial<FleetAgent["lease"]> = {},
+	video: "ok" | "unavailable" | "sd_fallback" = "ok",
+): FleetAgent {
 	return {
 		id,
 		kind: "car",
@@ -192,9 +196,30 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	await publish(agent("car-1", lease));
 	expect(find(".agent").className).toContain("agent--piloted");
 	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+	const pill = find(".network-pill");
+	scroll(pill, true);
+	await settle();
+	expect(pill.textContent).toContain("Control 20 ms");
+	pill.click();
+	await settle();
+	expect(find(".network-panel").textContent).toContain("Control RTT20 ms");
 	// Status repeats the echo until a newer command reaches it.
 	await publish(agent("car-1", lease));
 	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+
+	find(".fleet-actions button:last-child").click();
+	await settle();
+	expect(find(".fleet-hud").textContent).toContain("control RTT —");
+	// Release is also an outside click, so the next reading is at the collapsed cadence.
+	expect(pill.getAttribute("aria-expanded")).toBe("false");
+	await clock.advance(Duration.secs(1));
+	expect(pill.textContent).toContain("Relay");
+	pill.click();
+	await settle();
+	expect(find(".network-panel").textContent).not.toContain("Control RTT");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
 
 	await publish(agent("car-1", { driver_id: "rival" }));
 	expect(live.size).toBe(0);
@@ -226,6 +251,9 @@ test("the focused card and HUD ignore a delayed echo after release", async () =>
 	const mine = agent("car-1", { driver_id: viewer });
 	await publish(mine);
 	find(".fleet-actions button:last-child").click();
+	await settle();
+	expect(find(".agent").className).toContain("agent--autonomous");
+	expect(find(".fleet-hud").textContent).not.toContain("spectator");
 	await publish(mine, agent("car-2", { driver_id: viewer }));
 	expect(live.size).toBe(0);
 	expect(find(".agent").className).toContain("agent--autonomous");
@@ -411,13 +439,11 @@ test("a compact stage explains the agent it shows by default", async () => {
 });
 
 test("video latency is how far the painted frame trails the newest received one", async () => {
-	const { connection, origin } = lend();
+	const { connection, publish } = await fleet();
 	const controller = new FleetController({ connection });
-	onTestFinished(() => {
-		controller.close();
-		origin.close();
-	});
+	onTestFinished(() => controller.close());
 	expect(controller.videoLatency()).toBeUndefined();
+	await publish(agent("car-1"));
 	// Stand in for the decoder and renderer, which need WebCodecs.
 	const { video, renderer } = controller.player;
 	const stats = video.out.stats as Moq.Signals.Signal<ReturnType<typeof video.out.stats.peek>>;
@@ -429,4 +455,53 @@ test("video latency is how far the painted frame trails the newest received one"
 	// It grows while nothing arrives.
 	await clock.advance(Duration.millis(10));
 	expect(controller.videoLatency()).toBe(50);
+});
+
+test("video waits for status, keeps demand during failure and drops the HD hold on switch or teardown", async () => {
+	const { el, origin, publish, find } = await fleet();
+	const camera = (id: string) => {
+		const { broadcast } = origin.route(Moq.Path.from("fleet", id, "front.hang"));
+		const wanted = (name: string) => {
+			const track = broadcast.createTrack(name);
+			if (!track) throw new Error("duplicate track");
+			return track.demand().wanted;
+		};
+		return { catalog: wanted("catalog.json"), hd: wanted("hd") };
+	};
+	const bogus = camera("none");
+	const first = camera("car-1");
+	const second = camera("car-2");
+	await settle();
+	expect(bogus.catalog.peek()).toBe(false);
+	const fallback = agent("car-1", {}, "sd_fallback");
+	const unavailable = agent("car-2", {}, "unavailable");
+	await publish(fallback, unavailable);
+	expect(first.catalog.peek()).toBe(true);
+	expect(first.hd.peek()).toBe(false);
+	find(".agent").click();
+	await settle();
+	expect(find(".fleet-hud").textContent).toContain("SD fallback");
+	expect(first.hd.peek()).toBe(true);
+	const other = el.shadowRoot?.querySelectorAll(".agent")[1];
+	other?.dispatchEvent(new MouseEvent("mouseenter"));
+	await settle();
+	expect(first.hd.peek()).toBe(false);
+	expect(second.catalog.peek()).toBe(true);
+	expect(second.hd.peek()).toBe(false);
+	// Disconnect removes the hovered card without a mouseleave. Resume the focused camera.
+	el.status = "fleet/other-status";
+	await settle();
+	expect(second.catalog.peek()).toBe(false);
+	el.status = "fleet/status";
+	await settle();
+	expect(first.hd.peek()).toBe(true);
+	await publish(agent("car-1"));
+	expect(first.hd.peek()).toBe(false);
+	expect(find(".fleet-hud").textContent).toContain("HD");
+	await publish(fallback);
+	expect(first.hd.peek()).toBe(true);
+	el.remove();
+	await settle();
+	expect(first.hd.peek()).toBe(false);
+	expect(first.catalog.peek()).toBe(false);
 });

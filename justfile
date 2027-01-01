@@ -54,13 +54,18 @@ fuzz-wire cases="10000" seed="2": _check-js-deps
     export FUZZ_CASES={{ quote(cases) }} FUZZ_SEED={{ quote(seed) }}
     export PROPTEST_CASES=$FUZZ_CASES PROPTEST_RNG_SEED=$FUZZ_SEED
     source shared/jobs.sh
-    run_job rust cargo test -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
+    run_job rust cargo test -p moq-demos-common -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
     run_job python env PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests/test_wire_fuzz.py
     run_job differential just stage-differential
     # Bun fails any test over five seconds by default.
     run_job web bun test --only-failures --timeout 3600000 \
         ./stage/web/src/fuzz.test.ts ./pointcloud/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
     finish_jobs
+
+# Include native simulation and in-process MoQ demand tests skipped by offline CI.
+stage-mujoco-test:
+    PYTHONPATH=stage/mujoco UV_PYTHON_PREFERENCE=managed uv run --isolated --no-project --python 3.12 \
+        --with-editable ./stage/mujoco --with pytest --with hypothesis python -m pytest -q stage/mujoco/tests
 
 stage-mujoco-venv *args:
     shared/python/venv.sh stage/mujoco {{ args }}
@@ -143,6 +148,7 @@ check-rs:
     cargo fmt --check
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
+    if [[ "$(uname -s)" == Linux ]]; then cargo test --workspace --features openh264 --test worker -- --ignored --exact browser_admission; fi
     just gpu-bridge-check
     just fleet-bridge-check
 

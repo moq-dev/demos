@@ -37,7 +37,7 @@ fn state() -> (State, Arc<AtomicBool>, Arc<AtomicBool>) {
 		resync: 0,
 		sources: Vec::new(),
 		device: None,
-		failed: None,
+		failed: Arc::default(),
 		target: None,
 		generation: 0,
 		latest: vec![None; 2],
@@ -213,13 +213,13 @@ fn a_lost_packet_drops_its_rendition_until_the_next_idr() {
 	assert!(gate.admit(1, false));
 }
 
-fn stream() -> (Stream, mpsc::Receiver<Work>) {
+fn stream() -> (Channel, mpsc::Receiver<Work>) {
 	let (work, rx) = mpsc::channel();
-	let stream = Stream {
+	let stream = Channel {
 		name: "truck".into(),
 		state: Mutex::new(state().0),
 		work,
-		thread: Mutex::new(None),
+		output: Arc::default(),
 	};
 	(stream, rx)
 }
@@ -263,12 +263,9 @@ fn last_detach_releases_encoders_but_preserves_the_configured_session() {
 
 	// Demand changes while detached must not reopen encoders either.
 	stream.demand(KEY, 2).unwrap();
-	assert!(matches!(rx.try_recv(), Ok(Work::Demand)));
-	assert_eq!(
-		stream.state.lock().take_demand().map(|(key, demand, _)| (key, demand)),
-		Some((KEY, 0))
-	);
+	assert!(rx.try_recv().is_err(), "still no encodable demand");
 	stream.attach(30, device, HD, Arc::default()).unwrap();
+	assert!(matches!(rx.try_recv(), Ok(Work::Demand)));
 	assert!(rx.try_recv().is_err(), "reattach must not send another Open or Config");
 	let plan = stream.plan(30, stream.generation(), 2).unwrap();
 	assert_eq!((plan.session, plan.demand), (KEY, 2));
@@ -315,7 +312,9 @@ fn renewed_demand_reclaims_a_drained_slot_after_reconnect() {
 	));
 	assert_eq!(stream.state.lock().target, Some(10));
 	assert_eq!(
-		admission.update(2, &session.renditions, &mut Permits::default(), 3).0,
+		admission
+			.update(2, &session.renditions, &mut Permits::default(), 3, 255, true)
+			.0,
 		0
 	);
 	// Hold a snapshot just like an encoder thread already processing a
@@ -382,12 +381,12 @@ fn renewed_hd_demand_upgrades_after_the_previous_camera_drains() {
 fn no_capacity_setting_preserves_v1_but_explicit_zero_refuses() {
 	let tracks = state().0.session.unwrap().renditions;
 	assert_eq!(
-		Admission::default().update(1, &tracks, &mut Permits::default(), 3),
+		Admission::default().update(1, &tracks, &mut Permits::default(), 3, 255, true),
 		(3, None)
 	);
 	let zero = Admission::new(crate::Capacity::Limited(crate::EncoderCapacity { hd: 0, sd: 0 }));
 	assert!(matches!(
-		zero.update(1, &tracks, &mut Permits::default(), 3),
+		zero.update(1, &tracks, &mut Permits::default(), 3, 255, true),
 		(
 			0,
 			Some(Event::Status {
@@ -424,11 +423,11 @@ fn last_detach_returns_capacity_and_reattach_rechecks_demand() {
 	stream.state.lock().device = Some(device);
 	stream.demand(KEY, 3).unwrap();
 	stream.detach(10);
-	assert_eq!(admission.update(2, &tracks, &mut Permits::default(), 3).0, 0);
+	assert_eq!(admission.update(2, &tracks, &mut Permits::default(), 3, 255, true).0, 0);
 	stream.detach(20);
 	stream.demand(KEY, 2).unwrap();
 	let mut other = Permits::default();
-	assert_eq!(admission.update(2, &tracks, &mut other, 2).0, 2);
+	assert_eq!(admission.update(2, &tracks, &mut other, 2, 255, true).0, 2);
 	let device = Device {
 		device_uuid: [1; 16],
 		driver_uuid: [2; 16],
@@ -437,19 +436,141 @@ fn last_detach_returns_capacity_and_reattach_rechecks_demand() {
 	stream.attach(30, device, HD, Arc::default()).unwrap();
 	let mut state = stream.state.lock();
 	assert!(matches!(
-		state.readmit(),
-		Some((
-			KEY,
-			Event::Status {
-				hd: false,
-				sd: true,
-				..
-			}
-		))
+		stream.refresh(&mut state, false),
+		Some(Event::Status {
+			reply: false,
+			hd: false,
+			sd: true,
+			..
+		})
 	));
 	assert_eq!(state.demand, 1);
 	drop(state);
 	drop(other);
 	stream.demand(KEY, 2).unwrap();
 	assert_eq!(stream.state.lock().demand, 2);
+}
+
+/// Drive the production admission and encoder reconciliation independently.
+/// A draining encoder can outlive its source, but must retain its permit
+/// until reconciliation, and no new encoder may open without coverage.
+#[test]
+fn admission_matches_attached_cameras_and_draining_encoders() {
+	use proptest::prelude::*;
+
+	let steps = prop::collection::vec((0..2usize, 0..12u8, 0..4u8), 1..160);
+	proptest::test_runner::TestRunner::new(crate::prop::config(512))
+		.run(&steps, |steps| {
+			let device = Device {
+				device_uuid: [1; 16],
+				driver_uuid: [2; 16],
+				render_node: None,
+			};
+			let admission = Admission::new(crate::Capacity::Limited(crate::EncoderCapacity { sd: 1, hd: 1 }));
+			let streams = [stream(), stream()];
+			let mut cameras = [0u8; 2];
+			let mut sessions = [None; 2];
+			let mut requested = [0u8; 2];
+			let mut connection = 1;
+			let mut live = [[None; 2]; 2];
+			let mut held = [Permits::default(), Permits::default()];
+			for (channel, _) in &streams {
+				let mut state = channel.state.lock();
+				state.session = None;
+				state.sources.clear();
+			}
+			for (i, op, arg) in steps {
+				let (channel, _) = &streams[i];
+				let bit = 1 << (arg & 1);
+				match op {
+					0 | 1 => {
+						// Open or replace the worker while old encoders drain.
+						connection += 1;
+						let key = SessionId {
+							connection,
+							id: i as u32 + 1,
+						};
+						if let Some(old) = sessions[i] {
+							channel.close(old);
+						}
+						channel.open(Session {
+							key,
+							admission: admission.clone(),
+							hardware: Hardware::default(),
+							renditions: crate::fleet_profiles().into(),
+						});
+						sessions[i] = Some(key);
+						requested[i] = 0;
+					}
+					2..=4 => {
+						if let Some(key) = sessions[i] {
+							requested[i] = arg;
+							let reply = channel.demand(key, arg).unwrap();
+							prop_assert!(
+								matches!(reply, Some(Event::Status { reply: true, .. })),
+								"missing reply"
+							);
+						}
+					}
+					5 => {
+						if let Some(key) = sessions[i].take() {
+							channel.close(key);
+							requested[i] = 0;
+						}
+					}
+					6 | 7 if cameras[i] & bit == 0 => {
+						channel
+							.attach(bit.into(), device, if bit == 1 { SD } else { HD }, Arc::default())
+							.unwrap();
+						cameras[i] |= bit;
+					}
+					8 => {
+						channel.detach(bit.into());
+						cameras[i] &= !bit;
+					}
+					9 if cameras[i] & bit != 0 => {
+						channel.fail_producer(bit.into(), "lost");
+						cameras[i] &= !bit;
+						if let Some(key) = sessions[i].take() {
+							channel.end(key);
+							requested[i] = 0;
+						}
+					}
+					10 => {
+						channel.refresh(&mut channel.state.lock(), false);
+					}
+					_ => {
+						let (mask, permits) = channel.state.lock().encoder_demand();
+						reconcile(&mut live[i], mask, |index| {
+							assert!(cameras[i] & 2 != 0 || (index == 0 && cameras[i] == 1));
+							Ok(())
+						})
+						.unwrap();
+						held[i] = permits;
+					}
+				}
+				let mut busy = 0;
+				for (j, (channel, _)) in streams.iter().enumerate() {
+					let state = channel.state.lock();
+					let covered = if cameras[j] & 2 != 0 { 3 } else { cameras[j] };
+					prop_assert_eq!(state.requested, requested[j]);
+					prop_assert_eq!(state.demand & !covered, 0);
+					prop_assert_eq!(state.target.is_some(), state.demand != 0);
+					if state.demand & 2 != 0 {
+						prop_assert_eq!(state.target, Some(2));
+					}
+					let running = u8::from(live[j][0].is_some()) | (u8::from(live[j][1].is_some()) << 1);
+					let reserved = state.demand | running;
+					prop_assert_eq!(busy & reserved, 0, "permit double spent");
+					busy |= reserved;
+				}
+				// Spend every remaining permit from an independent third session.
+				let free = admission
+					.update(3, &crate::fleet_profiles(), &mut Permits::default(), 3, 3, true)
+					.0;
+				prop_assert_eq!(free, 3 & !busy);
+			}
+			Ok(())
+		})
+		.unwrap();
 }

@@ -44,6 +44,7 @@ usage-rs = { version = "7.3.0", features = ["completions", "config"] }
 libc = "0.2"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 tempfile = "3"
+tokio = { version = "1", features = ["process"] }
 
 [lints]
 workspace = true

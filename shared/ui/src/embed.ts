@@ -7,33 +7,14 @@
  */
 
 import * as Moq from "@moq/net";
+import { type BorrowedConnection, borrow } from "./connection.ts";
 import frame from "./embed.css?inline";
 import { findShadowedTokens } from "./theme.ts";
 
 /** The attributes every embed observes, for a subclass to list beside its own. */
 export const EMBED_ATTRIBUTES = ["url", "compact", "paused", "full"] as const;
 
-/** The part of a connection a player can use, whoever owns it. */
-export interface BorrowedConnection
-	extends Pick<Moq.Connection, "status" | "error" | "origin" | "probe" | "viewers" | "allocator" | "announced"> {
-	readonly url: Moq.Signals.Getter<URL | undefined>;
-}
-
-function borrow(connection: Moq.Connection): BorrowedConnection {
-	// A Getter may be a writable Signal at runtime. Derived exposes only reads, and each URL
-	// is a copy so even editing its pathname or searchParams cannot retarget the page.
-	const read = <T>(source: Moq.Signals.Getter<T>) => new Moq.Signals.Derived([source], (value) => value);
-	return Object.freeze({
-		url: new Moq.Signals.Derived([connection.url], (url) => url && new URL(url)),
-		status: read(connection.status),
-		error: read(connection.error),
-		origin: read(connection.origin),
-		probe: read(connection.probe),
-		viewers: read(connection.viewers),
-		allocator: read(connection.allocator),
-		announced: connection.announced.bind(connection),
-	});
-}
+export type { BorrowedConnection } from "./connection.ts";
 
 type Parser<T> = (value: string | null) => T;
 type Attributes = Record<string, Parser<unknown>>;

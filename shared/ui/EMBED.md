@@ -70,7 +70,7 @@ stage.connection = connection; // assign undefined to take it back
 
 The element never dials, configures, or closes a lent connection, and its own stays idle meanwhile. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
 
-The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `viewers`, and `allocator`, and call `announced()`. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
+The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `transport`, `liveness`, `sample`, `viewers`, and `allocator`, and call `announced()` or `stats()`. Disconnected readings may be undefined. Subscribe to `probe` only while showing RTT and to `sample` only while showing detailed transport counters. The shared `NetworkStatsHud` from `@moq/demo-ui/stats` manages those subscriptions for its parent effect. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
 
 ## Size
 
@@ -199,6 +199,8 @@ session.close();
 ```
 
 `session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
+
+`session.callConnection` exposes a frozen borrowed view during a call, with the token removed from its URL. `session.mediaStats()` reads current caller and agent counters. The HUD returns to the status connection after hangup.
 
 `session.freeze(durationMs)` pauses incoming reply media while buffered audio keeps playing, and `freezeRemaining` counts down the seconds. It works only while `freezeAvailable` is true, which it never is with a custom `replyOrigin`.
 

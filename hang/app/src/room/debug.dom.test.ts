@@ -102,7 +102,7 @@ test("the evidence describes the grade and opens without a mouse", async () => {
 	}
 });
 
-test("a context menu restores the health control after a drag", async () => {
+test("blur or a context menu restores the health control after a drag", async () => {
 	Settings.debug.tracks.set(true);
 	const debug = new Debug(tile().broadcast);
 	try {
@@ -111,10 +111,12 @@ test("a context menu restores the health control after a drag", async () => {
 		if (!pill?.parentElement) throw new Error("missing health control");
 		const wrapper = pill.parentElement;
 
-		window.dispatchEvent(new MouseEvent("mousedown"));
-		expect(wrapper.style.pointerEvents).toBe("none");
-		window.dispatchEvent(new MouseEvent("contextmenu"));
-		expect(wrapper.style.pointerEvents).toBe("");
+		for (const event of ["blur", "contextmenu"]) {
+			window.dispatchEvent(new MouseEvent("mousedown"));
+			expect(wrapper.style.pointerEvents).toBe("none");
+			window.dispatchEvent(new Event(event));
+			expect(wrapper.style.pointerEvents).toBe("");
+		}
 	} finally {
 		debug.close();
 	}

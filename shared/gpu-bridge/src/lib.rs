@@ -39,8 +39,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, bail};
@@ -81,8 +81,15 @@ pub(crate) struct Shared {
 	admission: Admission,
 	path: PathBuf,
 	output: Arc<Output>,
-	streams: Mutex<HashMap<String, Arc<Stream>>>,
+	streams: Mutex<HashMap<String, Entry>>,
 	closing: AtomicBool,
+}
+
+struct Entry {
+	stream: Weak<Stream>,
+	// CARLA must see a producer failure on every Open until a camera
+	// registers, even when no stream thread survives between opens.
+	failed: Arc<Mutex<Option<String>>>,
 }
 
 impl Bridge {
@@ -176,8 +183,8 @@ impl Drop for Bridge {
 			unsafe { libc::shutdown(self.socket.as_raw_fd(), libc::SHUT_RDWR) };
 			let _ = listener.join();
 		}
-		self.shared.output.shutdown();
-		for stream in self.shared.streams.lock().drain().map(|(_, stream)| stream) {
+		let streams = std::mem::take(&mut *self.shared.streams.lock());
+		for stream in streams.into_values().filter_map(|entry| entry.stream.upgrade()) {
 			stream.shutdown();
 		}
 		let _ = std::fs::remove_file(&self.shared.path);
@@ -190,13 +197,26 @@ impl Shared {
 	}
 
 	/// The stream called `name`, started on first use by either side.
-	fn stream(&self, name: &str) -> Result<Arc<Stream>> {
+	fn stream(self: &Arc<Self>, name: &str) -> Result<Arc<Stream>> {
 		let mut streams = self.streams.lock();
-		if let Some(stream) = streams.get(name) {
-			return Ok(stream.clone());
+		let entry = streams.get(name);
+		if let Some(stream) = entry.and_then(|entry| entry.stream.upgrade()) {
+			return Ok(stream);
 		}
-		let stream = Stream::spawn(name.to_owned(), self.output.clone())?;
-		streams.insert(name.to_owned(), stream.clone());
+		let failed = entry.map(|entry| entry.failed.clone()).unwrap_or_default();
+		let stream = Stream::start(
+			name.to_owned(),
+			self.output.clone(),
+			Arc::downgrade(self),
+			failed.clone(),
+		)?;
+		streams.insert(
+			name.to_owned(),
+			Entry {
+				stream: Arc::downgrade(&stream),
+				failed,
+			},
+		);
 		Ok(stream)
 	}
 }

@@ -192,6 +192,55 @@ test("a compact element starts muted, and the viewer's choice follows them to th
 	expect(tuned()?.userMuted.peek()).toBe(false);
 });
 
+test("a full element keeps a back escape during a disconnect, then returns to the grid", async () => {
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const first = origin.route(Moq.Path.from("boy/game", "opossum"));
+	first.broadcast.createTrack("catalog.json");
+	first.broadcast.createTrack("status");
+	const second = origin.route(Moq.Path.from("boy/game", "tetris"));
+	second.broadcast.createTrack("catalog.json");
+	second.broadcast.createTrack("status");
+	document.body.innerHTML = "<moq-boy></moq-boy>";
+	const el = document.querySelector("moq-boy") as InstanceType<typeof MoqBoy> | null;
+	if (!el) throw new Error("the full element did not render");
+	el.connection = connection;
+	try {
+		await settle();
+		el.expanded.set("opossum");
+		await settle();
+		const input = document.createElement("input");
+		document.body.prepend(input);
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", bubbles: true, cancelable: true }));
+		expect(el.games.peek().get("opossum")?.localButtons.peek()).toEqual([]);
+		first.close();
+		await settle();
+		expect(el.expanded.peek()).toBe("opossum");
+		expect(el.shadowRoot?.querySelector(".boy__back-btn")).not.toBeNull();
+		const back = el.shadowRoot?.querySelector<HTMLButtonElement>(".boy__back-btn");
+		if (!back) throw new Error("missing disconnect back button");
+		back.click();
+		expect(el.expanded.peek()).toBeUndefined();
+		el.expanded.set("opossum");
+		first.close();
+		await clock.advance(Duration.secs(1));
+		await settle();
+		expect(el.expanded.peek()).toBeUndefined();
+	} finally {
+		el.disconnectedCallback();
+		second.close();
+	}
+});
+
+test("the compact next control is harmless when discovery is empty", async () => {
+	const { el, find, settled } = await compact();
+	scroll(el, true);
+	await settled();
+	expect(el.expanded.peek()).toBeUndefined();
+	find(".boy__next").click();
+	expect(el.expanded.peek()).toBeUndefined();
+});
+
 test("a compact element takes only the keys aimed at it", async () => {
 	const { el, input, find, tuned, settled } = await compact("opossum");
 	scroll(el, true);
@@ -251,4 +300,33 @@ test("a gamepad plays a compact element only while it has focus", async () => {
 	} finally {
 		Reflect.deleteProperty(navigator, "getGamepads");
 	}
+});
+
+test("Enter and Escape on network stats never play Start or collapse an expanded game", async () => {
+	const { el, find, tuned, settled } = await compact("opossum");
+	el.compact = false;
+	await settled();
+	el.expanded.set("opossum");
+	await settled();
+	const button = find(".network-pill");
+	scroll(button, true);
+	await settled();
+	const key = (target: HTMLElement, key: string) =>
+		target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true }));
+	expect(key(button, "Enter")).toBe(true);
+	button.click(); // Native activation is exercised in Chromium.
+	await settled();
+	expect(button.getAttribute("aria-expanded")).toBe("true");
+	const panel = find(".network-panel");
+	key(panel, "Enter");
+	for (const arrow of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) {
+		expect(key(panel, arrow)).toBe(true);
+		expect(tuned()?.localButtons.peek()).toEqual([]);
+	}
+	key(panel, "Escape");
+	await settled();
+	expect(button.getAttribute("aria-expanded")).toBe("false");
+	expect(el.expanded.peek()).toBe("opossum");
+	expect(tuned()?.localButtons.peek()).toEqual([]);
+	expect(tuned()?.viewerId.peek()).toBeUndefined();
 });

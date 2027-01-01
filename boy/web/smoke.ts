@@ -25,7 +25,7 @@ await smoke(async (t) => {
 		}),
 	);
 	const browser = await t.open(() => chromium.launch(chromiumOptions()));
-	const page = await browser.newPage();
+	const page = await browser.newPage({ hasTouch: true });
 	t.observe("viewer", page);
 
 	/** Wait for several distinct pictures whose stripes are over this color. */
@@ -82,6 +82,31 @@ await smoke(async (t) => {
 		await page.keyboard.up("ArrowRight");
 		await Promise.all([holds(), plays("red")]);
 	});
+	await t.step("network diagnostics receive the control echo and leave the game expanded", async () => {
+		const pill = page.locator(".network-pill");
+		await pill.filter({ hasText: /Control [0-9.]+ (ms|s)/ }).waitFor();
+		await pill.press("Enter");
+		await page.locator(".network-panel").filter({ hasText: "Control RTT" }).waitFor();
+		await pill.press("Space");
+		await page.locator(".network-panel").waitFor({ state: "detached" });
+		await pill.press("Space");
+		await page.locator(".network-panel").press("Escape");
+		await page.locator(".network-panel").waitFor({ state: "detached" });
+		await page.locator(".boy__card--expanded").waitFor();
+	});
+	const clear = async () => {
+		const overlap = await page.locator(".network-pill").evaluate((pill) => {
+			const rect = pill.getBoundingClientRect();
+			const root = pill.getRootNode() as ShadowRoot;
+			for (const other of root.querySelectorAll("button, .boy__video")) {
+				if (other === pill || !other.getClientRects().length) continue;
+				const box = other.getBoundingClientRect();
+				if (box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top)
+					return other.className;
+			}
+		});
+		if (overlap) throw new Error(`diagnostics cover ${overlap}`);
+	};
 	await t.step("a phone fits the screen between or above two thumbs", async () => {
 		const box = async (selector: string) => {
 			const rect = await page.locator(`moq-boy ${selector}`).boundingBox();
@@ -97,6 +122,7 @@ await smoke(async (t) => {
 			// The page's own header may scroll away, but the game must then fit.
 			await page.locator("moq-boy").evaluate((boy) => boy.scrollIntoView());
 			const [screen, dpad, ab] = [await box("canvas"), await box(".boy__dpad"), await box(".boy__ab-buttons")];
+			await clear();
 			const start = await box('[data-button="start"]');
 			const placed =
 				width < height
@@ -105,6 +131,24 @@ await smoke(async (t) => {
 			const fits = screen.y >= -1 && Math.max(screen.bottom, dpad.bottom, ab.bottom, start.bottom) <= height;
 			if (!placed || !fits || screen.width < width * 0.4 || start.height < 44) {
 				throw new Error(`${width}x${height}: ${JSON.stringify({ screen, dpad, ab, start })}`);
+			}
+		}
+	});
+	await t.step("compact diagnostics clear the picture, Next game and two-thumb controls", async () => {
+		await page.setViewportSize({ width: 400, height: 640 });
+		await page.locator("moq-boy").evaluate((el) => {
+			el.style.cssText = "flex:none;display:block;width:100%;aspect-ratio:16/9";
+			el.setAttribute("compact", "");
+		});
+		await plays("red");
+		for (const width of [400, 390, 320]) {
+			await page.setViewportSize({ width, height: 640 });
+			for (const hidden of [true, false]) {
+				// Simulate the extra switcher when a second game is announced.
+				await page.locator(".boy__next").evaluate((el, hidden) => {
+					el.toggleAttribute("hidden", hidden);
+				}, hidden);
+				await clear();
 			}
 		}
 	});

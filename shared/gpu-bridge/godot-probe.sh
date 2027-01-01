@@ -42,6 +42,11 @@ wait_for "$runtime/relay" "${pids[1]}" "$runtime/relay.log"
 mkdir -p "$runtime/project/.godot"
 cp godot-probe/* "$runtime/project/"
 printf 'list=[]\n' >"$runtime/project/.godot/global_script_class_cache.cfg"
+# The release engine has no debug messenger. Require the loader to confirm
+# insertion and inspect the layer's own diagnostics, including SyncVal.
+export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+export VK_LAYER_VALIDATE_SYNC=1
+export VK_LOADER_DEBUG=layer
 stdbuf -oL "$GODOT_BIN" --display-driver wayland --rendering-method forward_plus --rendering-driver vulkan \
     --audio-driver Dummy --disable-vsync --max-fps 30 --path "$runtime/project" >"$runtime/godot.log" 2>&1 &
 game=$!
@@ -51,22 +56,25 @@ if ! cargo test --locked --test godot -- --ignored --nocapture; then
     cat "$runtime"/{godot,relay}.log >&2
     exit 1
 fi
-touch "$FLEET_DONE"
-forced=0
-for _ in {1..100}; do
+# The worker requests shutdown while still subscribed and waits for EOF.
+# A forced kill or a stalled teardown is a failure.
+for _ in {1..500}; do
     kill -0 "$game" 2>/dev/null || break
     sleep 0.02
 done
-if kill -0 "$game" 2>/dev/null; then
-    kill "$game" 2>/dev/null || true
-    forced=1
-fi
-if ! wait "$game"; then
-    ((forced)) || { cat "$runtime/godot.log" >&2; exit 1; }
+if kill -0 "$game" 2>/dev/null || ! wait "$game"; then
+    cat "$runtime/godot.log" >&2
+    exit 1
 fi
 unset 'pids[2]'
-cat "$runtime/godot.log"
-if grep -q 'ERROR:' "$runtime/godot.log"; then exit 1; fi
+log="$runtime/godot.log"
+if ! grep -q 'Insert instance layer "VK_LAYER_KHRONOS_validation"' "$log" ||
+    grep -Eq 'ERROR:|Validation Error|SYNC-HAZARD|VUID-' "$log"; then
+    cat "$log" >&2
+    exit 1
+fi
+grep -v '^\[Vulkan Loader\]' "$log"
+echo "Godot exited under demand with Vulkan validation and SyncVal enabled"
 for track in sd hd; do
     size=426x240
     if [[ $track == hd ]]; then size=1280x720; fi

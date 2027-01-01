@@ -2,23 +2,34 @@
 //! leases, so input, departures, expiry and status echoes stay ordered.
 use anyhow::{Result, ensure};
 use kio::clock::Instant;
-use moq_demos_common::{Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
+use moq_demos_common::{AcceptResult, Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
 const SAFE: u64 = (1 << 53) - 1;
+
+// A JSON number such as 1.0 has the same value as 1 in the web schema.
+fn safe_integer<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+	let n = f64::deserialize(d)?;
+	if n.fract() != 0. || !(0.0..=SAFE as f64).contains(&n) {
+		return Err(serde::de::Error::custom("expected a nonnegative safe integer"));
+	}
+	Ok(n as u64)
+}
+
 pub const HEARTBEAT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Control {
 	Drive,
-	IkTarget { bounds: Bounds },
+	IkTarget { bounds: Option<Bounds> },
 }
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Bounds {
 	min: [f64; 3],
 	max: [f64; 3],
@@ -28,11 +39,13 @@ pub struct Bounds {
 #[serde(deny_unknown_fields)]
 struct Stamp {
 	label: String,
+	#[serde(deserialize_with = "safe_integer")]
 	ts: u64,
 }
 
 #[derive(Debug, Deserialize)]
 struct Input {
+	#[serde(deserialize_with = "safe_integer")]
 	sequence: u64,
 	timestamps: [Stamp; 1],
 	#[serde(flatten)]
@@ -59,13 +72,18 @@ pub struct Action {
 }
 
 impl Control {
-	fn parse(&self, value: Value, previous: &mut u64) -> Option<Action> {
+	pub fn parse(&self, value: Value, previous: &mut u64) -> Option<Action> {
+		// Serde also accepts positional arrays for structs. The wire requires
+		// a named stamp, even when the array happens to have the right length.
+		if !value["timestamps"][0].is_object() {
+			return None;
+		}
 		let Input {
 			sequence,
 			timestamps,
 			command,
 		} = serde_json::from_value(value).ok()?;
-		if sequence <= *previous || sequence > SAFE || timestamps[0].label != "sent" || timestamps[0].ts > SAFE {
+		if sequence <= *previous || timestamps[0].label != "sent" {
 			return None;
 		}
 		let mut clamped = false;
@@ -76,8 +94,10 @@ impl Control {
 			),
 			(Self::IkTarget { bounds }, Command::IkTarget { x, y, z, gripper }) => {
 				let mut xyz = [x, y, z];
-				for (i, v) in xyz.iter_mut().enumerate() {
-					*v = v.clamp(bounds.min[i], bounds.max[i]);
+				if let Some(bounds) = bounds {
+					for (i, v) in xyz.iter_mut().enumerate() {
+						*v = v.clamp(bounds.min[i], bounds.max[i]);
+					}
 				}
 				clamped = xyz != [x, y, z];
 				(
@@ -101,17 +121,40 @@ impl Control {
 	}
 }
 
+impl Bounds {
+	pub fn parse(value: &Value) -> Result<Self> {
+		ensure!(value.is_object(), "expected bounds object");
+		let bounds: Self = Self::deserialize(value)?;
+		ensure!((0..3).all(|i| bounds.min[i] <= bounds.max[i]), "invalid bounds");
+		Ok(bounds)
+	}
+}
+
 pub type Controls = HashMap<String, Control>;
 
 pub fn controls(entities: &[Value]) -> Result<Controls> {
 	let mut controls = Controls::new();
+	let mut workspaces = HashMap::new();
 	for spec in entities.iter().filter_map(|e| e.get("controllable")) {
 		let id = spec["agentId"].as_str().unwrap_or_default();
-		ensure!(moq_net::Path::new(id)?.parts().count() == 1, "invalid agent ID");
-		let control: Control = serde_json::from_value(spec.clone())?;
-		if let Control::IkTarget { bounds } = &control {
-			ensure!((0..3).all(|i| bounds.min[i] <= bounds.max[i]), "invalid IK bounds");
+		ensure!(
+			!id.contains('/') && moq_net::Path::new(id)?.parts().count() == 1,
+			"invalid agent ID"
+		);
+		ensure!(
+			spec.as_object()
+				.is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "agentId" | "kind" | "bounds"))),
+			"invalid control fields"
+		);
+		let bounds = spec.get("bounds").map(Bounds::parse).transpose()?;
+		if let Some(previous) = workspaces.insert(id, bounds.clone()) {
+			ensure!(previous == bounds, "inconsistent bounds for {id}");
 		}
+		let control = match spec["kind"].as_str() {
+			Some("drive") => Control::Drive,
+			Some("ik_target") => Control::IkTarget { bounds },
+			_ => anyhow::bail!("invalid control kind"),
+		};
 		if let Some(existing) = controls.insert(id.into(), control.clone()) {
 			ensure!(control == existing, "inconsistent control for {id}");
 		}
@@ -167,6 +210,10 @@ pub struct Agent {
 }
 
 impl Agent {
+	pub fn held(&self) -> bool {
+		self.lease.pilot().is_some()
+	}
+
 	pub fn status(&self) -> Value {
 		let (Some(owner), Some(action)) = (self.lease.pilot(), &self.echo) else {
 			return json!({"mode":"autonomous"});
@@ -191,14 +238,15 @@ impl Agent {
 		true
 	}
 
-	pub fn apply(&mut self, agent: &str, event: Event, now: Instant) -> Option<Value> {
+	/// The messages to send the scene, in order.
+	pub fn apply(&mut self, agent: &str, event: Event, now: Instant) -> Vec<Value> {
 		match event {
 			Event::Left(viewer, reason) => {
 				if !self.lease.left(&viewer, reason) {
-					return None;
+					return Vec::new();
 				}
 				self.echo = None;
-				Some(release(agent))
+				vec![release(agent)]
 			}
 			Event::Command(viewer, action) => {
 				let key = match action.kind {
@@ -207,12 +255,19 @@ impl Agent {
 					"respawn" => LeaseCommand::Respawn,
 					_ => LeaseCommand::Motion(action.values.clone()),
 				};
-				if !self.lease.accept(&viewer, key, now) {
-					return None;
+				let AcceptResult { expired, applied } = self.lease.accept(&viewer, key, now);
+				let mut messages = Vec::new();
+				if expired {
+					self.echo = None;
+					messages.push(release(agent));
 				}
-				let message = json!({"type":"teleopCommand","agentId":agent,"kind":action.kind,"values":action.values});
-				self.echo = Some(action);
-				Some(message)
+				if applied {
+					messages.push(
+						json!({"type":"teleopCommand","agentId":agent,"kind":action.kind,"values":action.values}),
+					);
+					self.echo = Some(action);
+				}
+				messages
 			}
 		}
 	}
@@ -254,26 +309,27 @@ mod tests {
 			..viewer("one")
 		};
 		let target = controls["arm"].parse(ik, &mut 0).unwrap();
-		let message = arm.apply("arm", Event::Command(alice, target), now).unwrap();
-		assert_eq!(message["values"]["x"], 2.);
+		let messages = arm.apply("arm", Event::Command(alice, target), now);
+		assert_eq!(messages.len(), 1);
+		assert_eq!(messages[0]["values"]["x"], 2.);
 		assert_eq!(arm.status(), expect["agents"]["arm"]);
 
 		let mut parse = |value| controls["rover"].parse(value, &mut sequence).unwrap();
 		let mut send =
 			|rover: &mut Agent, value| rover.apply("rover", Event::Command(viewer("one"), parse(value)), now);
-		send(&mut rover, drive.clone()).unwrap();
-		send(&mut rover, stop).unwrap();
+		assert_eq!(send(&mut rover, drive.clone()).len(), 1);
+		assert_eq!(send(&mut rover, stop).len(), 1);
 		assert_eq!(rover.status(), expect["agents"]["rover"]);
 		let impostor = Event::Command(viewer("two"), Control::Drive.parse(reset.clone(), &mut 0).unwrap());
-		assert!(rover.apply("rover", impostor, now).is_none());
+		assert!(rover.apply("rover", impostor, now).is_empty());
 		assert!(
 			rover
 				.apply("rover", Event::Left(viewer("two"), Departure::Disconnected), now)
-				.is_none()
+				.is_empty()
 		);
 		assert_eq!(rover.status()["estopped"], true);
-		send(&mut rover, reset).unwrap();
-		send(&mut rover, respawn).unwrap();
+		assert_eq!(send(&mut rover, reset).len(), 1);
+		assert_eq!(send(&mut rover, respawn).len(), 1);
 		assert!(rover.status()["estopped"].is_null());
 		assert!(rover.expire(now.saturating_add(Duration::from_secs(1))));
 		assert_eq!(rover.status(), json!({"mode":"autonomous"}));
@@ -296,13 +352,15 @@ mod tests {
 			let action = Control::Drive.parse(drive.clone(), &mut 0).unwrap();
 			assert_eq!(action.values["linear"], 1.);
 			let now = Instant::ZERO.saturating_add(HEARTBEAT * tick);
-			rover.expire(now);
-			assert_eq!(
-				rover
-					.apply("rover", Event::Command(viewer("one"), action), now)
-					.is_some(),
-				tick < 120
-			);
+			let messages = rover.apply("rover", Event::Command(viewer("one"), action), now);
+			match tick {
+				..120 => assert_eq!(messages[0]["type"], "teleopCommand"),
+				120 => {
+					assert_eq!(messages, [release("rover")]);
+					assert_eq!(rover.status(), json!({"mode":"autonomous"}));
+				}
+				_ => assert!(messages.is_empty()),
+			}
 		}
 	}
 }

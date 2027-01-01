@@ -7,6 +7,7 @@ import { Video } from "./video";
 
 const requests: string[] = [];
 const uploads: string[] = [];
+const sizes: number[] = [];
 const broken = new Set<string>();
 
 // Complete even cached loads inside the src setter.
@@ -39,12 +40,16 @@ const gl = {
 	bindTexture() {},
 	texParameteri() {},
 	texImage2D(...args: unknown[]) {
-		if (args.at(-1) instanceof HTMLCanvasElement) uploads.push(drawn);
+		const canvas = args.at(-1);
+		if (canvas instanceof HTMLCanvasElement) {
+			uploads.push(drawn);
+			sizes.push(canvas.width);
+		}
 	},
 };
 
 beforeEach(() => {
-	requests.length = uploads.length = 0;
+	requests.length = uploads.length = sizes.length = 0;
 	broken.clear();
 	page.setURL("https://hang.test/");
 	globalThis.Image = TestImage as unknown as typeof Image;
@@ -76,11 +81,21 @@ function tile(url: string) {
 		source: {
 			role: "watch",
 			user: { avatar },
-			video: { frame: new Signal(undefined), display: new Signal(undefined) },
+			video: {
+				frame: new Signal(undefined),
+				display: new Signal<{ width: number; height: number } | undefined>(undefined),
+			},
 		},
 	};
 	const video = new Video(broadcast as unknown as Broadcast);
-	return { video, avatar, context, [Symbol.dispose]: () => signals.close() };
+	return {
+		video,
+		avatar,
+		context,
+		display: broadcast.source.video.display,
+		bounds: broadcast.bounds,
+		[Symbol.dispose]: () => signals.close(),
+	};
 }
 
 test("cached avatars upload immediately and a bad replacement keeps the last good avatar", async () => {
@@ -119,4 +134,24 @@ test("failure of the bundled fallback ends the load attempts", async () => {
 	await settle();
 	expect(requests).toEqual(["/avatar/1.svg", "/avatar/2.svg"]);
 	expect(room.video.avatarSize.peek()).toBeUndefined();
+});
+
+test("bad displays fall back to the avatar, oversized displays keep their aspect, and a collapsed tile uploads one pixel", async () => {
+	using room = tile("/avatar/1.svg");
+	await settle();
+	for (const invalid of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+		for (const display of [
+			{ width: invalid, height: 20 },
+			{ width: 20, height: invalid },
+		]) {
+			room.display.set(display);
+			await settle();
+			expect(room.video.targetSize.peek()).toEqual(new Vector(256, 256));
+		}
+	}
+	room.display.set({ width: 1e6, height: 5e5 });
+	room.bounds.set({ size: new Vector(0, 0) });
+	await settle();
+	expect(room.video.targetSize.peek()).toEqual(new Vector(1920, 960));
+	expect(sizes.at(-1)).toBe(1);
 });

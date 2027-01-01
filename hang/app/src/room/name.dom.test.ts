@@ -30,6 +30,7 @@ test("a touch user can read a peer's name without hovering", async () => {
 
 		Object.defineProperty(coarse, "matches", { value: false });
 		coarse.dispatchEvent(new Event("change"));
+		await new Promise<void>((resolve) => queueMicrotask(resolve));
 		expect(label.style.opacity).toBe("0");
 		name.setHovering(true);
 		await new Promise<void>((resolve) => queueMicrotask(resolve));

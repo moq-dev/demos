@@ -23,6 +23,12 @@ function timestamps(elapsed: Duration) {
 export interface ControlProps<T> {
 	origin: Moq.Signals.Getter<Pick<Moq.Origin.Table, "route"> | undefined>;
 	viewerPrefix: Moq.Signals.Getter<Moq.Path.Valid>;
+	/** Track name used by the viewer broadcast. Defaults to `control`. */
+	track?: string;
+	/** Track timescale. Defaults to microseconds for teleoperation. */
+	timescale?: Moq.Time.Timescale;
+	/** Whether the JSON producer may emit merge-patch deltas. Defaults to false. */
+	deltas?: boolean;
 	/** Current continuous input, sampled on start, input changes and heartbeats. */
 	snapshot: (stamp: Stamp) => T;
 	heartbeat?: boolean;
@@ -51,6 +57,7 @@ export class ControlPublisher<T> {
 	#starting = false;
 	#sequence = 0;
 	#micros = 0;
+	#millis = -1;
 	#closed = false;
 
 	constructor(props: ControlProps<T>) {
@@ -77,7 +84,7 @@ export class ControlPublisher<T> {
 
 	/** Publish an initial snapshot before announcing. A failed start leaves viewer unset
 	 * and closes the provisional route without invoking onStop. */
-	start(): void {
+	start(options: { held?: boolean } = {}): void {
 		const origin = this.#props.origin.peek();
 		if (!origin || this.#closed || this.#starting || this.#session.peek()) return;
 		const prefix = this.#props.viewerPrefix.peek();
@@ -86,17 +93,23 @@ export class ControlPublisher<T> {
 		const route = origin.route(Moq.Path.from(prefix, id), { hidden: true });
 		this.#starting = true;
 		try {
-			const track = route.broadcast.createTrack("control", {
-				timescale: Moq.Time.Timescale.MICRO,
+			const timescale = this.#props.timescale ?? Moq.Time.Timescale.MICRO;
+			if (timescale !== Moq.Time.Timescale.MILLI && timescale !== Moq.Time.Timescale.MICRO) {
+				throw new Error("ControlPublisher supports only millisecond and microsecond tracks");
+			}
+			if (this.#props.timescale === Moq.Time.Timescale.MILLI) this.#millis = -1;
+			const track = route.broadcast.createTrack(this.#props.track ?? "control", {
+				timescale,
 				maxAge: this.#props.heartbeat ? HEARTBEAT : undefined,
 			});
 			if (!track) throw new Error("the control track already exists");
-			const producer = new Json.Snapshot.Producer<T>({ track, deltas: false });
+			const producer = new Json.Snapshot.Producer<T>({ track, deltas: this.#props.deltas ?? false });
 			const session = { id, origin, prefix, route, producer, pending: new Map<number, Instant>() };
-			this.#write(session, this.#props.snapshot);
+			const stamp = this.#write(session, this.#props.snapshot);
 			if (this.#closed || !this.#current(session)) return;
 			route.announce();
 			this.#session.set(session);
+			this.#activity.set(options.held ? undefined : stamp.sequence);
 		} finally {
 			this.#starting = false;
 			if (this.#session.peek()?.route !== route) route.close();
@@ -140,8 +153,15 @@ export class ControlPublisher<T> {
 		const elapsed = sent.since(Instant.ZERO);
 		const stamp = { sequence, ...timestamps(elapsed) };
 		// Only the transport needs distinct timestamps for sends in the same clock tick.
-		this.#micros = Math.max(this.#micros + 1, Math.round(elapsed.asMicros()));
-		session.producer.update(snapshot(stamp), Moq.Time.Timestamp.fromMicros(this.#micros));
+		let at: Moq.Time.Timestamp;
+		if (this.#props.timescale === Moq.Time.Timescale.MILLI) {
+			this.#millis = Math.max(this.#millis + 1, Math.floor(elapsed.asMillis()));
+			at = Moq.Time.Timestamp.fromMillis(this.#millis);
+		} else {
+			this.#micros = Math.max(this.#micros + 1, Math.round(elapsed.asMicros()));
+			at = Moq.Time.Timestamp.fromMicros(this.#micros);
+		}
+		session.producer.update(snapshot(stamp), at);
 		session.pending.set(sequence, sent);
 		if (session.pending.size > MAX_PENDING) {
 			const oldest = session.pending.keys().next();

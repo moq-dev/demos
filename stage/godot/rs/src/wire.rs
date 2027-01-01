@@ -12,6 +12,7 @@ pub const CAMERA_BYTES: usize = 36;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Pose {
 	pub pos: [f32; 3],
+	#[serde(deserialize_with = "read_quat")]
 	pub quat: [f32; 4],
 	#[serde(default = "one")]
 	#[serde(rename = "uniformScale")]
@@ -42,6 +43,7 @@ pub struct CameraPose {
 	#[serde(default)]
 	pub flags: u16,
 	pub pos: [f32; 3],
+	#[serde(deserialize_with = "read_quat")]
 	pub quat: [f32; 4],
 	#[serde(rename = "fovDeg")]
 	pub fov_deg: f32,
@@ -62,11 +64,30 @@ fn finite(values: &[f32]) -> bool {
 	values.iter().all(|v| v.is_finite())
 }
 
-fn quaternion(quat: [f32; 4]) -> Result<[f64; 4]> {
-	ensure!(finite(&quat), "quaternion contains a non-finite value");
-	let length = quat.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>().sqrt();
-	ensure!(length.is_finite() && length > 0.0, "quaternion is zero");
-	Ok(quat.map(|v| f64::from(v) / length))
+// Engine JSON can exceed binary32. Preserve the usual single-precision path
+// unless narrowing would turn the rotation into infinity or all zeros.
+fn read_quat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; 4], D::Error> {
+	let raw = <[f64; 4]>::deserialize(d)?;
+	let narrow = raw.map(|v| v as f32);
+	if finite(&narrow) && narrow != [0.; 4] {
+		return Ok(narrow);
+	}
+	quaternion(raw)
+		.map(|q| q.map(|v| v as f32))
+		.map_err(serde::de::Error::custom)
+}
+
+fn quaternion<T: Into<f64>>(quat: [T; 4]) -> Result<[f64; 4]> {
+	let mut q = quat.map(Into::into);
+	ensure!(q.iter().all(|v| v.is_finite()) && q != [0.; 4], "invalid quaternion");
+	let length = |[x, y, z, w]: [f64; 4]| (x * x + y * y + z * z + w * w).sqrt();
+	let mut norm = length(q);
+	if norm == 0. || !norm.is_finite() {
+		let scale = 2f64.powi(if norm == 0. { 768 } else { -768 });
+		q = q.map(|v| v * scale);
+		norm = length(q);
+	}
+	Ok(q.map(|v| v / norm))
 }
 
 fn quantize(value: f64) -> i16 {
@@ -92,6 +113,11 @@ fn put_pose(out: &mut Vec<u8>, pose: &Pose) -> Result<()> {
 /// Encode one Stage v1 state message. Records are intentionally written in caller order so the
 /// manifest order and the keyframe streamed set remain observable and deterministic.
 pub fn encode_state(frame: &StateFrame) -> Result<Vec<u8>> {
+	validate(frame)?;
+	pack(frame)
+}
+
+fn validate(frame: &StateFrame) -> Result<()> {
 	ensure!(frame.entities.len() <= MAX_ENTITIES, "too many entities");
 	ensure!(frame.cameras.len() <= MAX_CAMERAS, "too many cameras");
 	ensure!(frame.revision > 0, "invalid manifest revision");
@@ -107,6 +133,20 @@ pub fn encode_state(frame: &StateFrame) -> Result<Vec<u8>> {
 		frame.cameras.iter().map(|c| c.index).collect::<HashSet<_>>().len() == frame.cameras.len(),
 		"duplicate camera index"
 	);
+	// Check before delta suppression. NaN comparisons and degenerate
+	// rotations otherwise look indistinguishable from no movement.
+	for (pos, quat) in frame
+		.entities
+		.iter()
+		.map(|e| (&e.pose.pos, &e.pose.quat))
+		.chain(frame.cameras.iter().map(|c| (&c.pos, &c.quat)))
+	{
+		ensure!(finite(pos) && finite(quat) && *quat != [0.; 4], "invalid pose");
+	}
+	Ok(())
+}
+
+fn pack(frame: &StateFrame) -> Result<Vec<u8>> {
 	let mut out =
 		Vec::with_capacity(HEADER_BYTES + ENTITY_BYTES * frame.entities.len() + CAMERA_BYTES * frame.cameras.len());
 	out.extend([VERSION, u8::from(frame.keyframe), 0, 0]);
@@ -279,11 +319,7 @@ impl StateEncoder {
 			|| self
 				.last_keyframe_us
 				.is_none_or(|last| input.timestamp_us.saturating_sub(last) >= 1_000_000);
-		if keyframe {
-			// Later deltas compare with this group alone, so forget what it leaves out.
-			self.entities.clear();
-			self.cameras.clear();
-		}
+		validate(input)?;
 		let entities = if keyframe {
 			input.entities.clone()
 		} else {
@@ -304,23 +340,24 @@ impl StateEncoder {
 				.filter(|next| changed_camera(self.cameras.get(&next.index), next))
 				.collect()
 		};
-		for entity in &entities {
-			self.entities.insert(entity.id, *entity);
-		}
-		for camera in &cameras {
-			self.cameras.insert(camera.index, *camera);
-		}
-		self.revision = Some(input.revision);
-		if keyframe {
-			self.last_keyframe_us = Some(input.timestamp_us);
-		}
-		encode_state(&StateFrame {
+		let frame = StateFrame {
 			revision: input.revision,
 			timestamp_us: input.timestamp_us,
 			keyframe,
 			entities,
 			cameras,
-		})
+		};
+		let bytes = pack(&frame)?;
+		// Commit only after every record has been encoded successfully.
+		if keyframe {
+			self.entities.clear();
+			self.cameras.clear();
+			self.last_keyframe_us = Some(input.timestamp_us);
+			self.revision = Some(input.revision);
+		}
+		self.entities.extend(frame.entities.into_iter().map(|e| (e.id, e)));
+		self.cameras.extend(frame.cameras.into_iter().map(|c| (c.index, c)));
+		Ok(bytes)
 	}
 }
 
@@ -664,6 +701,38 @@ pub(crate) mod test {
 		#![proptest_config(config())]
 
 		#[test]
+		fn rejection_preserves_baseline(e in entity(), c in camera(), key in any::<bool>(), fault in 0..9u8) {
+			let mut encoder = StateEncoder::default();
+			let frame = StateFrame { revision: 1, timestamp_us: 0, keyframe: false, entities: vec![e], cameras: vec![c] };
+			encoder.encode(&frame).unwrap();
+			let mut bad = frame.clone();
+			bad.keyframe = key;
+			bad.timestamp_us = 100;
+			if key { bad.revision = 2; }
+			match fault {
+				0 => bad.entities[0].pose.pos[0] = f32::NAN,
+				1 => bad.entities[0].pose.quat = [0.;4],
+				2 => bad.cameras[0].pos[1] = f32::NAN,
+				3 => bad.cameras[0].quat = [0.;4],
+				4 => bad.cameras[0].quat[3] = f32::INFINITY,
+				5 => bad.entities[0].pose.quat[1] = f32::NAN,
+				6 => bad.entities.push(e),
+				7 => bad.cameras.push(c),
+				_ => {
+					bad.entities[0].pose.flags ^= 1;
+					bad.cameras[0].far = c.near;
+				}
+			}
+			prop_assert!(encoder.encode(&bad).is_err());
+			prop_assert_eq!(encoder.revision, Some(1));
+			prop_assert_eq!(encoder.last_keyframe_us, Some(0));
+			prop_assert_eq!(encoder.entities.get(&e.id), Some(&e));
+			prop_assert_eq!(encoder.cameras.get(&c.index), Some(&c));
+			let bytes = encoder.encode(&frame).unwrap();
+			prop_assert_eq!(bytes.len(), HEADER_BYTES);
+		}
+
+		#[test]
 		fn any_valid_frame_round_trips(frame in state()) {
 			let bytes = encode_state(&frame).unwrap();
 			let mut decoded = decode_state(&bytes, &ids(&frame), MAX_CAMERAS).unwrap();
@@ -744,6 +813,15 @@ pub(crate) mod test {
 				// Allow the angle that packing itself loses.
 				prop_assert!(rotation_degrees(pose.quat, held.quat) <= 0.05 + 0.006);
 			}
+		}
+	}
+
+	#[test]
+	fn extreme_engine_quaternions() {
+		for scale in [1e200, 1e-200, f64::MAX, f64::from_bits(1)] {
+			let pose: Pose =
+				serde_json::from_value(serde_json::json!({"pos":[0,0,0],"quat":[scale,-scale,scale,-scale]})).unwrap();
+			assert_eq!(pose.quat, [0.5, -0.5, 0.5, -0.5]);
 		}
 	}
 

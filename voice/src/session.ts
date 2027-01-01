@@ -1,4 +1,6 @@
 /** One voice agent and its calls. The host owns the status connection and the bot-check UI. */
+import { type BorrowedConnection, borrow } from "@moq/demo-ui";
+import type { MediaStats } from "@moq/demo-ui/stats";
 import * as Json from "@moq/json";
 import * as Publish from "@moq/publish";
 import { Clock, MediaClock, Net } from "@moq/publish";
@@ -30,7 +32,6 @@ const RTVI_TRACK = Voice.RTVI_TRACK;
 const TIMELINE_TRACK = Voice.TIMELINE_TRACK;
 const RTVI_VERSION = Voice.RTVI_VERSION;
 
-const DEFAULT_MAX_DURATION_SECS = 300;
 // How long to wait for the worker to announce our reply broadcast after we start publishing.
 const PICKUP_TIMEOUT_MS = 20_000;
 // A hangup this close to the limit is the limit: the agent stops at its own start time, which
@@ -138,6 +139,15 @@ export class VoiceSession {
 	readonly #props: VoiceSessionProps;
 	readonly #effects = new Effect();
 	#call?: Effect;
+	readonly #callConnection = new Signal<BorrowedConnection | undefined>(undefined);
+	/** Call diagnostics use the media link, which owns a separate one-call token. */
+	readonly callConnection: Getter<BorrowedConnection | undefined> = new Derived([this.#callConnection], (link) => link);
+	#media?: () => MediaStats;
+
+	/** Snapshot counters on demand, without retaining the call after hangup. */
+	mediaStats(): MediaStats {
+		return this.#media?.() ?? {};
+	}
 
 	readonly #agent = new Signal<AgentStatus | undefined>(undefined);
 	readonly #state = new Signal<VoiceState>("idle");
@@ -272,9 +282,9 @@ export class VoiceSession {
 			const ticket = Voice.parseTicket(body, project);
 			const latest = this.agent.peek();
 			const reason = unavailable(latest);
-			if (reason) return this.#finish(reason);
+			if (reason || !latest) return this.#finish(reason);
 			const url = Voice.callRelayUrl(relay, ticket);
-			this.#dial(call, url, ticket.id, latest?.max_duration_secs || DEFAULT_MAX_DURATION_SECS);
+			this.#dial(call, url, ticket.id, latest.max_duration_secs);
 		} catch (error) {
 			if (call.abort.aborted) return;
 			console.error("voice: could not start call", error);
@@ -314,8 +324,21 @@ export class VoiceSession {
 		this.#log.set(log);
 		const connection = new Net.Connection({ url });
 		call.cleanup(() => connection.close());
-		const announced = this.#publish(call, connection, id);
+		const link = borrow(connection);
+		// Keep the one-call JWT out of diagnostics.
+		const address = new Derived([link.url], (url) => {
+			if (url) url.search = "";
+			return url;
+		});
+		this.#callConnection.set(Object.freeze({ ...link, url: address }));
+		call.cleanup(() => {
+			this.#callConnection.set(undefined);
+			this.#media = undefined;
+		});
+		const { announced, encoder } = this.#publish(call, connection, id);
 		const cancelPickup = call.run((effect) => {
+			// Only a terminal error ends pickup. The relay can still redial after a transient failure.
+			if (effect.get(connection.error)) return this.#finish("unavailable");
 			effect.timer(() => {
 				// Without a catalog (e.g. a failed capture worklet), the agent never saw the call.
 				this.#finish(announced.peek() ? (unavailable(this.agent.peek()) ?? "no_pickup") : "unavailable");
@@ -353,6 +376,13 @@ export class VoiceSession {
 		});
 		call.cleanup(() => player.close());
 		const audio = player.audio.out;
+		this.#media = () => ({
+			audio: audio.stats.peek(),
+			sentAudioBytes: encoder.out.stats.peek().bytes,
+			jitter: audio.jitter?.peek(),
+			delay: player.sync.out.delay.peek(),
+			extra: { "Buffer ahead": `${log.bufferLead.toFixed(2)} s` },
+		});
 		call.run((effect) => effect.set(this.#voice, effect.get(audio.root)));
 		call.watch(audio.timestamp, (time) => log.playhead(time?.asMillis()));
 		call.watch(audio.buffered, (ranges) =>
@@ -421,7 +451,7 @@ export class VoiceSession {
 			});
 			producer.append(ready, at);
 		});
-		return announce;
+		return { announced: announce, encoder };
 	}
 
 	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number, cancelPickup: () => void) {
@@ -459,55 +489,77 @@ export class VoiceSession {
 				}, Clock.Duration.secs(1));
 			}
 			effect.spawn(async () => {
-				const track = await subscribeWhenReady(effect, active, TIMELINE_TRACK);
-				if (!track) return;
-				const records = new Json.Window.Consumer<AgentRecord>({ track });
-				effect.cleanup(() => records.close());
-				for await (const { value } of records) {
-					if (effect.abort.aborted) return;
-					if ("push" in value && timeline.accept(value.push.index, value.push.value)) log.agent(value.push.value);
+				let records: Json.Window.Consumer<AgentRecord> | undefined;
+				try {
+					const track = await subscribeWhenReady(effect, active, TIMELINE_TRACK);
+					if (!track) return;
+					records = new Json.Window.Consumer<AgentRecord>({ track });
+					effect.cleanup(() => records?.close());
+					for await (const { value } of records) {
+						if (effect.abort.aborted) return;
+						if (!value || typeof value !== "object" || !("push" in value)) continue;
+						const record = value.push?.value;
+						if (!record || typeof record !== "object" || Array.isArray(record)) continue;
+						if (timeline.accept(value.push.index, record)) log.agent(record);
+					}
+				} catch {
+					// Measurements are optional. A broken timeline must not interrupt audio or control.
+					if (!effect.abort.aborted) console.warn("voice: timeline stream failed");
+				} finally {
+					records?.close();
 				}
 			});
 			effect.spawn(async () => {
-				const track = await subscribeWhenReady(effect, active, RTVI_TRACK);
-				if (!track) return;
-				const messages = new Json.Stream.Consumer<Message>({ track });
-				effect.cleanup(() => messages.close());
-				for await (const { value } of messages) {
-					if (effect.abort.aborted) return;
-					if (typeof value.seq === "number") {
-						if (value.epoch !== epoch) {
-							epoch = value.epoch;
-							seq = -1;
-						}
-						if (value.seq <= seq) continue;
-						seq = value.seq;
-					}
-					const { label, type, data } = value;
-					if (label === "moq-transport") {
-						if (type === "session-ending") return hangup();
-						continue;
-					}
-					const text = data?.text;
-					switch (type) {
-						case "user-started-speaking":
-							this.#forwarder?.resume(true);
-							player.reset();
-							log.reset();
-							break;
-						case "user-transcription":
-							if (typeof text === "string") this.#say("you", text, data?.final === true);
-							break;
-						case "bot-output":
-							if (typeof text === "string" && !segments.has(data?.segment_id)) {
-								segments.add(data?.segment_id);
-								this.#say("ai", text, true);
+				try {
+					const track = await subscribeWhenReady(effect, active, RTVI_TRACK);
+					if (!track) return;
+					const messages = new Json.Stream.Consumer<Message>({ track });
+					effect.cleanup(() => messages.close());
+					for await (const { value } of messages) {
+						if (effect.abort.aborted) return;
+						if (!value || typeof value !== "object" || typeof value.type !== "string") continue;
+						if (typeof value.seq === "number") {
+							if (!Number.isSafeInteger(value.seq) || value.seq < 0) continue;
+							if (value.epoch !== epoch) {
+								epoch = value.epoch;
+								seq = -1;
 							}
-							break;
-						case "error":
-							if (data?.fatal === true) return this.#finish("dropped");
-							break;
+							if (value.seq <= seq) continue;
+							seq = value.seq;
+						}
+						const { label, type, data } = value;
+						if (label === "moq-transport") {
+							if (type === "session-ending") return hangup();
+							continue;
+						}
+						const text = data?.text;
+						switch (type) {
+							case "user-started-speaking":
+								this.#forwarder?.resume(true);
+								player.reset();
+								log.reset();
+								break;
+							case "user-transcription":
+								if (typeof text === "string") this.#say("you", text, data?.final === true);
+								break;
+							case "bot-output":
+								if (typeof text === "string") {
+									const id = data?.segment_id;
+									if (id !== undefined) {
+										if (segments.has(id)) continue;
+										segments.add(id);
+									}
+									this.#say("ai", text, true);
+								}
+								break;
+							case "error":
+								if (data?.fatal === true) return this.#finish("dropped");
+								break;
+						}
 					}
+				} catch {
+					// Continuing without barge-in or session-ending would leave a broken call live.
+					if (!effect.abort.aborted) this.#finish("dropped");
 				}
 			});
 		});

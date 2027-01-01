@@ -3,6 +3,7 @@ import * as Moq from "@moq/net";
 import { Paths } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
 import type { Broadcast } from "./broadcast";
+import { coarsePointer } from "./pointer";
 
 /** A short label from a broadcast path: each identity segment cut to 8 characters, so a UUID stays readable. */
 export function fallbackName(path: string): string {
@@ -46,7 +47,7 @@ export class Name {
 			root.textContent = name || fallback;
 		});
 
-		this.broadcast.overlay(effect, root, (tile, canvas) => {
+		this.broadcast.overlay(effect, root, (tile, _area, canvas) => {
 			// Position name at top-left of broadcast with offset
 			const fontSize = 12;
 			const offset = 12;
@@ -68,14 +69,10 @@ export class Name {
 		});
 
 		// A touch screen has no hover. Keep the name visible there, even between gestures.
-		const coarse = window.matchMedia?.("(pointer: coarse)");
+		const coarse = coarsePointer(effect, "pointer");
 		effect.run((effect) => {
 			const hovering = effect.get(this.#hovering) || !!effect.get(this.broadcast.slot);
-			const update = () => {
-				root.style.opacity = hovering ? "1" : coarse?.matches ? "0.75" : "0";
-			};
-			update();
-			if (coarse) effect.event(coarse, "change", update);
+			root.style.opacity = hovering ? "1" : effect.get(coarse) ? "0.75" : "0";
 		});
 
 		DOM.render(effect, document.body, root);

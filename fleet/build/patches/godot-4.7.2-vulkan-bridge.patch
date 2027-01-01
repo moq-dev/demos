@@ -1,5 +1,5 @@
 diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
-index 4b1bd9f..f110f13 100644
+index 4b1bd9f..c31b0f2 100644
 --- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
 +++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
 @@ -590,5 +590,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
@@ -22,41 +22,29 @@ index 4b1bd9f..f110f13 100644
 +
  	VkDeviceCreateInfo create_info = {};
  	create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-@@ -3214,4 +3222,24 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
+@@ -3214,4 +3222,12 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
  	}
  
 +	// Keep leases paired with the exact command buffers that recorded them,
 +	// even when the graph splits a frame into multiple queue submissions.
-+	struct PendingCopies {
-+		LocalVector<ExternalCopy> copies;
-+		void finish(bool p_success) {
-+			for (const ExternalCopy &copy : copies) {
-+				copy.submitted(copy.userdata, p_success);
-+			}
-+			copies.clear();
-+		}
-+		~PendingCopies() { finish(false); }
-+	} pending;
++	ExternalCopies<ExternalCopy> pending;
 +	for (uint32_t i = 0; i < p_cmd_buffers.size(); i++) {
 +		CommandBufferInfo *info = (CommandBufferInfo *)p_cmd_buffers[i].id;
-+		for (const ExternalCopy &copy : info->copies) {
-+			pending.copies.push_back(copy);
-+		}
-+		info->copies.clear();
++		pending.take(info->copies);
 +	}
 +
  	if (!pending_flushes.allocations.is_empty()) {
  		// We must do this now, even if p_cmd_buffers is empty; because afterwards pending_flushes.allocations
-@@ -3252,4 +3280,26 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
+@@ -3252,4 +3268,26 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
  		VkSubmitInfo submit_info = {};
  		submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 +		VkTimelineSemaphoreSubmitInfo timeline = {};
 +		LocalVector<uint64_t> waits, signals;
-+		if (!pending.copies.is_empty()) {
++		if (!pending.empty()) {
 +			// Values for Godot's binary semaphores are ignored, but must be present.
 +			waits.resize_initialized(wait_semaphores.size());
 +			signals.resize_initialized(signal_semaphores.size());
-+			for (const ExternalCopy &copy : pending.copies) {
++			for (const ExternalCopy &copy : pending) {
 +				if (copy.wait != 0) {
 +					wait_semaphores.push_back(copy.timeline);
 +					wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
@@ -74,17 +62,49 @@ index 4b1bd9f..f110f13 100644
 +		}
  		submit_info.waitSemaphoreCount = wait_semaphores.size();
  		submit_info.pWaitSemaphores = wait_semaphores.ptr();
-@@ -3263,4 +3313,5 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
+@@ -3263,4 +3301,5 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
  		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
  		device_queue.submit_mutex.unlock();
 +		pending.finish(err == VK_SUCCESS);
  
  		if (err == VK_ERROR_DEVICE_LOST) {
+@@ -3414,4 +3453,7 @@ bool RenderingDeviceDriverVulkan::command_pool_reset(CommandPoolID p_cmd_pool) {
+ 
+ 	CommandPool *command_pool = (CommandPool *)(p_cmd_pool.id);
++	for (CommandBufferInfo *command_buffer : command_pool->command_buffers_created) {
++		command_buffer->copies.finish(false);
++	}
+ 	VkResult err = vkResetCommandPool(vk_device, command_pool->vk_command_pool, 0);
+ 	ERR_FAIL_COND_V_MSG(err, false, vformat("Couldn't reset Vulkan command pool (VkResult error %d).", err));
+@@ -3425,4 +3467,5 @@ void RenderingDeviceDriverVulkan::command_pool_free(CommandPoolID p_cmd_pool) {
+ 	CommandPool *command_pool = (CommandPool *)(p_cmd_pool.id);
+ 	for (CommandBufferInfo *command_buffer : command_pool->command_buffers_created) {
++		command_buffer->copies.finish(false);
+ 		VersatileResource::free(resources_allocator, command_buffer);
+ 	}
+@@ -3462,4 +3505,5 @@ bool RenderingDeviceDriverVulkan::command_buffer_begin(CommandBufferID p_cmd_buf
+ 	CommandBufferInfo *command_buffer = (CommandBufferInfo *)(p_cmd_buffer.id);
+ 
++	command_buffer->copies.finish(false);
+ 	VkCommandBufferBeginInfo cmd_buf_begin_info = {};
+ 	cmd_buf_begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+@@ -3483,4 +3527,5 @@ bool RenderingDeviceDriverVulkan::command_buffer_begin_secondary(CommandBufferID
+ 	inheritance_info.framebuffer = framebuffer->vk_framebuffer;
+ 
++	command_buffer->copies.finish(false);
+ 	VkCommandBufferBeginInfo cmd_buf_begin_info = {};
+ 	cmd_buf_begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 diff --git a/drivers/vulkan/rendering_device_driver_vulkan.h b/drivers/vulkan/rendering_device_driver_vulkan.h
-index 6d17386..7604e83 100644
+index 6d17386..07f2f09 100644
 --- a/drivers/vulkan/rendering_device_driver_vulkan.h
 +++ b/drivers/vulkan/rendering_device_driver_vulkan.h
-@@ -405,5 +405,16 @@ private:
+@@ -36,4 +36,5 @@
+ #include "drivers/vulkan/rendering_context_driver_vulkan.h"
+ #include "drivers/vulkan/rendering_shader_container_vulkan.h"
++#include "modules/fleet_bridge/external_copies.h"
+ #include "servers/rendering/rendering_device_driver.h"
+ 
+@@ -405,5 +406,16 @@ private:
  	// ----- BUFFER -----
  
 +public:
@@ -98,15 +118,15 @@ index 6d17386..7604e83 100644
 +
 +private:
  	struct CommandBufferInfo {
-+		LocalVector<ExternalCopy> copies;
++		ExternalCopies<ExternalCopy> copies;
  		VkCommandBuffer vk_command_buffer = VK_NULL_HANDLE;
  		Framebuffer *active_framebuffer = nullptr;
-@@ -412,4 +423,10 @@ private:
+@@ -412,4 +424,10 @@ private:
  
  public:
 +	VkCommandBuffer record_external_copy(CommandBufferID p_id, const ExternalCopy &p_copy) {
 +		CommandBufferInfo *info = (CommandBufferInfo *)p_id.id;
-+		info->copies.push_back(p_copy);
++		info->copies.record(p_copy);
 +		return info->vk_command_buffer;
 +	}
 +

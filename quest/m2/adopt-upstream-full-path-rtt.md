@@ -18,10 +18,6 @@ Implementation guidance:
 Verification when executing:
 - Run `just ci`, `just check-pack-consumer`, and `just smoke` (which includes `just hang-test-media` for Hang).
 
-## Required
-
-- [Add shared @moq/demo-ui network stats pill and popover across flagship demos](/quest/m2/shared-network-stats-hud.md) - provides the shared `@moq/demo-ui/stats` HUD that surfaces full-path RTT across embeds
-
 ## Waiting
 
 - moq-dev/moq: [moq-dev/moq#15136](https://github.com/moq-dev/moq/issues/15136) lands and is published on npm (`@moq/net` / `@moq/watch`) and crates.io (`moq-net` / `moq-tokio`), exposing broadcast-scoped aggregated `PROBE(path)` cumulative publisher RTT (and hop count), and `cdn.kixel.ai` relays support it. Check: `gh issue view 15136 --repo moq-dev/moq` reports `CLOSED` and published `@moq/net` / `@moq/watch` type definitions expose broadcast path RTT.

@@ -58,7 +58,7 @@ export class Locator {
 		root.appendChild(text);
 
 		// Point at the middle of the tile's top edge from a little above it, kept within the canvas.
-		this.broadcast.overlay(effect, root, (tile, canvas) => {
+		this.broadcast.overlay(effect, root, (tile, _area, canvas) => {
 			const gap = 60;
 			root.style.left = `${Math.min(Math.max(canvas.left, tile.x + tile.width / 2), canvas.right)}px`;
 			root.style.top = `${Math.max(canvas.top, tile.y - gap)}px`;
