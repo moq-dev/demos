@@ -18,23 +18,25 @@ export interface Broadcast {
 const CLOUDFLARE_RELAY_DOMAIN = "cloudflare.mediaoverquic.com";
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+function validSegment(segment: string): boolean {
+	return segment !== "." && segment !== ".." && !segment.includes("/") && !segment.includes("\\");
+}
+
+// Check before URL normalization can erase a dot segment. Keep tolerating
+// doubled and trailing slashes in shared links.
+function segments(path: string): string[] | undefined {
+	try {
+		const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+		return parts.every(validSegment) ? parts : undefined;
+	} catch {
+		return undefined; // Malformed percent escape.
+	}
+}
+
 /** Parse `/<project>/<name>`, or undefined when the path isn't a broadcast. */
 export function parse(pathname: string): Broadcast | undefined {
-	const raw = pathname.split("/").filter((part) => part !== "");
-
-	// A project on its own isn't enough to publish or watch anything.
-	if (raw.length < 2) return undefined;
-
-	// `new URL` keeps a malformed escape like `/anon/%` in the pathname, so this
-	// is reachable from any request. Treat it as "not a broadcast" rather than
-	// letting the URIError out of the Worker as a 500.
-	let parts: string[];
-	try {
-		parts = raw.map(decodeURIComponent);
-	} catch {
-		return undefined;
-	}
-
+	const parts = segments(pathname);
+	if (!parts || parts.length < 2) return undefined;
 	const [project, ...name] = parts;
 	return { project, name: name.join("/") };
 }
@@ -45,65 +47,35 @@ export function path({ project, name }: Broadcast): string {
 	return `/${parts.map(encodeURIComponent).join("/")}`;
 }
 
-/**
- * The relay URL to connect to: `<relay>/<project>`, carrying `?jwt=` when the
- * page was given a token. `?cloudflare=<label>` is shorthand for Cloudflare's
- * relay hostname and cannot be combined with `?relay=`.
- */
-export function relay(broadcast: Broadcast, params: URLSearchParams, fallback: string): URL | undefined {
-	const relay = params.get("relay");
-	const cloudflare = params.get("cloudflare");
-	if (relay !== null && cloudflare !== null) {
-		console.warn("rejecting conflicting ?relay= and ?cloudflare= parameters");
+/** Resolve a single relay selector. Only an absent selector may use the fallback. */
+export function relayBase(params: URLSearchParams, fallback?: string): URL | undefined {
+	const relays = params.getAll("relay");
+	const labels = params.getAll("cloudflare");
+	if (relays.length + labels.length > 1) return undefined;
+	if (labels.length) {
+		if (!DNS_LABEL.test(labels[0])) return undefined;
+		return new URL(`https://${labels[0]}.${CLOUDFLARE_RELAY_DOMAIN}`);
+	}
+
+	const raw = relays[0] ?? fallback;
+	if (!raw || /[?#\\\s\p{Cc}]/u.test(raw)) return undefined;
+	// Inspect the original authority and prefix too: URL strips empty
+	// credentials and resolves even percent-encoded dot segments.
+	const match = /^https?:\/\/[^/@]+(\/.*)?$/i.exec(raw);
+	if (!match || !segments(match[1] ?? "")) return undefined;
+	try {
+		return new URL(raw);
+	} catch {
 		return undefined;
 	}
-
-	let base: string;
-	if (cloudflare !== null) {
-		if (!DNS_LABEL.test(cloudflare)) {
-			console.warn(`rejecting ?cloudflare=${cloudflare}: expected one lowercase DNS label`);
-			return undefined;
-		}
-		base = `https://${cloudflare}.${CLOUDFLARE_RELAY_DOMAIN}`;
-	} else {
-		const custom = override(relay);
-		base = custom ?? fallback;
-	}
-
-	const url = new URL(base);
-	url.pathname = `${url.pathname.replace(/\/+$/, "")}/${broadcast.project}`;
-
-	const jwt = params.get("jwt");
-	if (jwt) url.searchParams.set("jwt", jwt);
-
-	return url;
 }
 
-/**
- * A `?relay=` override, or undefined when it isn't a usable relay.
- *
- * The value is whatever was in the address bar, so two things are checked.
- * `new URL` throws outright on garbage, and falling back to the site's own
- * relay beats a blank page from an uncaught TypeError. It also *accepts*
- * `javascript:` and `data:`, which are meaningless to WebTransport and are the
- * shape of URL that turns into an XSS sink the moment something renders it, so
- * only http and https get through.
- */
-function override(relay: string | null): string | undefined {
-	if (!relay) return undefined;
-
-	let url: URL;
-	try {
-		url = new URL(relay);
-	} catch {
-		console.warn(`ignoring ?relay=${relay}: not a valid URL`);
-		return undefined;
-	}
-
-	if (url.protocol !== "https:" && url.protocol !== "http:") {
-		console.warn(`ignoring ?relay=${relay}: expected http or https`);
-		return undefined;
-	}
-
-	return url.toString();
+/** Attach credentials only after the selected relay and project are validated. */
+export function relay(broadcast: Broadcast, params: URLSearchParams, fallback: string): URL | undefined {
+	const url = relayBase(params, fallback);
+	if (!url || !broadcast.project || !validSegment(broadcast.project)) return undefined;
+	url.pathname = `${url.pathname.replace(/\/+$/, "")}/${encodeURIComponent(broadcast.project)}`;
+	const jwt = params.get("jwt");
+	if (jwt) url.searchParams.set("jwt", jwt);
+	return url;
 }
