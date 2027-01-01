@@ -1,6 +1,6 @@
 # Vision
 
-`moq-dev/demos` is the proving ground for [Media over QUIC](https://moq.dev): category-defining live showcases that make MoQ's advantages over WebRTC, HLS, and custom real-time stacks undeniable in five seconds—across multi-agent robotics teleoperation (`fleet/`, retiring `carla/`), viewer-rendered 3D stage streaming (`stage/`), spatial point clouds (`pointcloud/`), crowd-controlled retro gaming (`boy/`), interactive world models (`world/`), Voice AI (`voice/`), spatial conferencing ([hang.live](https://hang.live)), and zero-setup publishing/playback ([moq.pub](https://moq.pub), [moq.watch](https://moq.watch)).
+`moq-dev/demos` is the proving ground for [Media over QUIC](https://moq.dev): category-defining live showcases that make MoQ's advantages over WebRTC, HLS, and custom real-time stacks undeniable in five seconds—across multi-agent robotics teleoperation (`fleet/`, retiring `carla/`), viewer-rendered 3D stage streaming (`stage/`), spatial point clouds (`pointcloud/`), crowd-controlled retro gaming (`boy/`), Voice AI (`voice/`), spatial conferencing ([hang.live](https://hang.live)), and zero-setup publishing/playback ([moq.pub](https://moq.pub), [moq.watch](https://moq.watch)).
 
 ## North Star
 

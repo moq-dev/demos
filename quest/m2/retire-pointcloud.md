@@ -17,6 +17,7 @@ Implementation guidance:
   - `shared/build.sh` (or any workspace build script listing `pointcloud/web`).
   - `biome.jsonc` and `shared/invariants/` (including `clock.test.ts` if it checks `pointcloud/web`).
   - `.github/workflows/` (any `pointcloud` smoke/check job entries).
+  - `gallery/src/demos.ts` (`local` entry, required by `gallery/src/demos.test.ts`).
   - `README.md`, `VISION.md`, `shared/ui/EMBED.md`, `quest/README.md`, and `quest/m2/README.md`.
 - Verify `just ci`, `just check-pack`, and `just smoke-fast` pass cleanly after deletion.
 

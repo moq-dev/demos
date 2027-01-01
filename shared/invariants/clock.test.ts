@@ -33,7 +33,6 @@ const locked = [
 	...["camera", "embed", "renderer", "teleop-view", "video", "view"].map((name) => `stage/web/src/${name}.ts`),
 	"voice/src/session.ts",
 	"voice/worker/voice.ts",
-	"world/web/src/world.ts",
 ];
 const open = ["carla/web/src/player.ts", "stage/web/src/video.test.ts"];
 

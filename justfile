@@ -157,7 +157,7 @@ check-js: _check-js-deps
     run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
-    for pkg in shared/ui boy/web carla/web world/web pointcloud/web fleet/web stage/web hang/app sites voice gallery; do
+    for pkg in shared/ui boy/web carla/web pointcloud/web fleet/web stage/web hang/app sites voice gallery; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test
     done
@@ -302,7 +302,7 @@ smoke: (_smoke-suite "all")
 # CI runs hang-test-media on a separate runner.
 smoke-fast: (_smoke-suite "fast")
 
-_smoke-suite suite: _check-js-deps (_smoke-build "moq-world" "moq-pointcloud" "moq-boy")
+_smoke-suite suite: _check-js-deps (_smoke-build "moq-pointcloud" "moq-boy")
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
         just _smoke-pool {{ quote(suite) }}; \
     else \
@@ -325,7 +325,6 @@ _smoke-pool suite:
         # On small hosts, give SwiftShader and the codecs the whole CPU budget.
         if ((JOBS <= 2)); then wait_job; fi
     fi
-    run_job world just _smoke world/web smoke
     run_job stage just stage-smoke
     run_job hang just hang-smoke
     run_job voice just voice-smoke
@@ -335,18 +334,6 @@ _smoke-pool suite:
     run_job gallery just _smoke gallery smoke:local
     run_job fleet-layout just _smoke fleet/web layout.ts
     finish_jobs
-
-# --- MoQ World ---
-
-world-smoke: (_smoke-build "moq-world")
-    just _smoke world/web smoke
-
-world-producer url='http://localhost:4443' *args:
-    cargo run --release --bin moq-world --features openh264 -- --connect "{{ url }}" {{ args }}
-
-[working-directory("world/web")]
-world-web url='http://localhost:4443':
-    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- MoQ Point Cloud ---
 

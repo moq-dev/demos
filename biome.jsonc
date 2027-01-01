@@ -105,7 +105,6 @@
 				"gallery/src/**/*.ts",
 				"pointcloud/web/src/**/*.ts",
 				"stage/web/src/**/*.ts",
-				"world/web/src/**/*.ts",
 				"voice/src/**/*.ts",
 				"voice/worker/**/*.ts",
 				"sites/lib/**/*.ts",

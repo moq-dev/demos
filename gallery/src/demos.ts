@@ -150,11 +150,6 @@ export const demos: readonly Demo[] = [
 /** Demos with no public instance. Move one to `demos` once it runs in production. */
 export const local: readonly Entry[] = [
 	{
-		title: "World",
-		summary: "An interactive 3D world for testing world-model control and latency.",
-		source: "world",
-	},
-	{
 		title: "Point Cloud",
 		summary: "A LiDAR and RGB-D warehouse, streamed as tiles for wherever you look.",
 		source: "pointcloud",
