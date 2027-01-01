@@ -118,24 +118,26 @@ async function drive(page: Page, what: string, names: [string, string]): Promise
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at });
 	assert.deepEqual((await pressed()).sort(), [...names].sort(), `${what}: two fingers`);
 	// Claiming the agent enables Release and Respawn, which must fit too.
-	await page.getByRole("button", { name: "Release", exact: true }).and(page.locator(":enabled")).waitFor();
+	const release = page.getByRole("button", { name: "Release", exact: true, includeHidden: true });
+	await release.and(page.locator(":enabled")).waitFor();
 	await check(page, `${what}, driving`, true, what.startsWith("compact"));
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(0, 1) });
 	assert.deepEqual(await pressed(), names.slice(1), `${what}: one finger left`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(1) });
 	assert.deepEqual(await pressed(), [], `${what}: no finger left`);
 
-	// A second finger gets no click, yet must reach E-Stop, which lets go of the pad.
-	const estop = await page.getByRole("button", { name: "E-Stop", exact: true }).boundingBox();
-	assert(estop, `${what}: missing E-Stop`);
-	const [pad, tap] = [at[0], { id: 5, x: estop.x + estop.width / 2, y: estop.y + estop.height / 2 }];
+	// A second finger gets no click, yet must reach Release, which lets go of the pad.
+	const box = await release.boundingBox();
+	assert(box, `${what}: missing Release`);
+	const [pad, tap] = [at[0], { id: 5, x: box.x + box.width / 2, y: box.y + box.height / 2 }];
 	assert(pad);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pad] });
 	assert.deepEqual(await pressed(), names.slice(0, 1), `${what}: one finger down`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pad, tap] });
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [tap] });
-	assert.deepEqual(await pressed(), [], `${what}: E-Stop under a held pad`);
+	assert.deepEqual(await pressed(), [], `${what}: Release under a held pad`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [pad] });
+	await release.and(page.locator(":disabled")).waitFor({ state: "attached" });
 	await cdp.detach();
 }
 

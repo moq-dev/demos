@@ -3,7 +3,7 @@ import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { LeaseClient, type Stamp } from "./control.ts";
+import { ControlPublisher, LeaseClient, type Stamp } from "./control.ts";
 
 const PREFIX = Moq.Path.from("viewer/fleet/rover");
 interface Command {
@@ -146,17 +146,146 @@ test("a server handback ends heartbeats after ownership was confirmed", () => {
 	expect(route.announced).toBe(false);
 });
 
-test("a late status for the previous route cannot cancel a fresh claim", () => {
-	client.start();
-	const previous = required(client.viewer.peek());
-	expect(client.status(previous)).toBe("piloted");
-	client.stop();
-	expect(client.status(previous)).toBe("spectator");
+test("out-of-order status across rapid restarts cannot demote or cancel a new claim", () => {
+	const retired: string[] = [];
+	for (let i = 0; i < 17; i++) {
+		client.start();
+		const id = required(client.viewer.peek());
+		retired.push(id);
+		expect(client.status(id)).toBe("piloted");
+		client.stop();
+		expect(client.status(id)).toBe("autonomous");
+	}
+	expect(client.status(retired[0])).toBe("spectator");
 	client.start();
 	const current = required(client.viewer.peek());
-	expect(client.status(previous)).toBe("autonomous");
-	expect(client.viewer.peek()).toBe(current);
+	for (const previous of retired.slice(1).reverse()) expect(client.status(previous)).toBe("autonomous");
 	expect(client.status(current)).toBe("piloted");
-	expect(client.status(previous)).toBe("spectator");
+	for (const previous of retired.slice(1)) expect(client.status(previous)).toBe("piloted");
+	expect(client.viewer.peek()).toBe(current);
+	expect(client.status(undefined)).toBe("autonomous");
 	expect(client.viewer.peek()).toBeUndefined();
 });
+
+test("held input suspends idle expiry until release, then onStop runs exactly once", async () => {
+	let stops = 0;
+	const publisher = new ControlPublisher({
+		origin: new Moq.Signals.Signal(origin),
+		viewerPrefix: new Moq.Signals.Signal(PREFIX),
+		snapshot: drive,
+		onStop: () => stops++,
+	});
+	try {
+		publisher.start();
+		const id = required(publisher.viewer.peek());
+		publisher.send({ held: true });
+		await clock.advance(Duration.secs(60));
+		expect(publisher.viewer.peek()).toBe(id);
+		expect(required(publisher.send()).sequence).toBe(3);
+		await clock.advance(Duration.secs(29));
+		expect(stops).toBe(0);
+		await clock.advance(Duration.secs(1));
+		expect(stops).toBe(1);
+		expect(publisher.send()).toBeUndefined();
+		publisher.stop();
+	} finally {
+		publisher.close();
+	}
+	expect(stops).toBe(1);
+});
+
+test("prefix and origin changes withdraw the old route before another send or on the next effect", async () => {
+	const connected = new Moq.Signals.Signal<Moq.Origin.Producer | undefined>(origin);
+	const prefix = new Moq.Signals.Signal(PREFIX);
+	let stops = 0;
+	const publisher = new ControlPublisher({
+		origin: connected,
+		viewerPrefix: prefix,
+		snapshot: drive,
+		onStop: () => stops++,
+	});
+	try {
+		publisher.start();
+		await yieldNow();
+		prefix.set(Moq.Path.from("viewer/other"));
+		expect(publisher.send()).toBeUndefined();
+		expect(stops).toBe(1);
+		publisher.start();
+		await yieldNow();
+		connected.set(undefined);
+		await yieldNow();
+		expect(publisher.viewer.peek()).toBeUndefined();
+		publisher.start();
+		expect(publisher.viewer.peek()).toBeUndefined();
+		expect(stops).toBe(2);
+	} finally {
+		publisher.close();
+	}
+});
+
+test("only the newest 256 unacknowledged sends can match an echo", () => {
+	const publisher = new ControlPublisher({
+		origin: new Moq.Signals.Signal(origin),
+		viewerPrefix: new Moq.Signals.Signal(PREFIX),
+		snapshot: drive,
+	});
+	try {
+		publisher.start();
+		const id = required(publisher.viewer.peek());
+		for (let i = 0; i < 256; i++) publisher.send();
+		expect(publisher.echo(id, 1)).toBeUndefined();
+		expect(publisher.echo(id, 2)).toBe(0);
+		expect(publisher.echo(id, 257)).toBe(0);
+	} finally {
+		publisher.close();
+	}
+});
+
+for (const failure of ["snapshot", "announce"]) {
+	test(`a failed ${failure} closes only the provisional route, never retiring a viewer`, () => {
+		let closes = 0;
+		let stops = 0;
+		let failedId = "";
+		let fail = true;
+		const lease = new LeaseClient({
+			origin: new Moq.Signals.Signal({
+				route(path: Moq.Path.Valid, options?: Moq.Origin.RouteOptions) {
+					const opened = origin.route(path, options);
+					if (fail) {
+						failedId = required(path.split("/").pop());
+						const close = opened.close.bind(opened);
+						opened.close = () => {
+							closes++;
+							close();
+						};
+						if (failure === "announce")
+							opened.announce = () => {
+								throw new Error(failure);
+							};
+					}
+					return opened;
+				},
+			}),
+			viewerPrefix: new Moq.Signals.Signal(PREFIX),
+			snapshot: (stamp) => {
+				if (fail && failure === "snapshot") throw new Error(failure);
+				return drive(stamp);
+			},
+			onStop: () => stops++,
+		});
+		try {
+			expect(() => lease.start()).toThrow(failure);
+			expect(lease.viewer.peek()).toBeUndefined();
+			expect(lease.status(failedId)).toBe("spectator");
+			expect([closes, stops]).toEqual([1, 0]);
+			fail = false;
+			lease.start();
+			const id = required(lease.viewer.peek());
+			expect(lease.echo(id, 1)).toBeUndefined();
+			expect(lease.echo(id, 2)).toBe(0);
+		} finally {
+			lease.close();
+		}
+		expect([closes, stops]).toEqual([1, 1]);
+	});
+}
