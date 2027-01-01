@@ -25,7 +25,7 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule (held until the Fleet polish quests below land, deploy to `nixos`, and publish a bumped `@moq/demo-fleet`). Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
+- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule (held until the Fleet polish quests below land, publish the bumped `@moq/demo-fleet` `0.2.0` to npm, and deploy the updated worker/sim to `nixos`). Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
 
 ## Related
 
