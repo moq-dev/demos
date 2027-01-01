@@ -145,7 +145,7 @@ export function preflight(
 		const spec = `${name}@${version}`;
 		const registry = lookup(spec);
 		if (registry === undefined) {
-			console.log(old === version ? `Recovering unpublished ${spec}` : `Publishing ${spec}`);
+			console.log(old === version ? `Recovering unpublished ${spec}` : `Will publish ${spec}`);
 			publish[spec] = tarball;
 			continue;
 		}
