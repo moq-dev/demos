@@ -6,7 +6,8 @@ Add a second hardware-encoded, on-demand MoQ video track (`fleet/{agentId}/therm
 
 ## Plan
 
-Settled decisions (2026-12-31, maintainer `/quest-plan` Fleet multi-sensor review):
+Settled decisions (2026-12-31, maintainer `/quest-plan` Fleet multi-sensor review; rescheduled 2027-01-01, maintainer `/quest-plan` vision backlog audit):
+- ✅ Move Thermal IR to `m4` and require [retire-carla.md](/quest/m2/retire-carla.md) before starting—adding 7 dual-rendition (14 encoder-session) hardware-encoded thermal streams cannot be demonstrated on `nixos` while CARLA caps `FLEET_ENCODER_PAIRS=2` and belongs after solo NVIDIA headroom is measured (rejected: dropping Thermal IR entirely; keeping it in `m2` ahead of CARLA retirement).
 - ✅ Publish Thermal IR as a separate on-demand `.hang` MoQ video track (`fleet/{agentId}/thermal.hang`) rather than swapping a shader inside `front.hang` (rejected: swapping shaders in-place cannot blend or split-screen wipe RGB and Thermal side-by-side, and misses showcasing MoQ's synchronized multi-track video delivery).
 - ✅ Put `thermal` on all 5 drones (`drone-01`..`drone-05`) and two cars (`car-01`, `car-02`), gated strictly by `gpu-bridge` admission (`UPDATE_DISABLED` / zero encode until a viewer toggles Thermal on) and sharing the exact chase-camera transform and FOV of `front` so RGB and Thermal align pixel-for-pixel.
 
@@ -42,8 +43,9 @@ Verification when executing:
 
 ## Required
 
-- [Add per-agent MoQ LiDAR point-cloud and path/proximity overlay tracks to Fleet](/quest/m2/fleet-sensor-tracks-and-lidar.md) - introduces per-agent camera manifests and the Track Layer Switcher UI
+- [Add per-agent Fleet sensor manifests, on-demand LiDAR track, and LiDAR-only robots](/quest/m2/fleet-sensor-tracks-and-lidar.md) - introduces per-agent camera manifests and the Track Layer Switcher UI
+- [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - frees `nixos` GPU capacity and establishes solo NVIDIA encoder headroom before adding 14 thermal encoder sessions
 
 ## Related
 
-- [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - follow-on enhancement; does not block CARLA cutover once core Fleet polish lands
+- [Add RGB+LiDAR projection, minimap sweep, and path/proximity overlay tracks to Fleet](/quest/m2/fleet-lidar-projection-and-path-overlays.md) - sibling Fleet overlay layer in the same Track Layer Switcher

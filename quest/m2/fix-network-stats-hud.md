@@ -17,7 +17,7 @@ Implementation guidance:
   - Stop rebuilding the entire `<dl>` with `rows.replaceChildren(...)` at 4 Hz (`stats.ts:221-225`); update existing `<dd>` text nodes in place so users can select and copy stats text.
   - Fix mixed-stream bitrate discontinuity (`stats.ts:56-60`): do not silently treat a reset video counter (`b < a`) as `0` bps while computing `total` alongside audio.
   - Update `shared/ui/src/graph.ts:115` to render `undefined` / missing telemetry samples as gaps (line breaks) instead of `0` spikes.
-  - Drop speculative `MediaStats.publisher` (`stats.ts:25, 200-203`) until `/quest/m2/adopt-upstream-full-path-rtt.md` unblocks and wires real upstream `PROBE(path)` data.
+  - Drop speculative `MediaStats.publisher` (`stats.ts:25, 200-203`) until `/quest/m4/adopt-upstream-full-path-rtt.md` unblocks and wires real upstream `PROBE(path)` data.
 - **Fix CSS layering (`shared/ui/src/stats.ts`, `stats.css`, `embed.css`):**
   - Stop appending a late `<style>` tag inside `this.element` (`stats.ts:82`) that outranks consumer shadow stylesheets; expose base styles in `@layer` or include them ahead of demo CSS with CSS custom properties for positioning, then delete the ~60 LoC of high-specificity overrides across `boy/web/src/ui/styles/{compact,card}.css`, `fleet/web/src/style.css`, and `voice/src/stage.css`.
 - **Remove side-effect coupling & duplicate stats in consumers:**
@@ -30,5 +30,5 @@ Verification when executing:
 
 ## Related
 
-- [Display upstream full-path publisher RTT, hop count, and broadcast stats across demos](/quest/m2/adopt-upstream-full-path-rtt.md) - will re-introduce `publisher` path RTT once `moq-dev/moq#15136` publishes
+- [Display upstream full-path publisher RTT, hop count, and broadcast stats across demos](/quest/m4/adopt-upstream-full-path-rtt.md) - will re-introduce `publisher` path RTT once `moq-dev/moq#15136` publishes
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - also edits `fleet/web/src/views.ts` and `fleet/web/src/style.css`
