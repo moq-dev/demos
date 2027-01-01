@@ -2,7 +2,7 @@
 	"poses": {
 		"valid": [
 			{
-				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"cmd_seq\":7},{\"id\":\"robot-1\",\"kind\":\"robot\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"cmd_seq\":null},{\"id\":\"drone-1\",\"kind\":\"drone\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"cmd_seq\":18446744073709551615}]}",
+				"line": "{\"type\":\"pose\",\"seq\":4,\"timestamp_us\":133332,\"parked\":false,\"agents\":[{\"id\":\"car-1\",\"kind\":\"car\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"cmd_seq\":7,\"cameras\":[\"front\"],\"sensors\":[\"lidar\"]},{\"id\":\"robot-1\",\"kind\":\"robot\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"cmd_seq\":null,\"cameras\":[],\"sensors\":[\"lidar\"]},{\"id\":\"drone-1\",\"kind\":\"drone\",\"x\":1.5,\"y\":0,\"z\":-2.25,\"yaw\":0.5,\"pitch\":0,\"roll\":-0.125,\"speed\":3,\"cmd_seq\":18446744073709551615,\"cameras\":[\"front\"],\"sensors\":[]}]}",
 				"timestamp_us": 133332,
 				"parked": false,
 				"agents": [
@@ -16,7 +16,9 @@
 						"pitch": 0,
 						"roll": -0.125,
 						"speed": 3,
-						"cmd_seq": 7
+						"cmd_seq": 7,
+						"cameras": ["front"],
+						"sensors": ["lidar"]
 					},
 					{
 						"id": "robot-1",
@@ -28,7 +30,9 @@
 						"pitch": 0,
 						"roll": -0.125,
 						"speed": 3,
-						"cmd_seq": null
+						"cmd_seq": null,
+						"cameras": [],
+						"sensors": ["lidar"]
 					},
 					{
 						"id": "drone-1",
@@ -40,7 +44,9 @@
 						"pitch": 0,
 						"roll": -0.125,
 						"speed": 3,
-						"cmd_seq": 18446744073709551615
+						"cmd_seq": 18446744073709551615,
+						"cameras": ["front"],
+						"sensors": []
 					}
 				]
 			},
@@ -176,6 +182,7 @@
 		"{\"type\":\"release\",\"agent\":\"car-1\"}",
 		"{\"type\":\"respawn\",\"agent\":\"car-1\"}",
 		"{\"type\":\"park\",\"active\":true}",
-		"{\"type\":\"park\",\"active\":false}"
+		"{\"type\":\"park\",\"active\":false}",
+		"{\"type\":\"sensor_demand\",\"agent\":\"robot-1\",\"lidar\":true}"
 	]
 }

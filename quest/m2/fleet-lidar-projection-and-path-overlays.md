@@ -7,7 +7,7 @@ Layer real-time sensor fusion and autonomy telemetry onto Fleet's per-agent MoQ 
 ## Plan
 
 Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit):
-- ✅ Split the original multi-sensor LiDAR + overlay monolith into two independently landable `[M]` quests: [fleet-sensor-tracks-and-lidar.md](/quest/m2/fleet-sensor-tracks-and-lidar.md) ships per-agent manifests, binary `sensor.sock`, LiDAR-only robots, WebGL2 3D LiDAR view, and the Layer Switcher first (immediately unblocking [retire-pointcloud.md](/quest/m2/retire-pointcloud.md)); this quest adds RGB+LiDAR projection, the minimap LiDAR sweep, and the `overlay` path/proximity track (rejected: keeping both halves in one `[XL]` PR).
+- ✅ Split the original multi-sensor LiDAR + overlay monolith into two independently landable `[M]` quests: [Fleet LiDAR](https://github.com/moq-dev/demos/pull/188) ships per-agent manifests, binary `sensor.sock`, LiDAR-only robots, WebGL2 3D LiDAR view, and the Layer Switcher first (immediately unblocking [retire-pointcloud.md](/quest/m2/retire-pointcloud.md)); this quest adds RGB+LiDAR projection, the minimap LiDAR sweep, and the `overlay` path/proximity track (rejected: keeping both halves in one `[XL]` PR).
 
 Implementation guidance:
 - **On-demand `overlay` track (`fleet/WIRE.md`, `fleet/fixtures/`, `fleet/sim/`, `fleet/worker/`):**
@@ -15,7 +15,7 @@ Implementation guidance:
   - When `overlay` demand is `true` for an agent, send compact JSON updates (`{"type":"overlay","agent":str,"timestamp_us":u64,"path":[...],"proximity":[...]}`) on `sim.sock` at 10–15 Hz carrying the next ~8–12 autonomous waypoints in world metres, 8–12 directional obstacle-proximity sector distances, and active motion state, published to `fleet/{agentId}/sensors` track `overlay` (`max_age: 250 ms`, deflate JSON).
   - Add cross-language golden and hostile JSON vectors for `overlay` in `fleet/fixtures/`, exercised by `fleet/worker`, `fleet/web` (`wire.test.ts`), and `just fuzz-wire`.
 - **RGB+LiDAR chase-camera projection & minimap sweep (`fleet/web/`):**
-  - On RGB + LiDAR agents (`robot-01`..`robot-03`, `car-01`..`car-06`), allow toggling **LiDAR overlay** on top of the live RGB video view (in addition to solo 3D LiDAR): subscribe to `fleet/{agent}/sensors` track `lidar`, match each LiDAR frame's `timestamp_us` (shifted through the same per-agent worker `Timebase` established in `/quest/m2/fleet-sensor-tracks-and-lidar.md`) to the displayed RGB frame timestamp, project live 3D returns onto a transparent overlay canvas using that LiDAR frame's live chase-camera transform and FOV (`camera_pos`, `camera_quat`, `camera_fov_deg`), and draw the 2D top-down LiDAR sweep directly on the MoQ yard minimap.
+  - On RGB + LiDAR agents (`robot-01`..`robot-03`, `car-01`..`car-06`), allow toggling **LiDAR overlay** on top of the live RGB video view (in addition to solo 3D LiDAR): subscribe to `fleet/{agent}/sensors` track `lidar`, match each LiDAR frame's `timestamp_us` (shifted through the same per-agent worker `Timebase` defined in `fleet/worker/src/worker.rs`) to the displayed RGB frame timestamp, project live 3D returns onto a transparent overlay canvas using that LiDAR frame's live chase-camera transform and FOV (`camera_pos`, `camera_quat`, `camera_fov_deg`), and draw the 2D top-down LiDAR sweep directly on the MoQ yard minimap.
   - Unsubscribe immediately when toggled off, switching agents, hiding/pausing, or closing so LiDAR drops back to `0 kbps`.
 - **Path & obstacle-proximity overlay rendering (`fleet/web/`):**
   - Add a `Path/Radar` toggle chip (with live `kbps`, showing `0 kbps` / idle when unchecked) to `<moq-fleet>`'s Track Layer Switcher (and inside its `"Layers"` popover at 320–390 px compact touch widths).
@@ -31,10 +31,6 @@ Verification when executing:
 ## Hosts
 
 - linux - `just fleet-headless` and `just fleet-smoke` require a Linux GPU host to run Godot overlay generation and full browser smokes
-
-## Required
-
-- [Add per-agent Fleet sensor manifests, on-demand LiDAR track, and LiDAR-only robots](/quest/m2/fleet-sensor-tracks-and-lidar.md) - establishes per-agent sensor manifests, binary LiDAR framing with chase-camera pose, and the Track Layer Switcher UI
 
 ## Related
 

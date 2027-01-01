@@ -13,13 +13,13 @@ Settled decisions (2026-12-31, maintainer `/quest-plan` Fleet multi-sensor revie
 
 Implementation guidance:
 - **Lightweight Thermal IR rendering (`fleet/sim/fleet_simulator.gd`, `fleet/sim/README.md`):**
-  - Register a second `SubViewport` pair (`sd` + `hd`) named `{agentId}/thermal` with `FleetBridge` on thermal-equipped agents (`drone-01`..`drone-05`, `car-01`, `car-02`), declared in their per-agent `cameras: ["front", "thermal"]` list from `/quest/m2/fleet-sensor-tracks-and-lidar.md`.
+  - Register a second `SubViewport` pair (`sd` + `hd`) named `{agentId}/thermal` with `FleetBridge` on thermal-equipped agents (`drone-01`..`drone-05`, `car-01`, `car-02`), declared in their per-agent `cameras: ["front", "thermal"]` list in `fleet/sim/yard_layout.json`.
   - Derive the default `--encoder-pairs` (`fleet/sim/fleet_simulator.gd:56-57`) from the total number of declared cameras (14 `front` + 7 `thermal` = 21) instead of `agents.size()` (16), and update `fleet/sim/README.md:28`.
   - Keep thermal viewports strictly `UPDATE_DISABLED` whenever `camera_wanted() == 0` or the world is parked.
   - Render a convincing, low-GPU ironbow / white-hot FLIR look: tag heat sources (vehicle engine hoods/exhausts, robot battery/motor decks, drone motors/chassis, yard lamp fixtures, warehouse HVAC/bay doors) using Godot visual layers / emissive heat-signature proxy meshes visible only on the thermal camera's `cull_mask` (plus a cheap post-process screen-space ironbow palette remap shader on the thermal camera, with shadows disabled on the thermal viewport so it stays far cheaper than the RGB pass).
   - Sync the thermal `Camera3D` to the exact same chase-camera transform and FOV as `front` every tick so RGB and Thermal register cleanly with zero parallax offset.
 - **Worker & GPU admission priority (`fleet/worker/`):**
-  - Route `{agentId}/thermal` through the agent's shared per-agent `Timebase` (established in `/quest/m2/fleet-sensor-tracks-and-lidar.md`) so `front.hang` and `thermal.hang` share one shifted capture-timestamp domain across park/wake cycles, and through `Camera` / `Admission` / `FLEET_ENCODER_PAIRS` **with explicit primary-camera priority**: because `shared/gpu-bridge/src/capacity.rs` allocates encoder permits FCFS, `fleet/worker` must withhold or drop optional `thermal` demand whenever any demanded `front` camera is downgraded (`sd_fallback`) or `unavailable` (reporting `thermal` as `unavailable` in `fleet/status` until all demanded `front` cameras are satisfied). This guarantees an optional Thermal overlay can never starve another viewer's primary `front` camera under tight `FLEET_ENCODER_PAIRS`.
+  - Route `{agentId}/thermal` through the agent's shared per-agent `Timebase` (defined in `fleet/worker/src/worker.rs`) so `front.hang` and `thermal.hang` share one shifted capture-timestamp domain across park/wake cycles, and through `Camera` / `Admission` / `FLEET_ENCODER_PAIRS` **with explicit primary-camera priority**: because `shared/gpu-bridge/src/capacity.rs` allocates encoder permits FCFS, `fleet/worker` must withhold or drop optional `thermal` demand whenever any demanded `front` camera is downgraded (`sd_fallback`) or `unavailable` (reporting `thermal` as `unavailable` in `fleet/status` until all demanded `front` cameras are satisfied). This guarantees an optional Thermal overlay can never starve another viewer's primary `front` camera under tight `FLEET_ENCODER_PAIRS`.
 - **Synchronized RGB + Thermal compositing (`fleet/web/`):**
   - Decode `fleet/{agentId}/thermal.hang` **only** when the viewer enables the `Thermal` layer on a thermal-equipped agent (borrowing the same `Moq.Connection`), unsubscribing immediately when toggled off, switching to a non-thermal agent, hiding/pausing, or closing.
   - For **Blend overlay** and **Split-screen wipe**, do not paint two independent `Watch.Player` `delay: "instant"` loops (which drift by several frames on moving drones): read decoded `VideoFrame`s from `Watch.Video.Decoder` (matching the pattern in `stage/web/src/video.ts`) and pair RGB + Thermal frames by capture timestamp before compositing onto the canvas.
@@ -43,7 +43,6 @@ Verification when executing:
 
 ## Required
 
-- [Add per-agent Fleet sensor manifests, on-demand LiDAR track, and LiDAR-only robots](/quest/m2/fleet-sensor-tracks-and-lidar.md) - introduces per-agent camera manifests and the Track Layer Switcher UI
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - frees `nixos` GPU capacity and establishes solo NVIDIA encoder headroom before adding 14 thermal encoder sessions
 
 ## Related

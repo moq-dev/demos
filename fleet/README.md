@@ -4,6 +4,12 @@ Sixteen cars, warehouse robots and drones share one Godot 4 Forward+ yard. Viewe
 them over MoQ and take one over without signing in. Nothing renders or encodes until someone
 watches.
 
+Cars and the first three robots have RGB and LiDAR. Robots 04 and 05 use LiDAR alone.
+Drones have RGB alone. Open **Layers** on a small display to switch views. Switching
+unsubscribes the previous track. The simulator casts no LiDAR rays without subscribers.
+With subscribers it takes one sweep of 1,536 rays per physics tick across the fleet in round-robin
+order, up to 15 Hz per agent (about 2.7 Hz each when all 11 are watched).
+
 | Directory | Contents |
 | --- | --- |
 | [`sim/`](sim/) | Godot scene, autonomy, and the [license audit](sim/ASSETS.md) of its models |
@@ -39,16 +45,22 @@ group. To run the container on an AMD GPU, add
 
 **Sharing a GPU:** set `FLEET_ENCODER_PAIRS` to cap how many cameras encode at once. The bridge
 otherwise admits every camera whose encoder opens. It does not measure rendering, so a busy GPU
-can admit all 32 and then miss 30 fps, as [measured below](#nvidia).
+can admit every encoder and then miss 30 fps, as [measured below](#nvidia).
 
 ## Production
 
 Fleet is live on `https://cdn.kixel.ai/demo` as the broadcast `fleet`, from the `nixos` host (RTX 3070 Ti)
-that also runs CARLA. `FLEET_ENCODER_PAIRS=2` caps it there, so two of the sixteen agents stream
+that also runs CARLA. `FLEET_ENCODER_PAIRS=2` caps it there, so two of the fourteen cameras stream
 video at once and the other cameras report `unavailable`. Raise the cap only after CARLA retires and
 a solo `just fleet acceptance` passes.
 
 ### Update `nixos`
+
+Roll out the LiDAR viewer first, including pinned embeds. It hides the switcher on the
+previous worker. Version 0.2.0 of `@moq/demo-fleet` still plays RGB and can control all agents,
+but shows no live picture for the two camera-free robots. Upgrade the engine, simulator and
+worker together using the packaged stack below. The sensor socket and capture clock require
+the matching build. No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
 
 Over SSH, in the standalone clone `~/work/demos-fleet`. The Nix unit, `fleet-worker.service`, runs it.
 A linked worktree would not do, since the host removes idle ones.
@@ -102,7 +114,7 @@ FLEET_ENCODER_PAIRS=2
 The JWT must be scoped to publish `fleet` and subscribe to `viewer/fleet` only. Never put it in a
 unit command, shell history or a checked-in file. `FLEET_ENCODER_PAIRS` is a per-GPU ceiling. Keep
 the measured value of `2` while CARLA shares the NVIDIA card. An AMD host that has the card to
-itself can start at `16`, then lower it if the health checks miss 30 fps. Enable one unit after
+itself can start at `14`, then lower it if the health checks miss 30 fps. Enable one unit after
 loading the image.
 
 ```bash
@@ -121,7 +133,8 @@ Toolkit and change its `ExecStart` device argument to `--device nvidia.com/gpu=a
 just fleet remote-smoke https://cdn.kixel.ai/demo
 ```
 
-This checks `fleet/status`, all 16 agents, camera playback, one short takeover and release. It
+This checks `fleet/status`, all 16 agents, camera playback, takeover and release.
+When sensors are advertised it also checks layer switching and drives robot-04. It
 does not kill a worker, park the yard, or respawn an agent. A failed check leaves the service
 running so an operator can inspect `journalctl` and `podman logs moq-fleet`.
 
@@ -141,10 +154,13 @@ before increasing `FLEET_ENCODER_PAIRS` for production.
 
 ## Acceptance
 
-`just fleet acceptance` runs the same stages everywhere: no viewers, then a ramp to every agent.
-Each watched agent demands its `sd` and `hd` cameras, so 16 agents demand 32. An agent watched
-at both sizes renders once at 1280×720 and the GPU scales the smaller picture, so 32 cameras are
-16 rendered views and 32 encoders. The tables below were measured on 2026-12-29 before
+`just fleet acceptance` starts idle and ramps to all 16 agents. The 14 front cameras
+each render once at 1280×720 and encode HD and downscaled SD, for 28 video tracks.
+The last two stages keep video demand and add first one, then all 11 LiDAR tracks.
+Use `just fleet acceptance --json /tmp/fleet.json` for simulator Hz, per-track kbps and
+host measurements. The browser measures canvas latency with zero and 11 LiDAR tracks.
+
+The historical tables below used 16 cameras and 32 encoders on 2026-12-29 before
 the chase cameras and yard overhaul. See [the yard comparison](https://github.com/moq-dev/demos/pull/173)
 for the newer AMD baseline.
 
@@ -253,14 +269,16 @@ worker as a `Status` event.
 
 ## Relay worker
 
-[`worker/`](worker/) publishes the fleet over MoQ and drives it. It connects to two
-local sockets, and exits when either closes so a supervisor restarts it:
+[`worker/`](worker/) publishes the fleet over MoQ and drives it. It connects to three
+local sockets and exits when any closes so a supervisor restarts it.
 
 - `--sim-socket` (`FLEET_SIM_SOCKET`, default `$XDG_RUNTIME_DIR/fleet-sim/sim.sock`): the
   simulator's newline-delimited JSON poses and commands. The first pose fixes the agents.
 - `--bridge-socket` (`FLEET_BRIDGE_SOCKET`, default `$XDG_RUNTIME_DIR/fleet-sim/bridge.sock`):
   the GPU bridge's demand and H.264. The simulator registers each camera as stream
-  `{agentId}/{camera}`, for every agent and every `--cameras` name (default `front`).
+  `{agentId}/{camera}` from the first pose. This replaces the uniform `--cameras` option.
+- `--sensor-socket` (`FLEET_SENSOR_SOCKET`, default `sensor.sock` beside `sim.sock`) carries
+  the simulator's binary LiDAR scans.
 
 ```text
 cargo run --release -p moq-fleet-worker -- --connect https://relay.example \
@@ -289,7 +307,7 @@ granted, not its limits.
 
 ### Conformance
 
-[`fixtures/`](fixtures/) pins each JSON boundary with golden and hostile messages. Each side
+[`fixtures/`](fixtures/) pins each wire boundary with golden and hostile messages. Each side
 tests only what it really encodes or decodes:
 
 | Fixture | Encoded by | Decoded by |
@@ -297,6 +315,7 @@ tests only what it really encodes or decodes:
 | [`ipc.json`](fixtures/ipc.json) `poses` | simulator | worker |
 | [`ipc.json`](fixtures/ipc.json) `commands` | worker | simulator |
 | [`control.json`](fixtures/control.json) | viewer | worker, which turns each input into the listed commands |
+| [`lidar.json`](fixtures/lidar.json) | simulator | worker, viewer (payload) |
 | [`status.json`](fixtures/status.json) | worker | viewer |
 
 Lines are strings so they pin exact bytes and can hold invalid JSON. Property tests around

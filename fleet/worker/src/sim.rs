@@ -38,6 +38,10 @@ pub struct Position {
 pub struct AgentPose {
 	pub id: String,
 	pub kind: AgentKind,
+	#[serde(default)]
+	pub cameras: Vec<String>,
+	#[serde(default)]
+	pub sensors: Vec<String>,
 	#[serde(flatten)]
 	pub position: Position,
 	/// The last [`Command::Control`] the simulator applied, while piloted.
@@ -92,6 +96,11 @@ impl Motion {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Command {
+	#[serde(rename = "sensor_demand")]
+	SensorDemand {
+		agent: String,
+		lidar: bool,
+	},
 	Control {
 		agent: String,
 		cmd_seq: u64,
@@ -118,7 +127,10 @@ impl Command {
 
 	fn agent(&self) -> Option<&str> {
 		match self {
-			Self::Control { agent, .. } | Self::Release { agent } | Self::Respawn { agent } => Some(agent),
+			Self::SensorDemand { agent, .. }
+			| Self::Control { agent, .. }
+			| Self::Release { agent }
+			| Self::Respawn { agent } => Some(agent),
 			Self::Park { .. } => None,
 		}
 	}
@@ -354,6 +366,10 @@ mod tests {
 			Command::Respawn { agent: agent("car") },
 			Command::Park { active: true },
 			Command::Park { active: false },
+			Command::SensorDemand {
+				agent: agent("robot"),
+				lidar: true,
+			},
 		];
 		let lines: Vec<_> = commands
 			.iter()

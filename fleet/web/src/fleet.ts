@@ -4,11 +4,12 @@ import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
 import { FleetControl } from "./controls.ts";
-import { type FleetStatus, FleetStatusSchema } from "./schemas.ts";
+import { decodeScan, MAX_SCAN, type Scan } from "./scan.ts";
+import { type FleetStatus, FleetStatusSchema, hasLidar } from "./schemas.ts";
 
 // Mirror the worker's single-component route check. Names are independent of kind.
 function segment(name: string) {
-	if (name.length > 255) return false;
+	if (name === "." || name === ".." || name.includes("/") || name.length > 255) return false;
 	try {
 		return Moq.Path.parts(Moq.Path.from(name)).length === 1;
 	} catch {
@@ -20,8 +21,11 @@ const viewerStatus = FleetStatusSchema.refine(
 	({ agents }) =>
 		new Set(agents.map((agent) => agent.id)).size === agents.length &&
 		agents.every(
-			({ id, cameras, lease }) =>
+			({ id, cameras, sensors, lease }) =>
 				segment(id) &&
+				(!sensors ||
+					(sensors.every((sensor) => segment(sensor.id)) &&
+						new Set([...sensors, ...cameras].map((s) => s.id)).size === sensors.length + cameras.length)) &&
 				cameras.every((camera) => segment(camera.id)) &&
 				(lease.mode === "piloted") === (lease.driver_id !== null),
 		),
@@ -42,6 +46,14 @@ export class FleetController {
 	readonly hovered = new Moq.Signals.Signal<string | undefined>(undefined);
 	/** The agent on the stage: hovered unless piloting, else focused, else the first. */
 	readonly displayed = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly lidar = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly scan = new Moq.Signals.Signal<Scan | undefined>(undefined);
+	readonly visible = new Moq.Signals.Signal(true);
+	#lidarBytes = 0;
+	get lidarBytes() {
+		return this.#lidarBytes;
+	}
+	#selected?: string;
 	readonly rendition = new Moq.Signals.Signal<"sd" | "hd">("sd");
 	readonly message = new Moq.Signals.Signal("Connecting…");
 	readonly player: Watch.Player;
@@ -91,6 +103,7 @@ export class FleetController {
 			effect.cleanup(() => hd.close());
 		});
 		this.#effects.run((effect) => this.#runControl(effect));
+		this.#effects.run((effect) => this.#runLidar(effect));
 	}
 	setCanvas(canvas: HTMLCanvasElement | undefined): void {
 		this.#canvas.set(canvas);
@@ -98,7 +111,12 @@ export class FleetController {
 	focusCanvas(): void {
 		this.#canvas.peek()?.focus();
 	}
+	setLayer(layer: "rgb" | "lidar"): void {
+		this.#selected = layer === "lidar" ? this.displayed.peek() : undefined;
+		this.#display();
+	}
 	setFocused(id: string | undefined): void {
+		if (id !== this.focused.peek() && id !== this.#selected) this.#selected = undefined;
 		this.focused.set(id);
 		this.hovered.set(undefined);
 		this.#display();
@@ -139,10 +157,12 @@ export class FleetController {
 		const hovered = piloting ? undefined : agents.find((agent) => agent.id === this.hovered.peek());
 		const agent = hovered ?? focused ?? agents[0];
 		this.displayed.set(agent?.id);
-		const camera = agent?.cameras[0];
-		const fallback = agent === focused && camera?.video_state === "sd_fallback";
+		const camera = agent?.cameras.at(0);
+		const lidar = hasLidar(agent) && (!camera || this.#selected === agent?.id);
+		this.lidar.set(lidar ? agent?.id : undefined);
+		const fallback = !lidar && agent === focused && camera?.video_state === "sd_fallback";
 		this.#fallback.set(fallback);
-		if (!camera) {
+		if (lidar || !camera) {
 			this.#enabled.set(false);
 			return;
 		}
@@ -194,6 +214,44 @@ export class FleetController {
 						this.hovered.set(undefined);
 						this.#display();
 						this.message.set("Invalid fleet status");
+					}
+				}
+			});
+		});
+	}
+	#runLidar(effect: Moq.Signals.Effect): void {
+		const id = effect.get(this.lidar);
+		const origin = effect.get(this.#connection.origin);
+		if (!origin || !id || !effect.get(this.visible)) return;
+		const following = origin.follow(Moq.Path.from("fleet", id, "sensors"));
+		effect.cleanup(() => following.close());
+		effect.run((session) => {
+			const active = session.get(following.active);
+			if (!active) return;
+			const sub = active.track("lidar").subscribe();
+			let group: Moq.Group.Consumer | undefined;
+			session.cleanup(() => {
+				group?.close();
+				sub.close();
+				this.scan.set(undefined);
+				this.#lidarBytes = 0;
+			});
+			session.spawn(async () => {
+				while (!session.abort.aborted) {
+					group = await sub.recvGroup().catch(() => undefined);
+					if (!group) break;
+					try {
+						const frame = await group.nextFrame();
+						if (!frame || frame.size > MAX_SCAN) continue;
+						const scan = decodeScan(await frame.readAll());
+						if (session.abort.aborted) break;
+						this.#lidarBytes += frame.size;
+						if (scan && scan.timestamp === group.start && scan.timestamp > (this.scan.peek()?.timestamp ?? -1n))
+							this.scan.set(scan);
+					} catch {
+						// Live groups can expire while a newer sweep arrives.
+					} finally {
+						group.close();
 					}
 				}
 			});

@@ -36,18 +36,24 @@ struct Rendition {
 
 pub struct Video {
 	renditions: [Rendition; 2],
-	catalog: catalog::Producer,
-	/// Maps simulation time, which stops while parked, onto the broadcast clock. Shared by
-	/// both renditions so switching keeps the timeline, and replaced whenever we park.
-	timebase: Timebase,
 	_route: origin::Route,
 }
 
 impl Video {
-	pub fn new(publish: &origin::Producer, path: &Path, expected: &Catalog) -> Result<Self> {
+	pub fn new(
+		publish: &origin::Producer,
+		path: &Path,
+		expected: &Catalog,
+		shared: &mut Option<catalog::Producer>,
+	) -> Result<Self> {
 		let route = publish.route(path, origin::RouteOptions::default())?;
 		let mut broadcast = route.broadcast().clone();
-		let catalog = catalog::Producer::new(&mut broadcast, catalog::Config::default())?;
+		let mut config = catalog::Config::default();
+		if let Some(source) = shared.as_ref() {
+			config = config.with_clock(source.clock());
+		}
+		let catalog = catalog::Producer::new(&mut broadcast, config)?;
+		shared.get_or_insert_with(|| catalog.clone());
 		// Both tracks go out in the first catalog.
 		let reserved = catalog.reserve();
 		let priority = hang::catalog::PRIORITY.video;
@@ -72,8 +78,6 @@ impl Video {
 		route.announce()?;
 		Ok(Self {
 			renditions,
-			timebase: catalog.timebase(),
-			catalog,
 			_route: route,
 		})
 	}
@@ -107,9 +111,8 @@ impl Video {
 		Ok(())
 	}
 
-	pub fn publish(&mut self, frame: Frame) -> Result<()> {
+	pub fn publish(&mut self, frame: Frame, timebase: &Timebase) -> Result<()> {
 		let timestamp = Timestamp::from_micros(frame.timestamp_us)?;
-		let timebase = self.timebase.clone();
 		let rendition = self.rendition(frame.rendition)?;
 		ensure!(rendition.verified, "the bridge sent a frame before its config");
 		// A straggler from before the last stop has nothing to refer to.
@@ -137,13 +140,6 @@ impl Video {
 				rendition.publisher.discontinuity()?;
 			}
 		}
-		Ok(())
-	}
-
-	/// The simulation's clock is about to stop, so place it afresh once frames resume.
-	pub fn park(&mut self) -> Result<()> {
-		self.stop(0)?;
-		self.timebase = self.catalog.timebase();
 		Ok(())
 	}
 

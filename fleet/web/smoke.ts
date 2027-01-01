@@ -1,7 +1,7 @@
 // Drives a real fleet from headless Chromium: the patched Godot, its GPU encoder, the worker and a
 // relay. Run it with `just fleet-smoke`.
 import { strict as assert } from "node:assert";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import yard from "../sim/yard_layout.json";
@@ -49,7 +49,7 @@ export async function select(page: Page, id: string, allowSd = false): Promise<v
 	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
 	await hud(page)
 		.locator(".rendition")
-		.filter({ hasText: allowSd ? /^(HD|SD)$/ : /^HD$/ })
+		.filter({ hasText: allowSd ? /^(HD|SD|LiDAR)$/ : /^(HD|LiDAR)$/ })
 		.waitFor();
 }
 
@@ -58,7 +58,7 @@ export async function plays(page: Page): Promise<void> {
 	await page.waitForFunction(() => {
 		const canvas = document
 			.querySelector("moq-fleet")
-			?.shadowRoot?.querySelector<HTMLCanvasElement>(".fleet-pov > canvas");
+			?.shadowRoot?.querySelector<HTMLCanvasElement>(".fleet-stage > canvas:first-child");
 		const pixels = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
 		if (!pixels) return false;
 		const colors = new Set<number>();
@@ -69,6 +69,83 @@ export async function plays(page: Page): Promise<void> {
 		state.last = [...colors].join();
 		return colors.size > 20 && last !== undefined && last !== state.last;
 	});
+}
+
+/** Exercise exclusive layer demand, then take over without a video track. */
+export async function sensors(page: Page, monitor: Page, shots?: string): Promise<void> {
+	const width = page.viewportSize()?.width;
+	const capture = async (name: string) => {
+		if (!shots) return;
+		await mkdir(shots, { recursive: true });
+		await page.screenshot({ path: join(shots, `${name}-${width}.png`) });
+	};
+	const layers = page.locator(".layers-toggle");
+	const expand = async () => {
+		if (await layers.isVisible()) await layers.click();
+	};
+	const rgb = button(page, "RGB");
+	const lidar = button(page, "LiDAR");
+	const live = /[1-9]\d* kbps/;
+	await select(page, "car-01", true);
+	await plays(page);
+	await expand();
+	await rgb.filter({ hasText: live }).waitFor();
+	assert.match(await lidar.innerText(), /0 kbps/);
+	await capture("switcher");
+	await lidar.click();
+	await until(monitor, "car-01", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
+	await page.locator(".cloud").waitFor();
+	await expand();
+	await lidar.filter({ hasText: live }).waitFor();
+	assert.match(await rgb.innerText(), /0 kbps/);
+	if (await layers.isVisible()) await layers.click();
+	await capture("lidar");
+	await expand();
+	await rgb.click();
+	await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
+	await plays(page);
+	const cloud = page.locator(".cloud");
+	const lose = () =>
+		cloud.evaluateHandle(async (canvas) => {
+			const gl = (canvas as HTMLCanvasElement).getContext("webgl2");
+			if (!gl || gl.getError() !== gl.NO_ERROR) throw new Error("LiDAR WebGL failed");
+			const ext = gl.getExtension("WEBGL_lose_context");
+			if (!ext) throw new Error("WEBGL_lose_context unavailable");
+			const lost = new Promise<Event>((resolve) =>
+				canvas.addEventListener("webglcontextlost", resolve, { once: true }),
+			);
+			ext.loseContext();
+			if (!(await lost).defaultPrevented) throw new Error("LiDAR context cannot recover");
+			return ext;
+		});
+	// Lose the existing WebGL context while RGB is active, then switch back before restoration.
+	const hidden = await lose();
+	await select(page, "robot-04");
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
+	await hidden.evaluate((ext) => ext.restoreContext());
+	await hidden.dispose();
+	await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
+	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
+	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor({ state: "attached" });
+	assert.equal(await rgb.count(), 0);
+	const ext = await lose();
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
+	await ext.evaluate((ext) => ext.restoreContext());
+	await ext.dispose();
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor({ state: "hidden" });
+	await page.keyboard.down("KeyW");
+	await until(
+		monitor,
+		"robot-04",
+		"drove without a camera",
+		(a) => a.lease.mode === "piloted" && a.pose.speed > 0.5 && a.lease.cmd_seq !== null,
+	);
+	await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();
+	await capture("driving");
+	await page.keyboard.up("KeyW");
+	await button(page, "Release").click();
+	await until(monitor, "robot-04", "released", autonomous);
+	console.log(`Fleet sensors passed at ${width}px`);
 }
 
 /** Exercise the reversible control path used by the remote relay smoke. */
@@ -160,7 +237,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	await until(monitor, id, "went back to its patrol", patrolling);
 
 	// A pilot whose page hangs sends no heartbeats, though its session stays open.
-	await pilot.locator(".fleet-pov > canvas").focus();
+	await pilot.locator(".fleet-stage > canvas:first-child").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over again", piloted);
 	await pilot.waitForTimeout(300);
@@ -179,7 +256,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 
 	// Leaving hands it back too.
 	await pilot.keyboard.up("KeyW");
-	await pilot.locator(".fleet-pov > canvas").focus();
+	await pilot.locator(".fleet-stage > canvas:first-child").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over a third time", piloted);
 	await pilot.close();
@@ -237,6 +314,22 @@ export async function runLocalSmoke(): Promise<void> {
 		assert.equal(kinds?.length, 16);
 		// Different agents, so the pilots do not disturb each other.
 		await Promise.all(AGENTS.map((agent) => drive(browser, site, relay, monitor, agent)));
+		for (const width of [1280, 390]) {
+			const context = await browser.newContext({
+				viewport: { width, height: width === 390 ? 844 : 800 },
+				hasTouch: width === 390,
+				isMobile: width === 390,
+			});
+			try {
+				const pilot = await context.newPage();
+				pilot.setDefaultTimeout(15000);
+				pilot.on("pageerror", (e) => console.error(e));
+				await pilot.goto(`${site}?url=${encodeURIComponent(relay)}`);
+				await sensors(pilot, monitor, process.env.FLEET_SHOTS);
+			} finally {
+				await context.close();
+			}
+		}
 		await loseWorker(browser, site, relay, monitor);
 		await park(browser, site, relay, monitor);
 		console.log("Fleet smoke passed");

@@ -153,7 +153,14 @@ export class MapView {
 				const speed = measurement(pose.speed, "m/s");
 				const altitude = measurement(pose.y, "m");
 				const available = video(agent);
-				const cue = available === "unavailable" ? "No video" : available === "sd_fallback" ? "SD fallback" : "";
+				const cue =
+					available === "lidar"
+						? "LiDAR"
+						: available === "unavailable"
+							? "No video"
+							: available === "sd_fallback"
+								? "SD fallback"
+								: "";
 				item.title = [`${id} · ${kind}`, speed, kind === "drone" && altitude, label, cue].filter(Boolean).join(" · ");
 				const active = inner.get(controller.displayed) === id;
 				const hidden = selected !== undefined && selected !== kind;
