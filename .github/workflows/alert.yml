@@ -2,7 +2,7 @@ name: Alert
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] never runs the failed run's code
-    workflows: [Check, Deploy Hang, Deploy Sites, Release JS]
+    workflows: [Check, Deploy Gallery, Deploy Hang, Deploy Sites, Release JS]
     types: [completed]
     branches: [main, release]
 

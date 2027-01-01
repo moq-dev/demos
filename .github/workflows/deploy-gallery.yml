@@ -1,0 +1,74 @@
+name: Deploy Gallery
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gallery/**"
+      - "boy/web/**"
+      - "fleet/web/**"
+      - "stage/web/**"
+      - "shared/ui/**"
+      - "shared/test/**"
+      - "shared/upload-version.sh"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/deploy-gallery.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-gallery-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-gallery:
+    name: Deploy demo.moq.dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: live
+      url: https://demo.moq.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # main
+        with:
+          determinate: false
+          extra-conf: |
+            accept-flake-config = true
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - name: Build
+        run: |
+          nix develop .#web --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            just gallery-build
+          '
+      # An upload does not apply routes or `preview_urls`, and its preview URL needs the latter.
+      - name: Upload version
+        id: version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          # shellcheck disable=SC2016 # Expand GITHUB_OUTPUT in the Nix shell.
+          nix develop .#web --command bash -euo pipefail -c '
+            wrangler triggers deploy --cwd gallery --env live
+            shared/upload-version.sh --cwd gallery --env live >> "$GITHUB_OUTPUT"
+          '
+      # A failure here ends the job, so visitors stay on the previous version.
+      - name: Smoke the preview URL
+        env:
+          PREVIEW_URL: ${{ steps.version.outputs.preview_url }}
+        run: nix develop .#smoke --command bun run --cwd gallery smoke "$PREVIEW_URL"
+      - name: Promote to 100%
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERSION_ID: ${{ steps.version.outputs.version_id }}
+        run: nix develop .#web --command wrangler versions deploy "$VERSION_ID@100%" --cwd gallery --env live --yes
