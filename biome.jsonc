@@ -102,6 +102,7 @@
 			"includes": [
 				"boy/web/src/**/*.ts",
 				"fleet/web/src/**/*.ts",
+				"gallery/src/**/*.ts",
 				"pointcloud/web/src/**/*.ts",
 				"stage/web/src/**/*.ts",
 				"world/web/src/**/*.ts",

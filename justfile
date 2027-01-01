@@ -157,7 +157,7 @@ check-js: _check-js-deps
     run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
-    for pkg in shared/ui boy/web carla/web world/web pointcloud/web fleet/web stage/web hang/app sites voice; do
+    for pkg in shared/ui boy/web carla/web world/web pointcloud/web fleet/web stage/web hang/app sites voice gallery; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test
     done
@@ -332,6 +332,7 @@ _smoke-pool suite:
     run_job pointcloud just _smoke pointcloud/web smoke
     run_job boy just _smoke boy/web smoke
     run_job sites just sites-smoke
+    run_job gallery just _smoke gallery smoke:local
     run_job fleet-layout just _smoke fleet/web layout.ts
     finish_jobs
 
@@ -431,6 +432,25 @@ sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
+
+# --- demo.moq.dev ---
+
+# Open every page of a local demo.moq.dev, with a real game, through a private relay.
+gallery-smoke: (_smoke-build "moq-boy")
+    just _smoke gallery smoke:local
+
+# Dev server on the live demos, or on the relay in VITE_RELAY_URL.
+[working-directory("gallery")]
+gallery-dev:
+    bun run dev
+
+[working-directory("gallery")]
+gallery-build:
+    bun run build
+
+# Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-gallery.yml.
+gallery-deploy: gallery-build
+    nix develop .#web --command wrangler deploy --cwd gallery --env live
 
 # Offline Godot bridge module and patch preflight. This deliberately has no
 # Godot or GPU dependency, so it remains part of just ci on every host.
