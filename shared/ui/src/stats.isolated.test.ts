@@ -147,7 +147,9 @@ test("keyboard stays inside the HUD and a click outside closes it", async () => 
 	const escaped = mock(() => {});
 	effect.event(document, "keydown", escaped);
 	const press = async (target: Element, key: string) => {
-		target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+		const native = target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+		// happy-dom does not synthesize a button's native click.
+		if (native && target === button && (key === "Enter" || key === " ")) button.click();
 		await advance();
 	};
 	await press(button, "Enter");

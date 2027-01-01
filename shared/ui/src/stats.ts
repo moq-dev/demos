@@ -95,15 +95,14 @@ export class NetworkStatsHud {
 		parent.event(document, "visibilitychange", () => visible.set(!document.hidden));
 		parent.event(this.#button, "click", () => this.#open.set(!this.#open.peek()));
 		parent.event(this.element, "keydown", (event) => {
-			if (!["Enter", " ", "Escape"].includes(event.key)) return;
+			// Let the browser activate buttons and scroll the panel. Document-level
+			// game controls should see neither those keys nor any other panel input.
+			if (event.target === this.#button && !["Enter", " ", "Escape"].includes(event.key)) return;
 			event.stopPropagation();
 			if (event.key === "Escape") {
 				event.preventDefault();
 				this.#open.set(false);
 				this.#button.focus();
-			} else if (event.target === this.#button) {
-				event.preventDefault();
-				if (!event.repeat) this.#button.click();
 			}
 		});
 

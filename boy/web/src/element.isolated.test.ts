@@ -313,11 +313,16 @@ test("Enter and Escape on network stats never play Start or collapse an expanded
 	await settled();
 	const key = (target: HTMLElement, key: string) =>
 		target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true }));
-	key(button, "Enter");
+	expect(key(button, "Enter")).toBe(true);
+	button.click(); // Native activation is exercised in Chromium.
 	await settled();
 	expect(button.getAttribute("aria-expanded")).toBe("true");
 	const panel = find(".network-panel");
 	key(panel, "Enter");
+	for (const arrow of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) {
+		expect(key(panel, arrow)).toBe(true);
+		expect(tuned()?.localButtons.peek()).toEqual([]);
+	}
 	key(panel, "Escape");
 	await settled();
 	expect(button.getAttribute("aria-expanded")).toBe("false");
