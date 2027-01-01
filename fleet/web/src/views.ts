@@ -1,3 +1,4 @@
+import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import { pollGamepads } from "@moq/demo-ui/gamepad";
@@ -22,6 +23,7 @@ export class PovView {
 		controller: FleetController,
 		connection: BorrowedConnection,
 		toggle: HTMLButtonElement,
+		compact: boolean,
 	) {
 		this.element = create("section", { className: "fleet-pov" });
 		const canvas = create("canvas", {
@@ -42,7 +44,6 @@ export class PovView {
 		const speed = create("span", { className: "speed" });
 		const altitude = create("span", { className: "altitude" });
 		const latencyChip = create("span", { className: "latency" });
-		const rtt = create("span", { className: "fleet-control-rtt" });
 		const telemetry = create(
 			"div",
 			{ className: "telemetry" },
@@ -50,7 +51,6 @@ export class PovView {
 			altitude,
 			create("span", {}, icon("signal"), quality),
 			latencyChip,
-			rtt,
 		);
 		const hud = create("div", { className: "fleet-hud" }, header, telemetry);
 		const jump = create("button", { type: "button", className: "jump" });
@@ -131,19 +131,29 @@ export class PovView {
 		// Match echoes as status arrives. Sampling the echo on the next HUD tick would inflate RTT.
 		let controlMs: number | undefined;
 		const latency = new Moq.Signals.Signal(millis(undefined));
+		const visible = new Moq.Signals.Signal(!document.hidden);
+		effect.event(document, "visibilitychange", () => visible.set(!document.hidden));
+		effect.run((inner) => {
+			if (!inner.get(visible)) return;
+			const age = () => latency.set(millis(controller.videoLatency()));
+			age();
+			if (inner.get(controller.displayed) !== undefined) inner.interval(age, Duration.secs(1));
+		});
 		const network = new NetworkStatsHud(effect, {
 			connection: () => connection,
 			media: () => {
 				const capacity = controller.status.peek()?.capacity;
 				const player = controller.player;
-				latency.set(millis(controller.videoLatency()));
 				return {
 					controlMs,
 					video: player.video.out.stats.peek(),
 					delay: player.sync.out.delay.peek(),
 					extra: {
 						"Yard capacity": capacity?.degraded ? "Limited" : undefined,
-						Rendition: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase(),
+						// A narrow compact stage has no room for the HUD's own rendition.
+						Rendition: compact
+							? (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase()
+							: undefined,
 						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
 						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
 					},
@@ -279,7 +289,6 @@ export class PovView {
 				if (altitude.textContent !== value) altitude.replaceChildren(icon("altitude"), value);
 			}
 			update(latencyChip, `video latency ${inner.get(latency)}`);
-			update(rtt, `control RTT ${millis(controlMs)}`);
 		});
 		effect.event(canvas, "click", () => {
 			// Nothing is displayed while the fleet is away. Keep the selection for when it returns.

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
 import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
+import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { focusWindow, restingPad, stubFrames, stubPads } from "../../../shared/test/gamepad.ts";
 import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
+import wire from "../../wire.json";
 
 let clock: Manual;
 let installed: Installed;
@@ -392,4 +394,40 @@ test("Enter and Escape on network stats never play Start or collapse an expanded
 	expect(el.expanded.peek()).toBe("opossum");
 	expect(tuned()?.localButtons.peek()).toEqual([]);
 	expect(tuned()?.viewerId.peek()).toBeUndefined();
+});
+
+test("the emulator's location and uptime show once in each layout", async () => {
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const { broadcast } = origin.route(Moq.Path.from("boy/game/opossum"));
+	broadcast.createTrack("catalog.json");
+	const track = broadcast.createTrack("status", { timescale: Moq.Time.Timescale.MICRO });
+	if (!track) throw new Error("the status track already exists");
+	const producer = new Json.Snapshot.Producer<typeof wire.status>({ track, deltas: false });
+	producer.update({ ...wire.status, location: "Mars" }, Moq.Time.Timestamp.fromMicros(1));
+	const el = new MoqBoy();
+	el.connection = connection;
+	document.body.append(el);
+	const settled = async () => {
+		for (let i = 0; i < 30; i++) await settle();
+	};
+	for (const compact of [false, true]) {
+		el.compact = compact;
+		scroll(el, true);
+		await settled();
+		el.expanded.set("opossum");
+		await settled();
+		const pill = el.shadowRoot?.querySelector<HTMLElement>(".network-pill");
+		if (!pill) throw new Error("missing pill");
+		scroll(pill, true);
+		await settled();
+		pill.click();
+		await settled();
+		const network = el.shadowRoot?.querySelector(".network-panel")?.textContent;
+		expect(network).toContain("Relay hop RTT");
+		expect(network?.includes("Mars")).toBe(compact);
+		expect(network?.includes("Uptime")).toBe(compact);
+		// Compact styles hide this panel.
+		expect(el.shadowRoot?.querySelector(".boy__panel--right")?.textContent).toContain("Mars");
+	}
 });

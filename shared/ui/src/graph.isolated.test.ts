@@ -59,3 +59,52 @@ test("the stroke and fade follow the mounted canvas's theme on each redraw", () 
 		host.remove();
 	}
 });
+
+test("a missing sample breaks the line instead of dropping it to zero", () => {
+	const effect = new Effect();
+	const { el, push } = graph(effect, "RTT");
+	document.body.append(el);
+	try {
+		const canvas = el.querySelector("canvas");
+		if (!canvas) throw new Error("missing canvas");
+		let path: [number, number][][] = [];
+		let stroked: [number, number][][] = [];
+		const ctx = {
+			createLinearGradient: () => ({ addColorStop() {} }),
+			setTransform() {},
+			clearRect: () => {
+				stroked = [];
+			},
+			beginPath: () => {
+				path = [];
+			},
+			moveTo: (...point: [number, number]) => path.push([point]),
+			lineTo: (...point: [number, number]) => path.at(-1)?.push(point),
+			save() {},
+			closePath() {},
+			fill() {},
+			restore() {},
+			stroke: () => stroked.push(...path),
+		};
+		Object.assign(canvas, {
+			getContext: () => ctx,
+			getBoundingClientRect: () => ({ width: 119, height: 32 }),
+		});
+		// One pixel per sample, the newest at the right edge.
+		for (const value of [10, 10, undefined, Number.NaN, 10, 10, 10, undefined, 10]) push(value);
+		expect(stroked.map((line) => [line[0]?.[0], line.at(-1)?.[0]])).toEqual([
+			[111, 112],
+			[115, 117],
+			// A lone sample still shows.
+			[118, 119],
+		]);
+		expect(Math.max(...stroked.flat().map(([, y]) => y))).toBeLessThan(31);
+		for (let i = 0; i < 120; i++) push(undefined);
+		expect(stroked).toEqual([]);
+		push(0);
+		expect(stroked.flat().every(([, y]) => y === 31)).toBe(true);
+	} finally {
+		effect.close();
+		el.remove();
+	}
+});
