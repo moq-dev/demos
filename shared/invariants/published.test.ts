@@ -137,6 +137,7 @@ test("npm rejects remote and patched moq, including nested overrides", () => {
 	for (const value of [
 		"git+https://example.com/fork",
 		"github:owner/repo",
+		"git@github.com:fork/moq.git",
 		"https://example.com/net.tgz",
 		"owner/fork",
 	]) {
@@ -203,7 +204,11 @@ moq = { git = "https://example.org/moq" }`,
 		python(
 			"pyproject.toml",
 			`[project]
-dependencies = ["moq-rs>=0.22.1,<0.23"]`,
+dependencies = ["moq-rs>=0.22.1,<0.23"]
+[project.optional-dependencies]
+moq = ["moq-rs>=0.22.1,<0.23"]
+[dependency-groups]
+moq = ["moq-rs>=0.22.1,<0.23"]`,
 		),
 	).toEqual([]);
 });

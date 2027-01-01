@@ -120,7 +120,16 @@ function modules(file: string, code: string) {
 	const add = ({ source }: { source: ESTree.StringLiteral | null }) => {
 		if (source) imports.push(source);
 	};
-	let domType = false;
+	let dom = false;
+	const destructure = (target: ESTree.Node, source: ESTree.Node | null) => {
+		if (target.type !== "ObjectPattern" || source?.type !== "Identifier" || source.name !== workerGlobal) return;
+		for (const prop of target.properties) {
+			if (prop.type !== "Property") continue;
+			const { key } = prop;
+			if (key.type === "Identifier" && !prop.computed && browser.includes(key.name)) dom = true;
+			if (key.type === "Literal" && typeof key.value === "string" && browser.includes(key.value)) dom = true;
+		}
+	};
 	new Visitor({
 		ImportDeclaration: add,
 		ExportNamedDeclaration: add,
@@ -130,21 +139,27 @@ function modules(file: string, code: string) {
 			assert(source.type === "Literal" && typeof source.value === "string", `${file}: nonliteral import`);
 			imports.push(source);
 		},
+		VariableDeclarator({ id, init }) {
+			destructure(id, init);
+		},
+		AssignmentExpression({ left, right }) {
+			destructure(left, right);
+		},
 		Identifier({ name }) {
-			if (file.endsWith(".d.ts") && name === "HTMLElement") domType = true;
+			if (file.endsWith(".d.ts") && name === "HTMLElement") dom = true;
 		},
 		TSQualifiedName({ left, right }) {
 			if (
 				left.type === "Identifier" &&
 				(browser.includes(left.name) || (left.name === "globalThis" && browser.includes(right.name)))
 			)
-				domType = true;
+				dom = true;
 		},
 		TSTypeQuery({ exprName }) {
-			if (exprName.type === "Identifier" && browser.includes(exprName.name)) domType = true;
+			if (exprName.type === "Identifier" && browser.includes(exprName.name)) dom = true;
 		},
 	}).visit(ast.program);
-	return { imports, domType };
+	return { imports, dom };
 }
 
 // TypeScript's rewriteRelativeImportExtensions only rewrites JS. Keep declaration map
@@ -174,17 +189,25 @@ function declared(pkg: ReturnType<typeof manifest>) {
 }
 
 const browser = ["window", "document", "HTMLElement"];
+const workerGlobal = "__workerGlobalObject__";
 
 export function checkWorker(file: string, code: string) {
-	const { domType } = modules(file, code);
-	assert(!domType, `${file}: DOM in Worker`);
+	let source = code;
 	// Rolldown's define resolves lexical scope and leaves property names alone.
 	if (!file.endsWith(".d.ts")) {
 		const marker = "__forbiddenWorkerGlobal__";
 		const names = browser.flatMap((name) => [name, `globalThis.${name}`, `self.${name}`]);
-		const result = transformSync(file, code, { define: Object.fromEntries(names.map((name) => [name, marker])) });
+		// Mark the unshadowed global objects for destructuring checks too.
+		const define = {
+			...Object.fromEntries(names.map((name) => [name, marker])),
+			globalThis: workerGlobal,
+			self: workerGlobal,
+		};
+		const result = transformSync(file, code, { define });
 		assert(!result.errors.length && !result.code.includes(marker), `${file}: DOM in Worker`);
+		source = result.code;
 	}
+	assert(!modules(file, source).dom, `${file}: DOM in Worker`);
 	assert(
 		!/\bnode:([\w/-]+)|@moq\/(demo-ui|publish|watch)\b/.test(code),
 		`${file}: Node or browser dependency in Worker`,

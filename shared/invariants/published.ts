@@ -64,7 +64,9 @@ export function npm(file: string, text: string): string[] {
 	}
 	const spec = (where: string, name: string, value: string) => {
 		value = value.trim();
-		const remote = /^(?:git(?:\+[^:]+)?|github|gitlab|bitbucket|https?|ssh):|^[\w.-]+\/[\w.-]+(?:#|$)/i.test(value);
+		const remote = /^(?:git(?:\+[^:]+)?|git@[^:]+|github|gitlab|bitbucket|https?|ssh):|^[\w.-]+\/[\w.-]+(?:#|$)/i.test(
+			value,
+		);
 		if (remote && (upstream(name) || inMoq(value.split("#")[0]))) {
 			found.push(`${file}: ${where} "${name}" uses "${value}" instead of a published release`);
 			return;
@@ -169,8 +171,8 @@ export function python(file: string, text: string): string[] {
 	const tool = table(manifest.tool);
 	for (const section of [
 		project.dependencies,
-		project["optional-dependencies"],
-		manifest["dependency-groups"],
+		...Object.values(table(project["optional-dependencies"])),
+		...Object.values(table(manifest["dependency-groups"])),
 		table(manifest["build-system"]).requires,
 		tool.uv,
 		tool.poetry,
