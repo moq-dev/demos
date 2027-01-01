@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cargo, check, git, imports, npm, submodules } from "./published.ts";
+import { cargo, check, git, imports, npm, python, submodules } from "./published.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -131,4 +131,77 @@ test("the repository passes, and one with each violation reports them all", asyn
 	for (const file of [".gitmodules", "moq", "web/package.json", "rs/Cargo.toml", "web/index.ts"])
 		expect(found.filter((line) => line.startsWith(`${file}:`))).toHaveLength(1);
 	expect(found).toHaveLength(5);
+});
+
+test("npm rejects remote and patched moq, including nested overrides", () => {
+	for (const value of [
+		"git+https://example.com/fork",
+		"github:owner/repo",
+		"https://example.com/net.tgz",
+		"owner/fork",
+	]) {
+		for (const entry of [{ dependencies: { "@moq/net": value } }, { overrides: { "@moq/net@0.22": { ".": value } } }])
+			expect(npm("package.json", JSON.stringify(entry))).toHaveLength(1);
+	}
+	expect(npm("package.json", JSON.stringify({ patchedDependencies: { "@moq/net@0.22": "fix.patch" } }))).toHaveLength(
+		1,
+	);
+	expect(npm("package.json", JSON.stringify({ dependencies: { net: "github:moq-dev/moq#main" } }))).toHaveLength(1);
+});
+
+test("Cargo rejects git, config paths, and local copies under other directories", () => {
+	for (const section of ["patch.crates-io", "workspace.dependencies", "dependencies"])
+		expect(
+			cargo(
+				"Cargo.toml",
+				`[${section}]
+net = { package = "moq-net", git = "https://example.com/fork" }`,
+			),
+		).toHaveLength(1);
+	expect(cargo(".cargo/config.toml", 'paths = ["vendor"]')).toHaveLength(1);
+	for (const name of ["moq-net", "hang", "moq-boy"])
+		expect(
+			cargo(
+				"vendor/crate/Cargo.toml",
+				`[package]
+name = "${name}"`,
+			),
+		).toHaveLength(1);
+	expect(
+		cargo(
+			"Cargo.toml",
+			`[dependencies]
+moq-net = {path = "vendor/net"}`,
+		),
+	).toHaveLength(1);
+	expect(
+		cargo(
+			"boy/rs/Cargo.toml",
+			`[package]
+name = "moq-boy"`,
+		),
+	).toEqual([]);
+});
+
+test("Python accepts PyPI ranges but refuses direct requirements and source overrides", () => {
+	for (const text of [
+		`[project]
+dependencies = ["moq-rs @ git+https://example.org/fork"]`,
+		`[project.optional-dependencies]
+web = ["MOQ_rs[x]@file:///tmp/wheel"]`,
+		`[dependency-groups]
+test = ["moq @ https://example.org/moq"]`,
+		`[tool.uv.sources]
+moq-rs = { path = "../moq" }`,
+		`[tool.poetry.dependencies]
+moq = { git = "https://example.org/moq" }`,
+	])
+		expect(python("pyproject.toml", text)).toHaveLength(1);
+	expect(
+		python(
+			"pyproject.toml",
+			`[project]
+dependencies = ["moq-rs>=0.22.1,<0.23"]`,
+		),
+	).toEqual([]);
 });

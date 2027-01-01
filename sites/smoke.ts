@@ -3,7 +3,8 @@
 import { parseArgs } from "node:util";
 import * as Playwright from "playwright";
 import { chromiumEnvironment } from "../shared/test/chromium.ts";
-import { awaitPropagation } from "../shared/test/propagation.ts";
+import { awaitPropagation, retryPropagation } from "../shared/test/propagation.ts";
+import { Steps } from "../shared/test/smoke.ts";
 import * as Broadcast from "./lib/broadcast.ts";
 
 const usage = `usage: bun smoke.ts <pub-origin> <watch-origin> [options], such as https://new.moq.pub https://new.moq.watch
@@ -23,9 +24,6 @@ if (positionals.length !== 2 || positionals.some((origin) => !URL.canParse(origi
 const [pubOrigin, watchOrigin] = positionals.map((origin) => new URL(origin));
 
 const TIMEOUT = 30_000;
-// How long a just-uploaded version's preview URL may take to answer everywhere.
-const PROPAGATION = 30_000;
-
 // The files `assets("/assets/")` points each player at, by their fixed names.
 const CAPTURE = "/assets/capture-worklet.js";
 const RENDER = "/assets/render-worklet.js";
@@ -33,41 +31,31 @@ const RENDER = "/assets/render-worklet.js";
 // @moq/net 0.22.3 registers a listener this Chromium forbids. Delete once a release has moq-dev/moq#14737.
 const UNLOAD = "Permissions policy violation: unload is not allowed in this document.";
 
-const errors: string[] = [];
-let current = "start";
+const steps = new Steps();
+const { errors } = steps;
 // Each page's recent console output, printed with what it shows when a step fails.
 const opened: { name: string; page: Playwright.Page; console: string[] }[] = [];
 
 // CI logs are public, and moq.pub keeps its publish token in the address bar and relay URL.
 const redact = (text: string) => text.replace(/jwt=[^&\s"')]+/g, "jwt=[redacted]");
 
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-	current = name;
-	const start = performance.now();
-	const result = await run();
-	if (errors.length) throw new Error(`page errors:\n${errors.join("\n")}`);
-	console.info(`ok: ${name} (${Math.round(performance.now() - start)} ms)`);
-	return result;
-}
-
 // Fetches `path` until the origin serves it, then checks what every response must have.
 async function served(origin: URL, path: string, type: RegExp): Promise<void> {
 	const url = new URL(path, origin);
-	const deadline = performance.now() + PROPAGATION;
-	for (;;) {
-		const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) }).catch((error: Error) => error);
-		// A missing file falls back to the page, so check the type as well as the status.
+	// A missing file falls back to the page, so check the type as well as the status.
+	const ready = (response: Response | Error) =>
+		response instanceof Response && response.ok && type.test(response.headers.get("content-type") ?? "");
+	const response = await retryPropagation(
+		() => fetch(url, { signal: AbortSignal.timeout(TIMEOUT) }).catch((error: Error) => error),
+		ready,
+	);
+	if (response instanceof Error || !ready(response)) {
 		const got =
 			response instanceof Error ? response.message : `${response.status} ${response.headers.get("content-type")}`;
-		if (response instanceof Response && response.ok && type.test(response.headers.get("content-type") ?? "")) {
-			if (options.noindex && response.headers.get("x-robots-tag") !== "noindex") {
-				throw new Error(`${url.href} is missing X-Robots-Tag: noindex`);
-			}
-			return;
-		}
-		if (performance.now() > deadline) throw new Error(`${url.href} answered ${got}, expected ${type}`);
-		await Bun.sleep(500);
+		throw new Error(`${url.href} answered ${got}, expected ${type}`);
 	}
+	if (options.noindex && response.headers.get("x-robots-tag") !== "noindex")
+		throw new Error(`${url.href} is missing X-Robots-Tag: noindex`);
 }
 
 async function open(browser: Playwright.Browser, name: string, url: URL): Promise<Playwright.Page> {
@@ -153,7 +141,7 @@ async function plays(page: Playwright.Page): Promise<void> {
 console.info(`smoke: ${pubOrigin.href} ${watchOrigin.href}`);
 let browser: Playwright.Browser | undefined;
 try {
-	await step("both origins serve their pages and worklets", async () => {
+	await steps.step("both origins serve their pages and worklets", async () => {
 		const page = /^text\/html/;
 		const script = /^(text|application)\/javascript/;
 		await Promise.all([
@@ -165,7 +153,7 @@ try {
 			served(watchOrigin, RENDER, script),
 		]);
 	});
-	const chromium = await step("launch Chromium", () =>
+	const chromium = await steps.step("launch Chromium", () =>
 		Playwright.chromium.launch({
 			channel: "chromium",
 			headless: true,
@@ -181,7 +169,7 @@ try {
 	);
 	browser = chromium;
 
-	await step("moq.watch explains its URLs on the landing page", async () => {
+	await steps.step("moq.watch explains its URLs on the landing page", async () => {
 		const page = await open(chromium, "landing", watchOrigin);
 		await page.getByText("Put the project and broadcast in the path").waitFor();
 		await page.close();
@@ -195,7 +183,7 @@ try {
 		return result;
 	};
 
-	await step("moq.pub offers its sources", async () => {
+	await steps.step("moq.pub offers its sources", async () => {
 		// Without a source nothing is captured or announced. Wait for a stable, clickable picker.
 		const pub = await open(chromium, "idle", url(pubOrigin, `/anon/smoke-${crypto.randomUUID()}.hang`));
 		await pub.getByRole("button", { name: "Camera", exact: true }).click({ trial: true });
@@ -204,7 +192,7 @@ try {
 
 	let path = "/demo/bbb.hang";
 	if (!options["read-only"]) {
-		path = await step("moq.pub publishes a fake camera", async () => {
+		path = await steps.step("moq.pub publishes a fake camera", async () => {
 			// A bare link mints a private broadcast that expires on its own. A relay of our own needs a name.
 			const start = options.relay ? `/anon/smoke-${crypto.randomUUID()}.hang` : "/";
 			const pub = await open(chromium, "pub", url(pubOrigin, start, { source: "camera" }));
@@ -225,12 +213,12 @@ try {
 			return pathname;
 		});
 	}
-	await step("moq.watch plays it", async () => {
+	await steps.step("moq.watch plays it", async () => {
 		const watch = await open(chromium, "watch", url(watchOrigin, path));
 		await Promise.all([plays(watch), loads(watch, RENDER)]);
 	});
 
-	await step("moq.watch plays it on the transparent ?obs=1 page", async () => {
+	await steps.step("moq.watch plays it on the transparent ?obs=1 page", async () => {
 		const obs = await open(chromium, "obs", url(watchOrigin, path, { obs: "1" }));
 		await Promise.all([plays(obs), loads(obs, RENDER)]);
 		const backgrounds = await obs.evaluate(() =>
@@ -243,7 +231,7 @@ try {
 	});
 	console.info("smoke passed");
 } catch (error) {
-	console.error(`smoke failed at step "${current}"`);
+	console.error(`smoke failed at step "${steps.current}"`);
 	console.error(redact(error instanceof Error ? (error.stack ?? error.message) : String(error)));
 	for (const { name, page, console: log } of opened) {
 		console.error(`\n${name} console:\n${log.join("\n")}`);

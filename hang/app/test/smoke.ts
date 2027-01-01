@@ -3,7 +3,8 @@
 // B opens its link, as a second tab would. Run locally with `just hang-smoke` or pass a deployed origin.
 import * as Playwright from "playwright";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
-import { awaitPropagation } from "../../../shared/test/propagation.ts";
+import { awaitPropagation, PROPAGATION, retryable, retryPropagation } from "../../../shared/test/propagation.ts";
+import { Steps } from "../../../shared/test/smoke.ts";
 import { isRenderError } from "./console.ts";
 
 const target = process.argv[2];
@@ -18,23 +19,10 @@ const expected = process.argv[3] ? await Bun.file(process.argv[3]).text() : unde
 const room = `hang-smoke-${crypto.randomUUID()}`;
 const url = new URL(`/@${room}`, origin);
 const TIMEOUT = 30_000;
-// How long a page may take to be this build's: the Deploy Hang workflow smokes a version's preview URL right after
-// uploading it, which some locations may not serve yet.
-const PROPAGATION = 30_000;
-
-const errors: string[] = [];
-let current = "start";
+const steps = new Steps();
+const { errors } = steps;
 // Each page's recent console output and what it shows, printed when a step fails.
 const opened: { name: string; page: Playwright.Page; console: string[] }[] = [];
-
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-	current = name;
-	const start = performance.now();
-	const result = await run();
-	if (errors.length) throw new Error(`page errors:\n${errors.join("\n")}`);
-	console.info(`ok: ${name} (${Math.round(performance.now() - start)} ms)`);
-	return result;
-}
 
 // Opens `target`, the landing page or a room, as a guest with a known name.
 async function open(browser: Playwright.Browser, name: string, target: URL): Promise<Playwright.Page> {
@@ -62,21 +50,23 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 		// A location can serve either build until the deploy reaches all of its machines, so refetch the page
 		// until it is this build's before the browser loads it.
 		await page.route(target.href, async (route) => {
-			const deadline = performance.now() + PROPAGATION;
-			for (;;) {
-				const response = await route.fetch();
-				// Less the line where Cloudflare's Web Analytics inserts its beacon into pages served to browsers.
-				const served = (await response.text())
-					.split("\n")
-					.filter((line) => !line.startsWith('<script type="module" src="https://static.cloudflareinsights.com/'))
-					.join("\n");
-				if (served === expected) return route.fulfill({ response });
-				if (performance.now() > deadline) {
-					stale = new Error(`${name} was served a page other than ${process.argv[3]} for 30 s`);
-					return route.abort();
-				}
-				await Bun.sleep(500);
-			}
+			if (!retryable(route)) return route.continue();
+			let matched = false;
+			const response = await retryPropagation(
+				() => route.fetch(),
+				async (response) => {
+					// Ignore the beacon Cloudflare Web Analytics inserts in served pages.
+					const served = (await response.text())
+						.split("\n")
+						.filter((line) => !line.startsWith('<script type="module" src="https://static.cloudflareinsights.com/'))
+						.join("\n");
+					matched = served === expected;
+					return matched;
+				},
+			);
+			if (matched) return route.fulfill({ response });
+			stale = new Error(`${name} was served a page other than ${process.argv[3]} for 30 s`);
+			return route.abort();
 		});
 	}
 	await page.goto(target.href, { timeout: PROPAGATION + TIMEOUT }).catch((error) => {
@@ -132,9 +122,9 @@ async function launch(): Promise<Playwright.Browser> {
 
 console.info(`smoke: ${url.href}`);
 try {
-	const chromiumA = await step("launch A's Chromium", launch);
-	const a = await step("A opens the landing page", () => open(chromiumA, "Smoke A", new URL("/", origin)));
-	await step("A joins muted and enables its camera in the room", async () => {
+	const chromiumA = await steps.step("launch A's Chromium", launch);
+	const a = await steps.step("A opens the landing page", () => open(chromiumA, "Smoke A", new URL("/", origin)));
+	await steps.step("A joins muted and enables its camera in the room", async () => {
 		await a.getByRole("textbox", { name: "Room name", exact: true }).fill(room);
 		await a.getByRole("button", { name: "Join", exact: true }).click();
 		await a.waitForURL(url.href);
@@ -144,9 +134,9 @@ try {
 		await captureOff(a);
 		await enableCamera(a);
 	});
-	const chromiumB = await step("launch B's Chromium", launch);
-	const b = await step("B opens the room's link", () => open(chromiumB, "Smoke B", url));
-	await step("B previews its camera and joins with only that device enabled", async () => {
+	const chromiumB = await steps.step("launch B's Chromium", launch);
+	const b = await steps.step("B opens the room's link", () => open(chromiumB, "Smoke B", url));
+	await steps.step("B previews its camera and joins with only that device enabled", async () => {
 		await captureOff(b);
 		await enableCamera(b);
 		await b.getByLabel("Camera preview").waitFor();
@@ -155,12 +145,12 @@ try {
 		await b.locator('[role="switch"][aria-label="Toggle camera"][data-state="live"]').waitFor();
 		await b.locator('[role="switch"][aria-label="Toggle microphone"][aria-checked="false"]').waitFor();
 	});
-	await step("A and B each list the other by name", async () => {
+	await steps.step("A and B each list the other by name", async () => {
 		await Promise.all([lists(a, "Smoke B"), lists(b, "Smoke A")]);
 	});
 	console.info("smoke passed");
 } catch (error) {
-	console.error(`smoke failed at step "${current}" on ${url.href}`);
+	console.error(`smoke failed at step "${steps.current}" on ${url.href}`);
 	console.error(error);
 	for (const { name, page, console: log } of opened) {
 		console.error(`\n${name} console:\n${log.join("\n")}`);

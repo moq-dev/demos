@@ -1,5 +1,7 @@
 // Just the parts of Playwright used here, which only the packages under test install.
-interface Route {
+export interface Route {
+	request(): { method(): string; resourceType(): string };
+	continue(): Promise<void>;
 	fetch(): Promise<{ status(): number }>;
 	// biome-ignore lint/suspicious/noExplicitAny: Playwright's own response type, passed straight back.
 	fulfill(options: { response: any }): Promise<void>;
@@ -9,7 +11,28 @@ interface Page {
 	route(matches: (url: URL) => boolean, handler: (route: Route) => Promise<void>): Promise<unknown>;
 }
 
-const PROPAGATION = 20_000;
+export const PROPAGATION = 30_000;
+
+/** Return the last response on timeout so callers can report the actual failure. */
+export async function retryPropagation<T>(
+	fetch: () => Promise<T>,
+	ready: (response: T) => boolean | Promise<boolean>,
+	timeout = PROPAGATION,
+	interval = 500,
+): Promise<T> {
+	const deadline = performance.now() + timeout;
+	for (;;) {
+		const response = await fetch();
+		if ((await ready(response)) || performance.now() >= deadline) return response;
+		await Bun.sleep(interval);
+	}
+}
+
+const assets = new Set(["document", "script", "stylesheet", "image", "font", "media", "manifest"]);
+export function retryable(route: Route) {
+	const request = route.request();
+	return ["GET", "HEAD"].includes(request.method()) && assets.has(request.resourceType());
+}
 
 /**
  * Refetch what `origin` answers with a 404. Our Workers fall back to a page, so on a just-uploaded version's preview
@@ -22,13 +45,15 @@ export async function awaitPropagation(page: Page, origin: string): Promise<void
 		// Vite has no icon to serve, and none is worth the wait.
 		(url) => url.origin === origin && url.pathname !== "/favicon.ico",
 		async (route) => {
-			const deadline = performance.now() + PROPAGATION;
+			if (!retryable(route)) return route.continue();
 			try {
-				for (;;) {
-					const response = await route.fetch();
-					if (response.status() !== 404 || performance.now() > deadline) return await route.fulfill({ response });
-					await Bun.sleep(250);
-				}
+				const response = await retryPropagation(
+					() => route.fetch(),
+					(response) => response.status() !== 404,
+					20_000,
+					250,
+				);
+				await route.fulfill({ response });
 			} catch {
 				// The page closed, or the request failed as it would have without us.
 				await route.abort().catch(() => {});

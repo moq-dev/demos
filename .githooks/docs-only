@@ -5,9 +5,9 @@ set -euo pipefail
 base=$1 tip=$2
 git merge-base --is-ancestor "$base" "$tip" 2>/dev/null || exit 1
 # Inspect each commit, including merge resolutions and both sides of renames. A net diff would miss a code
-# change followed by its revert. The listed Markdown files are inputs to checks: package READMEs ship in the
-# npm artifacts, and a Fleet contract test parses ASSETS.md.
+# change followed by its revert. Treat any nested README as a potential npm artifact without requiring
+# installed JS dependencies here. Agent guides and the Fleet asset contract also have checks.
 git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" |
-    awk '/^(shared\/ui|(boy|fleet|stage)\/web|voice)\/README\.md$|^fleet\/sim\/ASSETS\.md$/ { exit 1 }
-         length { seen = 1; if (!/^(quest|docs)\// && !/\.md$/) exit 1 }
+    awk '/\/README\.md$|(^|\/)(AGENTS|CLAUDE)\.md$|^fleet\/sim\/ASSETS\.md$/ { exit 1 }
+         length { seen = 1; if (!/\.md$/) exit 1 }
          END { if (!seen) exit 1 }'

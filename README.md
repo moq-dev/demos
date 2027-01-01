@@ -35,9 +35,9 @@ just ci
 
 - `just check` runs all offline Rust, JS/TS, Python, shell, and CARLA plugin checks.
 - `just ci` runs `just check`, all web builds and `just check-pack` offline. Pull requests run no CI, so run `just ci` before pushing.
-- `just check-pack` stages the five embed packages in their own `pkg/` directories and checks the npm tarballs. `just check-pack-consumer` also installs them in a fresh project and checks types, browser builds, connection sharing and a Worker dry run. Pass `--tarballs DIR` to either recipe to check an existing set of five tarballs without rebuilding.
+- `just check-pack` stages the publishable embed packages in their own `pkg/` directories and checks the npm tarballs. `just check-pack-consumer` also installs them in a fresh project and checks types, browser builds, connection sharing and a Worker dry run. Pass `--tarballs DIR` to either recipe to check an existing set of tarballs without rebuilding.
 - Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
-- The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Documentation and quest pushes run only `quest check` when available, except for package READMEs that ship in npm tarballs and `fleet/sim/ASSETS.md`, which a test parses. CI skips its code jobs by the same rule, [`.githooks/docs-only`](.githooks/docs-only).
+- The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Markdown-only pushes run only `quest check` when available, except for nested READMEs, agent guides and `fleet/sim/ASSETS.md`, which a test parses. CI skips its code jobs by the same rule, [`.githooks/docs-only`](.githooks/docs-only).
 - Property tests run a fixed seed. Widen them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python). `just fuzz-wire` does so for the wire formats.
 - `just fix` auto-formats JS/TS and Rust.
 - `just --list` shows per-demo dev, build, and deploy recipes.
@@ -69,7 +69,7 @@ is in [`shared/ui/EMBED.md`](shared/ui/EMBED.md).
 
 ### Releasing the embeds to npm
 
-1. Bump the version in each changed package's `package.json` on `main`. A changed package whose version was not bumped is skipped with a warning.
+1. Bump the version in each changed package's `package.json` on `main`. An unbumped change to a package without sibling dependencies blocks release. A package with sibling dependencies may differ just because a sibling range moved, so it is skipped with a warning unless a new publish depends on it.
 2. Run `DRY_RUN=true just release-js`.
 3. With maintainer approval, open a PR from `main` into `release` and merge it with a merge commit. The branch accepts no direct push, and merging publishes through `.github/workflows/release-js.yml`. npm versions are permanent.
 

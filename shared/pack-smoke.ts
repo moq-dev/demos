@@ -6,29 +6,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { devDependencies } from "../package.json";
-import { checkWorker, lint, manifest, validate, workspace } from "./package.ts";
+import { checkWorker, discover, lint, manifest, pack, validate, workspace } from "./package.ts";
 
 const repo = resolve(import.meta.dir, "..");
-const packages = ["shared/ui", "boy/web", "voice", "fleet/web", "stage/web"];
-
-function pack(dir: string) {
-	for (const directory of packages) {
-		const cwd = join(repo, directory);
-		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
-		execFileSync(
-			"npm",
-			["pack", join(cwd, "pkg"), "--json", "--pack-destination", dir, "--offline", "--ignore-scripts"],
-			{
-				cwd: dir,
-			},
-		);
-	}
-}
+const packages = discover();
 
 async function inspect(dir: string) {
 	const expected = new Map(
-		packages.map((directory) => {
-			const pkg = manifest(workspace(directory));
+		packages.map(({ pkg: source }) => {
+			const pkg = manifest(source);
 			return [pkg.name, pkg] as const;
 		}),
 	);
@@ -142,7 +128,7 @@ const { values } = parseArgs({
 });
 const temp = mkdtempSync(join(tmpdir(), "moq-pack-"));
 try {
-	if (!values.tarballs) pack(temp);
+	if (!values.tarballs) pack(packages, temp);
 	const dependencies = await inspect(values.tarballs ? resolve(values.tarballs) : temp);
 	if (values.consumer) consumer(join(temp, "consumer"), dependencies);
 } finally {

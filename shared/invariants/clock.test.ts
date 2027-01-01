@@ -14,8 +14,23 @@ const raw = [
 	"window.setInterval(() => {}, 1);",
 	"globalThis.performance.now();",
 	"AbortSignal.timeout(1);",
+	"globalThis.AbortSignal.timeout(1);",
+	"global.clearInterval(1);",
+	"global['setTimeout'](fn);",
+	"Bun.sleep(1);",
+	"globalThis.Bun.sleep(1);",
+	"Bun.sleepSync(1);",
+	"Bun.nanoseconds();",
+	'import { setTimeout as delay } from "node:timers";',
+	'export * from "node:timers/promises";',
+	'await import("node:perf_hooks");',
+	'require("node:timers");',
 ];
 const locked = [
+	"new/directory/file.ts",
+	"new/example.tsx",
+	"hang/app/worker/room.ts",
+	"hang/app/src/protocol.ts",
 	"boy/web/src/game.ts",
 	"fleet/web/src/fleet.ts",
 	"hang/app/src/join.ts",
@@ -62,7 +77,11 @@ test("Biome refuses every raw timer in timed code, and leaves carla and tests al
 			lines.set(path, (lines.get(path) ?? new Set()).add(Number(line)));
 		}
 		expect([...lines.keys()].sort()).toEqual([...locked].sort());
-		for (const refused of lines.values()) expect(refused.size).toBe(raw.length);
+		for (const [path, refused] of lines)
+			expect(
+				raw.filter((_, i) => !refused.has(i + 1)),
+				path,
+			).toEqual([]);
 	} finally {
 		rmSync(dir, { recursive: true });
 	}

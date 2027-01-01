@@ -6,14 +6,26 @@ or {
 		`$scope.$name`,
 		`$scope[$key]`
 	} where {
-		$scope <: r"window|globalThis|self",
+		$scope <: r"window|globalThis|self|global",
 		or {
 			$name <: r"Date|performance|setTimeout|setInterval|clearTimeout|clearInterval",
 			$key <: r"[\"'](?:Date|performance|setTimeout|setInterval|clearTimeout|clearInterval)[\"']"
 		},
 		register_diagnostic(span=$scope, message="Use @moq/clock so tests can drive this with Manual.")
 	},
-	`AbortSignal.timeout($limit)` where {
-		register_diagnostic(span=$limit, message="Use timeoutSignal from @moq/clock so tests can drive this with Manual.")
-	}
+	or {
+		`AbortSignal.timeout`,
+		`$global.AbortSignal.timeout` where { $global <: r"window|globalThis|self|global" },
+		or {
+			`Bun.$method`,
+			`globalThis.Bun.$method`,
+			`global.Bun.$method`
+		} where { $method <: r"sleep|sleepSync|nanoseconds" },
+		`Bun[$key]` where { $key <: r"[\"'](?:sleep|sleepSync|nanoseconds)[\"']" },
+		or {
+			JsModuleSource() as $id,
+			`require($id)`,
+			`import($id)`
+		} where { $id <: r"[\"'](?:node:)?(?:timers(?:/promises)?|perf_hooks)[\"']" }
+	} as $timer where { register_diagnostic(span=$timer, message="Use @moq/clock so tests can drive this with Manual.") }
 }

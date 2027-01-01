@@ -32,4 +32,3 @@ Verification when executing:
 ## Related
 
 - [Migrate Boy web controls to ControlPublisher and fix disconnect trap](/quest/m2/boy-web-controls-and-lifecycle.md) - reuses `ControlPublisher`
-- [Harden release gating, published-moq invariants, and test harness](/quest/m2/harden-release-invariants-and-harness.md) - packages and checks `@moq/demo-ui`

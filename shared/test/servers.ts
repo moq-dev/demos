@@ -17,10 +17,22 @@ export async function freePort(): Promise<number> {
 		});
 		udp.bind(address.port, "127.0.0.1");
 		const free = await bound;
+		const closed = Promise.all([once(udp, "close"), once(tcp, "close")]);
 		udp.close();
 		tcp.close();
-		await once(tcp, "close");
+		await closed;
 		if (free) return address.port;
+	}
+}
+
+/** Reap even a child that ignores SIGTERM. */
+export async function stopChild(child: Bun.Subprocess, grace = 5_000) {
+	child.kill();
+	const kill = setTimeout(() => child.kill("SIGKILL"), grace);
+	try {
+		await child.exited;
+	} finally {
+		clearTimeout(kill);
 	}
 }
 
@@ -29,7 +41,7 @@ export function relayAddress(log: string): string | undefined {
 }
 
 // Let each service bind its own port, then read the address it actually got.
-function listen(command: string[], address: (log: string) => string | undefined) {
+export function listen(command: string[], address: (log: string) => string | undefined, grace?: number) {
 	const ready = Promise.withResolvers<string>();
 	const child = Bun.spawn(command, {
 		stdin: "ignore",
@@ -58,8 +70,7 @@ function listen(command: string[], address: (log: string) => string | undefined)
 			return log;
 		},
 		async close() {
-			child.kill();
-			await Promise.all([child.exited, output]);
+			await Promise.all([stopChild(child, grace), output]);
 		},
 	};
 }

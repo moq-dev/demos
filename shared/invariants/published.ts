@@ -58,18 +58,28 @@ export function npm(file: string, text: string): string[] {
 	if (typeof manifest.name === "string" && /^@moq\/(?!demo-)/.test(manifest.name))
 		found.push(`${file}: "${manifest.name}" is a private copy of a published package`);
 
+	const upstream = (name: string) => /@moq\/(?!demo-)/.test(name);
+	for (const name of Object.keys(table(manifest.patchedDependencies))) {
+		if (upstream(name)) found.push(`${file}: patchedDependencies replaces "${name}"`);
+	}
 	const spec = (where: string, name: string, value: string) => {
+		value = value.trim();
+		const remote = /^(?:git(?:\+[^:]+)?|github|gitlab|bitbucket|https?|ssh):|^[\w.-]+\/[\w.-]+(?:#|$)/i.test(value);
+		if (remote && (upstream(name) || inMoq(value.split("#")[0]))) {
+			found.push(`${file}: ${where} "${name}" uses "${value}" instead of a published release`);
+			return;
+		}
 		const local =
 			/^(?:file:|link:|portal:)(?:\/\/)?(.*)$/.exec(value)?.[1] ?? (/^(\.|\/|~\/)/.test(value) ? value : null);
 		// Only a demo may be a workspace: every other @moq package comes from npm.
-		const copied = value.startsWith("workspace:") && /^@moq\/(?!demo-)/.test(name);
-		if (copied || (local !== null && (/^@moq\/(?!demo-)/.test(name) || !ours(locate(file, local)))))
+		const copied = value.startsWith("workspace:") && upstream(name);
+		if (copied || (local !== null && (upstream(name) || !ours(locate(file, local)))))
 			found.push(`${file}: ${where} "${name}" uses the local "${value}" instead of a published release`);
 	};
-	const walk = (where: string, entries: Table) => {
+	const walk = (where: string, entries: Table, parent = "") => {
 		for (const [name, value] of Object.entries(entries)) {
-			if (typeof value === "string") spec(where, name, value);
-			else walk(where, table(value));
+			if (typeof value === "string") spec(where, name === "." ? parent : name, value);
+			else walk(where, table(value), name);
 		}
 	};
 	for (const where of [...NPM_TABLES, ...NPM_OVERRIDES]) walk(where, table(manifest[where]));
@@ -83,16 +93,35 @@ export function npm(file: string, text: string): string[] {
 	return found;
 }
 
+// Match both the name and the directory so a vendored crate cannot claim an exemption.
+const localCrates = new Map([
+	["moq-boy", "boy/rs"],
+	["moq-pointcloud", "pointcloud/rs"],
+	["moq-stage-godot", "stage/godot/rs"],
+	["moq-fleet-worker", "fleet/worker"],
+	["moq-demos-common", "shared/rs"],
+]);
+const vendored = (name: string, path: string) => /^(?:moq(?:-|$)|hang$)/.test(name) && localCrates.get(name) !== path;
+
 /** Local moq dependencies of a `Cargo.toml` or Cargo config. */
 export function cargo(file: string, text: string): string[] {
 	const manifest = table(Bun.TOML.parse(text));
 	const found: string[] = [];
 
+	const crate = table(manifest.package).name;
+	if (typeof crate === "string" && vendored(crate, posix.dirname(file)))
+		found.push(`${file}: vendored crate "${crate}"`);
+	if (Array.isArray(manifest.paths) && manifest.paths.length)
+		found.push(`${file}: Cargo paths can override published crates`);
+
 	const check = (where: string, entries: unknown, override = false) => {
 		for (const [name, value] of Object.entries(table(entries))) {
-			const { path } = table(value);
+			const { path, git, package: alias } = table(value);
+			const dep = typeof alias === "string" ? alias : name;
+			if (typeof git === "string" && (vendored(dep, "") || inMoq(git)))
+				found.push(`${file}: [${where}] "${name}" uses git "${git}"`);
 			// A path in [patch] replaces a registry crate, wherever it is.
-			if (typeof path === "string" && (override || !ours(locate(file, path))))
+			if (typeof path === "string" && (override || !ours(locate(file, path)) || vendored(dep, locate(file, path))))
 				found.push(`${file}: [${where}] "${name}" uses the local "${path}" instead of a published release`);
 		}
 	};
@@ -112,6 +141,40 @@ export function cargo(file: string, text: string): string[] {
 	for (const [target, scope] of Object.entries(table(manifest.target))) dependencies(`target.${target}.`, table(scope));
 	for (const [source, entries] of Object.entries(table(manifest.patch))) check(`patch.${source}`, entries, true);
 	check("replace", manifest.replace, true);
+	return found;
+}
+
+/** PEP 508 direct references and source overrides can bypass the PyPI release. */
+export function python(file: string, text: string): string[] {
+	const manifest = table(Bun.TOML.parse(text));
+	const found: string[] = [];
+	const moq = /^moq(?:[-_.]+rs)?(?=\s|\[|@|[<>=!~;]|$)/i;
+	const inspect = (value: unknown) => {
+		if (typeof value === "string") {
+			const requirement = value.split(";")[0].trim();
+			if (moq.test(requirement) && requirement.includes("@"))
+				found.push(`${file}: non-PyPI dependency "${requirement}"`);
+		} else if (Array.isArray(value)) {
+			for (const entry of value) inspect(entry);
+		} else {
+			for (const [name, entry] of Object.entries(table(value))) {
+				if (moq.test(name) && (typeof entry === "object" || (typeof entry === "string" && /[:/@]/.test(entry))))
+					found.push(`${file}: source override for "${name}"`);
+				else inspect(entry);
+			}
+		}
+	};
+	const project = table(manifest.project);
+	const tool = table(manifest.tool);
+	for (const section of [
+		project.dependencies,
+		project["optional-dependencies"],
+		manifest["dependency-groups"],
+		table(manifest["build-system"]).requires,
+		tool.uv,
+		tool.poetry,
+	])
+		inspect(section);
 	return found;
 }
 
@@ -151,9 +214,11 @@ export async function check(root: string): Promise<string[]> {
 			? npm
 			: /(^|\/)(Cargo\.toml|\.cargo\/config(\.toml)?)$/.test(file)
 				? cargo
-				: /\.([cm]?[jt]sx?|css|html)$/.test(file)
-					? imports
-					: undefined;
+				: /(^|\/)pyproject\.toml$/.test(file)
+					? python
+					: /\.([cm]?[jt]sx?|css|html)$/.test(file)
+						? imports
+						: undefined;
 		// A file deleted but not yet staged is still listed.
 		if (rule && existsSync(join(root, file))) found.push(...rule(file, await Bun.file(join(root, file)).text()));
 	}

@@ -5,7 +5,7 @@ import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
-import { type ESTree, parseSync, Visitor } from "rolldown/utils";
+import { type ESTree, parseSync, transformSync, Visitor } from "rolldown/utils";
 import { build } from "vite";
 import root from "../package.json";
 
@@ -20,7 +20,7 @@ interface Workspace {
 	dependencies: Record<string, string>;
 	peerDependencies?: Record<string, string>;
 	exports: Record<string, string>;
-	sideEffects: string[];
+	sideEffects?: boolean | string[];
 	type: string;
 	keywords: string[];
 	homepage: string;
@@ -32,6 +32,56 @@ interface Workspace {
 
 export function workspace(directory: string): Workspace {
 	return JSON.parse(readFileSync(resolve(repo, directory, "package.json"), "utf8"));
+}
+
+export function discover() {
+	const packages = root.workspaces
+		.map((path) => {
+			assert(!/[*?[\]{}!]/.test(path), `Unsupported workspace pattern: ${path}`);
+			return { path, pkg: workspace(path) };
+		})
+		.filter(({ pkg }) => {
+			if (!pkg.scripts?.["build:pkg"] && !pkg.scripts?.release && !pkg.publishConfig) return false;
+			assert(
+				pkg.private && pkg.scripts?.["build:pkg"] && pkg.scripts.release,
+				`Incomplete release configuration for ${pkg.name}`,
+			);
+			return true;
+		});
+	assert(
+		packages.length && new Set(packages.map(({ pkg }) => pkg.name)).size === packages.length,
+		"Missing or duplicate release packages",
+	);
+	return packages;
+}
+
+export function pack(packages: ReturnType<typeof discover>, directory: string) {
+	return packages.map(({ path, pkg: source }) => {
+		const cwd = join(repo, path);
+		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
+		const [result] = JSON.parse(
+			execFileSync(
+				"npm",
+				["pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
+				{
+					cwd: directory,
+					encoding: "utf8",
+				},
+			),
+		) as [{ filename: string; name: string; version: string; integrity?: string }];
+		const pkg = manifest(source);
+		assert.equal(result.name, pkg.name);
+		assert.equal(result.version, pkg.version);
+		assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
+		return {
+			name: result.name,
+			version: result.version,
+			tarball: join(directory, result.filename),
+			integrity: result.integrity,
+			path,
+			manifest: pkg,
+		};
+	});
 }
 
 function published(deps: Record<string, string>) {
@@ -56,7 +106,8 @@ export function manifest(source: Workspace) {
 		entries[key] = file.endsWith(".css") ? key : { types: file.replace(/\.ts$/, ".d.ts"), default: js(file) };
 	}
 	const css = Object.values(pkg.exports).some((file) => file.endsWith(".css"));
-	pkg.sideEffects = pkg.sideEffects.filter((file) => css || !file.endsWith(".css")).map(js);
+	if (Array.isArray(pkg.sideEffects))
+		pkg.sideEffects = pkg.sideEffects.filter((file) => css || !file.endsWith(".css")).map(js);
 	pkg.dependencies = published(pkg.dependencies);
 	if (pkg.peerDependencies) pkg.peerDependencies = published(pkg.peerDependencies);
 	return { ...pkg, exports: entries };
@@ -69,7 +120,7 @@ function modules(file: string, code: string) {
 	const add = ({ source }: { source: ESTree.StringLiteral | null }) => {
 		if (source) imports.push(source);
 	};
-	let dom = false;
+	let domType = false;
 	new Visitor({
 		ImportDeclaration: add,
 		ExportNamedDeclaration: add,
@@ -80,10 +131,20 @@ function modules(file: string, code: string) {
 			imports.push(source);
 		},
 		Identifier({ name }) {
-			if (["window", "document", "HTMLElement"].includes(name)) dom = true;
+			if (file.endsWith(".d.ts") && name === "HTMLElement") domType = true;
+		},
+		TSQualifiedName({ left, right }) {
+			if (
+				left.type === "Identifier" &&
+				(browser.includes(left.name) || (left.name === "globalThis" && browser.includes(right.name)))
+			)
+				domType = true;
+		},
+		TSTypeQuery({ exprName }) {
+			if (exprName.type === "Identifier" && browser.includes(exprName.name)) domType = true;
 		},
 	}).visit(ast.program);
-	return { imports, dom };
+	return { imports, domType };
 }
 
 // TypeScript's rewriteRelativeImportExtensions only rewrites JS. Keep declaration map
@@ -112,9 +173,18 @@ function declared(pkg: ReturnType<typeof manifest>) {
 	return new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies ?? {})]);
 }
 
+const browser = ["window", "document", "HTMLElement"];
+
 export function checkWorker(file: string, code: string) {
-	const { dom } = modules(file, code);
-	assert(!dom, `${file}: DOM in Worker`);
+	const { domType } = modules(file, code);
+	assert(!domType, `${file}: DOM in Worker`);
+	// Rolldown's define resolves lexical scope and leaves property names alone.
+	if (!file.endsWith(".d.ts")) {
+		const marker = "__forbiddenWorkerGlobal__";
+		const names = browser.flatMap((name) => [name, `globalThis.${name}`, `self.${name}`]);
+		const result = transformSync(file, code, { define: Object.fromEntries(names.map((name) => [name, marker])) });
+		assert(!result.errors.length && !result.code.includes(marker), `${file}: DOM in Worker`);
+	}
 	assert(
 		!/\bnode:([\w/-]+)|@moq\/(demo-ui|publish|watch)\b/.test(code),
 		`${file}: Node or browser dependency in Worker`,

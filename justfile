@@ -16,7 +16,8 @@ check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
-    shellcheck shared/upload-version*.sh
+    shellcheck -x shared/upload-version*.sh shared/build.sh shared/jobs.sh .githooks/{pre-push,docs-only,pre-push.test.sh} stage/run/*.sh stage/systemd/install-user-service.sh
+    (cd sites && shellcheck -x build.sh)
     shared/upload-version.test.sh
     source shared/jobs.sh
     # Divide the budget between Rust, plugin compiles and JS. Below three
@@ -87,7 +88,7 @@ stage-remote-smoke url:
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
-ci:
+ci mode="offline":
     #!/usr/bin/env bash
     set -euo pipefail
     stamp=$(git rev-parse --git-dir)/ci-passed-head
@@ -96,7 +97,13 @@ ci:
     status=$(git status --porcelain --untracked-files=all)
     just check
     just build
-    just check-pack
+    # Consumer and release both inspect their own exact tarballs before use.
+    case {{ quote(mode) }} in
+        offline) just check-pack ;;
+        consumer) just check-pack-consumer ;;
+        release) bun shared/release.ts ;;
+        *) echo "Unknown CI mode" >&2; exit 2 ;;
+    esac
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
@@ -114,7 +121,7 @@ fix:
 build: _check-js-deps
     bun run build
 
-# Inspect the five npm tarballs offline. Pass --tarballs DIR to verify an existing release set.
+# Inspect the npm tarballs offline. Pass --tarballs DIR to verify an existing release set.
 [positional-arguments]
 check-pack *args: _check-js-deps
     bun shared/pack-smoke.ts "$@"
@@ -124,12 +131,11 @@ check-pack *args: _check-js-deps
 check-pack-consumer *args: _check-js-deps
     bun shared/pack-smoke.ts --consumer "$@"
 
-# Run the complete pre-publish gate, then pack and validate the five npm embeds.
+# Run the complete pre-publish gate, then pack and validate the npm embeds.
 # Publishing remains a dry run unless DRY_RUN=false is set by the protected
 # release workflow.
 release-js: _check-js-deps
-    just ci
-    bun shared/release.ts
+    just ci release
 
 # Rust workspace + shared GPU bridge checks.
 check-rs:
@@ -142,6 +148,7 @@ check-rs:
 # Published-moq dependency guard, and proof that it and the clock lint refuse violations.
 check-invariants: _check-js-deps
     bun shared/invariants/published.ts
+    bun shared/invariants/hygiene.ts
     bunx tsc -p shared/invariants/tsconfig.json
     bun test --only-failures shared/invariants
 
@@ -154,7 +161,7 @@ check-js: _check-js-deps
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
     run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
     run_job shared-typecheck bunx tsc -p shared/test/tsconfig.json
-    run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
+    run_job shared-contract bun test --only-failures --isolate shared/test/*.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
     for pkg in shared/ui boy/web carla/web pointcloud/web fleet/web stage/web hang/app sites voice gallery; do

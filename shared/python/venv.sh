@@ -55,5 +55,5 @@ uv pip install --python "$venv/bin/python" --quiet -e "$demo${extras:+[$extras]}
 tmp="$(mktemp "$stamp.XXXXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 printf '%s\n' "$digest" >"$tmp"
-mv -T "$tmp" "$stamp"
+mv -f -- "$tmp" "$stamp"
 echo "venv: ready at $venv" >&2
