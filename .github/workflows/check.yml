@@ -83,8 +83,7 @@ jobs:
         run: |
           nix develop --command bash -euo pipefail -c '
             bun install --frozen-lockfile
-            just ci
-            just check-pack-consumer
+            just ci consumer
           '
 
   # Live browsers, relays and producers, kept out of `just ci` so local pushes stay offline and fast.

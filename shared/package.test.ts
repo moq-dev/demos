@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { manifest, validate, workspace } from "./package.ts";
+import { checkWorker, manifest, validate, workspace } from "./package.ts";
 
 test("only release workspaces may satisfy workspace dependencies", () => {
 	const voice = workspace("voice");
@@ -52,4 +52,25 @@ test("the package rejects missing files, undeclared types and build-only syntax"
 	}
 	files.delete("src/cat.js");
 	expect(() => validate(pkg, files)).toThrow("missing ./src/cat.js");
+});
+
+test("sideEffects may be boolean or absent", () => {
+	for (const sideEffects of [true, false, undefined])
+		expect(manifest({ ...workspace("voice"), sideEffects }).sideEffects).toBe(sideEffects);
+});
+
+test("worker globals respect lexical scope and member names", () => {
+	checkWorker("worker.js", "function read(window){const document = window.document; return {window: document}}");
+	checkWorker("worker.js", "function read(self){const { document } = self; return document;}");
+	checkWorker("worker.d.ts", "export interface Record { document: string; window: number }");
+	for (const js of [
+		"function f(window){} window.alert()",
+		"globalThis.document",
+		"const { document } = globalThis;",
+		"const { window: w } = self;",
+		"let el; ({ HTMLElement: el } = globalThis);",
+		"const x = {document}",
+		"class Player extends HTMLElement {}",
+	])
+		expect(() => checkWorker("worker.js", js)).toThrow("DOM in Worker");
 });

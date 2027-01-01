@@ -1,11 +1,11 @@
 // Build the npm surface independently of the private workspace and standalone Vite app.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
-import { type ESTree, parseSync, Visitor } from "rolldown/utils";
+import { type ESTree, parseSync, transformSync, Visitor } from "rolldown/utils";
 import { build } from "vite";
 import root from "../package.json";
 
@@ -20,7 +20,7 @@ interface Workspace {
 	dependencies: Record<string, string>;
 	peerDependencies?: Record<string, string>;
 	exports: Record<string, string>;
-	sideEffects: string[];
+	sideEffects?: boolean | string[];
 	type: string;
 	keywords: string[];
 	homepage: string;
@@ -32,6 +32,56 @@ interface Workspace {
 
 export function workspace(directory: string): Workspace {
 	return JSON.parse(readFileSync(resolve(repo, directory, "package.json"), "utf8"));
+}
+
+export function discover() {
+	const packages = root.workspaces
+		.map((path) => {
+			assert(!/[*?[\]{}!]/.test(path), `Unsupported workspace pattern: ${path}`);
+			return { path, pkg: workspace(path) };
+		})
+		.filter(({ pkg }) => {
+			if (!pkg.scripts?.["build:pkg"] && !pkg.scripts?.release && !pkg.publishConfig) return false;
+			assert(
+				pkg.private && pkg.scripts?.["build:pkg"] && pkg.scripts.release,
+				`Incomplete release configuration for ${pkg.name}`,
+			);
+			return true;
+		});
+	assert(
+		packages.length && new Set(packages.map(({ pkg }) => pkg.name)).size === packages.length,
+		"Missing or duplicate release packages",
+	);
+	return packages;
+}
+
+export function pack(packages: ReturnType<typeof discover>, directory: string) {
+	return packages.map(({ path, pkg: source }) => {
+		const cwd = join(repo, path);
+		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
+		const [result] = JSON.parse(
+			execFileSync(
+				"npm",
+				["pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
+				{
+					cwd: directory,
+					encoding: "utf8",
+				},
+			),
+		) as [{ filename: string; name: string; version: string; integrity?: string }];
+		const pkg = manifest(source);
+		assert.equal(result.name, pkg.name);
+		assert.equal(result.version, pkg.version);
+		assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
+		return {
+			name: result.name,
+			version: result.version,
+			tarball: join(directory, result.filename),
+			integrity: result.integrity,
+			path,
+			manifest: pkg,
+		};
+	});
 }
 
 function published(deps: Record<string, string>) {
@@ -56,7 +106,8 @@ export function manifest(source: Workspace) {
 		entries[key] = file.endsWith(".css") ? key : { types: file.replace(/\.ts$/, ".d.ts"), default: js(file) };
 	}
 	const css = Object.values(pkg.exports).some((file) => file.endsWith(".css"));
-	pkg.sideEffects = pkg.sideEffects.filter((file) => css || !file.endsWith(".css")).map(js);
+	if (Array.isArray(pkg.sideEffects))
+		pkg.sideEffects = pkg.sideEffects.filter((file) => css || !file.endsWith(".css")).map(js);
 	pkg.dependencies = published(pkg.dependencies);
 	if (pkg.peerDependencies) pkg.peerDependencies = published(pkg.peerDependencies);
 	return { ...pkg, exports: entries };
@@ -70,6 +121,15 @@ function modules(file: string, code: string) {
 		if (source) imports.push(source);
 	};
 	let dom = false;
+	const destructure = (target: ESTree.Node, source: ESTree.Node | null) => {
+		if (target.type !== "ObjectPattern" || source?.type !== "Identifier" || source.name !== workerGlobal) return;
+		for (const prop of target.properties) {
+			if (prop.type !== "Property") continue;
+			const { key } = prop;
+			if (key.type === "Identifier" && !prop.computed && browser.includes(key.name)) dom = true;
+			if (key.type === "Literal" && typeof key.value === "string" && browser.includes(key.value)) dom = true;
+		}
+	};
 	new Visitor({
 		ImportDeclaration: add,
 		ExportNamedDeclaration: add,
@@ -79,8 +139,24 @@ function modules(file: string, code: string) {
 			assert(source.type === "Literal" && typeof source.value === "string", `${file}: nonliteral import`);
 			imports.push(source);
 		},
+		VariableDeclarator({ id, init }) {
+			destructure(id, init);
+		},
+		AssignmentExpression({ left, right }) {
+			destructure(left, right);
+		},
 		Identifier({ name }) {
-			if (["window", "document", "HTMLElement"].includes(name)) dom = true;
+			if (file.endsWith(".d.ts") && name === "HTMLElement") dom = true;
+		},
+		TSQualifiedName({ left, right }) {
+			if (
+				left.type === "Identifier" &&
+				(browser.includes(left.name) || (left.name === "globalThis" && browser.includes(right.name)))
+			)
+				dom = true;
+		},
+		TSTypeQuery({ exprName }) {
+			if (exprName.type === "Identifier" && browser.includes(exprName.name)) dom = true;
 		},
 	}).visit(ast.program);
 	return { imports, dom };
@@ -112,9 +188,26 @@ function declared(pkg: ReturnType<typeof manifest>) {
 	return new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies ?? {})]);
 }
 
+const browser = ["window", "document", "HTMLElement"];
+const workerGlobal = "__workerGlobalObject__";
+
 export function checkWorker(file: string, code: string) {
-	const { dom } = modules(file, code);
-	assert(!dom, `${file}: DOM in Worker`);
+	let source = code;
+	// Rolldown's define resolves lexical scope and leaves property names alone.
+	if (!file.endsWith(".d.ts")) {
+		const marker = "__forbiddenWorkerGlobal__";
+		const names = browser.flatMap((name) => [name, `globalThis.${name}`, `self.${name}`]);
+		// Mark the unshadowed global objects for destructuring checks too.
+		const define = {
+			...Object.fromEntries(names.map((name) => [name, marker])),
+			globalThis: workerGlobal,
+			self: workerGlobal,
+		};
+		const result = transformSync(file, code, { define });
+		assert(!result.errors.length && !result.code.includes(marker), `${file}: DOM in Worker`);
+		source = result.code;
+	}
+	assert(!modules(file, source).dom, `${file}: DOM in Worker`);
 	assert(
 		!/\bnode:([\w/-]+)|@moq\/(demo-ui|publish|watch)\b/.test(code),
 		`${file}: Node or browser dependency in Worker`,
@@ -216,6 +309,8 @@ async function stage() {
 	const files = new Map<string, string>();
 	for (const file of new Bun.Glob("**/*").scanSync("pkg")) {
 		const path = join("pkg", file);
+		// npm includes mode bits in dist.integrity. Normalize staged files even under umask 077.
+		chmodSync(path, 0o644);
 		let code = readFileSync(path, "utf8");
 		if (file.endsWith(".d.ts")) {
 			code = declarations(file, code);

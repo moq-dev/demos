@@ -26,6 +26,11 @@ refuse() {
 	fi
 }
 ENTRY='{"type":"version-upload","version_id":"abc"}' refuse "an upload without a preview URL"
+for field in version_id preview_url; do
+    for value in '""' true 1; do
+        ENTRY=$(jq --arg key "$field" --argjson value "$value" '.[$key] = $value' <<< "$good") refuse "invalid $field"
+    done
+done
 ENTRY='' refuse "an upload Wrangler did not report"
 ENTRY=$good STATUS=1 refuse "a failed upload"
 echo "upload-version tests passed"

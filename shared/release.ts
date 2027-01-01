@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Duration, sleep } from "@moq/clock";
-import { manifest, workspace } from "./package.ts";
+import { discover, pack } from "./package.ts";
 
 // npm's metadata CDN can take five minutes to expose a newly published version.
 // The propagation helper uses @moq/clock, so release tests can drive these waits
@@ -26,22 +26,7 @@ export async function settle(
 	return pending;
 }
 
-export type Candidate = {
-	name: string;
-	version: string;
-	tarball: string;
-	integrity: string;
-	path: string;
-	manifest: ReturnType<typeof manifest>;
-};
-
-type PackageJson = {
-	name: string;
-	version: string;
-	private?: boolean;
-	scripts?: Record<string, string>;
-	workspaces?: string[];
-};
+type Candidate = ReturnType<typeof pack>[number];
 
 const repo = resolve(import.meta.dir, "..");
 const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN !== "false";
@@ -53,12 +38,15 @@ export function publishAllowed(event = process.env.GITHUB_EVENT_NAME, ref = proc
 
 /** Verify versions and recover any package omitted by a canceled release run. */
 export function preflight(
-	candidates: Pick<Candidate, "name" | "version" | "tarball" | "integrity">[],
+	candidates: Omit<Candidate, "path">[],
 	previous: Map<string, string>,
 	lookup = (spec: string) => view(spec, "dist.integrity"),
 ) {
 	const publish: Record<string, string> = {};
-	for (const { name, version, tarball, integrity } of candidates) {
+	const changed = new Set<string>();
+	const siblings = (pkg: Candidate["manifest"]) =>
+		Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).filter((name) => name.startsWith("@moq/demo-"));
+	for (const { name, version, tarball, integrity, manifest } of candidates) {
 		const old = previous.get(name);
 		if (old !== undefined && Bun.semver.order(version, old) < 0)
 			throw new Error(`Refusing downgrade of ${name} from ${old} to ${version}`);
@@ -72,35 +60,23 @@ export function preflight(
 		}
 		if (typeof published !== "string" || !published) throw new Error(`Missing registry integrity for ${spec}`);
 		// Bumping @moq/demo-ui rewrites the sibling range packed into unchanged dependents.
-		// A forgotten bump looks the same, so say so in the run's annotations.
-		if (old === version) {
-			if (published !== integrity)
-				console.log(`::warning::Skipping ${spec}: its contents differ from npm but its version was not bumped`);
+		if (old === version && published !== integrity) {
+			if (!siblings(manifest).length) throw new Error(`Changed integrity for ${spec}: bump its version`);
+			changed.add(name);
+			console.log(`::warning::Skipping ${spec}: its contents differ from npm but its version was not bumped`);
 			continue;
 		}
 		if (published !== integrity)
 			throw new Error(`Cannot publish ${spec}: registry integrity ${published} differs from ${integrity}`);
-		console.log(`Already published identical ${spec}`);
+		if (old !== version) console.log(`Already published identical ${spec}`);
+	}
+	for (const { name, version, manifest } of candidates) {
+		if (!publish[`${name}@${version}`]) continue;
+		for (const dependency of siblings(manifest)) {
+			if (changed.has(dependency)) throw new Error(`Cannot publish ${name}: bump changed dependency ${dependency}`);
+		}
 	}
 	return publish;
-}
-
-function readPackage(file: string): PackageJson {
-	return JSON.parse(readFileSync(file, "utf8")) as PackageJson;
-}
-
-function packagePaths() {
-	const root = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { workspaces: string[] };
-	return root.workspaces
-		.map((path) => {
-			if (/[*?[\]{}!]/.test(path)) throw new Error(`Unsupported workspace pattern: ${path}`);
-			return { path, pkg: readPackage(join(repo, path, "package.json")) };
-		})
-		.filter(({ pkg }) => pkg.private && pkg.scripts?.["build:pkg"] && pkg.scripts.release);
-}
-
-function discover() {
-	return packagePaths();
 }
 
 /** Versions at the previous release. A package added since then has none. */
@@ -118,36 +94,10 @@ export function baseline(base: string | undefined, packages: { path: string }[],
 	for (const { path } of packages) {
 		const file = `${path}/package.json`;
 		if (!git("ls-tree", "--name-only", base, "--", file).trim()) continue;
-		const pkg = JSON.parse(git("show", `${base}:${file}`)) as PackageJson;
+		const pkg = JSON.parse(git("show", `${base}:${file}`)) as { name: string; version: string };
 		previous.set(pkg.name, pkg.version);
 	}
 	return previous;
-}
-
-function pack(packages: ReturnType<typeof discover>, directory: string): Candidate[] {
-	return packages.map(({ path }) => {
-		const cwd = join(repo, path);
-		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
-		const [result] = JSON.parse(
-			execFileSync("npm", ["pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--ignore-scripts"], {
-				cwd: directory,
-				encoding: "utf8",
-			}),
-		) as [{ filename: string; name: string; version: string; integrity?: string }];
-		const source = workspace(path);
-		const pkg = manifest(source);
-		assert.equal(result.name, pkg.name);
-		assert.equal(result.version, pkg.version);
-		assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
-		return {
-			name: result.name,
-			version: result.version,
-			tarball: join(directory, result.filename),
-			integrity: result.integrity,
-			path,
-			manifest: pkg,
-		};
-	});
 }
 
 function view(spec: string, field: "version" | "dist.integrity"): unknown {
@@ -215,11 +165,26 @@ function checkTarballs(directory: string) {
 	execFileSync("just", ["check-pack-consumer", "--tarballs", directory], { cwd: repo, stdio: "inherit" });
 }
 
+function publishTarball(tarball: string) {
+	execFileSync("npm", ["publish", tarball, "--access", "public", "--provenance"], { cwd: repo, stdio: "inherit" });
+}
+
+export async function publishUI(
+	ui: Pick<Candidate, "name" | "version">,
+	publish: Record<string, string>,
+	send = publishTarball,
+	wait = waitForVersion,
+) {
+	const spec = `${ui.name}@${ui.version}`;
+	if (!publish[spec]) return;
+	send(publish[spec]);
+	await wait(spec, ui.version);
+}
+
 async function release() {
 	if (!dryRun && !publishAllowed())
 		throw new Error("Refusing to publish: only a push to refs/heads/release may publish");
 	const packages = discover();
-	assert.equal(packages.length, 5, `Expected five publishable embed packages, found ${packages.length}`);
 	const directory = mkdtempSync(join(tmpdir(), "moq-embed-release-"));
 	try {
 		const candidates = pack(packages, directory);
@@ -238,22 +203,12 @@ async function release() {
 			return;
 		}
 
-		if (publish[`${ui.name}@${ui.version}`]) {
-			execFileSync("npm", ["publish", publish[`${ui.name}@${ui.version}`], "--access", "public", "--provenance"], {
-				cwd: repo,
-				stdio: "inherit",
-			});
-		}
-		await waitForVersion(`${ui.name}@${ui.version}`, ui.version);
+		await publishUI(ui, publish);
 
 		for (const candidate of candidates.filter(({ name }) => name !== "@moq/demo-ui")) {
 			await checkDependencies(dependencySpecs(candidate.manifest), siblings, false);
 			const tarball = publish[`${candidate.name}@${candidate.version}`];
-			if (tarball)
-				execFileSync("npm", ["publish", tarball, "--access", "public", "--provenance"], {
-					cwd: repo,
-					stdio: "inherit",
-				});
+			if (tarball) publishTarball(tarball);
 		}
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
