@@ -32,4 +32,3 @@ Verification when executing:
 ## Related
 
 - [Fix Stage producer bugs and prove cross-engine wire/lease parity](/quest/m3/stage-producers-and-wire-parity.md) - producer-side Stage fixes and cross-language wire/lease differential tests
-- [Harden EmbedElement, ControlPublisher, and shared/ui helpers](/quest/m2/harden-embed-and-control-ui.md) - shared `LeaseClient` and `EmbedElement` fixes

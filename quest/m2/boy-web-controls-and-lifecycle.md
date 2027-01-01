@@ -28,5 +28,4 @@ Verification when executing:
 
 ## Related
 
-- [Harden EmbedElement, ControlPublisher, and shared/ui helpers](/quest/m2/harden-embed-and-control-ui.md) - shared `ControlPublisher` error-path hardening
 - [Rewrite moq-boy emulator loop, bound viewer input, and harden rom.moq.dev Worker](/quest/m2/boy-emulator-and-rom-worker-hardening.md) - companion `boy/rs` and `rom.moq.dev` Worker quest
