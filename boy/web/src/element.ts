@@ -50,8 +50,9 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 			connect: (enabled) => new Moq.Connection({ enabled, share: false }),
 			play: ({ root, connection, compact }) => {
 				const effect = new Moq.Signals.Effect();
+				const expandedSeen = new Set<string>();
 				effect.run((inner) => this.#runDiscovery(connection, inner));
-				effect.run((inner) => this.#runExpandedGrace(compact, inner));
+				effect.run((inner) => this.#runExpandedGrace(compact, inner, expandedSeen));
 				effect.cleanup(mount({ games: this.games, expanded: this.expanded, connection }, root, compact));
 				return () => effect.close();
 			},
@@ -131,10 +132,18 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 		});
 	}
 
-	#runExpandedGrace(compact: boolean, effect: Moq.Signals.Effect) {
+	#runExpandedGrace(compact: boolean, effect: Moq.Signals.Effect, seen: Set<string>) {
 		if (compact) return;
+		// A session must have been discovered before its absence starts the grace period.
+		// This keeps a slow initial connection from collapsing a preselected game.
 		const id = effect.get(this.expanded);
-		if (id === undefined || effect.get(this.games).has(id)) return;
+		const games = effect.get(this.games);
+		if (id === undefined) return;
+		if (games.has(id)) {
+			seen.add(id);
+			return;
+		}
+		if (!seen.has(id)) return;
 		effect.timer(() => {
 			if (this.expanded.peek() === id && !this.games.peek().has(id)) this.expanded.set(undefined);
 		}, GRACE);

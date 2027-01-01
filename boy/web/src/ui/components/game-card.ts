@@ -153,21 +153,9 @@ function isEditable(target: EventTarget | null | undefined): boolean {
 	const tag = typeof element.tagName === "string" ? element.tagName.toLowerCase() : "";
 	if (tag === "input") {
 		const type = typeof (element as HTMLInputElement).type === "string" ? (element as HTMLInputElement).type : "text";
-		return ![
-			"button",
-			"checkbox",
-			"color",
-			"date",
-			"file",
-			"image",
-			"month",
-			"radio",
-			"range",
-			"reset",
-			"submit",
-			"time",
-			"week",
-		].includes(type.toLowerCase());
+		return !["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"].includes(
+			type.toLowerCase(),
+		);
 	}
 	return tag === "textarea" || tag === "select" || element.isContentEditable === true;
 }
