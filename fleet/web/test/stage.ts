@@ -6,6 +6,11 @@ import "../src/element.ts";
 import type { AgentKind, FleetStatus } from "../src/embed.ts";
 import yard from "../src/yard_layout.json";
 
+let demand: () => boolean[];
+export function sensorDemand() {
+	return demand();
+}
+
 let snapshot: (driver: string | null) => void;
 export function spectate() {
 	snapshot("other-driver");
@@ -57,6 +62,9 @@ export function mount(width: number, kind: AgentKind, compact: boolean): void {
 			}),
 		),
 	};
+	const route = origin.route(Moq.Path.from("fleet", status.agents[0].id, "sensors")).broadcast;
+	const sensors = ["lidar", "overlay"].map((id) => route.createTrack(id)?.demand().wanted);
+	demand = () => sensors.map((s) => !!s?.peek());
 	const producer = new Json.Snapshot.Producer<FleetStatus>({ track, deltas: false });
 	snapshot = (driver) => {
 		const first = status.agents[0];

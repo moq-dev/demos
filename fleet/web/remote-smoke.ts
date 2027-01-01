@@ -37,9 +37,10 @@ await withBrowser(async (browser, site, relay) => {
 			assert.equal((await now(monitor, id)).lease.mode, "autonomous");
 
 			await takeoverAndRelease(pilot, monitor, id);
-			if (status.agents.some((a) => a.sensors?.length)) {
+			const sensorsOffered = status.agents.find((a) => a.id === "car-01")?.sensors;
+			if (sensorsOffered?.some((s) => s.id === "lidar")) {
 				for (const name of ["car-01", "robot-04"]) assert.equal((await now(monitor, name)).lease.mode, "autonomous");
-				await sensors(pilot, monitor, { shared: true });
+				await sensors(pilot, monitor, { shared: true, overlay: sensorsOffered.some((s) => s.id === "overlay") });
 			} else assert.equal(await pilot.locator(".fleet-layers:visible").count(), 0);
 		} finally {
 			await pilot.close();

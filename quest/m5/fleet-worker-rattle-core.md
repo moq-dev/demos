@@ -43,5 +43,4 @@ Verification when executing:
 ## Related
 
 - [Rewrite Fleet worker as a standalone native Rattle binary](/quest/m5/fleet-worker-native-rattle-bin.md) - consumes `rattle/fleet_core` directly in the standalone native Rattle binary
-- [Add RGB+LiDAR projection, minimap sweep, and path/proximity overlay tracks to Fleet](/quest/m2/fleet-lidar-projection-and-path-overlays.md) - if landed first, include `overlay` validation in `rattle/fleet_core`
 - [Add on-demand Thermal IR camera track and RGB/Thermal overlay to Fleet](/quest/m4/fleet-thermal-camera-overlay.md) - if landed first, include primary-over-thermal admission priority in `rattle/fleet_core`

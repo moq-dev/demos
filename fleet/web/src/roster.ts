@@ -16,7 +16,7 @@ export class MapView {
 	);
 
 	constructor(effect: Effect, controller: FleetController, compact: boolean) {
-		const yard = new Yard(effect);
+		const yard = new Yard(effect, controller);
 		const count = create("strong", { className: "count" });
 		const notice = create("span", { className: "notice" });
 		const close = create(

@@ -1122,3 +1122,69 @@ test("the LiDAR stage yields compact scrolling until focused, ignores zero heigh
 	canvas.dispatchEvent(new Event("webglcontextrestored"));
 	expect(attempts).toBe(2);
 });
+
+import overlays from "../../fixtures/overlay.json";
+
+test("RGB, projected scans and radar subscribe independently and park on hide, switch or close", async () => {
+	const { origin, find, publish, el, press } = await fleet();
+	const id = "car-01";
+	const camera = origin.route(Moq.Path.from("fleet", id, "front.hang")).broadcast;
+	const rgb = camera.createTrack("catalog.json")?.demand().wanted;
+	const tracks = origin.route(Moq.Path.from("fleet", id, "sensors")).broadcast;
+	const lidar = tracks.createTrack("lidar")?.demand().wanted;
+	const radar = tracks.createTrack("overlay", { timescale: Moq.Time.Timescale.MICRO });
+	const overlay = radar?.demand().wanted;
+	const wanted = () => [rgb, lidar, overlay].map((v) => v?.peek());
+	const sensors = ["lidar", "overlay"].map((id) => ({ id, active: false }));
+	const robot = { ...agent("robot-04"), kind: "robot" as const, cameras: [], sensors };
+	const robotTracks = origin.route(Moq.Path.from("fleet", robot.id, "sensors")).broadcast;
+	robotTracks.createTrack("lidar");
+	const robotRadar = robotTracks.createTrack("overlay", { timescale: Moq.Time.Timescale.MICRO });
+	const live = claims(origin, robot.id);
+	await publish({ ...agent(id), sensors }, robot);
+	const click = async (selector: string) => {
+		find(selector).click();
+		await settle();
+	};
+	const toggle = (layer: string) => click(`[data-layer="${layer}"]`);
+	await click(".agent");
+	expect(wanted()).toEqual([true, false, false]);
+	await toggle("projection");
+	expect(wanted()).toEqual([true, true, false]);
+	await toggle("overlay");
+	expect(wanted()).toEqual([true, true, true]);
+	const send = (track: typeof radar, frame: (typeof overlays.valid)[number]) =>
+		track?.writeFrame({
+			timestamp: Moq.Time.Timestamp.fromMicros(frame.timestamp_us),
+			payload: Buffer.from(JSON.stringify(frame)),
+		});
+	send(radar, overlays.valid[0]);
+	await settle();
+	expect(find(".radar").hidden).toBe(false);
+	await clock.advance(Duration.millis(350));
+	await settle();
+	expect(find(".radar").hidden).toBe(true);
+	await toggle("projection");
+	expect(wanted()).toEqual([true, false, true]);
+	await toggle("projection");
+	hideTab(true);
+	await settle();
+	expect(wanted().slice(1)).toEqual([false, false]);
+	hideTab(false);
+	await settle();
+	expect(wanted()).toEqual([true, true, true]);
+	await click('[data-agent="robot-04"]');
+	expect(wanted()).toEqual([false, false, false]);
+	expect(find('[data-layer="projection"]').hidden).toBe(true);
+	await toggle("overlay");
+	send(robotRadar, overlays.valid[1]);
+	await settle();
+	expect(find(".radar").hidden).toBe(false);
+	expect(find(".fleet-touch").hidden).toBe(true);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+	el.remove();
+	await settle();
+	expect(robotRadar?.demand().wanted.peek()).toBe(false);
+});

@@ -1,9 +1,10 @@
-import { wall } from "@moq/clock";
+import { Duration, wall } from "@moq/clock";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
 import { FleetControl } from "./controls.ts";
+import { decodeOverlay, MAX_OVERLAY, type Overlay } from "./overlay.ts";
 import { decodeScan, MAX_SCAN, type Scan } from "./scan.ts";
 import { type FleetStatus, FleetStatusSchema, hasLidar } from "./schemas.ts";
 
@@ -47,12 +48,20 @@ export class FleetController {
 	/** The agent on the stage: hovered unless piloting, else focused, else the first. */
 	readonly displayed = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly lidar = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly projection = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly radar = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly overlay = new Moq.Signals.Signal<Overlay | undefined>(undefined);
 	readonly scan = new Moq.Signals.Signal<Scan | undefined>(undefined);
 	readonly visible = new Moq.Signals.Signal(true);
-	#lidarBytes = 0;
+	#bytes = { lidar: 0, overlay: 0 };
 	get lidarBytes() {
-		return this.#lidarBytes;
+		return this.#bytes.lidar;
 	}
+	get overlayBytes() {
+		return this.#bytes.overlay;
+	}
+	#projected?: string;
+	#radar?: string;
 	#selected?: string;
 	readonly rendition = new Moq.Signals.Signal<"sd" | "hd">("sd");
 	readonly message = new Moq.Signals.Signal("Connecting…");
@@ -103,7 +112,14 @@ export class FleetController {
 			effect.cleanup(() => hd.close());
 		});
 		this.#effects.run((effect) => this.#runControl(effect));
-		this.#effects.run((effect) => this.#runLidar(effect));
+		this.#effects.run((effect) => this.#sensor(effect, "lidar", effect.get(this.lidar) ?? effect.get(this.projection)));
+		this.#effects.run((effect) => this.#sensor(effect, "overlay", effect.get(this.radar)));
+		this.#effects.run((effect) => {
+			if (effect.get(this.scan)) effect.timer(() => this.scan.set(undefined), Duration.secs(1));
+		});
+		this.#effects.run((effect) => {
+			if (effect.get(this.overlay)) effect.timer(() => this.overlay.set(undefined), Duration.millis(300));
+		});
 	}
 	setCanvas(canvas: HTMLCanvasElement | undefined): void {
 		this.#canvas.set(canvas);
@@ -111,12 +127,22 @@ export class FleetController {
 	focusCanvas(): void {
 		this.#canvas.peek()?.focus();
 	}
-	setLayer(layer: "rgb" | "lidar"): void {
-		this.#selected = layer === "lidar" ? this.displayed.peek() : undefined;
+	setLayer(layer: "rgb" | "lidar" | "projection"): void {
+		const id = this.displayed.peek();
+		this.#selected = layer === "lidar" ? id : undefined;
+		this.#projected = layer === "projection" ? id : undefined;
+		this.#display();
+	}
+	setRadar(enabled: boolean): void {
+		this.#radar = enabled ? this.displayed.peek() : undefined;
 		this.#display();
 	}
 	setFocused(id: string | undefined): void {
-		if (id !== this.focused.peek() && id !== this.#selected) this.#selected = undefined;
+		if (id !== this.focused.peek()) {
+			if (id !== this.#selected) this.#selected = undefined;
+			if (id !== this.#projected) this.#projected = undefined;
+			if (id !== this.#radar) this.#radar = undefined;
+		}
 		this.focused.set(id);
 		this.hovered.set(undefined);
 		this.#display();
@@ -160,6 +186,8 @@ export class FleetController {
 		const camera = agent?.cameras.at(0);
 		const lidar = hasLidar(agent) && (!camera || this.#selected === agent?.id);
 		this.lidar.set(lidar ? agent?.id : undefined);
+		this.projection.set(camera && hasLidar(agent) && agent.id === this.#projected ? agent.id : undefined);
+		this.radar.set(agent?.sensors?.some((s) => s.id === "overlay") && agent.id === this.#radar ? agent.id : undefined);
 		const fallback = !lidar && agent === focused && camera?.video_state === "sd_fallback";
 		this.#fallback.set(fallback);
 		if (lidar || !camera) {
@@ -219,8 +247,7 @@ export class FleetController {
 			});
 		});
 	}
-	#runLidar(effect: Moq.Signals.Effect): void {
-		const id = effect.get(this.lidar);
+	#sensor(effect: Moq.Signals.Effect, name: "lidar" | "overlay", id: string | undefined): void {
 		const origin = effect.get(this.#connection.origin);
 		if (!origin || !id || !effect.get(this.visible)) return;
 		const following = origin.follow(Moq.Path.from("fleet", id, "sensors"));
@@ -228,13 +255,16 @@ export class FleetController {
 		effect.run((session) => {
 			const active = session.get(following.active);
 			if (!active) return;
-			const sub = active.track("lidar").subscribe();
+			const sub = active.track(name).subscribe();
+			const limit = name === "lidar" ? MAX_SCAN : MAX_OVERLAY;
+			let newest = -1n;
 			let group: Moq.Group.Consumer | undefined;
 			session.cleanup(() => {
 				group?.close();
 				sub.close();
-				this.scan.set(undefined);
-				this.#lidarBytes = 0;
+				if (name === "lidar") this.scan.set(undefined);
+				else this.overlay.set(undefined);
+				this.#bytes[name] = 0;
 			});
 			session.spawn(async () => {
 				while (!session.abort.aborted) {
@@ -242,12 +272,20 @@ export class FleetController {
 					if (!group) break;
 					try {
 						const frame = await group.nextFrame();
-						if (!frame || frame.size > MAX_SCAN) continue;
-						const scan = decodeScan(await frame.readAll());
+						if (!frame || frame.size > limit || group.start <= newest) continue;
+						const bytes = await frame.readAll();
 						if (session.abort.aborted) break;
-						this.#lidarBytes += frame.size;
-						if (scan && scan.timestamp === group.start && scan.timestamp > (this.scan.peek()?.timestamp ?? -1n))
+						this.#bytes[name] += frame.size;
+						if (name === "lidar") {
+							const scan = decodeScan(bytes);
+							if (!scan || scan.timestamp !== group.start) continue;
 							this.scan.set(scan);
+						} else {
+							const overlay = decodeOverlay(bytes, id);
+							if (!overlay || BigInt(overlay.timestamp_us) !== group.start) continue;
+							this.overlay.set(overlay);
+						}
+						newest = group.start;
 					} catch {
 						// Live groups can expire while a newer sweep arrives.
 					} finally {

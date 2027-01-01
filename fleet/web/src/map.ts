@@ -1,6 +1,8 @@
 import { type Instant, now } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
+import { drawYard } from "./draw.ts";
+import type { FleetController } from "./fleet.ts";
 import { svg } from "./icons.ts";
 import type { FleetAgent } from "./schemas.ts";
 import bounds from "./yard_aerial.json";
@@ -115,9 +117,17 @@ export class Yard {
 	#frames?: Effect;
 	#pending = false;
 
-	constructor(effect: Effect) {
+	constructor(effect: Effect, controller: FleetController) {
 		const drawing = backdrop();
-		this.element.append(drawing);
+		const scale = 12;
+		const sweep = create("canvas", {
+			className: "sweep",
+			width: width * scale,
+			height: height * scale,
+			hidden: true,
+			attributes: { "aria-hidden": "true" },
+		});
+		this.element.append(drawing, sweep);
 		let decodingStarted = false;
 		const visible = new Signal(false);
 		const observer = new IntersectionObserver((entries) => visible.set(entries[entries.length - 1].isIntersecting));
@@ -133,8 +143,20 @@ export class Yard {
 					// The vector map also works without WebP or bitmap support.
 				});
 			}
+			inner.run((frame) => {
+				const scan = frame.get(controller.scan);
+				const overlay = frame.get(controller.overlay);
+				sweep.hidden = !scan && !overlay;
+				if (sweep.hidden) return;
+				const ctx = sweep.getContext("2d");
+				if (!ctx) return;
+				ctx.setTransform(scale, 0, 0, scale, -minX * scale, -minZ * scale);
+				ctx.clearRect(minX, minZ, width, height);
+				drawYard(ctx, scan, overlay);
+			});
 			this.#frames = inner;
 			inner.cleanup(() => {
+				sweep.hidden = true;
 				this.#frames = undefined;
 				this.#pending = false;
 				for (const [marker, motion] of this.#motions) {

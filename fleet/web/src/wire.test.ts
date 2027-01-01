@@ -234,3 +234,33 @@ test("mutated sweeps cannot expose out-of-range vertices", () => {
 		}),
 	);
 });
+
+import overlays from "../../fixtures/overlay.json";
+import { decodeOverlay, MAX_OVERLAY } from "./overlay.ts";
+
+test("only bounded, matching overlay updates reach the viewer", () => {
+	for (const frame of overlays.valid) {
+		const decode = (patch: object) => decodeOverlay(Buffer.from(JSON.stringify({ ...frame, ...patch })), frame.agent);
+		expect(decode({})).toEqual(frame as never);
+		for (const [reason, patch] of Object.entries(overlays.hostile)) expect(decode(patch), reason).toBeUndefined();
+		expect(decode({ agent: "another" })).toBeUndefined();
+		expect(decode({ state: frame.state === "piloted" ? "patrol" : "piloted" })).toBeUndefined();
+		expect(decodeOverlay(Buffer.from(JSON.stringify(frame).padEnd(MAX_OVERLAY + 1)), frame.agent)).toBeUndefined();
+	}
+});
+
+test("arbitrary overlay mutations cannot enlarge the draw budget", () => {
+	const frame = overlays.valid[0];
+	fc.assert(
+		fc.property(fc.constantFrom(...Object.keys(frame)), fc.jsonValue(), (field, value) => {
+			const bytes = Buffer.from(JSON.stringify({ ...frame, [field]: value }));
+			const result = decodeOverlay(bytes, frame.agent);
+			if (result) {
+				expect(result.path.length).toBe(result.state === "piloted" ? 0 : 10);
+				expect(result.proximity.length).toBe(12);
+				expect(result.proximity.every((d) => d >= 0 && d <= 12)).toBe(true);
+				expect(Number.isSafeInteger(result.timestamp_us)).toBe(true);
+			}
+		}),
+	);
+});

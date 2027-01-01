@@ -31,6 +31,7 @@ async function check(
 	touch: boolean,
 	compact: boolean,
 	watching = false,
+	layers = false,
 ): Promise<number[][]> {
 	const { host, video, boxes, font } = await page.evaluate((compact) => {
 		const root = document.querySelector("moq-fleet")?.shadowRoot;
@@ -109,7 +110,7 @@ async function check(
 	const hints = !touch && !watching && (!compact || host.right - host.left > 650);
 	assert.equal(await page.locator(".hints").isVisible(), hints, what);
 	assert.equal(await page.locator(".yard").isVisible(), !compact, what);
-	assert.equal(await page.locator(".map-toggle").isVisible(), compact, what);
+	assert.equal(await page.locator(".map-toggle").isVisible(), compact && !layers, what);
 	return boxes.filter((box) => box.group === "pad").map((box) => [box.left, box.top + box.scroll]);
 }
 
@@ -324,25 +325,28 @@ try {
 					else await page.locator(".yard .aerial").waitFor();
 					const pads = await check(page, what, touch, compact);
 					const toggle = page.locator(".layers-toggle");
-					if (kind !== "drone" && (compact || width <= 390)) {
-						await toggle.click();
-						const panel = page.locator(".layers-panel");
-						const box = await panel.boundingBox();
-						const host = await page.locator("moq-fleet").boundingBox();
-						assert(
-							host &&
-								box &&
-								box.x >= host.x &&
-								box.x + box.width <= host.x + host.width &&
-								box.y >= host.y &&
-								box.y + box.height <= host.y + host.height,
-							what,
-						);
-						await panel.locator('[data-layer="lidar"]').click();
-						await page.locator(".cloud").waitFor();
-						await toggle.click();
-						await panel.locator('[data-layer="rgb"]').click();
-						await page.locator(".cloud").waitFor({ state: "hidden" });
+					if (compact || width <= 390) {
+						const demand = () =>
+							page.evaluate(async () => {
+								const module = "/test/stage.ts";
+								return (await import(/* @vite-ignore */ module)).sensorDemand();
+							});
+						const layer = async (name: string, lidar: boolean, radar: boolean) => {
+							await toggle.click();
+							if (name !== "rgb") await check(page, `${what} Layers`, touch, compact, false, true);
+							await page.locator(`[data-layer="${name}"]`).click();
+							assert.deepEqual(await demand(), [lidar, radar], `${what} after ${name}`);
+						};
+						await layer("overlay", false, true);
+						if (kind !== "drone") {
+							await layer("projection", true, true);
+							await layer("overlay", true, false);
+							await layer("projection", false, false);
+							await layer("lidar", true, false);
+							await page.locator(".cloud").waitFor();
+							await layer("rgb", false, false);
+							await page.locator(".cloud").waitFor({ state: "hidden" });
+						} else await layer("overlay", false, false);
 					}
 					await page.locator(`.identity [data-icon="${kind}"] svg`).waitFor();
 					if (!compact) {

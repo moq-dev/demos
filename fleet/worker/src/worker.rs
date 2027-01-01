@@ -20,7 +20,9 @@ use tokio::sync::mpsc;
 
 use crate::admission::{Admission, HD, Renewals, SD};
 use crate::bridge::Bridge;
-use crate::lidar::{self, Lidar};
+use crate::lidar;
+use crate::sensors::Sensors;
+use crate::sim;
 use crate::sim::{AgentPose, Command, Pose, Sim};
 use crate::status::{self, Capacity, Snapshot, VideoState};
 use crate::teleop::{self, Followers, HEARTBEAT, Teleop};
@@ -50,7 +52,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	let bridge = Bridge::connect(&options.bridge_socket).await?;
 	// The roster comes from a pose, and a parked simulator sends none.
 	sim.send(Command::Park { active: false });
-	let first = sim.next().await?;
+	let first = sim.next().await?.into_pose()?;
 	let mut scans = lidar::connect(&options.sensor_socket).await?;
 
 	// One FIFO preserves command/Left order. Budget a command and a departure per
@@ -81,9 +83,20 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 			scan = scans.recv() => {
 				let scan = scan.context("sensor reader stopped")??;
 				let agent = worker.agents.get_mut(scan.index).context("unknown sensor agent")?;
-				agent.lidar.as_mut().context("undeclared lidar")?.publish(scan, &agent.timebase)?;
+				let lidar = agent.sensors.lidar.as_mut().context("undeclared lidar")?;
+				lidar.publish(&agent.timebase, scan.capture, |us| Ok(scan.encode(us)))?;
 			}
-			pose = worker.sim.next() => worker.pose(pose?)?,
+			message = worker.sim.next() => match message? {
+				sim::Event::Pose(pose) => worker.pose(pose)?,
+				sim::Event::Overlay(mut frame) => {
+					let agent = worker.agents.iter_mut().find(|a| a.pose.id == frame.agent).context("unknown overlay agent")?;
+					let overlay = agent.sensors.overlay.as_mut().context("undeclared overlay")?;
+					overlay.publish(&agent.timebase, Timestamp::from_micros(frame.timestamp_us)?, |us| {
+						frame.timestamp_us = us;
+						Ok(serde_json::to_vec(&sim::Event::Overlay(frame))?)
+					})?;
+				}
+			},
 			event = worker.bridge.next() => worker.video(event?)?,
 			changed = changed(&mut worker.gate, worker.awake, &mut worker.status_demand, &mut worker.cameras, &mut worker.agents) => {
 				changed?;
@@ -113,11 +126,8 @@ async fn changed(
 	kio::wait(|waiter| {
 		for demand in std::iter::once(&mut *status)
 			.chain(cameras.iter_mut().flat_map(|camera| &mut camera.demands))
-			.chain(
-				agents
-					.iter_mut()
-					.filter_map(|agent| Some(&mut agent.lidar.as_mut()?.demand)),
-			) {
+			.chain(agents.iter_mut().flat_map(|agent| agent.sensors.demands()))
+		{
 			if let Poll::Ready(changed) = demand.poll_wanted_changed(waiter) {
 				return Poll::Ready(changed.map(|_| ()));
 			}
@@ -128,7 +138,7 @@ async fn changed(
 }
 
 struct Agent {
-	lidar: Option<Lidar>,
+	sensors: Sensors,
 	catalog: catalog::Producer,
 	timebase: Timebase,
 	pose: AgentPose,
@@ -213,7 +223,10 @@ impl Worker {
 		validate_names(first.agents.iter().map(|agent| &agent.id))?;
 		for agent in &first.agents {
 			validate_names(agent.cameras.iter().chain(&agent.sensors))?;
-			ensure!(agent.sensors.iter().all(|sensor| sensor == "lidar"), "unknown sensor");
+			ensure!(
+				!agent.cameras.is_empty() || agent.sensors.iter().any(|s| s == "lidar"),
+				"agent without a view"
+			);
 		}
 		let status_route = publish.route("fleet/status", origin::RouteOptions::default())?;
 		let info = track::Info::default()
@@ -247,18 +260,13 @@ impl Worker {
 					fault: None,
 				});
 			}
-			let lidar = if agent.sensors.is_empty() {
-				None
-			} else {
-				let lidar = Lidar::new(publish, &agent.id, &mut shared)?;
-				demands.push(lidar.demand.clone());
-				Some(lidar)
-			};
+			let sensors = Sensors::new(publish, &agent, &mut shared)?;
+			demands.extend(sensors.iter().map(|sensor| sensor.demand.clone()));
 			let catalog = shared.context("agent without sensors or cameras")?;
 			agents.push(Agent {
 				teleop: Teleop::new(agent.id.clone(), options.watchdog, options.idle),
 				pose: agent,
-				lidar,
+				sensors,
 				timebase: catalog.timebase(),
 				catalog,
 			});
@@ -305,25 +313,15 @@ impl Worker {
 	/// Match the bridge and the simulator to what is watched right now.
 	fn demand(&mut self) -> Result<()> {
 		let wanted: Vec<u8> = self.cameras.iter().map(Camera::wanted).collect();
-		let awake = self
-			.agents
-			.iter()
-			.any(|a| a.lidar.as_ref().is_some_and(|l| l.demand.wanted()))
+		let awake = self.agents.iter().any(|a| a.sensors.iter().any(|s| s.demand.wanted()))
 			|| self.status_demand.wanted()
 			|| wanted.iter().any(|mask| *mask != 0);
 		if awake && !self.awake {
 			self.sim.send(Command::Park { active: false });
 		}
 		for agent in &mut self.agents {
-			if let Some(lidar) = &mut agent.lidar {
-				let active = awake && lidar.demand.wanted();
-				if active != lidar.active {
-					lidar.active = active;
-					self.sim.send(Command::SensorDemand {
-						agent: agent.pose.id.clone(),
-						lidar: active,
-					});
-				}
+			if let Some(command) = agent.sensors.update(&agent.pose.id, awake) {
+				self.sim.send(command);
 			}
 		}
 		for (camera, mask) in self.cameras.iter_mut().zip(wanted) {
@@ -516,11 +514,11 @@ impl Worker {
 					id: &agent.pose.id,
 					kind: agent.pose.kind,
 					sensors: agent
-						.lidar
+						.sensors
 						.iter()
-						.map(|lidar| status::Sensor {
-							id: "lidar",
-							active: lidar.active,
+						.map(|sensor| status::Sensor {
+							id: sensor.id,
+							active: sensor.active,
 						})
 						.collect(),
 					cameras: self

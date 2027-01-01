@@ -10,6 +10,7 @@
 pub mod admission;
 pub mod bridge;
 pub mod lidar;
+mod sensors;
 pub mod sim;
 pub mod status;
 pub mod teleop;
