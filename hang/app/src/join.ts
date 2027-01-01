@@ -14,6 +14,7 @@ type State = { kind: "pending" } | { kind: "granted" } | { kind: "failed"; error
 interface JoinProps {
 	connection: Pick<Moq.Connection, "url" | "status" | "error"> & {
 		enabled?: Signal<boolean>;
+		closed?: Moq.Connection["closed"];
 		retry?: () => void;
 	};
 	tokens: Signal<readonly string[]>;
@@ -22,7 +23,7 @@ interface JoinProps {
 	wake?: Getter<number>;
 }
 
-export function redial(connection: Pick<JoinProps["connection"], "retry" | "enabled">): void {
+export function redial(connection: Pick<JoinProps["connection"], "retry" | "enabled" | "closed">): void {
 	if (connection.retry) {
 		connection.retry();
 	} else if (connection.enabled?.peek()) {
@@ -30,7 +31,9 @@ export function redial(connection: Pick<JoinProps["connection"], "retry" | "enab
 		// would coalesce the off/on pair and leave the failed URL in place.
 		const { enabled } = connection;
 		enabled.set(false);
-		void yieldNow().then(() => enabled.set(true));
+		void yieldNow().then(() => {
+			if (connection.closed?.peek() === undefined) enabled.set(true);
+		});
 	}
 }
 

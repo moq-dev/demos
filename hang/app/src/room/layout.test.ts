@@ -46,3 +46,13 @@ test("a wide stage can pull HD while even a dense display requests at most SD fo
 	expect(strip.bounds.position.x).toBeGreaterThan(main.bounds.position.x + main.bounds.size.x);
 	expect(pixels(strip, 4)).toBe(640 * 360);
 });
+
+test("degenerate aspect ratios still yield finite square slots", () => {
+	const area = new Bounds(new Vector(0, 0), new Vector(640, 480));
+	const aspects = [0, -1, Number.NaN, Number.POSITIVE_INFINITY];
+	for (const { bounds } of [...grid(area, aspects), ...stage(area, aspects, 1)]) {
+		expect(bounds.size.x).toBeGreaterThan(0);
+		expect(bounds.size.x).toBe(bounds.size.y);
+		expect(area.contains(bounds.middle())).toBe(true);
+	}
+});

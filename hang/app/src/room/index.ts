@@ -1,6 +1,6 @@
 import * as Clock from "@moq/clock";
 import type * as Moq from "@moq/net";
-import { Member, Room as MoqRoom, type Remote } from "@moq/room";
+import { Member, Room as MoqRoom, Paths, type Remote } from "@moq/room";
 import { type Dispose, Effect, Signal } from "@moq/signals";
 import type { Canvas } from "./canvas";
 import * as Demo from "./demo";
@@ -53,7 +53,10 @@ export class Room {
 			this.#signals.run((effect) => {
 				if (!shown(effect)) return;
 
+				const identity = effect.get(this.local.identity);
+				if (identity === undefined) return;
 				const path = effect.get(source.name);
+				if (path !== Paths.broadcastPath(identity, source === this.local.share ? "screen" : "camera")) return;
 				const broadcast = this.space.add(path, source, source === this.local.share);
 				effect.cleanup(() => void this.space.remove(path));
 
@@ -179,7 +182,8 @@ export class Room {
 			effect.run((effect) => {
 				const handle = effect.get(target.handle);
 				const movable = effect.get(target.movable);
-				const request = handle && movable ? effect.get(watch.location.peers.positions)?.[handle] : undefined;
+				const request =
+					handle && movable ? Peers.pending(effect.get(watch.location.peers.positions), handle) : undefined;
 				inbox.receive(request);
 			});
 		}

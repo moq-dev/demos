@@ -226,10 +226,16 @@ test("a joined room only publishes while it holds an identity", async () => {
 		await settle();
 		expect(local.core.enabled.peek()).toBe(false);
 		expect(active.peek()).toBeUndefined();
+		expect(room.space.lookup.size).toBe(0);
+		const added = spyOn(room.space, "add");
 		for (const id of ["guest/a", "guest/b"]) {
+			local.camera.location.peers.positions.set({ friend: { x: 0.25, id: "held" } });
 			local.identity.set(Moq.Path.from(id));
 			await settle();
 			expect(active.peek()).toBeDefined();
+			expect(added.mock.calls.map(([path]) => path)).toEqual([Moq.Path.from(id, "camera.hang")]);
+			added.mockClear();
+			expect(local.camera.location.peers.positions.peek()?.friend?.id).toBe("held");
 			expect(published.mock.calls.at(-1)?.[0]).toBe(Moq.Path.from(id, "camera.hang"));
 			local.identity.set(undefined);
 			await settle();

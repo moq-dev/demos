@@ -6,10 +6,10 @@ import type * as Moq from "@moq/net";
 import { Effect, type Getter, Signal } from "@moq/signals";
 import Settings from "../settings";
 import type { Broadcast } from "./broadcast";
-import { passDrags } from "./canvas";
 import { cause, evidence, grade, sent } from "./health";
 import type { HangLocalSource } from "./local";
 import { fallbackName } from "./name";
+import { passDrags } from "./pointer";
 import type { WatchBroadcast } from "./watch";
 
 // How often the HUD samples counters into its sparklines, matching MoQ's own stats overlays.

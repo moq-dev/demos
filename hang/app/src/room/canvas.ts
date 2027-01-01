@@ -21,20 +21,6 @@ export function fade(active: boolean, since: DOMHighResTimeStamp, now: DOMHighRe
 	return active ? progress : 1 - progress;
 }
 
-/** Leaving the canvas ends a drag, so let one pass beneath `el`, which otherwise takes the pointer. */
-export function passDrags(effect: Effect, el: HTMLElement) {
-	effect.event(window, "mousedown", (event) => {
-		if (event.target instanceof Node && el.contains(event.target)) return;
-		el.style.pointerEvents = "none";
-	});
-	// Opening a context menu can swallow the mouseup.
-	const restore = () => {
-		el.style.pointerEvents = "";
-	};
-	effect.event(window, "mouseup", restore);
-	effect.event(window, "contextmenu", restore);
-}
-
 /** The room's canvas, which draws the background and every tile with WebGL2. */
 export class Canvas {
 	#canvas: HTMLCanvasElement;
@@ -101,6 +87,7 @@ export class Canvas {
 			}
 		});
 
+		let lastDpr: number | undefined;
 		const resize = (entries: ResizeObserverEntry[]) => {
 			for (const entry of entries) {
 				// Get device pixel dimensions using the user's configured ratio
@@ -114,19 +101,24 @@ export class Canvas {
 				const newWidth = Math.max(1, Math.floor(width));
 				const newHeight = Math.max(1, Math.floor(height));
 
-				// Only update canvas if dimensions actually changed
-				if (this.#canvas.width === newWidth && this.#canvas.height === newHeight) {
-					return;
-				}
-
-				this.#canvas.width = newWidth;
-				this.#canvas.height = newHeight;
+				// A fresh canvas already has a 300x150 backing store but no projection.
+				const viewport = Vector.create(newWidth / dpr, newHeight / dpr);
+				const current = this.viewport.peek();
+				if (
+					this.#canvas.width === newWidth &&
+					this.#canvas.height === newHeight &&
+					lastDpr === dpr &&
+					current.x === viewport.x &&
+					current.y === viewport.y
+				)
+					continue;
+				lastDpr = dpr;
+				if (this.#canvas.width !== newWidth) this.#canvas.width = newWidth;
+				if (this.#canvas.height !== newHeight) this.#canvas.height = newHeight;
 
 				// Update WebGL viewport
 				this.context.peek()?.resize(newWidth, newHeight);
 
-				// The internal logic ignores devicePixelRatio because we automatically scale when rendering.
-				const viewport = Vector.create(newWidth / dpr, newHeight / dpr);
 				this.viewport.set(viewport);
 
 				// Update camera projection
@@ -234,6 +226,8 @@ export class Canvas {
 		const rect = this.#canvas.getBoundingClientRect();
 		const viewport = this.viewport.peek();
 
+		if (!viewport.area() || !rect.width || !rect.height) return new Vector(0, 0);
+
 		// Convert from page coordinates to canvas coordinates
 		// Account for both position offset and scaling
 		const pageX = x - rect.left;
@@ -247,9 +241,9 @@ export class Canvas {
 	}
 
 	/** Where `bounds`, in canvas coordinates, sits on the page. */
-	page(bounds: Bounds): DOMRect {
-		const rect = this.#canvas.getBoundingClientRect();
+	page(bounds: Bounds, rect = this.#canvas.getBoundingClientRect()): DOMRect {
 		const viewport = this.viewport.peek();
+		if (!viewport.area() || !rect.width || !rect.height) return new DOMRect(rect.left, rect.top, 0, 0);
 		const scaleX = rect.width / viewport.x;
 		const scaleY = rect.height / viewport.y;
 		return new DOMRect(

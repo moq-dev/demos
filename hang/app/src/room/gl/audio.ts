@@ -1,3 +1,4 @@
+import { meterLevel } from "../audio";
 import type { Broadcast } from "../broadcast";
 import audioFragSource from "./audio.frag";
 import type { Camera } from "./camera";
@@ -15,16 +16,21 @@ export class AudioRenderer {
 
 	constructor(context: GLContext) {
 		this.#tile = new TileShader(context, audioFragSource);
-		this.#u_volume = this.#tile.program.uniform("u_volume");
-		this.#u_border = this.#tile.program.uniform("u_border");
-		this.#u_color = this.#tile.program.uniform("u_color");
-		this.#u_time = this.#tile.program.uniform("u_time");
-		this.#u_finalAlpha = this.#tile.program.uniform("u_finalAlpha");
+		try {
+			this.#u_volume = this.#tile.program.uniform("u_volume");
+			this.#u_border = this.#tile.program.uniform("u_border");
+			this.#u_color = this.#tile.program.uniform("u_color");
+			this.#u_time = this.#tile.program.uniform("u_time");
+			this.#u_finalAlpha = this.#tile.program.uniform("u_finalAlpha");
+		} catch (error) {
+			this.#tile.close();
+			throw error;
+		}
 	}
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, now: DOMHighResTimeStamp) {
 		const border = broadcast.border;
-		const volume = broadcast.audio.volume;
+		const volume = meterLevel(broadcast.audio.volume);
 
 		// Expand bounds by 1.5x border to leave room for the ripple, behind all videos.
 		this.#tile.begin(broadcast, camera, maxZ, {

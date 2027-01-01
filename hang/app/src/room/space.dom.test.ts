@@ -9,6 +9,7 @@ import { Signal } from "@moq/signals";
 import Settings from "../settings";
 import { Canvas } from "./canvas";
 import { Bounds, Vector } from "./geometry";
+import { GLContext } from "./gl/context";
 import { Room } from "./index";
 import { Local } from "./local";
 import { LIVE_EXPIRY } from "./metadata";
@@ -311,6 +312,8 @@ test("a wheel over a locked tile zooms it and shows the zoom cursor", async () =
 	expect(tile.position.peek().s).toBeCloseTo(1.1);
 	wheel(100);
 	expect(document.body.style.cursor).toBe("zoom-out");
+	mouse("mouseleave");
+	expect(document.body.style.cursor).toBe("default");
 	expect(tile.position.peek().s).toBeCloseTo(1);
 });
 
@@ -483,6 +486,8 @@ test("a departing tile ignores both a pending return and new peer positions", as
 	source.location.live.window.set({ x: 0.1 });
 	await settle();
 	expect(tile.position.peek()).toMatchObject({ x: 2, y: 0 });
+	for (let i = 0; i < 60; i++) tile.step();
+	expect(tile.bounds.peek().position.x).toBeGreaterThan(canvas.viewport.peek().x);
 });
 
 test("an alias change detaches the old inbox and volume meter immediately and keeps the watch open until the fade ends", async () => {
@@ -601,7 +606,7 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 		const self = room.space.lookup.get(room.local.camera.name.peek());
 		if (!self) throw new Error("missing local camera");
 		self.audio.volume = 1;
-		bob.tile.audio.volume = 0.5;
+		bob.tile.audio.volume = 0.03;
 		frame();
 		await settle();
 		expect(focus()).toBe(alice.tile);
@@ -638,4 +643,99 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 	}
 	expect(bob.tile.slot.peek()).toBeUndefined();
 	expect(bob.tile.position.peek()).toEqual({ x: -0.3, y: 0.25, s: 2 });
+});
+
+test("only a local zoom survives both live and durable peer drags", async () => {
+	const { source } = await peer();
+	const camera = room.local.camera;
+	const target = camera.location.window;
+	target.movable.set(true);
+	target.handle.set("me");
+	target.position.set({ x: 0.1, y: 0.2, s: 1.5 });
+	await settle();
+	const self = room.space.lookup.get(camera.name.peek());
+	source.location.live.peer.set({ handle: "me", position: { x: 0.3, s: 4 } });
+	await settle();
+	expect(self?.position.peek()).toEqual({ x: 0.3, y: 0.2, s: 1.5 });
+	source.location.live.peer.set(undefined);
+	source.location.peers.positions.set({ me: { id: "move", y: 0.4, s: 0.25 } });
+	await clock.advance(LIVE_EXPIRY);
+	expect(target.position.peek()).toEqual({ x: 0.1, y: 0.4, s: 1.5 });
+	expect(self?.position.peek()).toEqual({ x: 0.1, y: 0.4, s: 1.5 });
+});
+
+test("a huge display cannot collapse neighboring tiles before or after the first resize", async () => {
+	const { tile, track } = await peer();
+	canvas.viewport.set(new Vector(0, 0));
+	const catalog = new Json.Snapshot.Producer<Catalog.Root>({ track, deltas: false });
+	catalog.update(
+		{ video: { display: { width: Catalog.u53(1e6), height: Catalog.u53(1e6) }, renditions: {} } },
+		Moq.Time.Timestamp.fromMillis(0),
+	);
+	await settle();
+	expect(tile.scale.peek()).toBeGreaterThan(0);
+	canvas.viewport.set(new Vector(1000, 1000));
+	await settle();
+	expect(tile.video.targetSize.peek()).toEqual(new Vector(1920, 1920));
+	expect(tile.scale.peek() * 128).toBeGreaterThan(30);
+	catalog.finish();
+});
+
+test("all live layers write depth before departures blend, and even a failed draw restores writes", async () => {
+	const { publisher, tile } = await peer();
+	const calls: (number | boolean)[] = [];
+	let depth = 0;
+	let writing = true;
+	let fail = false;
+	const colors: number[][] = [];
+	const alpha: number[] = [];
+	const gl = new Proxy(
+		{
+			getUniformLocation: (_: unknown, name: string) => name,
+			getAttribLocation: () => 0,
+			uniform1f: (name: string, value: number) => {
+				if (name === "u_depth") depth = value;
+				if (name === "u_finalAlpha") alpha.push(value);
+			},
+			uniform3f: (name: string, ...values: number[]) => {
+				if (name === "u_color") colors.push(values);
+			},
+			depthMask: (value: boolean) => {
+				writing = value;
+				calls.push(value);
+			},
+			drawElements: () => {
+				if (!writing && fail) throw new Error("draw failed");
+				calls.push(depth);
+			},
+		},
+		{ get: (target, key) => Reflect.get(target, key) ?? (() => ({})) },
+	) as unknown as WebGL2RenderingContext;
+	canvas.element.getContext = (() => gl) as unknown as typeof canvas.element.getContext;
+	const context = GLContext.create(canvas.element, canvas.viewport);
+	canvas.context.set(context);
+	await settle();
+	try {
+		publisher.close();
+		await settle();
+		const live = room.space.ordered.peek()[0];
+		live.audio.volume = 1;
+		tile.audio.volume = 0.125;
+		const frame = () => canvas.scene.peek()?.(150);
+		frame();
+		const layers = (z: number) => [-0.04, -0.02, 0].map((offset) => canvas.camera.zToDepth(z, tile.z.peek()) + offset);
+		expect(calls).toEqual([...layers(live.z.peek()), false, ...layers(tile.z.peek()), true]);
+		expect(alpha).toEqual([0.7, 0.5]);
+		expect(colors).toHaveLength(2);
+		for (const channel of colors.flat()) {
+			expect(channel).toBeGreaterThanOrEqual(0);
+			expect(channel).toBeLessThanOrEqual(1);
+		}
+		fail = true;
+		expect(frame).toThrow("draw failed");
+		expect(writing).toBe(true);
+	} finally {
+		canvas.context.set(undefined);
+		context?.close();
+	}
 });
