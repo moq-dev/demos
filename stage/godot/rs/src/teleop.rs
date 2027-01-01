@@ -2,7 +2,7 @@
 //! leases, so input, departures, expiry and status echoes stay ordered.
 use anyhow::{Result, ensure};
 use kio::clock::Instant;
-use moq_demos_common::{Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
+use moq_demos_common::{AcceptResult, Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -191,14 +191,15 @@ impl Agent {
 		true
 	}
 
-	pub fn apply(&mut self, agent: &str, event: Event, now: Instant) -> Option<Value> {
+	/// The messages to send the scene, in order.
+	pub fn apply(&mut self, agent: &str, event: Event, now: Instant) -> Vec<Value> {
 		match event {
 			Event::Left(viewer, reason) => {
 				if !self.lease.left(&viewer, reason) {
-					return None;
+					return Vec::new();
 				}
 				self.echo = None;
-				Some(release(agent))
+				vec![release(agent)]
 			}
 			Event::Command(viewer, action) => {
 				let key = match action.kind {
@@ -207,12 +208,19 @@ impl Agent {
 					"respawn" => LeaseCommand::Respawn,
 					_ => LeaseCommand::Motion(action.values.clone()),
 				};
-				if !self.lease.accept(&viewer, key, now) {
-					return None;
+				let AcceptResult { expired, applied } = self.lease.accept(&viewer, key, now);
+				let mut messages = Vec::new();
+				if expired {
+					self.echo = None;
+					messages.push(release(agent));
 				}
-				let message = json!({"type":"teleopCommand","agentId":agent,"kind":action.kind,"values":action.values});
-				self.echo = Some(action);
-				Some(message)
+				if applied {
+					messages.push(
+						json!({"type":"teleopCommand","agentId":agent,"kind":action.kind,"values":action.values}),
+					);
+					self.echo = Some(action);
+				}
+				messages
 			}
 		}
 	}
@@ -254,26 +262,27 @@ mod tests {
 			..viewer("one")
 		};
 		let target = controls["arm"].parse(ik, &mut 0).unwrap();
-		let message = arm.apply("arm", Event::Command(alice, target), now).unwrap();
-		assert_eq!(message["values"]["x"], 2.);
+		let messages = arm.apply("arm", Event::Command(alice, target), now);
+		assert_eq!(messages.len(), 1);
+		assert_eq!(messages[0]["values"]["x"], 2.);
 		assert_eq!(arm.status(), expect["agents"]["arm"]);
 
 		let mut parse = |value| controls["rover"].parse(value, &mut sequence).unwrap();
 		let mut send =
 			|rover: &mut Agent, value| rover.apply("rover", Event::Command(viewer("one"), parse(value)), now);
-		send(&mut rover, drive.clone()).unwrap();
-		send(&mut rover, stop).unwrap();
+		assert_eq!(send(&mut rover, drive.clone()).len(), 1);
+		assert_eq!(send(&mut rover, stop).len(), 1);
 		assert_eq!(rover.status(), expect["agents"]["rover"]);
 		let impostor = Event::Command(viewer("two"), Control::Drive.parse(reset.clone(), &mut 0).unwrap());
-		assert!(rover.apply("rover", impostor, now).is_none());
+		assert!(rover.apply("rover", impostor, now).is_empty());
 		assert!(
 			rover
 				.apply("rover", Event::Left(viewer("two"), Departure::Disconnected), now)
-				.is_none()
+				.is_empty()
 		);
 		assert_eq!(rover.status()["estopped"], true);
-		send(&mut rover, reset).unwrap();
-		send(&mut rover, respawn).unwrap();
+		assert_eq!(send(&mut rover, reset).len(), 1);
+		assert_eq!(send(&mut rover, respawn).len(), 1);
 		assert!(rover.status()["estopped"].is_null());
 		assert!(rover.expire(now.saturating_add(Duration::from_secs(1))));
 		assert_eq!(rover.status(), json!({"mode":"autonomous"}));
@@ -296,13 +305,15 @@ mod tests {
 			let action = Control::Drive.parse(drive.clone(), &mut 0).unwrap();
 			assert_eq!(action.values["linear"], 1.);
 			let now = Instant::ZERO.saturating_add(HEARTBEAT * tick);
-			rover.expire(now);
-			assert_eq!(
-				rover
-					.apply("rover", Event::Command(viewer("one"), action), now)
-					.is_some(),
-				tick < 120
-			);
+			let messages = rover.apply("rover", Event::Command(viewer("one"), action), now);
+			match tick {
+				..120 => assert_eq!(messages[0]["type"], "teleopCommand"),
+				120 => {
+					assert_eq!(messages, [release("rover")]);
+					assert_eq!(rover.status(), json!({"mode":"autonomous"}));
+				}
+				_ => assert!(messages.is_empty()),
+			}
 		}
 	}
 }

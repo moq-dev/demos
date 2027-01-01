@@ -11,6 +11,7 @@ enum Op {
 	Send(usize, Value, u64),
 	Left(usize, bool),
 	Advance(u64),
+	Expire,
 }
 
 fn command() -> impl Strategy<Value = Value> {
@@ -29,6 +30,7 @@ fn op() -> impl Strategy<Value = Op> {
 		5 => (viewer(), command(), beats).prop_map(|(viewer, command, beats)| Op::Send(viewer, command, beats)),
 		1 => (viewer(), any::<bool>()).prop_map(|(viewer, replaced)| Op::Left(viewer, replaced)),
 		2 => prop_oneof![Just(999), Just(1_000), Just(30_000), 0..1_500u64].prop_map(Op::Advance),
+		1 => Just(Op::Expire),
 	]
 }
 
@@ -65,7 +67,6 @@ impl Harness {
 		Ok(())
 	}
 
-	/// The engine loop expires every agent before it applies an event.
 	fn expire(&mut self) -> Result<(), TestCaseError> {
 		if self.rover.expire(self.now()) {
 			self.scene = Scene::default();
@@ -74,15 +75,20 @@ impl Harness {
 	}
 
 	fn send(&mut self, viewer: &Viewer, mut command: Value) -> Result<(), TestCaseError> {
-		self.expire()?;
 		self.sequence += 1;
 		command["sequence"] = self.sequence.into();
 		command["timestamps"] = json!([{"label":"sent","ts":self.now}]);
 		let action = Control::Drive.parse(command, &mut 0).unwrap();
-		let message = self
+		let piloted = self.scene.pilot.is_some();
+		let messages = self
 			.rover
 			.apply("rover", Event::Command(viewer.clone(), action), self.now());
-		if let Some(message) = message {
+		for message in messages {
+			if message == release("rover") {
+				prop_assert!(piloted, "released a free agent");
+				self.scene = Scene::default();
+				continue;
+			}
 			prop_assert!(
 				self.scene.pilot.as_ref().is_none_or(|pilot| pilot == viewer),
 				"a spoofed command reached the scene"
@@ -116,7 +122,6 @@ impl Harness {
 				Ok(())
 			}
 			Op::Left(index, replaced) => {
-				self.expire()?;
 				let reason = if replaced {
 					Departure::Replaced
 				} else {
@@ -124,8 +129,8 @@ impl Harness {
 				};
 				let viewer = viewer(index);
 				let ends = !replaced && self.scene.pilot.as_ref() == Some(&viewer);
-				let message = self.rover.apply("rover", Event::Left(viewer, reason), self.now());
-				prop_assert_eq!(message, ends.then(|| release("rover")));
+				let messages = self.rover.apply("rover", Event::Left(viewer, reason), self.now());
+				prop_assert_eq!(messages, Vec::from_iter(ends.then(|| release("rover"))));
 				if ends {
 					self.scene = Scene::default();
 				}
@@ -133,8 +138,9 @@ impl Harness {
 			}
 			Op::Advance(ms) => {
 				self.now += ms;
-				self.expire()
+				Ok(())
 			}
+			Op::Expire => self.expire(),
 		}
 	}
 }

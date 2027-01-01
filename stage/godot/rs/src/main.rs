@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use kio::clock::{self, Instant};
-use moq_demos_common::{DemandGate, ViewerFollower};
+use moq_demos_common::{DemandGate, ViewerFollower, cli};
 use moq_net::{Timescale, Timestamp, frame, track};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -34,26 +34,6 @@ struct Config {
 	quic: moq_tokio::quic::Config,
 	#[usage(flatten)]
 	log: moq_tokio::Log,
-}
-
-impl Config {
-	fn parse_args() -> Self {
-		let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-		let argv: Vec<&std::ffi::OsStr> = args.iter().skip(1).map(std::ffi::OsString::as_os_str).collect();
-		if let Some(reply) = Self::completion_request(args.get(1..).unwrap_or_default()) {
-			print!("{reply}");
-			std::process::exit(0);
-		}
-		Self::parse_from(&argv)
-			.unwrap_or_else(|err| moq_tokio::cli::answer(Self::spec(), Self::command(), &argv, err).exit())
-	}
-
-	fn check_deprecated(&self) -> Result<()> {
-		let mut deprecated = self.client.deprecated();
-		deprecated.extend(self.quic.deprecated());
-		ensure!(deprecated.is_empty(), "{deprecated}");
-		Ok(())
-	}
 }
 
 // The catalog is private until the engine commits the complete scene. Keep
@@ -335,8 +315,8 @@ async fn stream(
 				};
 				let id = viewer.id.split_once('/').context("missing agent")?.0.to_owned();
 				let agent = agents.get_mut(&id).context("unknown agent")?;
-				if let Some(command) = agent.apply(&id, event, now) {
-					write_message(&mut writer, &command).await?;
+				for message in agent.apply(&id, event, now) {
+					write_message(&mut writer, &message).await?;
 					dirty = true;
 				}
 			}
@@ -462,9 +442,14 @@ async fn run(config: Config) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-	let config = Config::parse_args();
+	let config = cli::parse(
+		Config::spec(),
+		Config::command(),
+		Config::completion_request,
+		Config::parse_from,
+	);
 	config.log.init()?;
-	config.check_deprecated()?;
+	cli::check_deprecated(&config.client, &config.quic)?;
 	tokio::select! {
 		result = run(config) => result,
 		result = tokio::signal::ctrl_c() => result.context("failed to listen for ctrl-c"),

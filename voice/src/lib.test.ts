@@ -80,12 +80,15 @@ test("tickets must match the configured project and contain a session and token"
 });
 
 test("only known refusals and complete status snapshots are accepted", () => {
-	for (const error of ["rate_limited", "challenge", "unconfigured"] as const)
+	for (const error of ["rate_limited", "challenge", "unconfigured", "unavailable"] as const)
 		expect(Voice.parseRefusal({ error })).toBe(error);
 	expect(Voice.parseRefusal({ error: "other" })).toBeUndefined();
 	expect(Voice.parseRefusal(null)).toBeUndefined();
 	const status = { active: 0, max: 4, busy: false, budget_exhausted: false, max_duration_secs: 300 };
 	expect(Voice.parseAgentStatus(status)).toEqual(status);
+	for (const max_duration_secs of [0, -1, NaN, Infinity, -Infinity]) {
+		expect(Voice.parseAgentStatus({ ...status, max_duration_secs })).toEqual(status);
+	}
 	expect(Voice.parseAgentStatus({ ...status, busy: "false" })).toBeUndefined();
 	expect(Voice.parseAgentStatus(null)).toBeUndefined();
 });

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use kio::clock::Instant;
-use moq_demos_common::{Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
+use moq_demos_common::{AcceptResult, Departure, ExclusiveLease, LeaseCommand, Viewer, ViewerHandler};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
@@ -150,17 +150,16 @@ impl Teleop {
 	}
 
 	pub fn apply(&mut self, event: Event, now: Instant) -> Vec<Command> {
-		// `accept` would expire the old lease without telling anyone.
-		let mut commands = self.expire(now);
 		match event {
 			Event::Left(viewer, reason) => {
 				if self.lease.left(&viewer, reason) {
-					commands.extend(self.hand_back());
+					self.hand_back()
+				} else {
+					Vec::new()
 				}
 			}
-			Event::Command(viewer, input) => commands.extend(self.command(&viewer, input, now)),
+			Event::Command(viewer, input) => self.command(&viewer, input, now),
 		}
-		commands
 	}
 
 	fn command(&mut self, viewer: &Viewer, input: Input, now: Instant) -> Vec<Command> {
@@ -169,8 +168,10 @@ impl Teleop {
 			Action::Respawn => LeaseCommand::Respawn,
 			Action::Release => return self.release(viewer),
 		};
-		if !self.lease.accept(viewer, command, now) {
-			return Vec::new();
+		let AcceptResult { expired, applied } = self.lease.accept(viewer, command, now);
+		let mut commands = if expired { self.hand_back() } else { Vec::new() };
+		if !applied {
+			return commands;
 		}
 		let agent = self.id.clone();
 		match input.action {
@@ -184,15 +185,16 @@ impl Teleop {
 					seq: input.seq,
 					sent_ms: input.sent_ms,
 				});
-				vec![Command::Control {
+				commands.push(Command::Control {
 					agent,
 					cmd_seq: self.cmd_seq,
 					motion,
-				}]
+				});
 			}
-			Action::Respawn => vec![Command::Respawn { agent }],
+			Action::Respawn => commands.push(Command::Respawn { agent }),
 			Action::Release => unreachable!("returned above"),
 		}
+		commands
 	}
 
 	fn release(&mut self, viewer: &Viewer) -> Vec<Command> {

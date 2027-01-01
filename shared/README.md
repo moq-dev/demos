@@ -20,9 +20,13 @@ the v1 appliance build.
 
 ## Rust helpers (`moq-demos-common`)
 
-Use [`ViewerFollower`](rs/src/viewer.rs) on a viewer prefix and [`DemandGate`](rs/src/demand.rs) on the output tracks that should wake a producer. For exclusive control, scope the follower to one agent, key [`ExclusiveLease`](rs/src/lease.rs) by the resolved viewer, and call `expire` on simulation ticks. Pass only sanitized motion values to `Motion`. Exclude timestamps and sequence numbers so heartbeats cannot prevent idle handback.
+Use [`ViewerFollower`](rs/src/viewer.rs) on a viewer prefix and [`DemandGate`](rs/src/demand.rs) on the output tracks that should wake a producer. For exclusive control, scope the follower to one agent, key [`ExclusiveLease`](rs/src/lease.rs) by the resolved viewer, and call `expire` on simulation ticks. `accept` also expires a lapsed lease, so when its `AcceptResult` reports `expired`, release the agent before forwarding the command, which was only accepted if `applied`. Motion during an emergency stop feeds the watchdog but never postpones idle handback. Pass only sanitized motion values to `Motion`. Exclude timestamps and sequence numbers so heartbeats cannot prevent idle handback.
+
+`max_viewers` bounds concurrent reads. A viewer whose `read` returns gives up its slot, even while still announced, and queues again once another publisher takes over its path.
 
 Lease readers should read the `control` track in order with `moq_json::snapshot::Consumer::next` and `Config.delay` set to 250 ms, matching the publisher's maximum age. Reading only the latest snapshot can skip a one-shot command followed closely by a heartbeat.
+
+Binaries that flatten moq-tokio's client config start with [`cli::parse`](rs/src/cli.rs), then refuse released flag spellings with `cli::check_deprecated`.
 
 Run `cargo test -p moq-demos-common` to check the crate.
 

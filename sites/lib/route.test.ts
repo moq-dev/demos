@@ -12,3 +12,15 @@ test("explicit legacy links preserve credentials and relay selection", () => {
 		"/demo/bbb.hang?jwt=token&source=camera",
 	);
 });
+
+test("legacy redirects require valid segments and ignore extra name slashes", () => {
+	for (const query of [
+		"project=..&name=x",
+		"project=a%2Fb&name=x",
+		"project=a&name=///",
+		"project=a&name=x/%2e%2e/y",
+	]) {
+		expect(redirect(new URL(`https://moq.watch/?${query}`))).toBeUndefined();
+	}
+	expect(redirect(new URL("https://moq.watch/?project=a&name=/x//y/"))).toBe("/a/x/y");
+});

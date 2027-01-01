@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use gpu_bridge::{Device, Hardware};
+use moq_demos_common::cli;
 use moq_fleet_worker::{video, worker};
 
 #[derive(usage_rs::Cli, Clone)]
@@ -34,26 +35,6 @@ struct Config {
 	quic: moq_tokio::quic::Config,
 	#[usage(flatten)]
 	log: moq_tokio::Log,
-}
-
-impl Config {
-	fn parse_args() -> Self {
-		let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-		let argv: Vec<&std::ffi::OsStr> = args.iter().skip(1).map(std::ffi::OsString::as_os_str).collect();
-		if let Some(reply) = Self::completion_request(args.get(1..).unwrap_or_default()) {
-			print!("{reply}");
-			std::process::exit(0);
-		}
-		Self::parse_from(&argv)
-			.unwrap_or_else(|err| moq_tokio::cli::answer(Self::spec(), Self::command(), &argv, err).exit())
-	}
-
-	fn check_deprecated(&self) -> Result<()> {
-		let mut deprecated = self.client.deprecated();
-		deprecated.extend(self.quic.deprecated());
-		anyhow::ensure!(deprecated.is_empty(), "{deprecated}");
-		Ok(())
-	}
 }
 
 fn socket(path: Option<PathBuf>, name: &str) -> PathBuf {
@@ -107,9 +88,14 @@ async fn run(config: Config) -> Result<()> {
 }
 
 pub async fn main() -> Result<()> {
-	let config = Config::parse_args();
+	let config = cli::parse(
+		Config::spec(),
+		Config::command(),
+		Config::completion_request,
+		Config::parse_from,
+	);
 	config.log.init()?;
-	config.check_deprecated()?;
+	cli::check_deprecated(&config.client, &config.quic)?;
 	tokio::select! {
 		result = run(config) => result,
 		result = tokio::signal::ctrl_c() => result.context("failed to listen for ctrl-c"),

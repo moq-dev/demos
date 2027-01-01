@@ -26,14 +26,20 @@ const bindings: Env = {
 // The private scalar itself, not just its JWK: a parser error could quote either.
 const SECRETS = [bindings.VOICE_KEY as string, (key as unknown as { d: string }).d, TURNSTILE, CANARY];
 
+type Failure = "network" | "non-json" | "sign" | number;
+
 /** Runs `request` against a Turnstile answering `verdict`, returning everything it exposed and did. */
-async function observe(request: Request, env: Env, verdict: unknown) {
+async function observe(request: Request, env: Env, verdict: unknown, failure?: Failure) {
 	using error = spyOn(console, "error").mockImplementation(() => {});
 	using warn = spyOn(console, "warn").mockImplementation(() => {});
 	using log = spyOn(console, "log").mockImplementation(() => {});
 	using sign = spyOn(crypto.subtle, "sign");
-	using verify = spyOn(globalThis, "fetch").mockImplementation((async () =>
-		Response.json(verdict)) as unknown as typeof fetch);
+	if (failure === "sign") sign.mockRejectedValueOnce(new Error(CANARY));
+	using verify = spyOn(globalThis, "fetch").mockImplementation((async () => {
+		if (failure === "network") throw new Error(CANARY);
+		if (failure === "non-json") return new Response(CANARY);
+		return Response.json(verdict, { status: typeof failure === "number" ? failure : 200 });
+	}) as unknown as typeof fetch);
 	const response = await worker.fetch(request, env);
 	const body = await response.text();
 	const headers = JSON.stringify([...response.headers]);
@@ -63,6 +69,7 @@ const path = fc.oneof(
 const challenge = fc.oneof(
 	{ weight: 6, arbitrary: fc.constant(PASS as unknown) },
 	{ weight: 3, arbitrary: fc.anything() },
+	{ weight: 1, arbitrary: fc.constantFrom(" ", "\n\t", "  \u00a0") },
 	{ weight: 1, arbitrary: fc.integer({ min: 2040, max: 9000 }).map((length) => "x".repeat(length)) },
 );
 const body = fc.oneof(
@@ -92,7 +99,7 @@ function challengeOf(body: string): string | undefined {
 		return undefined;
 	}
 	const challenge = (value as { challenge?: unknown } | null)?.challenge;
-	return typeof challenge === "string" && challenge && challenge.length <= 2048 ? challenge : undefined;
+	return typeof challenge === "string" && challenge.length <= 2048 ? challenge.trim() || undefined : undefined;
 }
 
 test("a hostile request mints one fresh call after Turnstile, or not at all", async () => {
@@ -113,6 +120,7 @@ test("a hostile request mints one fresh call after Turnstile, or not at all", as
 				expect([answer, signed, verified]).toEqual(["the site", 0, 0]);
 				return;
 			}
+			expect(response.headers.get("Cache-Control")).toBe("no-store");
 			const status =
 				method !== "POST"
 					? 405
@@ -139,7 +147,6 @@ test("a hostile request mints one fresh call after Turnstile, or not at all", as
 			}
 			seen.minted++;
 			expect([response.status, signed]).toEqual([200, 1]);
-			expect(response.headers.get("Cache-Control")).toBe("no-store");
 			const ticket = Voice.parseTicket(JSON.parse(answer), PROJECT);
 			const claims = await Auth.Key.verify(Auth.Key.public(key), ticket.token);
 			expect(claims.root).toBe(PROJECT);
@@ -187,6 +194,34 @@ test("a broken binding fails closed without quoting itself", async () => {
 				hostname: "moq.dev",
 			});
 			expect([response.status, signed, verified]).toEqual([503, 0, 0]);
+			for (const secret of SECRETS) expect(exposed).not.toContain(secret);
+		}),
+	);
+});
+
+test("Turnstile and signing failures never return a token or expose upstream diagnostics", async () => {
+	const failure = fc.oneof(
+		fc.integer({ min: 400, max: 599 }),
+		fc.constantFrom("network" as const, "non-json" as const, "sign" as const),
+	);
+	await fc.assert(
+		fc.asyncProperty(failure, async (mode) => {
+			const request = new Request("https://moq.dev/voice/token", {
+				method: "POST",
+				headers: { "CF-Connecting-IP": "203.0.113.7", "Content-Type": "application/json" },
+				body: JSON.stringify({ challenge: PASS }),
+			});
+			const { response, body, exposed, signed, verified } = await observe(
+				request,
+				bindings,
+				{ success: true, hostname: "moq.dev", detail: CANARY },
+				mode,
+			);
+			expect(verified).toBe(1);
+			expect(signed).toBe(mode === "sign" ? 1 : 0);
+			expect(response.status).toBe(mode === "sign" ? 503 : 502);
+			expect(response.headers.get("Cache-Control")).toBe("no-store");
+			expect(JSON.parse(body)).toEqual({ error: mode === "sign" ? "unconfigured" : "unavailable" });
 			for (const secret of SECRETS) expect(exposed).not.toContain(secret);
 		}),
 	);

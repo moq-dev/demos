@@ -3,6 +3,7 @@ import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import wire from "../../wire.json";
 import { Game, nativeDimensions } from "./game.ts";
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
@@ -96,7 +97,7 @@ test.each(["fails the schema", "errors"] as const)("status ends when the value %
 	});
 
 	try {
-		const valid = { buttons: ["a"], latency: { abc123: [{ label: "input", ms: 42 }] } };
+		const valid = wire.status;
 		publish(valid);
 		await settle(30);
 		expect(game.status.peek()).toEqual(valid);
@@ -177,7 +178,7 @@ test("input publishes a command broadcast until the idle timer or deactivation c
 		expect(second).toBeDefined();
 		expect(second).not.toBe(first);
 		const again = await commands(origin, second as string);
-		expect((await again.next())?.value).toEqual({ type: "reset", timestamps: [], seq: 3 });
+		expect((await again.next())?.value).toEqual(wire.commands.reset);
 
 		// A repeated reset is its own command, not an unchanged value the producer skips.
 		game.sendCommand({ type: "reset" });
@@ -349,15 +350,14 @@ test("a command names the picked controller only where there is a choice", async
 		game.selectController(1);
 		await settle();
 		const reader = await commands(origin, game.viewerId.peek() as string);
-		const buttons = { type: "buttons", buttons: ["a"], timestamps: [] };
-		expect((await reader.next())?.value).toEqual({ ...buttons, controller: 1, seq: 1 });
+		expect((await reader.next())?.value).toEqual(wire.commands.multi);
 
 		// The game restarts with a single controller.
 		game.status.set({ buttons: [], latency: {} });
 		await settle();
 		expect(game.controller.peek()).toBe(0);
 		game.sendButtons();
-		expect((await reader.next())?.value).toEqual({ ...buttons, seq: 2 });
+		expect((await reader.next())?.value).toEqual(wire.commands.single);
 
 		game.status.set({ buttons: [], latency: {}, controllers: 1e9 });
 		await settle();

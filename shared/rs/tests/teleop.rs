@@ -1,13 +1,20 @@
 use std::time::Duration;
 
 use kio::clock::Instant;
-use moq_demos_common::{Departure, ExclusiveLease, LeaseCommand::*, Viewer, ViewerFollower, ViewerHandler};
+use moq_demos_common::{
+	AcceptResult, Departure, ExclusiveLease, LeaseCommand::*, Viewer, ViewerFollower, ViewerHandler,
+};
 use moq_net::{broadcast, origin};
 use tokio::sync::mpsc;
 
 fn at(ms: u64) -> Instant {
 	Instant::ZERO.saturating_add(Duration::from_millis(ms))
 }
+
+const REFUSED: AcceptResult = AcceptResult {
+	expired: false,
+	applied: false,
+};
 
 fn pilot(id: &str, identity: &str) -> Viewer {
 	Viewer {
@@ -20,11 +27,11 @@ fn pilot(id: &str, identity: &str) -> Viewer {
 fn both_halves_of_the_lease_key_must_match() {
 	let owner = pilot("alice", "owner");
 	let mut lease = ExclusiveLease::default();
-	assert!(lease.accept(&owner, Motion(1), at(0)));
-	assert!(lease.accept(&owner, Estop, at(250)));
+	assert!(lease.accept(&owner, Motion(1), at(0)).applied);
+	assert!(lease.accept(&owner, Estop, at(250)).applied);
 	for other in [pilot("alice", "other"), pilot("bob", "owner")] {
 		for command in [Motion(2), ResetEstop, Respawn, Estop] {
-			assert!(!lease.accept(&other, command, at(999)));
+			assert!(!lease.accept(&other, command, at(999)).applied);
 		}
 		assert!(!lease.release(&other));
 	}
@@ -34,7 +41,7 @@ fn both_halves_of_the_lease_key_must_match() {
 	assert_eq!(lease.pilot(), None);
 	assert!(!lease.estopped());
 	let replacement = pilot("alice", "other");
-	assert!(lease.accept(&replacement, Motion(1), at(1250)));
+	assert!(lease.accept(&replacement, Motion(1), at(1250)).applied);
 	assert!(!lease.release(&owner));
 	assert_eq!(lease.pilot(), Some(&replacement));
 }
@@ -44,13 +51,13 @@ fn stop_is_latched_until_reset_respawn_or_release() {
 	let owner = pilot("alice", "owner");
 	let mut lease = ExclusiveLease::default();
 	for command in [ResetEstop, Respawn] {
-		assert!(lease.accept(&owner, Estop, at(0)));
-		assert!(!lease.accept(&owner, Motion(1), at(0)));
+		assert!(lease.accept(&owner, Estop, at(0)).applied);
+		assert!(!lease.accept(&owner, Motion(1), at(0)).applied);
 		assert!(lease.estopped());
-		assert!(lease.accept(&owner, command, at(0)));
+		assert!(lease.accept(&owner, command, at(0)).applied);
 		assert!(!lease.estopped());
 	}
-	assert!(lease.accept(&owner, Estop, at(0)));
+	assert!(lease.accept(&owner, Estop, at(0)).applied);
 	assert!(lease.release(&owner));
 	assert!(!lease.estopped());
 	assert!(!lease.release(&owner));
@@ -61,12 +68,12 @@ fn only_a_changed_command_restarts_idle() {
 	let mut lease = ExclusiveLease::default();
 	let owner = pilot("alice", "owner");
 	for t in (0..31_000).step_by(250) {
-		assert!(lease.accept(&owner, Motion(t >= 1000), at(t)));
+		assert!(lease.accept(&owner, Motion(t >= 1000), at(t)).applied);
 	}
-	assert!(!lease.accept(&owner, Motion(true), at(31_000)));
+	assert!(!lease.accept(&owner, Motion(true), at(31_000)).applied);
 	assert_eq!(lease.pilot(), None);
-	assert!(!lease.accept(&owner, Motion(true), at(31_250)));
-	assert!(lease.accept(&owner, Motion(false), at(31_500)));
+	assert!(!lease.accept(&owner, Motion(true), at(31_250)).applied);
+	assert!(lease.accept(&owner, Motion(false), at(31_500)).applied);
 }
 
 #[test]
@@ -74,34 +81,44 @@ fn idle_stop_clears_and_another_pilot_can_take_over() {
 	let mut lease = ExclusiveLease::<()>::new(Duration::from_millis(500), Duration::from_millis(750));
 	let owner = pilot("alice", "owner");
 	for t in [0, 250, 500] {
-		assert!(lease.accept(&owner, Estop, at(t)));
+		assert!(lease.accept(&owner, Estop, at(t)).applied);
 	}
 	assert!(lease.expire(at(750)));
 	assert!(!lease.estopped());
-	assert!(lease.accept(&pilot("bob", "other"), Motion(()), at(750)));
+	assert!(lease.accept(&pilot("bob", "other"), Motion(()), at(750)).applied);
 	assert!(lease.expire(at(1250)));
 }
 
 #[test]
-fn motion_while_stopped_counts_as_activity_but_cannot_resume_the_agent() {
+fn motion_while_stopped_feeds_the_watchdog_but_is_not_activity() {
 	let mut lease = ExclusiveLease::default();
 	let owner = pilot("alice", "owner");
-	assert!(lease.accept(&owner, Estop, at(0)));
-	for t in (250..=31_000).step_by(250) {
-		assert!(!lease.accept(&owner, Motion(t), at(t)));
+	assert!(lease.accept(&owner, Estop, at(0)).applied);
+	for t in (250..30_000).step_by(250) {
+		assert_eq!(lease.accept(&owner, Motion(t), at(t)), REFUSED);
 		assert!(lease.estopped());
 	}
-	for t in (31_250..=61_250).step_by(250) {
-		assert!(!lease.accept(&owner, Motion(31_000), at(t)));
-	}
+	// The deadline is thirty seconds from the stop, however much the ignored motion changed.
+	let last = Motion(29_750);
+	assert_eq!(
+		lease.accept(&owner, last, at(30_000)),
+		AcceptResult {
+			expired: true,
+			applied: false
+		}
+	);
 	assert_eq!(lease.pilot(), None);
 	assert!(!lease.estopped());
+	for t in (30_250..=60_000).step_by(250) {
+		assert_eq!(lease.accept(&owner, Motion(29_750), at(t)), REFUSED);
+		assert_eq!(lease.accept(&owner, Estop, at(t)), REFUSED);
+	}
 
 	let other = pilot("bob", "other");
-	assert!(lease.accept(&other, Motion(1), at(62_000)));
+	assert!(lease.accept(&other, Motion(1), at(62_000)).applied);
 	assert!(lease.release(&other));
-	assert!(!lease.accept(&owner, Motion(31_000), at(62_250)));
-	assert!(lease.accept(&owner, Motion(0), at(62_500)));
+	assert_eq!(lease.accept(&owner, Motion(29_750), at(62_250)), REFUSED);
+	assert!(lease.accept(&owner, Motion(0), at(62_500)).applied);
 }
 
 #[derive(Debug, PartialEq)]
@@ -159,18 +176,18 @@ async fn replacing_a_live_path_drops_then_releases_the_old_run_before_reading_th
 	assert_eq!(rx.recv().await, Some(Event::Left(first.clone(), Departure::Replaced)));
 	assert_eq!(rx.recv().await, Some(Event::Started(second.clone())));
 	let mut lease = ExclusiveLease::default();
-	assert!(lease.accept(&first, Motion(1), at(0)));
+	assert!(lease.accept(&first, Motion(1), at(0)).applied);
 	assert!(!lease.left(&first, Departure::Replaced));
-	assert!(!lease.accept(&second, Motion(2), at(250)));
-	assert!(lease.accept(&second, Motion(2), at(1000)));
+	assert!(!lease.accept(&second, Motion(2), at(250)).applied);
+	assert!(lease.accept(&second, Motion(2), at(1000)).applied);
 	// With both routes still advertised, withdrawing the winner restores the first.
 	new.withdraw();
 	assert_eq!(rx.recv().await, Some(Event::Dropped(second.clone())));
 	assert_eq!(rx.recv().await, Some(Event::Left(second.clone(), Departure::Replaced)));
 	assert_eq!(rx.recv().await, Some(Event::Started(first.clone())));
 	assert!(!lease.left(&second, Departure::Replaced));
-	assert!(!lease.accept(&first, Motion(1), at(1250)));
-	assert!(lease.accept(&first, Motion(1), at(2000)));
+	assert!(!lease.accept(&first, Motion(1), at(1250)).applied);
+	assert!(lease.accept(&first, Motion(1), at(2000)).applied);
 
 	old.withdraw();
 	assert_eq!(rx.recv().await, Some(Event::Dropped(first.clone())));
