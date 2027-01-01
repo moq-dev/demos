@@ -246,6 +246,9 @@ handbacks and status echoes with the web schema and a TypeScript reference model
 Search further with `just fuzz-wire 20000 7`, giving the
 cases per property and the seed.
 
+Run `just stage-mujoco-test` to include the native workcell and MoQ demand
+tests. It installs the worker dependencies in an isolated environment.
+
 To match to the last bit, normalize once in float64 as `q / sqrt(x*x + y*y + z*z + w*w)`,
 adding left to right. For a nonzero finite quaternion whose squared length
 rounds to zero or infinity, first scale all components by `2^768` or `2^-768`,

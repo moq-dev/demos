@@ -110,15 +110,13 @@ class Publisher:
         tracks = (self.state_demand, self.status_demand)
         return (*tracks, self.wrist.demand) if self.wrist else tracks
 
-    def wanted(self) -> bool:
-        return any(demand.wanted() for demand in self.demands())
-
-    def tick(self, now: float) -> None:
+    def tick(self, now: float, *, watching: bool | None = None) -> None:
         import moq  # type: ignore[import-not-found]
 
         for lease in self.leases.values():
             lease.expire(now)
-        watching = self.wanted()
+        if watching is None:
+            watching = any(demand.wanted() for demand in self.demands())
         if watching:
             stamp = self.catalog.now()
             us = stamp.to_timedelta() // timedelta(microseconds=1)

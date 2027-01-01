@@ -165,21 +165,27 @@ async def run(args: argparse.Namespace) -> None:
 
 
 async def publish_loop(publisher: Publisher) -> None:
+    # Only park on a transition the watcher observed. A separate wanted()
+    # sample could catch a brief disconnect that wanted_changed() coalesces.
+    wanted: set[int] = set()
+
+    async def watch(index: int, demand: Any) -> None:
+        while True:
+            if await demand.wanted_changed():
+                wanted.add(index)
+                publisher.wake.set()
+            else:
+                wanted.discard(index)
+
     async with asyncio.TaskGroup() as tasks:
-
-        async def watch(demand: Any) -> None:
-            while True:
-                if await demand.wanted_changed():
-                    publisher.wake.set()
-
-        for demand in publisher.demands():
-            tasks.create_task(watch(demand))
+        for index, demand in enumerate(publisher.demands()):
+            tasks.create_task(watch(index, demand))
         deadline = time.monotonic()
         while True:
-            publisher.tick(time.monotonic())
-            if publisher.group is None:
+            publisher.tick(time.monotonic(), watching=bool(wanted))
+            if not wanted:
                 # Keep deadlines live for control-only pilots without ticking physics.
-                while not publisher.wanted():
+                while not wanted:
                     publisher.wake.clear()
                     now = time.monotonic()
                     for lease in publisher.leases.values():
