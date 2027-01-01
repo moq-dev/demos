@@ -1,0 +1,28 @@
+{
+	// Check the configuration file schema, the main reason why we're not using TOML.
+	"$schema": "https://unpkg.com/wrangler@4.173.1/config-schema.json",
+
+	// demo.moq.dev is only static files, so there is no Worker script.
+	"name": "moq-demo-local",
+	"compatibility_date": "2025-08-13",
+	"account_id": "dd618f5dbd5da77b8296f1613c301f5c",
+	"workers_dev": false,
+	// The Deploy Gallery workflow smokes each version through its own URL before any visitor gets it.
+	"preview_urls": true,
+
+	"assets": {
+		"directory": "./dist",
+		"not_found_handling": "404-page"
+	},
+
+	"env": {
+		// The staging relay carries no demos, so there is only production.
+		"live": {
+			"name": "moq-demo",
+			"route": {
+				"pattern": "demo.moq.dev",
+				"custom_domain": true
+			}
+		}
+	}
+}

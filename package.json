@@ -9,6 +9,7 @@
 		"world/web",
 		"pointcloud/web",
 		"fleet/web",
+		"gallery",
 		"stage/web",
 		"hang/app",
 		"sites",

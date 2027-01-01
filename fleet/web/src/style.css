@@ -52,6 +52,8 @@
 .fleet-pov {
 	position: relative;
 	min-width: 0;
+	/* As tall as the picture, not the cards beside it, so the HUD sits on the picture. */
+	align-self: start;
 }
 canvas {
 	display: block;
@@ -85,6 +87,26 @@ canvas:focus {
 }
 button {
 	font: inherit;
+}
+.fleet-actions button,
+.fleet-switcher button {
+	padding: 0.35rem 0.7rem;
+	border: 1px solid var(--_line-strong);
+	border-radius: 0.5rem;
+	background: var(--_scrim);
+	color: var(--_ink);
+	font-size: 0.85rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+.fleet-actions button:hover:enabled,
+.fleet-switcher button:hover {
+	border-color: var(--_accent);
+	color: var(--_accent-ink);
+}
+.fleet-actions button:disabled {
+	color: var(--_ink-3);
+	cursor: default;
 }
 .fleet-touch {
 	display: none;
