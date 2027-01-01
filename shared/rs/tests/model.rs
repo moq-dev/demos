@@ -335,6 +335,28 @@ fn watch() -> impl Strategy<Value = Watch> {
 	]
 }
 
+/// A producer's track, or one still reserved, which can end with a reason of its own.
+enum Track {
+	Live(moq_net::track::Producer),
+	Reserved(moq_net::track::Request),
+}
+
+impl Track {
+	fn demand(&self) -> moq_net::track::Demand {
+		match self {
+			Self::Live(track) => track.demand(),
+			Self::Reserved(track) => track.demand(),
+		}
+	}
+
+	fn close(self) {
+		match self {
+			Self::Live(track) => drop(track),
+			Self::Reserved(track) => track.reject(moq_net::Error::Closed),
+		}
+	}
+}
+
 proptest! {
 	#![proptest_config(config(512))]
 
@@ -384,11 +406,19 @@ proptest! {
 
 	#[test]
 	fn gate_matches_its_tracks(
-		count in 0..4usize,
+		reserved in prop::collection::vec(any::<bool>(), 0..4),
 		ops in prop::collection::vec(watch(), 1..60),
 	) {
 		let broadcast = moq_net::broadcast::Info::new().produce();
-		let mut tracks: Vec<_> = (0..count).map(|i| Some(broadcast.create_track(format!("{i}"), None).unwrap())).collect();
+		let consumer = broadcast.consume();
+		let mut tracks: Vec<_> = reserved.iter().enumerate().map(|(i, reserved)| {
+			let name = format!("{i}");
+			Some(if *reserved {
+				Track::Reserved(broadcast.reserve_track(name).unwrap())
+			} else {
+				Track::Live(broadcast.create_track(name, None).unwrap())
+			})
+		}).collect();
 		let mut gate = DemandGate::new(tracks.iter().flatten().map(|track| track.demand()));
 		let mut watchers: Vec<Vec<_>> = tracks.iter().map(|_| Vec::new()).collect();
 		let woken = Arc::new(Woken::default());
@@ -401,32 +431,31 @@ proptest! {
 			let mut parked = false;
 			loop {
 				// The first track that is closed or watched decides. With no tracks, nothing ever does.
-				let expected = tracks.iter().zip(&watchers).find_map(|(track, watchers)| match track {
-					None => Some(false),
-					Some(_) => (!watchers.is_empty()).then_some(true),
+				let expected = tracks.iter().zip(&reserved).zip(&watchers).find_map(|((track, reserved), watchers)| match track {
+					None => Some(if *reserved { "closed" } else { "dropped" }),
+					Some(_) => (!watchers.is_empty()).then_some("watched"),
 				});
 				if parked && expected.is_some() {
 					prop_assert!(woken.0.load(Ordering::Acquire), "a join or close did not wake the parked gate");
 				}
 				woken.0.store(false, Ordering::Release);
 				let polled = match wait.as_mut().poll(&mut context) {
-					Poll::Ready(Ok(())) => Some(true),
-					Poll::Ready(Err(err)) => {
-						prop_assert!(matches!(err, moq_net::Error::Dropped), "{err}");
-						Some(false)
-					}
+					Poll::Ready(Ok(())) => Some("watched"),
+					Poll::Ready(Err(moq_net::Error::Closed)) => Some("closed"),
+					Poll::Ready(Err(moq_net::Error::Dropped)) => Some("dropped"),
+					Poll::Ready(Err(err)) => return Err(TestCaseError::fail(format!("{err}"))),
 					Poll::Pending => None,
 				};
 				prop_assert_eq!(polled, expected);
 				parked = expected.is_none();
 				let Some(op) = ops.next() else { break 'wait };
 				match op {
-					Watch::Join(track) => if let Some(Some(producer)) = tracks.get(track) {
-						watchers[track].push(producer.subscribe(None));
+					Watch::Join(track) => if let Some(Some(_)) = tracks.get(track) {
+						watchers[track].push(consumer.track(&format!("{track}")).unwrap().subscribe(None));
 					},
 					Watch::Leave(track) => drop(watchers.get_mut(track).and_then(Vec::pop)),
-					Watch::Close(track) => if let Some(producer) = tracks.get_mut(track).and_then(Option::take) {
-						drop(producer);
+					Watch::Close(track) => if let Some(track) = tracks.get_mut(track).and_then(Option::take) {
+						track.close();
 					},
 					Watch::Restart => continue 'wait,
 				}
