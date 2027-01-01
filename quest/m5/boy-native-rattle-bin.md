@@ -33,7 +33,6 @@ Verification when executing:
 
 ## Required
 
-- [Rewrite MoQ Boy game-loop, input, vote, and status cores in native Rattle](/quest/m5/boy-rattle-core.md) - provides `rattle/boy_core`
 - [Port shared DemandGate and CLI/env startup helpers to native Rattle](/quest/m5/demos-runtime-rattle-helpers.md) - provides shared `DemandGate` and CLI/env validation
 
 ## Related

@@ -192,13 +192,11 @@ async fn run_emulator(
 		loop {
 			let skipped = frames.tick().await;
 			playback.update(&mut video, &mut audio);
-			let playing = video.active() || audio.active();
+			let playing = boy_core::playing(video, audio);
 			if !playing {
 				inputs.park();
 				emu.park();
 				status.update_buttons(&emu);
-				status.latency.clear();
-				status.echoes.clear();
 				status.reset = None;
 				status_publisher.publish(&status);
 			}
@@ -212,8 +210,7 @@ async fn run_emulator(
 						tracing::warn!(error = %e, "audio discontinuity failed");
 					}
 				}
-				Track::Start => audio_encoder.reanchor(),
-				Track::Playing if skipped => audio_encoder.reanchor(),
+				_ if boy_core::reanchor(audio, skipped) => audio_encoder.reanchor(),
 				_ => {}
 			}
 			if !playing {

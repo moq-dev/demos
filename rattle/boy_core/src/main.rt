@@ -1,0 +1,14 @@
+//! Pure, frame-at-a-time transitions. Clocks, JSON, the two consoles and the
+//! media tracks stay with the host. Durations cross the boundary in nanoseconds.
+#![total]
+#![never_panics]
+
+pub mod anarchy;
+pub mod input;
+pub mod playback;
+pub mod stats;
+pub mod status;
+
+fn main() -> u8 {
+    0
+}

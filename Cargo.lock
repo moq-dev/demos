@@ -235,6 +235,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "boy_core"
+version = "0.1.0"
+
+[[package]]
 name = "boytacean"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1849,6 +1853,7 @@ name = "moq-boy"
 version = "0.5.12"
 dependencies = [
  "anyhow",
+ "boy_core",
  "boytacean",
  "bytes",
  "hang",

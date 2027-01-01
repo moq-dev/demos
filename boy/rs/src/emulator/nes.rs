@@ -1,6 +1,5 @@
 //! The NES core, wrapping `tetanes-core`.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -9,7 +8,7 @@ use tetanes_core::control_deck::{Config, ControlDeck, RamState};
 use tetanes_core::input::{FourPlayer, JoypadBtn, Player};
 use tetanes_core::video::VideoFilter;
 
-use super::{Button, Core};
+use super::{Button, Core, Held};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 240;
@@ -132,13 +131,13 @@ impl Core for NesCore {
 		samples
 	}
 
-	fn set_buttons(&mut self, controller: u8, held: &BTreeSet<Button>) {
+	fn set_buttons(&mut self, controller: u8, held: Held) {
 		let Some(&player) = PLAYERS.get(usize::from(controller)) else {
 			return;
 		};
 		let joypad = self.deck.joypad_mut(player);
 		for button in Button::ALL {
-			joypad.set_button(button.to_joypad(), held.contains(&button));
+			joypad.set_button(button.to_joypad(), held.contains(button));
 		}
 	}
 }
@@ -228,7 +227,7 @@ mod tests {
 	fn a_controller_reaches_only_its_own_port() {
 		let mut core = NesCore::new(rom(false), Some(4)).unwrap();
 		let mut run = |controller: u8, held: &[Button]| {
-			core.set_buttons(controller, &held.iter().copied().collect());
+			core.set_buttons(controller, held.iter().copied().collect());
 			for _ in 0..5 {
 				core.tick().unwrap();
 			}
@@ -247,7 +246,7 @@ mod tests {
 	#[test]
 	fn opposite_directions_are_both_held() {
 		let mut core = NesCore::new(rom(false), None).unwrap();
-		core.set_buttons(0, &[Button::Left, Button::Right].into());
+		core.set_buttons(0, [Button::Left, Button::Right].into_iter().collect());
 		let joypad = core.deck.joypad(Player::One);
 		assert!(joypad.button(JoypadBtn::Left.into()) && joypad.button(JoypadBtn::Right.into()));
 	}

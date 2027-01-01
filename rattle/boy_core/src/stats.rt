@@ -1,0 +1,73 @@
+//! One clock sample covers emulation and whichever tracks were active.
+//! Pauses advance wall time but the first resumed tick starts a new interval.
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Drop)]
+pub struct Stats {
+    start: u64,
+    last: u64,
+    emulation: u64,
+    video: u64,
+    audio: u64,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Report {
+    pub video_secs: u64,
+    pub audio_secs: u64,
+    pub emulation_secs: u64,
+    pub wall_secs: u64,
+}
+
+fn secs(ns: u64) -> u64 {
+    MaybeNan::new(Duration::from_nanos(ns).as_secs_f64())
+        .round()
+        .cast()
+}
+
+impl Stats {
+    pub fn new(now: u64) -> Stats {
+        Stats {
+            start: now,
+            last: now,
+            emulation: 0,
+            video: 0,
+            audio: 0,
+        }
+    }
+
+    pub fn resume(&mut self, now: u64)
+        ensures { self.new ≡ record self.old { last = now } }
+    {
+        self.last = now;
+    }
+
+    pub fn frame(&mut self, now: u64, video: bool, audio: bool)
+        ensures { self.new.last ≡ now }
+        ensures emulation { self.new.emulation ≡ specs.add_time self.old.emulation self.old.last now true }
+        ensures video { self.new.video ≡ specs.add_time self.old.video self.old.last now video }
+        ensures audio { self.new.audio ≡ specs.add_time self.old.audio self.old.last now audio }
+        ensures wall { self.new.start ≡ self.old.start }
+    {
+        let delta = now.saturating_sub(self.last);
+        self.last = now;
+        self.emulation = self.emulation.saturating_add(delta);
+        if video {
+            self.video = self.video.saturating_add(delta);
+        }
+        if audio {
+            self.audio = self.audio.saturating_add(delta);
+        }
+    }
+
+    pub fn report(self, now: u64) -> Report {
+        Report {
+            video_secs: secs(self.video),
+            audio_secs: secs(self.audio),
+            emulation_secs: secs(self.emulation),
+            wall_secs: secs(now.saturating_sub(self.start)),
+        }
+    }
+}
