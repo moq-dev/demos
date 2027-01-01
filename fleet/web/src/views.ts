@@ -202,7 +202,6 @@ export class PovView {
 				inner.get(controller.message),
 				rendition.toUpperCase(),
 				`video latency ${inner.get(latency)}`,
-
 				status?.capacity.degraded && "encoder capacity degraded",
 			]
 				.filter(Boolean)

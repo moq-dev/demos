@@ -3,8 +3,10 @@ import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import { z } from "zod/mini";
 import wire from "../../wire.json";
 import { Game, nativeDimensions } from "./game.ts";
+import { GameStatusSchema } from "./schemas.ts";
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 async function settle(times = 5): Promise<void> {
@@ -413,7 +415,11 @@ test("button RTT needs our own echo and works across old and new emulator snapsh
 		expect(game.status.peek()).toEqual(wire.status);
 		expect(game.controlMs.peek()).toBeUndefined();
 		await clock.advance(Duration.millis(32));
-		producer.update({ ...wire.status, echoes: { [viewer]: wire.echo } }, Moq.Time.Timestamp.unscaled(2n));
+		const stamped = { ...wire.status, echoes: { [viewer]: wire.echo } };
+		// The published viewer validates only the original fields and strips additions.
+		const legacy = z.omit(GameStatusSchema, { echoes: true });
+		expect(legacy.parse(stamped)).toEqual(wire.status);
+		producer.update(stamped, Moq.Time.Timestamp.unscaled(2n));
 		await settle(30);
 		expect(game.controlMs.peek()).toBe(32);
 		await clock.advance(Duration.millis(99));
