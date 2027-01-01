@@ -51,7 +51,11 @@ export function decoded<T>(
 	}).finally(() => done.abort());
 }
 
-/** One WebGL renderer per canvas. Replace the scene contents on each revision. */
+/**
+ * One WebGL renderer per canvas. Replace the scene contents on each revision.
+ *
+ * Draws only when something changes. Call `invalidate` after editing `scene` or `camera` directly.
+ */
 export class StageRenderer {
 	readonly scene = new THREE.Scene();
 	#controller: CameraController;
@@ -76,10 +80,13 @@ export class StageRenderer {
 	#flightSpeed = 0;
 	#pivotClipped = false;
 	#orbitEnabled = true;
-	#last = nowMs();
+	/** When the last draw ran, while drawing continuously. */
+	#last?: number;
 	#raf?: number;
-	/** Drawn onto this scene each frame. Its owner closes it. */
-	videos?: VideoTextures;
+	#failed = false;
+	#videos?: VideoTextures;
+	/** @internal Called before each draw, once every pose is current. */
+	onDraw?: () => void;
 	#warning = "";
 	set warning(message: string) {
 		this.#warning = message;
@@ -87,7 +94,18 @@ export class StageRenderer {
 	get warning() {
 		return this.#lost ? "WebGL context lost · waiting for recovery" : this.#warning;
 	}
+	/** Draws so far. */
 	frames = 0;
+
+	/** Drawn onto this scene each frame. Its owner closes it. */
+	get videos() {
+		return this.#videos;
+	}
+	set videos(videos: VideoTextures | undefined) {
+		this.#videos = videos;
+		if (videos) videos.onChange = () => this.invalidate();
+		this.invalidate();
+	}
 
 	constructor(
 		controller: CameraController,
@@ -95,6 +113,7 @@ export class StageRenderer {
 	) {
 		this.#controller = controller;
 		this.#build(controller);
+		controller.onChange = () => this.invalidate();
 		if (!canvas) return;
 		try {
 			this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -127,6 +146,7 @@ export class StageRenderer {
 			() => {
 				if (!this.#lost) return;
 				this.#lost = false;
+				this.#failed = false;
 				// Spark's sorted textures and render targets cannot be reused.
 				const id = this.controller.manifest.environment.splatAssetId;
 				if (id && this.#splatAsset) {
@@ -136,7 +156,6 @@ export class StageRenderer {
 					});
 				}
 				this.resize(canvas.clientWidth, canvas.clientHeight);
-				this.#render();
 			},
 			{ signal },
 		);
@@ -153,6 +172,7 @@ export class StageRenderer {
 				)
 					return;
 				this.#keys.add(e.code);
+				this.invalidate();
 				e.preventDefault();
 			},
 			{ signal },
@@ -166,7 +186,13 @@ export class StageRenderer {
 		);
 		canvas.addEventListener("blur", () => this.#keys.clear(), { signal });
 		this.resize(canvas.clientWidth, canvas.clientHeight);
-		this.#render();
+		this.invalidate();
+	}
+
+	/** Draw on the next animation frame. Any number of calls before then share one draw. */
+	invalidate() {
+		if (!this.#renderer || this.#raf !== undefined || this.#lost || this.#failed || this.#events.signal.aborted) return;
+		this.#raf = requestAnimationFrame(this.#render);
 	}
 
 	get controller() {
@@ -178,7 +204,9 @@ export class StageRenderer {
 		if (this.#events.signal.aborted) return;
 		this.#clearScene();
 		this.#revision = new AbortController();
+		this.#controller.onChange = undefined;
 		this.#controller = controller;
+		controller.onChange = () => this.invalidate();
 		this.#entities.clear();
 		this.#geometry.clear();
 		this.#models.clear();
@@ -187,7 +215,8 @@ export class StageRenderer {
 		this.#build(controller);
 		if (this.#renderer) {
 			this.#warning = "";
-			if (!this.#lost && this.#raf === undefined) this.#render();
+			this.#failed = false;
+			this.invalidate();
 		}
 	}
 
@@ -269,6 +298,7 @@ export class StageRenderer {
 			try {
 				await decoded(mesh.initialized, signal);
 			} catch (error) {
+				// A late worker leaves nothing else to free. Spark uploads splats only once they are drawn.
 				mesh.dispose();
 				throw error;
 			}
@@ -328,6 +358,7 @@ export class StageRenderer {
 			this.#models.set(id, scene);
 		}
 		this.levels.set(id, loaded.level);
+		this.invalidate();
 	}
 
 	resize(width: number, height: number) {
@@ -335,6 +366,8 @@ export class StageRenderer {
 		this.camera.aspect = width / height;
 		this.camera.updateProjectionMatrix();
 		this.#renderer?.setSize(width, height, false);
+		// Resizing a canvas clears it.
+		this.invalidate();
 	}
 
 	/** Clip along the viewing ray. Clamping target coordinates independently
@@ -410,10 +443,13 @@ export class StageRenderer {
 				const movement = new THREE.Vector3(down("D") - down("A"), 0, down("S") - down("W"))
 					.normalize()
 					.applyQuaternion(camera.quaternion);
-				movement.multiplyScalar((this.#flightSpeed * THREE.MathUtils.clamp(now - this.#last, 0, 100)) / 1000);
+				// A key pressed after an idle spell starts from now, not from the last draw.
+				const elapsed = THREE.MathUtils.clamp(now - (this.#last ?? now), 0, 100);
+				movement.multiplyScalar((this.#flightSpeed * elapsed) / 1000);
 				this.controller.moveFreeCam(movement.toArray());
-				camera.position.set(...view.pos);
+				camera.position.set(...this.controller.view.pos);
 				this.#aim(this.#controls, this.#flightSpeed);
+				this.invalidate();
 			}
 		} else if (this.#controls) {
 			this.#controls.dispose();
@@ -431,24 +467,28 @@ export class StageRenderer {
 		this.#raf = undefined;
 		if (this.#events.signal.aborted || this.#lost) return;
 		this.update();
+		if (this.controller.moving) this.invalidate();
+		this.onDraw?.();
 		try {
 			this.#renderer?.render(this.scene, this.camera);
 			this.frames++;
-			// Drawing updates the camera world matrix and Spark's viewport.
+			// Drawing updates the camera world matrix and Spark's viewport. Spark sorts by distance
+			// from the camera, so a new projection or canvas size keeps the same order.
 			if (this.#spark && this.#splats && !this.#sorting) {
 				if (this.#sortedMesh !== this.#splats || !this.#sortedView.equals(this.camera.matrixWorld))
 					void this.#sort(this.#spark, this.#splats);
 			}
 		} catch (error) {
 			console.warn("Stage rendering failed", error);
-			if (!this.#spark) {
+			if (this.#spark) this.#fallback();
+			else {
 				this.#warning = "WebGL2 rendering failed";
+				this.#failed = true;
+				this.#pause();
 				this.videos?.stop();
-				return;
 			}
-			this.#fallback();
 		}
-		this.#raf = requestAnimationFrame(this.#render);
+		if (this.#raf === undefined) this.#last = undefined;
 	};
 
 	// Spark's automatic update rethrows failed GPU reads before the browser
@@ -465,7 +505,11 @@ export class StageRenderer {
 			console.warn("Stage splat update failed", error);
 			this.#fallback();
 		} finally {
-			if (spark === this.#spark) this.#sorting = false;
+			if (spark === this.#spark) {
+				this.#sorting = false;
+				// Show the new order, and sort again if the view moved meanwhile.
+				this.invalidate();
+			}
 		}
 	}
 
@@ -481,6 +525,7 @@ export class StageRenderer {
 		this.#splatAsset = undefined;
 		this.#clearSplats();
 		this.#warning = "Splats unavailable · mesh view";
+		this.invalidate();
 	}
 
 	#clearSplats() {
@@ -515,6 +560,7 @@ export class StageRenderer {
 		this.#events.abort();
 		this.#pause();
 		this.#clearScene();
+		this.controller.onChange = undefined;
 		this.#renderer?.dispose();
 		if (releaseContext) this.#renderer?.forceContextLoss();
 	}

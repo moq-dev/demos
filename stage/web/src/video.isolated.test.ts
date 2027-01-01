@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { yieldNow } from "@moq/clock";
+import { Duration, yieldNow } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
 import * as THREE from "three";
 import base from "../../fixtures/manifest.json";
@@ -51,7 +52,7 @@ class FakeFeed implements Feed {
 	static open: FakeFeed[] = [];
 	static opened = 0;
 	received = 0;
-	failure?: Error;
+	readonly failure = new Moq.Signals.Signal<Error | undefined>(undefined);
 	turn: { rotation?: number; flip?: boolean } = {};
 	#controller?: ReadableStreamDefaultController<VideoFrame>;
 	constructor(readonly entry: Entry) {
@@ -71,7 +72,7 @@ class FakeFeed implements Feed {
 		await yieldNow();
 	}
 	bytes = () => this.received;
-	error = () => this.failure;
+	error = (effect?: Moq.Signals.Effect) => (effect ? effect.get(this.failure) : this.failure.peek());
 	presentation = () => this.turn;
 	close() {
 		FakeFeed.open = FakeFeed.open.filter((feed) => feed !== this);
@@ -479,7 +480,7 @@ test("a failed stream gives up its slot and retries after backoff", async () => 
 	expect(material(renderer, 100).map).toBeTruthy();
 	const warn = spyOn(console, "warn").mockImplementation(() => {});
 	closers.push(() => warn.mockRestore());
-	first.failure = new Error("lost feed");
+	first.failure.set(new Error("lost feed"));
 	const now = nowMs();
 	renderer.update(now);
 	expect(material(renderer, 100).map).toBeNull();
@@ -515,4 +516,70 @@ test("a mesh name wins over an ancestor and primitives without positions are ski
 	await FakeFeed.open[0].push(new Frame());
 	renderer.update();
 	expect(screen.material.map).toBeTruthy();
+});
+
+test("asks for an update on each picture, failure, retry and return to the screen, and otherwise stays quiet", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	const tab = Object.assign(new EventTarget(), { hidden: false });
+	const globals = globalThis as Record<string, unknown>;
+	const before = globals.document;
+	globals.document = tab;
+	try {
+		const videos = player();
+		const renderer = render(scene(screens(1)), videos);
+		let changes = 0;
+		videos.onChange = () => {
+			changes++;
+			renderer.update();
+		};
+		const expectChanges = async (count: number) => {
+			await yieldNow();
+			expect(changes).toBe(count);
+			changes = 0;
+		};
+		await clock.advance(Duration.secs(60));
+		await expectChanges(0);
+		await FakeFeed.open[0].push(new Frame());
+		await expectChanges(1);
+		expect(material(renderer, 100).map).toBeTruthy();
+		FakeFeed.open[0].failure.set(new Error("lost feed"));
+		await expectChanges(1);
+		expect(FakeFeed.open).toEqual([]);
+		await clock.advance(Duration.millis(4999));
+		await expectChanges(0);
+		await clock.advance(Duration.millis(1));
+		await expectChanges(1);
+		expect(names()).toEqual(["cam/0.hang"]);
+		tab.hidden = true;
+		tab.dispatchEvent(new Event("visibilitychange"));
+		await expectChanges(0);
+		tab.hidden = false;
+		tab.dispatchEvent(new Event("visibilitychange"));
+		await expectChanges(1);
+		expect(names()).toEqual(["cam/0.hang"]);
+	} finally {
+		globals.document = before;
+		warn.mockRestore();
+		installed.close();
+	}
+});
+
+test("a stream whose mesh never returns ends without another frame", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		const videos = player();
+		const entry = { ...screens(1)[0], targetEntityId: 5 };
+		render(scene([entry]), videos).close();
+		const renderer = render(scene([entry], 2, true), videos);
+		videos.onChange = () => renderer.update();
+		await clock.advance(Duration.millis(9999));
+		expect(FakeFeed.open.length).toBe(1);
+		await clock.advance(Duration.millis(1));
+		expect(FakeFeed.open).toEqual([]);
+	} finally {
+		installed.close();
+	}
 });

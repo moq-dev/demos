@@ -12,7 +12,6 @@ pub const CAMERA_BYTES: usize = 36;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Pose {
 	pub pos: [f32; 3],
-	#[serde(deserialize_with = "read_quat")]
 	pub quat: [f32; 4],
 	#[serde(default = "one")]
 	#[serde(rename = "uniformScale")]
@@ -43,7 +42,6 @@ pub struct CameraPose {
 	#[serde(default)]
 	pub flags: u16,
 	pub pos: [f32; 3],
-	#[serde(deserialize_with = "read_quat")]
 	pub quat: [f32; 4],
 	#[serde(rename = "fovDeg")]
 	pub fov_deg: f32,
@@ -64,29 +62,10 @@ fn finite(values: &[f32]) -> bool {
 	values.iter().all(|v| v.is_finite())
 }
 
-// Engine JSON can exceed binary32. Preserve the usual single-precision path
-// unless narrowing would turn the rotation into infinity or all zeros.
-fn read_quat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; 4], D::Error> {
-	let raw = <[f64; 4]>::deserialize(d)?;
-	let narrow = raw.map(|v| v as f32);
-	if finite(&narrow) && narrow != [0.; 4] {
-		return Ok(narrow);
-	}
-	quaternion(raw)
-		.map(|q| q.map(|v| v as f32))
-		.map_err(serde::de::Error::custom)
-}
-
 fn quaternion<T: Into<f64>>(quat: [T; 4]) -> Result<[f64; 4]> {
-	let mut q = quat.map(Into::into);
-	ensure!(q.iter().all(|v| v.is_finite()) && q != [0.; 4], "invalid quaternion");
-	let length = |[x, y, z, w]: [f64; 4]| (x * x + y * y + z * z + w * w).sqrt();
-	let mut norm = length(q);
-	if norm == 0. || !norm.is_finite() {
-		let scale = 2f64.powi(if norm == 0. { 768 } else { -768 });
-		q = q.map(|v| v * scale);
-		norm = length(q);
-	}
+	let q = quat.map(Into::into);
+	let norm = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+	ensure!(norm > 0.0 && norm.is_finite(), "invalid quaternion");
 	Ok(q.map(|v| v / norm))
 }
 
@@ -817,11 +796,19 @@ pub(crate) mod test {
 	}
 
 	#[test]
-	fn extreme_engine_quaternions() {
-		for scale in [1e200, 1e-200, f64::MAX, f64::from_bits(1)] {
+	fn refuses_a_rotation_beyond_binary32() {
+		for scale in [1e200, 1e-200] {
 			let pose: Pose =
 				serde_json::from_value(serde_json::json!({"pos":[0,0,0],"quat":[scale,-scale,scale,-scale]})).unwrap();
-			assert_eq!(pose.quat, [0.5, -0.5, 0.5, -0.5]);
+			let entities = vec![EntityPose { id: 1, pose }];
+			let frame = StateFrame {
+				revision: 1,
+				timestamp_us: 0,
+				keyframe: true,
+				entities,
+				cameras: vec![],
+			};
+			assert!(encode_state(&frame).is_err());
 		}
 	}
 
