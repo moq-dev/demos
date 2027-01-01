@@ -14,7 +14,7 @@ Implementation guidance:
   - Remove the entire `carla/` directory (`carla/build/`, `carla/include/carla_bridge.h`, `carla/sim/`, `carla/web/`).
   - Before deleting `check-carla` and `carla-sim-check` from `justfile`, move the shared-script checks that still apply after CARLA's removal—`shellcheck -x shared/python/*.sh shared/python/systemd/*.sh`, `shared/python/systemd/install-user-service.test.sh`, `shared/python/python.test.sh`, and `shared/gpu-bridge/gpu.test.sh`—into a surviving recipe run by `just check` (e.g., `check-shared` / `gpu-bridge-check`) so `stage-mujoco-venv` and `shared/gpu-bridge/gpu.sh` remain tested in `just ci`.
   - Remove `"carla/web"` from root `package.json`, `shared/build.sh`, `justfile` (`check-js`, `check-carla`, all `carla-*` recipes, and the `carla` job slot split in `check`), `biome.jsonc` (`!carla/build`), `shared/ui/EMBED.md`, and the `carla/web` mentions in `biome.jsonc` and `shared/invariants/clock.test.ts`.
-  - Remove CARLA from `gallery/src/demos.ts` and its poster, which the gallery test requires once the workspace is gone, and its entries on moq.dev/demo and kixel.ai.
+  - Remove CARLA from `gallery/src/demos.ts` and its poster, which the gallery test requires once the workspace is gone, and its entries on moq.dev/demo and kixel.ai. `gallery/local-smoke.ts` uses its badge, so switch that to the `watch` entry's `broadcast`.
   - Refresh `bun.lock` (`bun install`) after removing the `carla/web` workspace.
 - **Collapse `shared/gpu-bridge` into the root Cargo workspace:**
   - Delete `shared/gpu-bridge/src/ffi/carla.rs` and remove `mod carla;` + any v1-only helpers (`Source::import`, `Source::acquire`, `Source::submit`, `Source::cancel` if unused outside v1/standin—update `tests/standin` to use the v2 lease API if needed) and remove `"cdylib"` from `shared/gpu-bridge/Cargo.toml`'s `crate-type` (keeping `["rlib", "staticlib"]` for Godot Fleet and Rust tests).
@@ -26,7 +26,7 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule (`@moq/demo-fleet` `0.3.0` is on npm). Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
+- moq-dev/moq.dev: production moq.dev replaces CARLA with Fleet, through [moq-dev/moq.dev#505](https://github.com/moq-dev/moq.dev/pull/505). `main` and staging already have ([moq-dev/moq.dev#497](https://github.com/moq-dev/moq.dev/pull/497)), but https://moq.dev/carla/ still plays the live CARLA stream from `nixos`, so keep its services running until then. Check: `curl -sI https://moq.dev/carla/` redirects to `/fleet`, and https://moq.dev/fleet/ returns 200.
 
 ## Related
 
