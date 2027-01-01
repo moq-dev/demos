@@ -315,8 +315,8 @@ export class VoiceSession {
 		call.cleanup(() => connection.close());
 		const announced = this.#publish(call, connection, id);
 		const cancelPickup = call.run((effect) => {
-			// A failed first dial never reached the agent. Only live calls wait for reconnection.
-			if (effect.get(connection.error) || effect.get(connection.failure)) return this.#finish("unavailable");
+			// Only a terminal error ends pickup. The relay can still redial after a transient failure.
+			if (effect.get(connection.error)) return this.#finish("unavailable");
 			effect.timer(() => {
 				// Without a catalog (e.g. a failed capture worklet), the agent never saw the call.
 				this.#finish(announced.peek() ? (unavailable(this.agent.peek()) ?? "no_pickup") : "unavailable");

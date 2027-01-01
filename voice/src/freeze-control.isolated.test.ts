@@ -350,19 +350,33 @@ for (const announced of [false, true]) {
 	});
 }
 
-for (const field of ["error", "failure"] as const) {
-	test(`connection.${field} fails the dial immediately`, async () => {
-		const session = createSession();
-		await until(() => session.agent.peek());
-		await session.start();
-		const call = await until(() => CallConnection.last);
-		call[field].set(new Error("relay unavailable"));
-		await until(() => call.closed);
-		expect(session.outcome.peek()).toBe("unavailable");
-		await manual.advance(Duration.secs(20));
-		expect(session.outcome.peek()).toBe("unavailable");
-	});
-}
+test("a terminal connection error ends pickup immediately", async () => {
+	const session = createSession();
+	await until(() => session.agent.peek());
+	await session.start();
+	const call = await until(() => CallConnection.last);
+	call.error.set(new Error("relay unavailable"));
+	await until(() => call.closed);
+	expect(session.outcome.peek()).toBe("unavailable");
+	await manual.advance(Duration.secs(20));
+	expect(session.outcome.peek()).toBe("unavailable");
+});
+
+test("a retryable failure during pickup lets the same call connect", async () => {
+	const session = createSession();
+	await until(() => session.agent.peek());
+	await session.start();
+	const call = await until(() => CallConnection.last);
+	call.failure.set(new Error("reconnecting"));
+	await manual.advance(Duration.secs(2));
+	expect(session.state.peek()).toBe("dialing");
+	expect(call.closed).toBe(false);
+	call.failure.set(undefined);
+	await pickup(session);
+	await manual.advance(Duration.secs(20));
+	expect(session.state.peek()).toBe("live");
+	expect(session.outcome.peek()).toBeUndefined();
+});
 
 for (const [status, body, outcome] of [
 	[403, { error: "challenge" }, "challenge"],
