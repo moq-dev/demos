@@ -1,7 +1,7 @@
 // Build the npm surface independently of the private workspace and standalone Vite app.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
@@ -286,6 +286,8 @@ async function stage() {
 	const files = new Map<string, string>();
 	for (const file of new Bun.Glob("**/*").scanSync("pkg")) {
 		const path = join("pkg", file);
+		// npm includes mode bits in dist.integrity. Normalize staged files even under umask 077.
+		chmodSync(path, 0o644);
 		let code = readFileSync(path, "utf8");
 		if (file.endsWith(".d.ts")) {
 			code = declarations(file, code);

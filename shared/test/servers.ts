@@ -65,6 +65,7 @@ export function listen(command: string[], address: (log: string) => string | und
 		}
 	})();
 	return {
+		child,
 		ready: ready.promise.finally(() => clearTimeout(deadline)),
 		get log() {
 			return log;

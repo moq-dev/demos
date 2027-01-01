@@ -39,6 +39,7 @@ export class Steps {
 }
 
 export class Smoke extends Steps {
+	readonly #children = new Set<Bun.Subprocess>();
 	readonly #cleanup = new AsyncDisposableStack();
 	readonly #logs: (() => string)[] = [];
 	#closing?: Promise<void>;
@@ -67,6 +68,16 @@ export class Smoke extends Steps {
 		return starting;
 	}
 
+	// A wedged browser cleanup can prevent older entries on the disposal stack from running.
+	#track(child: Bun.Subprocess) {
+		this.#children.add(child);
+		void child.exited.then(() => this.#children.delete(child));
+	}
+
+	killChildren(): void {
+		for (const child of this.#children) child.kill("SIGKILL");
+	}
+
 	/** Run a command until the smoke ends. */
 	spawn(...command: string[]): Bun.Subprocess {
 		if (this.#cleanup.disposed) throw new Error("the smoke is closing");
@@ -76,6 +87,7 @@ export class Smoke extends Steps {
 			stdout: "inherit",
 			stderr: "inherit",
 		});
+		this.#track(child);
 		this.defer(() => stopChild(child));
 		return child;
 	}
@@ -96,6 +108,7 @@ export class Smoke extends Steps {
 		let auth: string | undefined;
 		if (key) {
 			const server = startAuth(key);
+			this.#track(server.child);
 			this.defer(() => server.close());
 			this.#logs.push(() => server.log);
 			auth = await server.ready;
@@ -105,6 +118,7 @@ export class Smoke extends Steps {
 			const port = await freePort();
 			if (this.#cleanup.disposed) throw new Error("the smoke is closing");
 			const relay = startRelay(auth, port);
+			this.#track(relay.child);
 			this.defer(() => relay.close());
 			try {
 				const url = `http://${await relay.ready}`;
@@ -162,6 +176,7 @@ export async function smoke(
 		// Neither the body nor a cleanup callback is guaranteed to settle.
 		setTimeout(() => {
 			console.error("smoke teardown timed out");
+			run.killChildren();
 			process.exit(code);
 		}, graceMs);
 		void run
