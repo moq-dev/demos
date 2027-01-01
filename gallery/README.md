@@ -8,9 +8,9 @@ One page for every demo in this repository, at [demo.moq.dev](https://demo.moq.d
 
 1. Add an entry to `demos` in `src/demos.ts`: `kind: "link"` for a demo on another site, or `kind: "page"` for an [embed](../shared/ui/EMBED.md) to mount here. A demo with no public instance goes in `local`.
 2. For a new embed, add its package to `package.json` and its loader to `src/elements.ts`.
-3. Save a 1280×720 picture of it as `public/posters/<slug>.jpg`.
+3. Save a 1280×720 picture of it as `public/posters/<slug>.jpg`. The first page in the list is featured, and its poster stands in until it plays.
 
-`broadcast` is the demo's path on the relay. The index shows a **Live** badge while the relay announces something there.
+`broadcast` is the demo's path on the relay. The index shows a **Live** badge while the relay announces something there. A hidden tab stops watching, and corrects its badges when it is shown again.
 
 ## Commands
 
@@ -26,7 +26,7 @@ Check a deployment with `nix develop .#smoke --command bun run --cwd gallery smo
 
 ## Deploy
 
-[Deploy Gallery](../.github/workflows/deploy-gallery.yml) runs on pushes to `main` that change this site or a demo it mounts. It uploads a version that takes no traffic, smokes it on its preview URL, and only then sends visitors to it. To roll back, promote an earlier version:
+[Deploy Gallery](../.github/workflows/deploy-gallery.yml) runs on pushes to `main` that change this site or a demo it mounts. It uploads a version that takes no traffic, smokes it on its preview URL, and only then sends visitors to it. The smoke needs the relay and a running demo, but no other site: it blocks every site we link to. To roll back, promote an earlier version:
 
 ```bash
 nix develop .#web --command wrangler versions list --cwd gallery --env live
