@@ -9,6 +9,7 @@
 	min-width: 0;
 }
 .board {
+	background: var(--_bg);
 	display: grid;
 	grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
 	align-items: start;
@@ -163,7 +164,7 @@ button:focus-visible {
 }
 .agent-list {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 238px), 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, max(246px, 24%)), 1fr));
 	gap: 7px;
 }
 .fleet-actions button:enabled {

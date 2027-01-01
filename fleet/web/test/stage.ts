@@ -77,6 +77,5 @@ export function mount(width: number, kind: AgentKind, compact: boolean): void {
 	fleet.connection = connection;
 	column.append(fleet);
 	document.body.style.margin = "0";
-	document.body.style.background = "#06121f";
 	document.body.replaceChildren(column);
 }
