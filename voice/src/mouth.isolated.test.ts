@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { Duration } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import { centroid, follow, level, pick, SHAPES } from "./mouth";
 
 describe("pick", () => {
@@ -191,6 +193,8 @@ async function loopRig() {
 	const { stubGlobals } = await import("../../shared/test/test.ts");
 	const { Signal } = await import("@moq/signals");
 	const { mountCat } = await import("./cat.ts");
+	const manual = new Manual();
+	const installed = manual.install();
 	const pending = new Map<number, FrameRequestCallback>();
 	let scheduled = 0;
 	let now = 1000;
@@ -222,6 +226,7 @@ async function loopRig() {
 	const disposers: (() => void)[] = [];
 	return {
 		pending,
+		advance: (ms: number) => manual.advance(Duration.millis(ms)),
 		reduce,
 		voice,
 		container,
@@ -253,6 +258,7 @@ async function loopRig() {
 			root.classList.remove("still");
 			hideTab(false);
 			globals[Symbol.dispose]();
+			installed.close();
 		},
 	};
 }
@@ -278,6 +284,7 @@ test("pausing cancels the pending frame, shuts the mouth, and opens the eyes", a
 	rig.step();
 	for (let i = 0; i < 24; i++) rig.step();
 	rig.step();
+	await rig.advance(2500);
 	expect(rig.blinking()).toBe(true);
 	for (let i = 0; i < 100 && rig.mouth() === "rest"; i++) rig.step();
 	expect(rig.mouth()).not.toBe("rest");
@@ -290,7 +297,7 @@ test("pausing cancels the pending frame, shuts the mouth, and opens the eyes", a
 	rig.still(false);
 	rig.step(60_000);
 	expect(rig.blinking()).toBe(false);
-	rig.step(2500);
+	await rig.advance(2500);
 	expect(rig.blinking()).toBe(true);
 	rig.still(true);
 	expect(rig.blinking()).toBe(false);
@@ -298,7 +305,7 @@ test("pausing cancels the pending frame, shuts the mouth, and opens the eyes", a
 
 test("the OS reduced-motion setting stops and restarts the loop", async () => {
 	using rig = await loopRig();
-	rig.mount();
+	rig.mount(true);
 	for (const matches of [true, false]) {
 		rig.reduce.matches = matches;
 		rig.reduce.dispatchEvent(new Event("change"));
@@ -377,7 +384,9 @@ test("removing the element stops its loop and reattaching restarts it once", asy
 	using rig = await loopRig();
 	await import("./cat.ts");
 	const cat = document.createElement("moq-cat");
+	cat.setAttribute("babble", "");
 	document.body.append(cat);
+	(cat as HTMLElement & { connectedCallback(): void }).connectedCallback();
 	expect(rig.pending.size).toBe(1);
 	cat.remove();
 	expect(rig.pending.size).toBe(0);
@@ -385,4 +394,23 @@ test("removing the element stops its loop and reattaching restarts it once", asy
 	expect(rig.pending.size).toBe(1);
 	cat.remove();
 	expect(rig.pending.size).toBe(0);
+});
+
+test("an idle cat blinks on a timer without requesting any frames", async () => {
+	using rig = await loopRig();
+	const dispose = rig.mount();
+	await rig.advance(2499);
+	expect(rig.blinking()).toBe(false);
+	await rig.advance(1);
+	expect(rig.blinking()).toBe(true);
+	await rig.advance(120);
+	expect(rig.blinking()).toBe(false);
+	rig.hideTab(true);
+	await rig.advance(6000);
+	rig.hideTab(false);
+	await rig.advance(2500);
+	expect(rig.blinking()).toBe(true);
+	dispose();
+	await rig.advance(10000);
+	expect(rig.scheduled()).toBe(0);
 });

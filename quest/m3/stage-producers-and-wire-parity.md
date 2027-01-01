@@ -29,5 +29,4 @@ Verification when executing:
 
 ## Related
 
-- [Harden shared/rs ExclusiveLease and ViewerFollower invariants](/quest/m2/harden-shared-rs-lease-and-follower.md) - shared Rust `ExclusiveLease` fixes
 - [Harden Stage web renderer lifecycle, state sync, and teleop safety](/quest/m3/stage-web-renderer-sync-and-teleop.md) - companion `stage/web` quest

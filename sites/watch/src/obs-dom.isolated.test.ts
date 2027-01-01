@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { Duration, wall } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
@@ -242,6 +242,108 @@ test("renderer and decoder failures recover with bounded retries and no secret o
 	expect(state.connections[0].closed).toBe(1);
 	expect(state.players.every((player) => player.closed > 0)).toBe(true);
 	expect(message.textContent).not.toContain("never-print-this");
+	teardown();
+	clock.close();
+});
+
+function credential(watchToken: string): Try.TryWatch {
+	return {
+		project: "try",
+		broadcast: "stha344ew9.hang",
+		watchToken,
+		expiresAt: wall().add(Duration.millis(300)),
+	};
+}
+
+test("expiry during proactive renewal restarts with the single pending token", async () => {
+	const manual = new Manual();
+	const clock = manual.install();
+	const next = Promise.withResolvers<Try.TryWatch>();
+	let calls = 0;
+	const state = setup(page(), async () => (++calls === 1 ? credential("first") : next.promise));
+	const teardown = await state.mount();
+	const connection = state.connections[0];
+	await manual.advance(Duration.millis(150));
+	expect(calls).toBe(2);
+	expect(connection.enabled.peek()).toBe(true);
+	connection.error.set(new Watch.Net.Errors.Session(Watch.Net.SessionCode.Expired));
+	await settle();
+	expect(connection.enabled.peek()).toBe(false);
+	expect(connection.tokens.peek()).toEqual(["first"]);
+	next.resolve(credential("second"));
+	await settle();
+	await settle();
+	expect(connection.tokens.peek()).toEqual(["second"]);
+	expect(connection.enabled.peek()).toBe(true);
+	expect(calls).toBe(2);
+	teardown();
+	clock.close();
+});
+
+test("a refusal followed by expiry in backoff forces a fresh credential or a visible stop", async () => {
+	for (const recover of [true, false]) {
+		const manual = new Manual();
+		const clock = manual.install();
+		let calls = 0;
+		const state = setup(page(), async () => {
+			if (++calls === 1) return credential("first");
+			if (calls === 3 && recover) return credential("new");
+			throw new Error("refused");
+		});
+		const teardown = await state.mount();
+		await manual.advance(Duration.millis(350));
+		expect(calls).toBe(3);
+		expect(state.connections[0].enabled.peek()).toBe(recover);
+		if (recover) expect(state.connections[0].tokens.peek()).toEqual(["new"]);
+		else expect(document.querySelector("#message")?.textContent).toContain("refused");
+		teardown();
+		clock.close();
+	}
+});
+
+test("disposing during renewal backoff removes pagehide and cancels the retry", async () => {
+	const manual = new Manual();
+	const clock = manual.install();
+	let calls = 0;
+	let renewal: AbortSignal | undefined;
+	const state = setup(page(), async (_api, _broadcast, signal) => {
+		if (++calls === 1) return credential("first");
+		renewal = signal;
+		throw new Error("refused");
+	});
+	const teardown = await state.mount();
+	await manual.advance(Duration.millis(150));
+	using remove = spyOn(window, "removeEventListener");
+	teardown();
+	expect(remove).toHaveBeenCalledWith("pagehide", teardown);
+	expect(renewal?.aborted).toBe(true);
+	window.dispatchEvent(new Event("pagehide"));
+	await manual.advance(Duration.secs(1));
+	expect(calls).toBe(2);
+	expect(state.connections[0].closed).toBe(1);
+	clock.close();
+});
+
+test("pagehide cancels startup during a try service outage before opening a connection", async () => {
+	const manual = new Manual();
+	const clock = manual.install();
+	let startup: AbortSignal | undefined;
+	let calls = 0;
+	const state = setup(page(), async (_api, _broadcast, signal) => {
+		calls++;
+		startup = signal;
+		throw new Try.Unavailable("offline");
+	});
+	const pending = state.mount();
+	await settle();
+	window.dispatchEvent(new Event("pagehide"));
+	const teardown = await pending;
+	expect(startup?.aborted).toBe(true);
+	expect(document.querySelector("#message")?.textContent).toContain("cancelled");
+	window.dispatchEvent(new Event("online"));
+	await manual.advance(Duration.secs(1));
+	expect(calls).toBe(1);
+	expect(state.connections).toHaveLength(0);
 	teardown();
 	clock.close();
 });
