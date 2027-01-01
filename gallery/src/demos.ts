@@ -24,7 +24,7 @@ interface Live extends Entry {
 export interface Page extends Live {
 	kind: "page";
 	/** The custom element, registered by `elements.ts`. */
-	tag: "moq-boy" | "moq-fleet" | "moq-stage";
+	tag: "moq-boy" | "moq-fleet";
 	attributes?: Record<string, string>;
 	/** The published package holding the element. */
 	package: string;

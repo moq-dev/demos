@@ -20,3 +20,7 @@ Implementation guidance:
 ## Waiting
 
 - moq-dev/moq: `@moq/watch` `>= 0.23.0` is published on npm exposing `player.out.state` and `player.out.quality` with viewer `verdict` and `evidence` (merged on `main`, not yet in published `0.22.1`). Check: `npm view @moq/watch version` reports `>= 0.23.0` and its `player.d.ts` exposes `out.state` and `out.quality`.
+
+## Required
+
+- [Adopt the upstream fix for reopened cameras delivering no frames](/quest/m2/hang/camera-reopen-fix.md) - lands Hang's `@moq/*` `0.23.0` dependency bump and CI flake fix first so both quests do not race on `hang/app/package.json` and `bun.lock`

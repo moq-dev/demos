@@ -5,6 +5,11 @@ import { type Demo, demos, local, type Page, RELAY } from "./demos.ts";
 export const SITE = "https://demo.moq.dev";
 const REPO = "https://github.com/moq-dev/demos";
 
+/** The Vite config of a page that embeds a demo. Each demo plays its media through `@moq/watch`. */
+const VITE = `import { media } from "@moq/demo-ui/vite-plugin-moq-assets";
+
+export default { plugins: [media("@moq/watch")] };`;
+
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]);
 
@@ -85,7 +90,7 @@ function index(relay: string): string {
 <h1>Demos</h1>
 <p class="lede">Click on any of them. That's what they're here for. Everything is open source!</p>
 <section class="featured" aria-labelledby="featured">
-${embed(featured, { url: relay, compact: "", paused: "" })}
+${embed(featured, { url: relay, compact: "", paused: "", style: `--poster: url(${poster(featured)})` })}
 <div>
 <h2 id="featured">${esc(featured.title)}${badge(featured)}</h2>
 <p>${esc(featured.summary)}</p>
@@ -106,7 +111,10 @@ ${embed(featured, { url: relay, compact: "", paused: "" })}
 
 function page(demo: Page, relay: string): string {
 	const snippet = `<script type="module">
-  import "${demo.package}/element";
+  import { assets } from "@moq/watch";
+
+  assets("/assets/");
+  await import("${demo.package}/element");
 </script>
 
 ${embed(demo, { url: RELAY })}`;
@@ -125,7 +133,12 @@ ${embed(demo, { url: RELAY })}`;
 <p><a href="${source(demo.source)}">Source code</a></p></section>
 <section><h2>Controls</h2><ul>${each(demo.controls, (item) => `<li>${esc(item)}</li>`)}</ul></section>
 <section><h2>How it works</h2><ul>${each(demo.facts, (item) => `<li>${esc(item)}</li>`)}</ul></section>
-<section><h2>Put it on your site</h2><pre><code>bun add ${esc(demo.package)}</code></pre><pre><code>${esc(snippet)}</code></pre></section>
+<section class="embed"><h2>Put it on your site</h2>
+<pre><code>bun add ${esc(demo.package)} @moq/demo-ui @moq/watch</code></pre>
+<pre><code>${esc(snippet)}</code></pre>
+<p>Serve the audio files from <code>/assets/</code>. A strict CSP needs them there, and so do browsers that can't decode audio themselves. In <code>vite.config.ts</code>:</p>
+<pre><code>${esc(VITE)}</code></pre>
+<p><a href="${REPO}/blob/main/shared/ui/EMBED.md#host-media-under-a-strict-csp">Embedding guide</a></p></section>
 </div>
 </main>`,
 	);

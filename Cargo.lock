@@ -1892,6 +1892,7 @@ name = "moq-demos-common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures-util",
  "kio",
  "moq-net",
  "moq-tokio",

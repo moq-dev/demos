@@ -43,13 +43,20 @@ class TargetGizmo {
 			const target = teleop.moveTarget(this.#marker.position.toArray());
 			if (target) this.#marker.position.set(...target);
 		});
+		// Covers hovering, dragging and enabling.
+		this.#controls.addEventListener("change", () => renderer.invalidate());
 		this.#controls.attach(this.#marker);
 		renderer.scene.add(this.#marker, this.#controls.getHelper());
+		renderer.invalidate();
 	}
 
 	update() {
 		const target = this.teleop.target;
-		if (target && !this.#controls.dragging) this.#marker.position.set(...target);
+		const { position } = this.#marker;
+		if (target && !this.#controls.dragging && target.some((value, axis) => value !== position.getComponent(axis))) {
+			position.set(...target);
+			this.renderer.invalidate();
+		}
 		const enabled = this.controller.ready && !this.teleop.stopping && !this.teleop.estopped;
 		if (!enabled && this.#controls.dragging) this.#controls.dragging = false;
 		this.#controls.enabled = enabled;
@@ -64,6 +71,7 @@ class TargetGizmo {
 		this.#marker.geometry.dispose();
 		this.#marker.material.dispose();
 		this.renderer.orbitEnabled = true;
+		this.renderer.invalidate();
 		if (freeCam) this.canvas.style.touchAction = "none";
 	}
 }
@@ -160,7 +168,13 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 		resume.disabled = !stage.ready;
 		estop.hidden = stopped || (!holding && phase !== "available");
 		text(rtt, teleop.rttMs === undefined ? "—" : `${teleop.rttMs.toFixed(1)} ms`);
-		if (raf === undefined && (robot || gizmo)) frame();
+		if (drawn !== stage.renderer) {
+			if (drawn) drawn.onDraw = undefined;
+			drawn = stage.renderer;
+			if (drawn) drawn.onDraw = syncGizmo;
+		}
+		syncGizmo();
+		if (raf === undefined) pollGamepads();
 	}
 
 	const events = new AbortController();
@@ -213,9 +227,9 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 	// A full-page stage keeps playing in a hidden tab, but nobody is watching the robot.
 	document.addEventListener("visibilitychange", () => document.hidden && teleop.release(), { signal });
 
-	let raf: number | undefined;
-	const frame = () => {
-		raf = undefined;
+	// Each draw places the gizmo at the tool's current pose. `refresh` covers a scene at rest.
+	let drawn: StageRenderer | undefined;
+	function syncGizmo() {
 		const { renderer } = stage;
 		const { robot, phase } = teleop;
 		const wanted =
@@ -227,14 +241,17 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 			if (wanted) gizmo = new TargetGizmo(wanted, canvas, teleop);
 		}
 		gizmo?.update();
-		let gamepad = false;
-		if (teleop.holding && robot?.kind === "drive" && canvas.matches(":focus")) {
-			const pads = navigator.getGamepads?.() ?? [];
-			teleop.pollGamepads(pads);
-			gamepad = pads.some((pad) => pad?.connected);
-		}
-		if (gizmo || gamepad) raf = requestAnimationFrame(frame);
-	};
+	}
+
+	// Gamepads report no events, so poll while one drives. `refresh` notices it connecting.
+	let raf: number | undefined;
+	function pollGamepads() {
+		raf = undefined;
+		if (!teleop.holding || teleop.robot?.kind !== "drive" || !canvas.matches(":focus")) return;
+		const pads = navigator.getGamepads?.() ?? [];
+		teleop.pollGamepads(pads);
+		if (pads.some((pad) => pad?.connected)) raf = requestAnimationFrame(pollGamepads);
+	}
 	refresh();
 	const effects = new Signals.Effect();
 	effects.interval(refresh, Duration.millis(100));
@@ -243,6 +260,7 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 			effects.close();
 			if (raf !== undefined) cancelAnimationFrame(raf);
 			events.abort();
+			if (drawn) drawn.onDraw = undefined;
 			dropGizmo();
 			teleop.release();
 		},
