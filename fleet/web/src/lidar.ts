@@ -155,14 +155,22 @@ export class Cloud {
 		});
 		effect.event(canvas, "webglcontextrestored", init);
 		effect.cleanup(() => this.#renderer?.close());
+		// iOS Safari may not report movementX and movementY for touch.
+		let last = { x: 0, y: 0 };
 		effect.event(input, "pointerdown", (e) => {
-			if (e.button === 0 && e.isPrimary) input.setPointerCapture(e.pointerId);
+			if (e.button !== 0 || !e.isPrimary) return;
+			input.setPointerCapture(e.pointerId);
+			last = { x: e.clientX, y: e.clientY };
 		});
 		effect.event(input, "pointermove", (e) => {
-			if (!input.hasPointerCapture(e.pointerId) || !input.clientHeight) return;
+			// A second finger is captured too, but only the first one orbits.
+			if (!e.isPrimary || !input.hasPointerCapture(e.pointerId)) return;
+			const [x, y] = [e.clientX - last.x, e.clientY - last.y];
+			last = { x: e.clientX, y: e.clientY };
+			if (!input.clientHeight) return;
 			const scale = 3 / input.clientHeight;
-			this.#orbit += e.movementX * scale;
-			this.#tilt = Math.min(1.52, Math.max(0.1, this.#tilt + e.movementY * scale));
+			this.#orbit += x * scale;
+			this.#tilt = Math.min(1.52, Math.max(0.1, this.#tilt + y * scale));
 			this.#draw();
 		});
 		effect.event(

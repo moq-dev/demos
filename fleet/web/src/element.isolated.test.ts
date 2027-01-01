@@ -1086,6 +1086,61 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	expect(wanted()).toEqual([false, false, false, false]);
 });
 
+test("dragging the LiDAR view orbits by pointer position, without movementX or movementY", async () => {
+	const { Cloud } = await import("./lidar.ts");
+	const scope = new Moq.Signals.Effect();
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	const drawn: Record<string, number> = {};
+	const gl = new Proxy(
+		{},
+		{
+			get: (_, name) => {
+				if (name === "isContextLost") return () => false;
+				if (name === "getUniformLocation") return (_program: unknown, uniform: string) => uniform;
+				if (name === "uniform1f") {
+					return (uniform: string, value: number) => {
+						drawn[uniform] = value;
+					};
+				}
+				return () => true;
+			},
+		},
+	);
+	Object.assign(canvas, { getContext: () => gl });
+	Object.defineProperty(input, "clientHeight", { value: 300 });
+	// Browsers capture every touch on its own, a second finger included.
+	Object.assign(input, { setPointerCapture: () => {}, hasPointerCapture: () => true });
+	const send = (type: string, pointerId: number, clientX: number, clientY: number, isPrimary = true) => {
+		const event = new PointerEvent(type, { button: 0, clientX, clientY, isPrimary, pointerId, pointerType: "touch" });
+		Object.defineProperties(event, { movementX: { value: undefined }, movementY: { value: undefined } });
+		input.dispatchEvent(event);
+	};
+	const cloud = new Cloud(scope, canvas, input, false, () => {});
+	cloud.push({
+		timestamp: 0n,
+		origin: [0, 0, 0],
+		min: [0, 0, 0],
+		max: [1, 1, 1],
+		yaw: 0,
+		count: 0,
+		vertices: new Uint8Array(),
+	} as unknown as Parameters<typeof cloud.push>[0]);
+	expect(drawn).toMatchObject({ orbit: 0, tilt: 0.45 });
+	send("pointerdown", 1, 100, 100);
+	send("pointermove", 1, 130, 110);
+	send("pointerdown", 2, 500, 500, false);
+	send("pointermove", 2, 900, 900, false);
+	send("pointermove", 1, 150, 120);
+	expect(drawn.orbit).toBeCloseTo(0.5);
+	expect(drawn.tilt).toBeCloseTo(0.65);
+	send("pointerdown", 3, 10, 10);
+	send("pointermove", 3, 20, 10);
+	expect(drawn.orbit).toBeCloseTo(0.6);
+	expect(drawn.tilt).toBeCloseTo(0.65);
+	scope.close();
+});
+
 test("the LiDAR stage yields compact scrolling until focused, ignores zero height and retries lost WebGL", async () => {
 	const { Cloud } = await import("./lidar.ts");
 	const scope = new Moq.Signals.Effect();
@@ -1113,7 +1168,7 @@ test("the LiDAR stage yields compact scrolling until focused, ignores zero heigh
 	height = 0;
 	expect(wheel()).toBe(true);
 	Object.assign(input, { hasPointerCapture: () => true });
-	input.dispatchEvent(new PointerEvent("pointermove", { movementX: 3, movementY: 0 }));
+	input.dispatchEvent(new PointerEvent("pointermove", { clientX: 3, isPrimary: true }));
 	canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
 	expect(message).toContain("Restoring");
 	canvas.dispatchEvent(new Event("webglcontextrestored"));
