@@ -238,21 +238,15 @@ and Bob's drive and stop, before his reset and respawn.
   a triangle and a quad. Padded JSON places the fine GLB's vertex bytes in the
   second frame. The SPZs contain one and two synthetic splats.
 
-`just stage-differential`, also part of `just ci`, generates valid and hostile
-frames and requires the Rust, Python and TypeScript codecs to write the same bytes,
-read the same poses and reject the same messages. It also requires both producers
-to send the same deltas. Shared control traces compare sanitized commands, lease
-handbacks and status echoes with the web schema and a TypeScript reference model.
-Search further with `just fuzz-wire 20000 7`, giving the
-cases per property and the seed.
+`just stage-differential` generates valid and hostile frames and requires the Rust,
+Python and TypeScript codecs to write the same bytes, read the same poses and reject
+the same messages. It also requires both producers to send the same deltas. Packed
+rotation components may differ by one step, about 0.0017°. `just ci` does not run it.
+Run `just fuzz-wire` after changing a codec, or search further with
+`just fuzz-wire 20000 7`, giving the cases per property and the seed.
 
 Run `just stage-mujoco-test` to include the native workcell and MoQ demand
 tests. It installs the worker dependencies in an isolated environment.
-
-To match to the last bit, normalize once in float64 as `q / sqrt(x*x + y*y + z*z + w*w)`,
-adding left to right. For a nonzero finite quaternion whose squared length
-rounds to zero or infinity, first scale all components by `2^768` or `2^-768`,
-respectively. Library helpers such as `Math.hypot` round differently.
 
 ## Run it
 

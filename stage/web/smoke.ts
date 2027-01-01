@@ -4,6 +4,7 @@ import { now } from "@moq/clock";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { chromiumEnvironment } from "../../shared/test/chromium.ts";
+import { checkRedraws } from "./redraw.ts";
 
 const server = await createServer({ root: import.meta.dir, server: { host: "127.0.0.1", port: 0 } });
 await server.listen();
@@ -28,7 +29,11 @@ try {
 		});
 		const address = server.httpServer?.address();
 		assert(address && typeof address !== "string");
-		await page.goto(`http://127.0.0.1:${address.port}/?fixture`);
+		const host = `http://127.0.0.1:${address.port}`;
+		const redraws = checkRedraws(browser, host);
+		// A failure below closes the browser under it. Report only the first one.
+		redraws.catch(() => {});
+		await page.goto(`${host}/?fixture`);
 		await page.waitForFunction(() => {
 			const element = document.querySelector("moq-stage");
 			const stage = element?.stage;
@@ -255,8 +260,9 @@ try {
 		assert.equal((await sent()).length, parked, "heartbeats survived a pause");
 		assert.equal(await viewer.locator("canvas").count(), 0);
 		assert.deepEqual(errors, []);
+		await redraws;
 		console.log(
-			"Stage fixture rendered both fine assets, live video textures and HUD, wrist and free cameras, drove and stopped a robot, dragged an arm target, and paused.",
+			"Stage fixture rendered both fine assets, live video textures and HUD, wrist and free cameras, drove and stopped a robot, dragged an arm target, paused, and drew a resting scene only when it changed.",
 		);
 	} finally {
 		await browser.close();

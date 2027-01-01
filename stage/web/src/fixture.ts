@@ -19,28 +19,27 @@ async function read(name: string) {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
-/** The wrist camera: a moving pattern whose left half stays red, encoded for real. */
-function wrist(origin: Moq.Origin.Producer) {
+/** The wrist camera: a moving pattern whose left half stays red, encoded for real. A still one waits for `paint`. */
+function wrist(origin: Moq.Origin.Producer, still: boolean) {
 	const canvas = new OffscreenCanvas(320, 240);
 	const context = canvas.getContext("2d");
 	if (!context) throw new Error("Canvas2D unavailable");
 	const effects = new Moq.Signals.Effect();
+	let paint = () => {};
 	const frames = new ReadableStream<VideoFrame>({
 		start(controller) {
 			let tick = 0;
-			effects.interval(
-				() => {
-					context.fillStyle = "#e01020";
-					context.fillRect(0, 0, 160, 240);
-					context.fillStyle = "#1030e0";
-					context.fillRect(160, 0, 160, 240);
-					context.fillStyle = "#fff";
-					context.fillRect(160 + ((tick++ * 4) % 140), 100, 20, 40);
-					const timestamp = Publish.MediaClock.now().asMicros();
-					controller.enqueue(new VideoFrame(canvas, { timestamp }));
-				},
-				Duration.secs(1 / 15),
-			);
+			paint = () => {
+				context.fillStyle = "#e01020";
+				context.fillRect(0, 0, 160, 240);
+				context.fillStyle = "#1030e0";
+				context.fillRect(160, 0, 160, 240);
+				context.fillStyle = "#fff";
+				context.fillRect(160 + ((tick++ * 4) % 140), 100, 20, 40);
+				const timestamp = Publish.MediaClock.now().asMicros();
+				controller.enqueue(new VideoFrame(canvas, { timestamp }));
+			};
+			if (!still) effects.interval(paint, Duration.secs(1 / 15));
 		},
 		cancel: () => effects.close(),
 	});
@@ -51,16 +50,22 @@ function wrist(origin: Moq.Origin.Producer) {
 		onDemand: "all",
 	});
 	const encoder = new Publish.Video.Encoder("main", { broadcast, capture, config: { maxBitrate: 400_000 } });
-	return () => {
-		encoder.close();
-		broadcast.close();
-		capture.close();
-		effects.close();
+	return {
+		paint: () => paint(),
+		close() {
+			encoder.close();
+			broadcast.close();
+			capture.close();
+			effects.close();
+		},
 	};
 }
 
-/** Standalone local producer. Exercise the same track readers as a lent relay session. */
-export async function fixture() {
+/**
+ * Standalone local producer. Exercise the same track readers as a lent relay session.
+ * A `still` one keeps publishing like a producer whose robots rest: repeated keyframes and empty deltas.
+ */
+export async function fixture(still = false) {
 	const origin = new Moq.Origin.Producer();
 	const route = origin.route(Moq.Path.from("stage/bay"));
 	function track(name: string, json = false) {
@@ -134,11 +139,14 @@ export async function fixture() {
 	let group: Moq.Group.Producer | undefined;
 	let tick = 0;
 	let revision = manifest.revision;
+	let moved = false;
 	const step = () => {
 		const first = !group || tick % manifest.targetHz === 0;
 		const timestamp = Math.round((++tick * 1e6) / manifest.targetHz);
-		const pose = first ? key : delta;
-		const payload = encodeState({ ...pose, manifestRevision: revision, timestampUs: BigInt(timestamp) });
+		const pose = still ? (first || moved ? key : { ...key, flags: 0, entities: [], cameras: [] }) : first ? key : delta;
+		const flags = Number(first);
+		moved = false;
+		const payload = encodeState({ ...pose, flags, manifestRevision: revision, timestampUs: BigInt(timestamp) });
 		const frame = { timestamp: time(timestamp), payload };
 		if (first || !group) {
 			group?.finish();
@@ -146,7 +154,7 @@ export async function fixture() {
 		} else group.writeFrame(frame);
 	};
 	step();
-	const stopWrist = wrist(origin);
+	const camera = wrist(origin, still);
 	const effects = new Moq.Signals.Effect();
 	effects.interval(step, Duration.secs(1 / manifest.targetHz));
 	const connection = Object.assign(new Moq.Connection({ enabled: false }), {
@@ -158,6 +166,15 @@ export async function fixture() {
 		connection,
 		/** Every command accepted from a visitor. */
 		commands,
+		/** Send one frame of wrist video. */
+		paint: camera.paint,
+		/** Move the rover along Z in the next delta. */
+		move(distance: number) {
+			const rover = key.entities.find(({ entityId }) => entityId === 4);
+			if (!rover) throw new Error("Missing rover");
+			rover.pos[2] += distance;
+			moved = true;
+		},
 		revise() {
 			group?.finish();
 			group = undefined;
@@ -167,7 +184,7 @@ export async function fixture() {
 		},
 		close() {
 			effects.close();
-			stopWrist();
+			camera.close();
 			group?.finish();
 			pilots.close();
 			state.close();
