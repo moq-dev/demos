@@ -407,7 +407,7 @@ func check_commands(simulator: Node) -> void:
         simulator._handle_message(command)
         match command["type"]:
             "sensor_demand":
-                check(target.lidar == command.lidar, "wrong demand for " + line)
+                check(target.lidar == command.lidar and target.overlay == command.overlay, "wrong demand for " + line)
             "control":
                 check(target["teleop"], "ignored " + line)
                 # Godot parses JSON numbers as floats. The u64::MAX wire vector exceeds its integer range.
@@ -452,7 +452,7 @@ func check_camera_failure(simulator: Node) -> void:
     simulator.gpu_bridge_ready = false
 
 ## The next pose that satisfies `accept`, or an empty dictionary after five seconds.
-func pose(client: StreamPeerUDS, accept: Callable) -> Dictionary:
+func pose(client: StreamPeerUDS, accept: Callable, kind := "pose") -> Dictionary:
     var buffer := PackedByteArray()
     for _tick in 600:
         await process_frame
@@ -462,7 +462,7 @@ func pose(client: StreamPeerUDS, accept: Callable) -> Dictionary:
         while end >= 0:
             var message: Dictionary = JSON.parse_string(buffer.slice(0, end).get_string_from_utf8())
             buffer = buffer.slice(end + 1)
-            if accept.call(message):
+            if message.type == kind and accept.call(message):
                 return message
             end = buffer.find(10)
     return {}
@@ -508,13 +508,26 @@ func check_ipc(simulator: Node) -> void:
         var released := await pose(client, func(p): return agent(p, id)["cmd_seq"] == null and agent(p, id)["speed"] > 0)
         check(not released.is_empty(), "%s did not resume its patrol" % id)
 
+    check(simulator.overlay_count == 0, "overlays without demand")
+    for item in first.agents:
+        check("overlay" in item.sensors, "missing overlay for " + item.id)
+    send(client, {"type":"sensor_demand", "agent":"drone-01", "overlay":true})
+    var frame := await pose(client, func(_o): return true, "overlay")
+    check(frame.get("version") == 1 and frame.get("agent") == "drone-01" and frame.get("timestamp_us", 0) > 0, "missing drone overlay")
+    check(frame.get("state") == "patrol" and frame.path.size() == 10 and frame.origin.size() == 3, "wrong plan")
+    check(frame.get("proximity", []).size() == 12 and frame.proximity.all(func(d): return d >= 0 and d <= 12), "bad sectors")
+    send(client, {"type":"sensor_demand", "agent":"drone-01", "overlay":false})
+    for tick in 4: await physics_frame
+    var stopped: int = simulator.overlay_count
+    for tick in 6: await physics_frame
+    check(simulator.overlay_count == stopped, "overlay did not stop")
     check(simulator.lidar.rays == 0, "raycasts without demand")
     check(FileAccess.get_unix_permissions(simulator.sensor_socket) == 0x180, "sensor socket permissions")
     var sensors := StreamPeerUDS.new()
     check(sensors.connect_to_host(simulator.sensor_socket) == OK, "cannot connect sensor socket")
     var robot: Dictionary = simulator._find_agent("robot-04")
     check(robot.camera.is_empty() and agent(first, robot.id).cameras.is_empty(), "LiDAR robot has cameras")
-    send(client, {"type":"sensor_demand", "agent":robot.id, "lidar":true})
+    send(client, {"type":"sensor_demand", "agent":robot.id, "lidar":true, "overlay":true})
     for tick in 8:
         await physics_frame
     sensors.poll()
@@ -529,7 +542,7 @@ func check_ipc(simulator: Node) -> void:
         check(solid, "no yard solids in sweep")
     send(client, {"type":"park", "active":true})
     await pose(client, func(p): return p.parked)
-    check(not robot.lidar and simulator.parked, "park left lidar on")
+    check(not robot.lidar and not robot.overlay and simulator.parked, "park left sensors on")
     send(client, {"type":"park", "active":false})
     for item in first.agents:
         if "lidar" in item.sensors:
@@ -545,15 +558,20 @@ func check_ipc(simulator: Node) -> void:
         sensors.get_partial_data(65536)
         client.get_partial_data(65536)
         check(simulator.lidar.rays - before <= 1536, "fleet ray budget exceeded")
+        if tick >= 2:
+            for item in simulator.agents:
+                if item.kind != "drone":
+                    check(simulator.sequence - item.last_scan <= 2, "missed 15 Hz sweep for " + item.id)
     var elapsed: int = simulator.bridge.call("monotonic_time_us") - start
     check(simulator.sequence == begin + 90 and elapsed < 3000000, "expected 90 ticks in under 3s, got %d in %d us" % [simulator.sequence - begin, elapsed])
-    for item in simulator.agents:
-        if item.kind != "drone": check(simulator.sequence - item.last_scan <= 11, "starved " + item.id)
 
     # A worker that vanishes while piloting must not leave anything held.
     var hold: Dictionary = commands["car-01"].duplicate()
     hold.merge({"type": "control", "agent": "car-01", "cmd_seq": 42})
     send(client, hold)
+    send(client, {"type":"sensor_demand", "agent":"car-01", "lidar":true, "overlay":true})
+    var manual := await pose(client, func(o): return o.state == "piloted", "overlay")
+    check(manual.get("agent") == "car-01" and manual.path.is_empty(), "pilot got an autonomous plan")
     var held := await pose(client, func(p): return agent(p, "car-01")["cmd_seq"] == 42)
     check(not held.is_empty(), "no pilot before disconnect")
     client.disconnect_from_host()
@@ -561,7 +579,7 @@ func check_ipc(simulator: Node) -> void:
     client.connect_to_host(simulator.socket_path)
     var after := await pose(client, func(_pose): return true)
     check(after.get("parked") == true, "a lost worker left the world running")
-    check(simulator.agents.all(func(a): return not a.lidar), "disconnect left lidar on")
+    check(simulator.agents.all(func(a): return not a.lidar and not a.overlay), "disconnect left sensors on")
     for item in after["agents"]:
         check(item["cmd_seq"] == null, "%s is still held" % item["id"])
 

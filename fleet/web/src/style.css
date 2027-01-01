@@ -308,7 +308,9 @@ kbd.held {
 .yard {
 	position: relative;
 	container-type: inline-size;
-	margin: 4px 16px 16px;
+	/* Leave space for the selected marker and its radar at the yard boundary. */
+	--rim: clamp(16px, 3.5cqw, 23px);
+	margin: 4px var(--rim) var(--rim);
 	border-radius: 0 0 13px 13px;
 	background-color: var(--_bg);
 	background-image:
@@ -612,8 +614,8 @@ bdi {
 	justify-content: center;
 }
 :host([compact]) .yard {
-	margin: 12px;
-	width: min(140cqh - 34px, 100cqw - 92px);
+	margin: var(--rim);
+	width: min(140cqh - 2.8 * var(--rim), 100cqw - 68px - 2 * var(--rim));
 	border-radius: 8px;
 }
 :host([compact]) .summary {
