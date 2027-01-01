@@ -2,7 +2,7 @@
 	"name": "@moq/demo-boy",
 	"private": true,
 	"type": "module",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "MoQ Boy Demo - Crowd-controlled Game Boy streaming",
 	"keywords": [
 		"moq",
