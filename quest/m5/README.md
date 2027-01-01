@@ -12,20 +12,20 @@ Non-goals:
 
 ## Plan
 
-### Inventory of all 77 `.rs` files (6 crates, 20,475 LOC)
+### Inventory of all 78 `.rs` files (6 crates, 20,867 LOC)
 
 | Crate | Path | `.rs` files / LOC | `publish` | Disposition |
 | --- | --- | ---: | --- | --- |
-| `moq-pointcloud` | `pointcloud/rs` | 14 / 1,988 | `false` | **Retires in `m2`** ([`retire-pointcloud.md`](/quest/m2/retire-pointcloud.md) after [`fleet-sensor-tracks-and-lidar.md`](/quest/m2/fleet-sensor-tracks-and-lidar.md) / PR `#188`) — do not rewrite |
+| `moq-pointcloud` | `pointcloud/rs` | 14 / 1,988 | `false` | **Retires in `m2`** ([`retire-pointcloud.md`](/quest/m2/retire-pointcloud.md), now unblocked after Fleet LiDAR PR `#188`) — do not rewrite |
 | `moq-demos-common` | `shared/rs` | 8 / 1,822 | `false` | Wave 1: `rattle/demos_lease` (`bootstrap-snek-workspace.md`) + `rattle/demos_follower` (`viewer-follower-rattle-core.md`); Wave 2: `rattle/demos_runtime` (`demos-runtime-rattle-helpers.md` for `DemandGate` + CLI) + delete `shared/rs/` in `retire-rust-workspace.md` |
 | `gpu-bridge` | `shared/gpu-bridge` | 20 / 7,465 | `false` | `ffi/carla.rs` + `cdylib` retire in [`retire-carla.md`](/quest/m2/retire-carla.md); Wave 1: `rattle/gpu_bridge_core` (`gpu-bridge-rattle-core.md`); Wave 2: native Rattle `libgpu_bridge.a` (`gpu-bridge-native-rattle-staticlib.md`) |
 | `moq-boy` | `boy/rs` | 12 / 2,916 | `false` | Wave 1: `rattle/boy_core` (`boy-rattle-core.md`); Wave 2: native Rattle binary + permissive C/Rattle emulator cores (`boy-native-rattle-bin.md`) |
-| `moq-fleet-worker` | `fleet/worker` | 14 / 3,720 | `false` | Wave 1: `rattle/fleet_core` (`fleet-worker-rattle-core.md`); Wave 2: native Rattle binary (`fleet-worker-native-rattle-bin.md`) |
+| `moq-fleet-worker` | `fleet/worker` | 15 / 4,112 | `false` | Wave 1: `rattle/fleet_core` (`fleet-worker-rattle-core.md`); Wave 2: native Rattle binary (`fleet-worker-native-rattle-bin.md`) |
 | `moq-stage-godot` | `stage/godot/rs` | 9 / 2,564 | `false` | Wave 1 (held on `m3`): `rattle/stage_core` (`stage-wire-and-teleop-rattle-core.md`); Wave 2: native Rattle binary (`stage-godot-native-rattle-bin.md`) |
 
 ### Two-wave migration strategy
 
-- **Wave 1 (unblocked now for `shared/rs` and `boy/rs`; sequenced after `m2` CARLA/IPC/LiDAR for `shared/gpu-bridge` and `fleet/worker`; held on `m3` for `stage/godot/rs`):** Bootstrap `snek` in `moq-dev/demos` and rewrite every active pure protocol, wire codec, validator, admission, slot-lifecycle, and teleop state machine in native Rattle (`rattle/*`), proved by Rattle's 64-bit MIR prover and consumed from the existing Rust binaries via transitional `mir2rs`. Wave 1 starts before Wave 2 clears because `m5` ranks behind `m2`/`m4` (never starving active feature/cutover work), immediately replaces proptest/Miri state machines with formal 64-bit MIR proofs, and keeps all Wave 2 upstream dependencies tracked by open issues below.
+- **Wave 1 (unblocked now for `shared/rs` and `boy/rs`; sequenced after `m2` CARLA/IPC for `shared/gpu-bridge` and `fleet/worker`; held on `m3` for `stage/godot/rs`):** Bootstrap `snek` in `moq-dev/demos` and rewrite every active pure protocol, wire codec, validator, admission, slot-lifecycle, and teleop state machine in native Rattle (`rattle/*`), proved by Rattle's 64-bit MIR prover and consumed from the existing Rust binaries via transitional `mir2rs`. Wave 1 starts before Wave 2 clears because `m5` ranks behind `m2`/`m4` (never starving active feature/cutover work), immediately replaces proptest/Miri state machines with formal 64-bit MIR proofs, and keeps all Wave 2 upstream dependencies tracked by open issues below.
 - **Wave 2 (gated on tracked upstream `kixel-ai/snek` and `moq-dev/moq` issues):** Port shared `DemandGate` + CLI helpers (`rattle/demos_runtime`), replace each surviving Rust binary (`moq-fleet-worker`, `moq-stage-godot`, `moq-boy`) and Godot's statically linked `libgpu_bridge.a` (`shared/gpu-bridge`, sequenced after `fleet-worker-native-rattle-bin.md` drops the Rust `gpu-bridge` path dep) with standalone native Rattle artifacts built directly by `snek`, then delete `shared/rs/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, and `rustc`/`mir2rs` completely.
 
 ### Upstream capabilities verified & tracked
