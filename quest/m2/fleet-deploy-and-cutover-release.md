@@ -17,7 +17,7 @@ Context:
 Implementation guidance:
 1. Open the `main` → `release` PR and merge it with a merge commit once the maintainer approves publishing. npm versions are permanent.
 2. After `release-js.yml` publishes, comment on [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) that the new `@moq/demo-fleet` is on npm, so `moq.dev` can swap `<moq-carla>` for `<moq-fleet>`. Say that `nixos` still runs `8bc85bc`, without LiDAR.
-3. Once moq.dev's embed uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and compare CARLA's frame rate with the host's load before and after. Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR.
+3. Once moq.dev's embed uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and, unless CARLA is already retired, compare its frame rate with the host's load before and after. Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR.
 
 ## Waiting
 

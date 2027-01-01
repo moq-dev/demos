@@ -73,7 +73,7 @@ export async function plays(page: Page): Promise<void> {
 
 /**
  * Exercise exclusive layer demand, then take over without a video track.
- * On a `shared` relay other visitors can keep a sensor active, so only this viewer's demand is checked.
+ * On a `shared` relay other visitors can keep a sensor active, so only this viewer's displayed rate is checked.
  */
 export async function sensors(
 	page: Page,
@@ -110,8 +110,8 @@ export async function sensors(
 	await expand();
 	await rgb.click();
 	await page
-		.locator('[data-layer="lidar"]')
-		.filter({ hasText: /\b0 kbps/ })
+		.locator('[data-layer="lidar"] small')
+		.filter({ hasText: /^0 kbps$/ })
 		.waitFor({ state: "attached" });
 	if (!shared) await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
 	await plays(page);

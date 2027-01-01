@@ -52,7 +52,7 @@ export const demos: readonly Demo[] = [
 		tag: "moq-fleet",
 		package: "@moq/demo-fleet",
 		controls: [
-			"Pick a vehicle, then click its live view. Some robots see only by LiDAR.",
+			"Pick a vehicle, then click its live view.",
 			"Drive with WASD, the arrow keys or a gamepad. Space brakes.",
 			"Drones climb with Shift, descend with Space and turn with Q and E.",
 		],
