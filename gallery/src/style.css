@@ -142,12 +142,15 @@ h1 {
 	overflow: hidden;
 }
 
-.featured moq-stage {
+.featured > [url] {
 	display: block;
 	width: 100%;
 	aspect-ratio: auto;
 	height: clamp(18rem, 62svh, 46rem);
-	background: url("/posters/stage.jpg") center / cover;
+}
+
+.featured > [url][paused] {
+	background: url("/posters/fleet.jpg") center / cover;
 }
 
 .featured > div {

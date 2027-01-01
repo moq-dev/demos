@@ -44,28 +44,6 @@ export type Demo = Page | Link;
 export const demos: readonly Demo[] = [
 	{
 		kind: "page",
-		slug: "stage",
-		title: "Stage",
-		summary:
-			"A robot arm and a rover, simulated in MuJoCo and drawn on your GPU. Look around, or take control of either one.",
-		source: "stage",
-		broadcast: "stage/bay",
-		tag: "moq-stage",
-		package: "@moq/demo-stage",
-		controls: [
-			"Pick a robot, then Take control.",
-			"Drive the rover with WASD, the arrow keys or a gamepad.",
-			"Free cam orbits on drag, pans on right drag and flies with WASD.",
-		],
-		facts: [
-			"The scene's glTF meshes and Gaussian splats download once, over MoQ.",
-			"After that only poses are streamed, 30 times a second.",
-			"The screen on the wall is live video from the arm's wrist camera, used as a texture.",
-			"The simulation stops when nobody is watching.",
-		],
-	},
-	{
-		kind: "page",
 		slug: "fleet",
 		title: "Fleet",
 		summary: "Sixteen cars, robots and drones share one yard. Pick one to see through its camera, then drive it.",
@@ -149,6 +127,11 @@ export const demos: readonly Demo[] = [
 
 /** Demos with no public instance. Move one to `demos` once it runs in production. */
 export const local: readonly Entry[] = [
+	{
+		title: "Stage",
+		summary: "A robot arm and a rover, simulated in MuJoCo and drawn on your GPU.",
+		source: "stage",
+	},
 	{
 		title: "Point Cloud",
 		summary: "A LiDAR and RGB-D warehouse, streamed as tiles for wherever you look.",

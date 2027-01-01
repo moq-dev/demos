@@ -191,7 +191,7 @@
     },
     "stage/web": {
       "name": "@moq/demo-stage",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",

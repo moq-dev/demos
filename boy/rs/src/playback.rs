@@ -30,6 +30,29 @@ impl Track {
 	}
 }
 
+/// Paces emulated frames. Frames missed in a stall are skipped, so the game and
+/// its input never race to catch up.
+pub struct Frames {
+	interval: clock::Interval,
+	last: Option<clock::Instant>,
+}
+
+impl Frames {
+	fn new(period: Duration) -> Self {
+		let mut interval = clock::interval(period);
+		interval.set_missed_tick_behavior(clock::MissedTickBehavior::Skip);
+		Self { interval, last: None }
+	}
+
+	/// Wait for the next frame. Returns whether frames were skipped before it,
+	/// so the caller re-anchors audio, which is stamped by sample count.
+	pub async fn tick(&mut self) -> bool {
+		let scheduled = self.interval.tick().await;
+		let last = self.last.replace(scheduled);
+		last.is_some_and(|last| scheduled.duration_since(last) > self.interval.period())
+	}
+}
+
 pub struct Playback {
 	video: Demand,
 	audio: Demand,
@@ -43,7 +66,7 @@ impl Playback {
 
 	/// A gate ends on its first closed track. Give each rendition its own so
 	/// losing an encoder still lets the other wake a parked game.
-	pub async fn resume(&self) -> Option<clock::Interval> {
+	pub async fn resume(&self) -> Option<Frames> {
 		let mut video = DemandGate::new([self.video.clone()]);
 		let mut audio = DemandGate::new([self.audio.clone()]);
 		let ready = tokio::select! {
@@ -53,9 +76,7 @@ impl Playback {
 		if !ready {
 			return None;
 		}
-		let mut frames = clock::interval(self.period);
-		frames.set_missed_tick_behavior(clock::MissedTickBehavior::Skip);
-		Some(frames)
+		Some(Frames::new(self.period))
 	}
 
 	pub fn update(&self, video: &mut Track, audio: &mut Track) {
@@ -110,5 +131,21 @@ mod tests {
 		assert!(clock::timeout(period / 2, resumed.tick()).await.is_err());
 		drop(a);
 		assert!(playback.resume().await.is_none());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn a_stall_reports_skipped_frames_once() {
+		let period = Duration::from_millis(16);
+		let mut frames = Frames::new(period);
+		for _ in 0..3 {
+			assert!(!frames.tick().await, "on time");
+		}
+		tokio::time::advance(period + period / 2).await;
+		assert!(!frames.tick().await, "late, with nothing skipped yet");
+		assert!(!frames.tick().await, "back on schedule");
+		tokio::time::advance(period * 5).await;
+		assert!(!frames.tick().await, "the overdue frame runs once");
+		assert!(frames.tick().await, "the next one follows the gap");
+		assert!(!frames.tick().await, "and only that one");
 	}
 }

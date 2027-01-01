@@ -1,6 +1,6 @@
 # demo.moq.dev
 
-One page for every demo in this repository, at [demo.moq.dev](https://demo.moq.dev). Stage, Fleet and MoQ Boy have full-width pages here. The rest link to where they live.
+One page for every demo in this repository, at [demo.moq.dev](https://demo.moq.dev). Fleet and MoQ Boy have full-width pages here. The rest link to where they live.
 
 [`src/demos.ts`](src/demos.ts) is the list. The pages, navigation and [`/demos.json`](https://demo.moq.dev/demos.json) (for agents and other sites) are rendered from it at build time, and a test fails when a demo's directory is missing from it.
 
