@@ -39,18 +39,24 @@ async function underlay(drawing: SVGSVGElement) {
 	const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/webp" }));
 	try {
 		if (!drawing.isConnected) return;
-		const canvas = create("canvas", { className: "aerial", width: bitmap.width, height: bitmap.height });
+		// Keep the canvas outside SVG. WebKit can lose the viewBox transform
+		// for a translucent canvas in a foreignObject.
+		const canvas = create("canvas", {
+			className: "aerial",
+			width: bitmap.width,
+			height: bitmap.height,
+			attributes: { "aria-hidden": "true" },
+			style: {
+				left: `${(100 * (bounds.minX - minX)) / width}%`,
+				top: `${(100 * (bounds.minZ - minZ)) / height}%`,
+				width: `${(100 * (bounds.maxX - bounds.minX)) / width}%`,
+				height: `${(100 * (bounds.maxZ - bounds.minZ)) / height}%`,
+			},
+		});
 		const context = canvas.getContext("2d");
 		if (!context) return;
 		context.drawImage(bitmap, 0, 0);
-		const layer = svg("foreignObject", {
-			x: bounds.minX,
-			y: bounds.minZ,
-			width: bounds.maxX - bounds.minX,
-			height: bounds.maxZ - bounds.minZ,
-		});
-		layer.append(canvas);
-		drawing.prepend(layer);
+		drawing.before(canvas);
 	} finally {
 		bitmap.close();
 	}

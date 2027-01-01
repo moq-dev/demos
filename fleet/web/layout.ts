@@ -303,6 +303,7 @@ try {
 					assert.equal(await page.locator(".marker.agent--spectator").count(), 2);
 					assert.equal(await page.locator(".count").textContent(), "2 live pilots");
 					const yard = await page.locator(".yard").boundingBox();
+					assert.deepEqual(await page.locator(".yard .aerial").boundingBox(), yard, `${what}: aerial misaligned`);
 					assert(yard && Math.abs(yard.width / yard.height - 1.4) < 0.01, what);
 					const cropped = await page.locator(".yard").evaluate((yard) => {
 						const area = yard.closest(".fleet-map")?.getBoundingClientRect();
