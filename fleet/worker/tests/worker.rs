@@ -133,7 +133,12 @@ impl Bridge {
 	}
 
 	async fn status(&mut self, id: u32, granted: u8) {
+		self.admission(id, granted, true).await;
+	}
+
+	async fn admission(&mut self, id: u32, granted: u8, reply: bool) {
 		self.send(Event::Status {
+			reply,
 			id,
 			sd: granted & SD != 0,
 			hd: granted & HD != 0,
@@ -468,7 +473,7 @@ async fn refused_cameras_recover_in_turn_without_a_new_subscriber() {
 	// So does parking.
 	drop(first);
 	assert_eq!(rig.bridge.demand().await, (1, 0));
-	rig.bridge.status(2, 0).await;
+	rig.bridge.admission(2, 0, false).await;
 	rig.tick_until(&mut status, |value| video_state(value, 1) == "unavailable")
 		.await;
 	assert_eq!(rig.bridge.demand().await, (2, HD));
@@ -765,6 +770,12 @@ async fn browser_admission() {
 	let snapshot = rig.tick(&mut status).await;
 	browser.update(&rig, snapshot, true).await;
 	assert_eq!(rig.bridge.demand().await, (1, HD));
+	// A camera change updates capacity but cannot answer the pending request or start renewals.
+	rig.bridge.admission(1, SD, false).await;
+	let attached = rig.tick_until(&mut status, |v| v["capacity"]["sd_active"] == 1).await;
+	assert_eq!(video_state(&attached, 0), "ok");
+	browser.update(&rig, attached, true).await;
+	rig.no_demand().await;
 	rig.bridge.status(1, SD).await;
 	rig.bridge.config(1, 0, LEVEL).await;
 	rig.bridge.idr(1, 0, 0xaa).await;

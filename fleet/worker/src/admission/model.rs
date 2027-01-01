@@ -1,5 +1,5 @@
 //! Interleave subscription changes, bridge answers, unsolicited grants and poses.
-//! A grant with an empty reply queue is an unsolicited camera update.
+//! Camera changes can arrive even between two replies and must not consume either one.
 use super::*;
 use proptest::prelude::*;
 
@@ -13,7 +13,7 @@ struct Model {
 proptest! {
 	#![proptest_config(crate::proptest_config())]
 	#[test]
-	fn grants_and_renewals(events in prop::collection::vec((0..3usize, 0..3u8, 0..4u8), 1..128)) {
+	fn grants_and_renewals(events in prop::collection::vec((0..3usize, 0..4u8, 0..4u8), 1..128)) {
 		let mut cameras: [Admission; 3] = Default::default();
 		let mut model: [Model; 3] = Default::default();
 		let mut renewals = Renewals::default();
@@ -27,10 +27,11 @@ proptest! {
 					expected.wanted = mask;
 					expected.waiting += usize::from(changed);
 				}
-				1 => {
-					cameras[index].status(mask);
+				1 | 2 => {
+					let reply = action == 1 && expected.waiting > 0;
+					cameras[index].status(mask, reply);
 					expected.granted = mask;
-					expected.waiting = expected.waiting.saturating_sub(1);
+					expected.waiting -= usize::from(reply);
 				}
 				_ => {
 					let next = (0..3).map(|offset| (cursor + offset) % 3).find(|&i| {
@@ -47,6 +48,7 @@ proptest! {
 			for (camera, expected) in cameras.iter().zip(&model) {
 				prop_assert_eq!(camera.requested(), expected.wanted);
 				prop_assert_eq!(camera.granted(), expected.granted);
+				prop_assert_eq!(camera.outstanding as usize, expected.waiting);
 				if expected.waiting == 0 {
 					let state = match (expected.wanted, expected.granted) {
 						(0, _) => VideoState::Ok,

@@ -93,6 +93,7 @@
                 cmake
               ])
               ++ [ rustToolchain ];
+            VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
             GODOT_BIN = pkgs.lib.getExe fleet.fleet-godot;
             FLEET_RADV = "${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
             FLEET_EGL = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";

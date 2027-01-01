@@ -82,6 +82,15 @@ public:
     }
 
     void shutdown() {
+        // A queued driver callback still owns its Camera userdata. On the
+        // main device sync() is illegal and vkDeviceWaitIdle misses unsubmitted
+        // work. Flush the graph on the render thread before closing any source.
+        for (const auto &entry : cameras) {
+            if (entry.value->lease.token != 0) {
+                RD::get_singleton()->_flush_and_stall_for_all_frames();
+                break;
+            }
+        }
         for (const auto &entry : cameras) memdelete(entry.value);
         cameras.clear();
         gpu_bridge_close(bridge);
