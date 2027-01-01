@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import * as Moq from "@moq/net";
+import * as fc from "fast-check";
 import { Object3D } from "three";
 import chunks from "../../fixtures/chunks.json";
 import manifest from "../../fixtures/manifest.json" with { type: "json" };
-import { AssetLoader, sha256, validateAsset } from "./assets.ts";
+import { AssetLoader, cacheKey, rejectExternalGlb, sha256, validateAsset } from "./assets.ts";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
 import { manifestSchema } from "./wire.ts";
@@ -87,9 +88,19 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 			},
 		);
 		expect(levels).toEqual(["coarse", "fine"]);
+		expect([...shared.keys()]).toEqual([cacheKey("glb", scene.assets.panel.lods.fine)]);
 		loader.close();
 		const replacement = new AssetLoader(broadcast, scene, () => {}, shared);
 		try {
+			await replacement.stream(
+				async (_, asset) => {
+					levels.push(asset.level);
+				},
+				(_, error) => {
+					throw error;
+				},
+			);
+			expect(levels).toEqual(["coarse", "fine", "fine"]);
 			expect((await replacement.load("panel", "fine")).bytes).toEqual(
 				readFileSync(new URL("../../fixtures/fine.glb", import.meta.url)),
 			);
@@ -143,3 +154,44 @@ for (const length of [0, 42, 44, 65537]) {
 		}
 	});
 }
+
+test("malformed GLB resource tables and JSON roots fail with validation errors", () => {
+	const primitive = fc.oneof(fc.constant(null), fc.boolean(), fc.double({ noNaN: true }), fc.string());
+	const malformed = fc.oneof(
+		primitive,
+		fc.array(fc.jsonValue()),
+		fc
+			.record({
+				asset: fc.constant({ version: "2.0" }),
+				table: fc.constantFrom("images", "buffers"),
+				value: fc.oneof(
+					primitive,
+					fc.dictionary(fc.string(), fc.jsonValue()),
+					fc.tuple(fc.constant({}), primitive),
+					fc.tuple(fc.array(primitive)),
+					fc.tuple(fc.record({ uri: fc.jsonValue() })),
+				),
+			})
+			.map(({ asset, table, value }) => ({ asset, [table]: value })),
+	);
+	fc.assert(
+		fc.property(malformed, (value) => {
+			const json = new TextEncoder().encode(JSON.stringify(value));
+			const bytes = new Uint8Array(20 + Math.ceil(json.length / 4) * 4);
+			const view = new DataView(bytes.buffer);
+			for (const [index, word] of [0x46546c67, 2, bytes.length, bytes.length - 20, 0x4e4f534a].entries())
+				view.setUint32(index * 4, word, true);
+			bytes.fill(32, 20);
+			bytes.set(json, 20);
+			try {
+				rejectExternalGlb(bytes);
+			} catch (error) {
+				expect((error as Error).constructor).toBe(Error);
+				expect((error as Error).message).toMatch(/invalid GLB|external GLB/);
+				return;
+			}
+			throw new Error("accepted malformed GLB");
+		}),
+		{ seed: 1, numRuns: 256 },
+	);
+});

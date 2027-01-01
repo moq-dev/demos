@@ -21,7 +21,7 @@ async function digest(bytes: Uint8Array): Promise<string> {
 	return bytesToHex(new Uint8Array(result));
 }
 
-function rejectExternalGlb(bytes: Uint8Array): void {
+export function rejectExternalGlb(bytes: Uint8Array): void {
 	if (bytes.length < 20) throw new Error("invalid GLB header");
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (
@@ -48,13 +48,16 @@ function rejectExternalGlb(bytes: Uint8Array): void {
 			} catch {
 				throw new Error("invalid GLB JSON");
 			}
-			const gltf = json as {
-				asset?: { version?: unknown };
-				buffers?: Array<{ uri?: unknown }>;
-				images?: Array<{ uri?: unknown }>;
-			};
-			if (gltf.buffers?.some((item) => item.uri !== undefined) || gltf.images?.some((item) => item.uri !== undefined))
-				throw new Error("external GLB URI is forbidden");
+			if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("invalid GLB JSON");
+			const gltf = json as { asset?: { version?: unknown }; buffers?: unknown; images?: unknown };
+			for (const list of [gltf.buffers, gltf.images]) {
+				if (list === undefined) continue;
+				if (!Array.isArray(list)) throw new Error("invalid GLB resource list");
+				for (const item of list) {
+					if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("invalid GLB resource");
+					if ("uri" in item) throw new Error("external GLB URI is forbidden");
+				}
+			}
 			if (gltf.asset?.version !== "2.0") throw new Error("expected glTF 2.0");
 		}
 		offset = end;
@@ -165,13 +168,20 @@ export class AssetLoader {
 	/** Start coarse requests first. Serialize fine transfers to give live state headroom. */
 	async stream(show: (id: string, asset: LoadedAsset) => Promise<void>, failed: (id: string, error: unknown) => void) {
 		const ids = Object.keys(this.manifest.assets);
+		const finalKeys = new Set(Object.values(this.manifest.assets).map(({ kind, lods }) => cacheKey(kind, lods.fine)));
 		const present = async (id: string, level: AssetLevel) => {
 			if (this.#closed) return;
 			try {
 				const loaded = await this.load(id, level);
 				// Simple parts use one file for both levels, so its coarse request is already final.
 				const final = loaded.ref.sha256 === this.manifest.assets[id].lods.fine.sha256;
-				if (!this.#closed) await show(id, final ? { ...loaded, level: "fine" } : loaded);
+				if (this.#closed) return;
+				await show(id, final ? { ...loaded, level: "fine" } : loaded);
+				const { kind, lods } = this.manifest.assets[id];
+				if (!this.#closed && final && lods.coarse) {
+					const key = cacheKey(kind, lods.coarse);
+					if (!finalKeys.has(key)) this.#cache.delete(key);
+				}
 			} catch (error) {
 				if (!this.#closed) failed(id, error);
 			}
@@ -180,14 +190,15 @@ export class AssetLoader {
 		const upgrade = (id: string) => {
 			fine = fine.then(() => present(id, "fine"));
 		};
-		const coarse = ids
-			.filter((id) => this.manifest.assets[id].lods.coarse)
-			.map(async (id) => {
+		const coarse = ids.map(async (id) => {
+			const { kind, lods } = this.manifest.assets[id];
+			// A cached final model needs no proxy transfer on the next revision.
+			if (lods.coarse && !this.#cache.has(cacheKey(kind, lods.fine))) {
 				await present(id, "coarse");
-				const { lods } = this.manifest.assets[id];
-				if (lods.coarse?.sha256 !== lods.fine.sha256) upgrade(id);
-			});
-		for (const id of ids) if (!this.manifest.assets[id].lods.coarse) upgrade(id);
+				if (lods.coarse.sha256 === lods.fine.sha256) return;
+			}
+			upgrade(id);
+		});
 		await Promise.all(coarse);
 		await fine;
 		if (!this.#shared) this.#cache.clear();

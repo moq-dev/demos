@@ -89,6 +89,7 @@ export class Teleop {
 	#clamped = false;
 	#gripper = 0;
 	#stopping = false;
+	#resetSequence?: number;
 	#rtt?: number;
 
 	constructor(props: TeleopProps) {
@@ -126,9 +127,9 @@ export class Teleop {
 			return "unavailable";
 		return this.#client.isSpectator(this.owner) ? "spectating" : "available";
 	}
-	/** Whether this viewer asked for a stop and has not resumed. */
+	/** Whether a local stop is active or its reset still awaits an acknowledgement. */
 	get stopping(): boolean {
-		return this.#stopping;
+		return this.#stopping || this.#resetSequence !== undefined;
 	}
 	/** Whether the producer reports the robot stopped. */
 	get estopped(): boolean {
@@ -169,7 +170,13 @@ export class Teleop {
 		}
 		this.#robot = next;
 		this.#capture();
-		if (this.#target) this.moveTarget(this.#target);
+		if (this.#target) {
+			// Reapply changed bounds even before this revision's first keyframe.
+			const point = this.#target;
+			this.#target = clampTarget(point, next.bounds);
+			this.#clamped = !same(this.#target, point);
+			if (this.#clamped && !this.stopping && !this.estopped) this.#client.send();
+		}
 	}
 
 	/** Select a robot by agent, releasing any other. */
@@ -196,13 +203,17 @@ export class Teleop {
 
 	/** Take the selected robot's lease, unless another pilot holds it. */
 	claim(): boolean {
+		return !!this.#camera?.ready && this.#claim();
+	}
+
+	#claim(): boolean {
 		if (this.holding) return true;
 		if (this.phase !== "available" || !this.#robot) return false;
 		const prefix = viewerPrefix(this.#props.broadcast.peek(), this.#robot.agentId);
 		if (!prefix) return false;
 		this.#prefix.set(prefix);
 		// Hold the tool where it is until the first drag.
-		this.#target ??= this.#tool();
+		if (!this.#stopping) this.#target ??= this.#tool();
 		try {
 			this.#client.start();
 		} finally {
@@ -222,14 +233,16 @@ export class Teleop {
 		if (this.#stopping) return;
 		if (!this.holding && this.phase !== "available") return;
 		this.#stopping = true;
+		this.#resetSequence = undefined;
 		this.#neutral();
 		if (this.holding) this.#client.send();
-		else if (!this.claim()) this.#stopping = false;
+		else if (!this.#claim()) this.#stopping = false;
 	}
 
 	/** Clear the stop. Motion waits for fresh input. */
 	resume(): void {
-		if (this.holding && (this.#stopping || this.estopped)) this.#restart("reset_estop", this.#tool());
+		if (this.holding && this.#camera?.ready && (this.stopping || this.estopped))
+			this.#restart("reset_estop", this.#tool());
 	}
 
 	respawn(): void {
@@ -241,7 +254,7 @@ export class Teleop {
 	moveTarget(point: Vec3): Vec3 | undefined {
 		const robot = this.#robot;
 		if (robot?.kind !== "ik_target" || !point.every(Number.isFinite)) return this.target;
-		if (this.#stopping || !this.claim()) return this.target;
+		if (this.stopping || this.estopped || !this.claim()) return this.target;
 		const target = clampTarget(point, robot.bounds);
 		this.#clamped = !same(target, point);
 		const changed = !this.#target || !same(target, this.#target);
@@ -251,7 +264,7 @@ export class Teleop {
 	}
 
 	setGripper(closed: boolean): void {
-		if (this.#robot?.kind !== "ik_target" || !this.holding || this.#stopping) return;
+		if (this.#robot?.kind !== "ik_target" || !this.holding || this.stopping || this.estopped) return;
 		if (this.#gripper === Number(closed)) return;
 		this.#gripper = Number(closed);
 		this.#client.send();
@@ -261,7 +274,7 @@ export class Teleop {
 	press(code: string, repeat = false): boolean {
 		if (!this.#driving || !Object.hasOwn(KEYS, code)) return false;
 		// A key held through a stop must be pressed again.
-		if (!repeat && !this.#stopping) this.#drive(() => this.#keys.add(code));
+		if (!repeat && !this.stopping && !this.estopped) this.#drive(() => this.#keys.add(code));
 		return true;
 	}
 	releaseKey(code: string): void {
@@ -274,7 +287,7 @@ export class Teleop {
 
 	/** Sample gamepads. The left stick, or right stick sideways, drives once it has rested at centre. */
 	pollGamepads(pads: readonly (Pad | null)[]): void {
-		if (!this.#driving) return;
+		if (!this.#driving || this.stopping || this.estopped) return;
 		let axes: [number, number] = [0, 0];
 		for (const pad of pads) {
 			if (!pad?.connected) continue;
@@ -284,7 +297,7 @@ export class Teleop {
 			break;
 		}
 		if (!axes[0] && !axes[1]) this.#padArmed = true;
-		if (!this.#padArmed || this.#stopping) return;
+		if (!this.#padArmed) return;
 		this.#drive(() => {
 			this.#pad = axes;
 		});
@@ -312,9 +325,15 @@ export class Teleop {
 		if (!this.#robot || !this.holding) return;
 		const agent = this.#agent;
 		this.#confirmed = this.#client.status(this.owner) === "piloted";
-		if (!this.#confirmed || agent?.mode !== "piloted") return;
+		if (!this.#confirmed || agent?.mode !== "piloted" || agent.pilotId !== this.pilotId) return;
+		if (agent.estopped) this.#neutral();
 		const rtt = this.#client.echo(agent.pilotId, agent.sequence, agent.timestamps[0].ts);
-		if (rtt !== undefined) this.#rtt = rtt;
+		if (rtt === undefined) return;
+		this.#rtt = rtt;
+		// A delayed pre-stop echo must not unlock motion. Status may skip
+		// the reset itself and name a later safe heartbeat.
+		if (!agent.estopped && this.#resetSequence !== undefined && agent.sequence >= this.#resetSequence)
+			this.#resetSequence = undefined;
 	}
 
 	close(): void {
@@ -330,7 +349,7 @@ export class Teleop {
 		change();
 		const next = this.axes;
 		if (!this.#driving || (next[0] === linear && next[1] === angular)) return;
-		this.#client.send({ held: next.some(Boolean) });
+		this.#client.send();
 	}
 
 	#neutral() {
@@ -340,17 +359,21 @@ export class Teleop {
 	}
 
 	#restart(type: "reset_estop" | "respawn", target: Vec3 | undefined) {
+		const stopped = this.stopping || this.estopped;
 		this.#stopping = false;
 		this.#neutral();
+		if (type === "respawn") this.#gripper = 0;
 		this.#target = target;
 		this.#clamped = false;
-		this.#client.send({ once: (stamp) => ({ type, ...wire(stamp) }) });
+		const sent = this.#client.send({ once: (stamp) => ({ type, ...wire(stamp) }) });
+		this.#resetSequence = stopped ? sent?.sequence : undefined;
 	}
 
 	#reset() {
 		this.#neutral();
 		this.#stopping = false;
 		this.#confirmed = false;
+		this.#resetSequence = undefined;
 		this.#target = undefined;
 		this.#clamped = false;
 		this.#gripper = 0;

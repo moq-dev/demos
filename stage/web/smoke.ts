@@ -1,4 +1,6 @@
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { now } from "@moq/clock";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { chromiumEnvironment } from "../../shared/test/chromium.ts";
@@ -21,6 +23,7 @@ try {
 			console.error(error);
 		});
 		page.on("console", (message) => {
+			if (message.text().includes("INVALID_OPERATION")) errors.push(message.text());
 			if (["warning", "error"].includes(message.type())) console.warn(message.text());
 		});
 		const address = server.httpServer?.address();
@@ -40,15 +43,61 @@ try {
 			);
 		});
 		// The wrist feed plays on both the monitor and the frustum billboard.
+		const playing = () =>
+			page.waitForFunction(() => {
+				const stage = document.querySelector("moq-stage")?.stage;
+				let surfaces = 0;
+				stage?.renderer?.scene.traverse((object) => {
+					if ("material" in object && (object.material as { map?: { isCanvasTexture?: boolean } }).map?.isCanvasTexture)
+						surfaces++;
+				});
+				return surfaces === 2 && stage && stage.stats.mediaKbps > 0;
+			});
+		await playing();
+		// A real manifest change replaces scene contents but keeps the renderer.
+		const original = await page.evaluateHandle(() => document.querySelector("moq-stage")?.stage?.renderer);
+		await page.evaluate(() => (window as unknown as { reviseFixture(): void }).reviseFixture());
 		await page.waitForFunction(() => {
 			const stage = document.querySelector("moq-stage")?.stage;
-			let surfaces = 0;
-			stage?.renderer?.scene.traverse((object) => {
-				if ("material" in object && (object.material as { map?: { isCanvasTexture?: boolean } }).map?.isCanvasTexture)
-					surfaces++;
-			});
-			return surfaces === 2 && stage && stage.stats.mediaKbps > 0;
+			return (
+				stage?.ready &&
+				stage.manifest?.revision === 2 &&
+				stage.renderer?.levels.get("bay") === "fine" &&
+				stage.renderer.levels.get("panel") === "fine"
+			);
 		});
+		assert(
+			await page.evaluate((original) => original === document.querySelector("moq-stage")?.stage?.renderer, original),
+		);
+		await playing();
+		// Lose the real context, leave it lost across a frame, then check that
+		// the render loop and both surfaces come back on that same canvas.
+		const extension = await page.evaluateHandle(() => {
+			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
+			const ext = renderer?.canvas?.getContext("webgl2")?.getExtension("WEBGL_lose_context");
+			if (!ext) throw new Error("WEBGL_lose_context unavailable");
+			ext.loseContext();
+			return ext;
+		});
+		await page.waitForFunction(() => document.querySelector("moq-stage")?.stage?.message.includes("context lost"));
+		const pausedAt = await page.evaluate(async () => {
+			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
+			if (!renderer) throw new Error("no renderer");
+			const before = renderer.frames;
+			await new Promise(requestAnimationFrame);
+			if (renderer.frames !== before) throw new Error("drew while context lost");
+			renderer.scene.traverse((object) => {
+				if ("material" in object && (object.material as { map?: { isCanvasTexture?: boolean } }).map?.isCanvasTexture)
+					throw new Error("video still attached during context loss");
+			});
+			return before;
+		});
+		await page.evaluate((ext) => ext.restoreContext(), extension);
+		await page.waitForFunction((before) => {
+			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
+			return renderer && renderer.frames > before && renderer.levels.get("bay") === "fine";
+		}, pausedAt);
+		await playing();
 		if (process.env.SMOKE_SCREENSHOT) await page.screenshot({ path: process.env.SMOKE_SCREENSHOT });
 		const viewer = page.locator("moq-stage");
 		assert.match(await viewer.locator(".hud").innerText(), /6000 kbps/);
@@ -63,9 +112,9 @@ try {
 		type Sent = { type: string; linear?: number; x?: number; y?: number };
 		const sent = () => page.evaluate(() => (window as unknown as { fixtureCommands: Sent[] }).fixtureCommands);
 		const until = async (label: string, check: (commands: Sent[]) => boolean) => {
-			for (const deadline = Date.now() + 5000; ; await page.waitForTimeout(50)) {
+			for (const started = now(); ; await page.waitForTimeout(50)) {
 				if (check(await sent())) return;
-				assert(Date.now() < deadline, `timed out waiting for ${label}`);
+				assert(now().since(started).asMillis() < 5000, `timed out waiting for ${label}`);
 			}
 		};
 		const lease = viewer.locator("#lease");
@@ -134,6 +183,32 @@ try {
 		assert.equal(await viewer.getByLabel("Robot", { exact: true }).inputValue(), "spare");
 		await button("Take control").click();
 		await piloting();
+
+		// Fail a coarse splat draw. A fine upgrade must leave the mesh fallback latched.
+		const spz = (level: string) => Array.from(readFileSync(new URL(`../fixtures/${level}.spz`, import.meta.url)));
+		await page.evaluate(async (bytes) => {
+			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
+			const ref = renderer?.controller.manifest.assets.bay.lods.coarse;
+			if (!renderer || !ref) throw new Error("missing coarse splats");
+			await renderer.setAsset("bay", { level: "coarse", ref, bytes: new Uint8Array(bytes) });
+			const original = renderer.scene.onBeforeRender;
+			renderer.scene.onBeforeRender = () => {
+				renderer.scene.onBeforeRender = original;
+				throw new Error("simulated splat draw failure");
+			};
+		}, spz("coarse"));
+		await page.waitForFunction(() => document.querySelector("moq-stage")?.stage?.message.includes("mesh view"));
+		assert(
+			await page.evaluate(async (bytes) => {
+				const renderer = document.querySelector("moq-stage")?.stage?.renderer;
+				if (!renderer) throw new Error("missing renderer");
+				const before = renderer.frames;
+				const ref = renderer.controller.manifest.assets.bay.lods.fine;
+				await renderer.setAsset("bay", { level: "fine", ref, bytes: new Uint8Array(bytes) });
+				await new Promise(requestAnimationFrame);
+				return renderer.frames > before && renderer.levels.get("bay") !== "fine";
+			}, spz("fine")),
+		);
 
 		await viewer.evaluate((el) => el.setAttribute("paused", ""));
 		const parked = (await sent()).length;
