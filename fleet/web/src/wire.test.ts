@@ -70,7 +70,6 @@ test("any status the worker can publish decodes unchanged", async () => {
 				lease: fc.record({
 					mode: fc.constantFrom("autonomous", "piloted"),
 					driver_id: fc.option(name),
-					estopped: fc.boolean(),
 					cmd_seq: fc.option(safe),
 					cmd_sent_ms: fc.option(safe),
 				}),
@@ -144,9 +143,7 @@ for (const { kind, steps } of controls.sessions) {
 					expect(wire(sent)).toEqual(input);
 					continue;
 				}
-				if (action === "estop") control.estop(true);
-				else if (action === "reset") control.estop(false);
-				else if (action === "respawn") control.respawn();
+				if (action === "respawn") control.respawn();
 				else control.release();
 				const sent = (await consumer.next())?.value;
 				// The publisher stamps these itself. The worker needs both as whole numbers.

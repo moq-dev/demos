@@ -18,6 +18,7 @@ Implementation guidance:
   - Migrate `Game`'s command broadcast (`#feedbackActive`, `#runFeedbackIdle`, `#runCommands`, `#runCommandTrack`) onto `ControlPublisher` with `held: this.heldButtons.size > 0` so holding a button past 60 s never drops the command route and routes announce `{ hidden: true }` until the initial snapshot exists.
   - Clear `this.status.set(undefined)` in `Game.#runStatus` (`game.ts:310-313`) when `!active` so stale uptime, latency, players, and reset votes do not persist across disconnects/restarts.
 - **Multi-device input & host-page isolation (`boy/web/src/ui/components/{controls,game-card}.ts`):**
+  - Explain in the Reset tooltip that multiplayer resets require every active player’s vote and that resets have a 30-second cooldown.
   - Track holds by input source (`keyboard`, `gamepad`, `pointer:<id>`) on `Game` and use `pointerdown`/`pointerup`/`pointercancel` + `setPointerCapture` on on-screen buttons (`controls.ts:152-174`) so passing the cursor over a button (`mouseleave`/`mouseup`) cannot release active keyboard/gamepad holds.
   - In `game-card.ts:94-106`, ignore `document` `keydown` events when `event.target` (or `composedPath()[0]`) is an editable host element (`<input>`, `<textarea>`, `<select>`, `isContentEditable`) so non-compact `<moq-boy>` does not steal typing from the host page.
 - **Mechanical proofs:**
@@ -25,7 +26,3 @@ Implementation guidance:
 
 Verification when executing:
 - Run `just ci` and `just boy-smoke`.
-
-## Related
-
-- [Harden EmbedElement, ControlPublisher, and shared/ui helpers](/quest/m2/harden-embed-and-control-ui.md) - shared `ControlPublisher` error-path hardening

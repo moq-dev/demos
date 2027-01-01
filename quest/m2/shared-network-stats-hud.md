@@ -19,7 +19,7 @@ Implementation guidance:
   - **Expandable popover:**
     - **RTT section:** App/Control RTT (when supplied by the demo) + Relay hop RTT (`probe.rtt` / `sample.rtt`), plus an optional Publisher Path RTT / hops slot ready for `/quest/m2/adopt-upstream-full-path-rtt.md`.
     - **Transport & link:** `WebTransport / QUIC` vs `WebSocket / QMux`, datagram capability, downlink estimate (`probe.estimatedRecvRate`), uplink estimate (`estimatedSendRate`), packet/byte loss, and credit stalls (`creditStalls` / `creditStalled`).
-    - **Media & sparklines:** reuse `graph()` from `shared/ui/src/graph.ts` (using resolved hex/computed colors so sparklines work cleanly inside Shadow DOM even before `/quest/m2/harden-embed-and-control-ui.md` lands) for RTT, Bitrate, and FPS (or Audio Jitter for audio-only Voice), plus playout buffer/delay and video/audio late, stall, and underrun counters.
+    - **Media & sparklines:** reuse `graph()` from `shared/ui/src/graph.ts` for RTT, Bitrate, and FPS (or Audio Jitter for audio-only Voice), plus playout buffer/delay and video/audio late, stall, and underrun counters.
     - **Optional extra rows slot** so demos can surface domain stats cleanly inside the same drawer (e.g. Boy's emulator location/uptime, Voice's buffer-ahead, Fleet's rendition/encoder capacity).
   - **Strict idle & timer discipline (`@moq/clock`):** drive polling via `effect.interval` only while active. While the collapsed pill is visible and connected, hold an active `connection.probe.subscribe(() => {})` subscription (matching `hang/app/src/room/debug.ts`, since `@moq/net` only requests PROBE updates while `probe` has a subscriber) and redraw the pill at **1 Hz** without invoking `connection.stats()` or drawing sparklines. Enable **250 ms** sparklines plus `connection.sample` / `connection.stats()` sampling **only while the popover is expanded**. Stop all timers and subscriptions immediately when paused, hidden, disconnected, or unmounted.
 - **Wire into active interactive embed demos:**
@@ -40,6 +40,5 @@ Verification when executing:
 ## Related
 
 - [Display upstream full-path publisher RTT, hop count, and broadcast stats across demos](/quest/m2/adopt-upstream-full-path-rtt.md) - lights up full-path RTT and viewer count in this HUD once `moq-dev/moq#15136` publishes
-- [Harden EmbedElement, ControlPublisher, and shared/ui helpers](/quest/m2/harden-embed-and-control-ui.md) - sibling `@moq/demo-ui` `graph()` CSS token and embed contract hardening
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - sibling `<moq-fleet>` UI layout
 - [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - Hang's existing `Inspect MoQ` overlay

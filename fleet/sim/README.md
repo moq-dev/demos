@@ -28,5 +28,5 @@ Pass these after `--`:
 | `--encoder-pairs` | 16 | Most SD and HD encoders to open, each |
 | `--capture-dir` | | Save a PNG of each kind of agent and of the yard, then carry on |
 
-A lost worker connection hands every agent back, clears every `estop` and parks the yard. The
+A lost worker connection hands every agent back and parks the yard. The
 newest worker wins. A second simulator refuses a socket that still answers.

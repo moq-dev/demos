@@ -46,46 +46,13 @@
 					]
 				},
 				{
-					"action": "estop",
-					"input": {
-						"type": "estop",
-						"seq": 3,
-						"sent_ms": 750,
-						"active": true
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"car-1\",\"active\":true}"]
-				},
-				{
-					"action": "reset",
-					"input": {
-						"type": "estop",
-						"seq": 4,
-						"sent_ms": 1000,
-						"active": false
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"car-1\",\"active\":false}"]
-				},
-				{
-					"action": "estop",
-					"input": {
-						"type": "estop",
-						"seq": 5,
-						"sent_ms": 1250,
-						"active": true
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"car-1\",\"active\":true}"]
-				},
-				{
 					"action": "respawn",
 					"input": {
 						"type": "respawn",
-						"seq": 6,
-						"sent_ms": 1500
+						"seq": 3,
+						"sent_ms": 750
 					},
-					"commands": [
-						"{\"type\":\"estop\",\"agent\":\"car-1\",\"active\":false}",
-						"{\"type\":\"respawn\",\"agent\":\"car-1\"}"
-					]
+					"commands": ["{\"type\":\"respawn\",\"agent\":\"car-1\"}"]
 				},
 				{
 					"held": {
@@ -97,8 +64,8 @@
 					},
 					"input": {
 						"type": "control",
-						"seq": 7,
-						"sent_ms": 1750,
+						"seq": 4,
+						"sent_ms": 1000,
 						"kind": "car",
 						"throttle": 1,
 						"steer": 0.5,
@@ -112,8 +79,8 @@
 					"action": "release",
 					"input": {
 						"type": "release",
-						"seq": 8,
-						"sent_ms": 2000
+						"seq": 5,
+						"sent_ms": 1250
 					},
 					"commands": ["{\"type\":\"release\",\"agent\":\"car-1\"}"]
 				}
@@ -163,46 +130,13 @@
 					]
 				},
 				{
-					"action": "estop",
-					"input": {
-						"type": "estop",
-						"seq": 3,
-						"sent_ms": 750,
-						"active": true
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"robot-1\",\"active\":true}"]
-				},
-				{
-					"action": "reset",
-					"input": {
-						"type": "estop",
-						"seq": 4,
-						"sent_ms": 1000,
-						"active": false
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"robot-1\",\"active\":false}"]
-				},
-				{
-					"action": "estop",
-					"input": {
-						"type": "estop",
-						"seq": 5,
-						"sent_ms": 1250,
-						"active": true
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"robot-1\",\"active\":true}"]
-				},
-				{
 					"action": "respawn",
 					"input": {
 						"type": "respawn",
-						"seq": 6,
-						"sent_ms": 1500
+						"seq": 3,
+						"sent_ms": 750
 					},
-					"commands": [
-						"{\"type\":\"estop\",\"agent\":\"robot-1\",\"active\":false}",
-						"{\"type\":\"respawn\",\"agent\":\"robot-1\"}"
-					]
+					"commands": ["{\"type\":\"respawn\",\"agent\":\"robot-1\"}"]
 				},
 				{
 					"held": {
@@ -214,8 +148,8 @@
 					},
 					"input": {
 						"type": "control",
-						"seq": 7,
-						"sent_ms": 1750,
+						"seq": 4,
+						"sent_ms": 1000,
 						"kind": "robot",
 						"linear": -0.25,
 						"angular": -1
@@ -228,8 +162,8 @@
 					"action": "release",
 					"input": {
 						"type": "release",
-						"seq": 8,
-						"sent_ms": 2000
+						"seq": 5,
+						"sent_ms": 1250
 					},
 					"commands": ["{\"type\":\"release\",\"agent\":\"robot-1\"}"]
 				}
@@ -283,46 +217,13 @@
 					]
 				},
 				{
-					"action": "estop",
-					"input": {
-						"type": "estop",
-						"seq": 3,
-						"sent_ms": 750,
-						"active": true
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"drone-1\",\"active\":true}"]
-				},
-				{
-					"action": "reset",
-					"input": {
-						"type": "estop",
-						"seq": 4,
-						"sent_ms": 1000,
-						"active": false
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"drone-1\",\"active\":false}"]
-				},
-				{
-					"action": "estop",
-					"input": {
-						"type": "estop",
-						"seq": 5,
-						"sent_ms": 1250,
-						"active": true
-					},
-					"commands": ["{\"type\":\"estop\",\"agent\":\"drone-1\",\"active\":true}"]
-				},
-				{
 					"action": "respawn",
 					"input": {
 						"type": "respawn",
-						"seq": 6,
-						"sent_ms": 1500
+						"seq": 3,
+						"sent_ms": 750
 					},
-					"commands": [
-						"{\"type\":\"estop\",\"agent\":\"drone-1\",\"active\":false}",
-						"{\"type\":\"respawn\",\"agent\":\"drone-1\"}"
-					]
+					"commands": ["{\"type\":\"respawn\",\"agent\":\"drone-1\"}"]
 				},
 				{
 					"held": {
@@ -334,8 +235,8 @@
 					},
 					"input": {
 						"type": "control",
-						"seq": 7,
-						"sent_ms": 1750,
+						"seq": 4,
+						"sent_ms": 1000,
 						"kind": "drone",
 						"vx": -1,
 						"vy": 0.5,
@@ -350,8 +251,8 @@
 					"action": "release",
 					"input": {
 						"type": "release",
-						"seq": 8,
-						"sent_ms": 2000
+						"seq": 5,
+						"sent_ms": 1250
 					},
 					"commands": ["{\"type\":\"release\",\"agent\":\"drone-1\"}"]
 				}
@@ -482,14 +383,9 @@
 			"input": "{\"type\":\"control\",\"seq\":1,\"sent_ms\":1,\"kind\":\"car\",\"throttle\":0,\"steer\":0,\"brake\":true}"
 		},
 		{
-			"reason": "estop without active",
+			"reason": "retired command",
 			"kind": "car",
-			"input": "{\"type\":\"estop\",\"seq\":1,\"sent_ms\":1}"
-		},
-		{
-			"reason": "numeric active",
-			"kind": "car",
-			"input": "{\"type\":\"estop\",\"seq\":1,\"sent_ms\":1,\"active\":1}"
+			"input": "{\"type\":\"estop\",\"seq\":1,\"sent_ms\":1,\"active\":true}"
 		}
 	]
 }
