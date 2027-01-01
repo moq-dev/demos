@@ -2,7 +2,7 @@
 	"name": "@moq/demo-stage",
 	"private": true,
 	"type": "module",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "A 3D Stage v1 viewer over MoQ",
 	"keywords": [
 		"moq",
