@@ -335,8 +335,8 @@ async fn stream(
 				};
 				let id = viewer.id.split_once('/').context("missing agent")?.0.to_owned();
 				let agent = agents.get_mut(&id).context("unknown agent")?;
-				if let Some(command) = agent.apply(&id, event, now) {
-					write_message(&mut writer, &command).await?;
+				for message in agent.apply(&id, event, now) {
+					write_message(&mut writer, &message).await?;
 					dirty = true;
 				}
 			}
