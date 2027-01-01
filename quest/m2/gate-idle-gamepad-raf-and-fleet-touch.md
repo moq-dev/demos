@@ -7,7 +7,7 @@ Eliminate the unconditional 60 fps `requestAnimationFrame` gamepad polling loops
 ## Plan
 
 Decided 2027-01-01 (maintainer, `/quest-plan` 35h audit):
-- ✅ Plan a focused `[S]` quest to gate Boy/Fleet gamepad rAF loops on connected gamepads and fix Fleet touch tap handling (coordinating with `/quest/m2/fleet-minimap-and-ui-redesign.md` / PR #174) (rejected: leaving idle 60 fps rAF loops running; dropping touch fixes).
+- ✅ Plan a focused `[S]` quest to gate Boy/Fleet gamepad rAF loops on connected gamepads and fix Fleet touch tap handling (coordinating with PR #174) (rejected: leaving idle 60 fps rAF loops running; dropping touch fixes).
 
 Implementation guidance:
 - **Zero idle rAF for gamepad polling (`boy/web/src/ui/components/game-card.ts:144-160`, `fleet/web/src/views.ts:226-231`):**
@@ -18,14 +18,10 @@ Implementation guidance:
   - Track the active touch `pointerId` starting on `pointerdown` on the button (`setPointerCapture` or per-button active pointer set) and only fire `act()` on `pointerup` for that same pointer within bounds—preventing a stray swipe/scroll lifted over `Release`/`Respawn` from firing the action.
   - Suppress duplicate `click` after handled touch `pointerup` via a handled flag / timestamp rather than `(event as PointerEvent).pointerType !== "touch"` (which is `undefined` on WebKit/Safari `MouseEvent` clicks and double-fires `Release`/`Respawn`).
   - Reconcile `video_state === "unavailable"` driving gating consistently across touch, keyboard, and gamepad inputs (`views.ts:182` vs `216-231`), and delete the stale E-Stop rollout-compat test in `fleet/web/src/schemas.test.ts:35-41`.
-  - Coordinate with `/quest/m2/fleet-minimap-and-ui-redesign.md` (PR #174) if it lands first and moves `PovView` / action buttons.
+  - Coordinate with PR #174 if it lands first and moves `PovView` / action buttons.
 - Add unit tests proving:
   - Zero `requestAnimationFrame` calls scheduled when `<moq-boy>` card is hovered/expanded or `<moq-fleet>` is mounted with no gamepad connected, polling starts/stops cleanly on `gamepadconnected`/`gamepaddisconnected`, and a disconnect while a stick or button is deflected releases the held input immediately.
   - Touch `pointerdown` outside + `pointerup` inside `Release`/`Respawn` does not trigger, and a touch tap followed by a Safari `MouseEvent` `click` (`pointerType === undefined`) fires exactly once.
 
 Verification when executing:
 - Run `just ci`, `just check-pack-consumer`, `just fleet-layout-smoke`, and `just boy-smoke`.
-
-## Related
-
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - also edits `fleet/web/src/views.ts`
