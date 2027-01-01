@@ -6,6 +6,7 @@
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use kio::clock::Instant;
+use moq_demos_common::cli;
 use playback::{Playback, Track};
 use std::path::PathBuf;
 
@@ -68,31 +69,6 @@ pub struct Config {
 }
 
 impl Config {
-	/// Parse the process arguments, rendering failures through [`moq_tokio::cli::answer`]
-	/// so a rejected `--connect` URL is never echoed.
-	fn parse_args() -> Self {
-		let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-		let argv: Vec<&std::ffi::OsStr> = args.iter().skip(1).map(std::ffi::OsString::as_os_str).collect();
-		if let Some(reply) = Self::completion_request(args.get(1..).unwrap_or_default()) {
-			print!("{reply}");
-			std::process::exit(0);
-		}
-		Self::parse_from(&argv)
-			.unwrap_or_else(|err| moq_tokio::cli::answer(Self::spec(), Self::command(), &argv, err).exit())
-	}
-
-	/// Refuse a config parsed from released spellings, naming what replaced each.
-	///
-	/// Checked before anything reads the config: those spellings land on hidden
-	/// fields that nothing honors, so continuing would dial with settings the
-	/// command line never asked for.
-	fn check_deprecated(&self) -> Result<()> {
-		let mut deprecated = self.client.deprecated();
-		deprecated.extend(self.quic.deprecated());
-		anyhow::ensure!(deprecated.is_empty(), "{deprecated}");
-		Ok(())
-	}
-
 	/// The game broadcast `name` publishes, and the prefix its viewers publish under.
 	///
 	/// Each piece is parsed on its own and joined, so an empty (root) prefix adds no segment.
@@ -287,9 +263,14 @@ async fn run_emulator(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-	let config = Config::parse_args();
+	let config = cli::parse(
+		Config::spec(),
+		Config::command(),
+		Config::completion_request,
+		Config::parse_from,
+	);
 	config.log.init()?;
-	config.check_deprecated()?;
+	cli::check_deprecated(&config.client, &config.quic)?;
 
 	#[cfg(all(feature = "jemalloc", unix))]
 	let jemalloc = moq_tokio::jemalloc::run();
@@ -326,7 +307,7 @@ mod tests {
 			std::ffi::OsStr::new("localhost"),
 		])
 		.expect("demo/boy/justfile invocation should parse");
-		config.check_deprecated().expect("the demo uses current spellings");
+		cli::check_deprecated(&config.client, &config.quic).expect("the demo uses current spellings");
 
 		let connect = config
 			.client
@@ -389,7 +370,9 @@ mod tests {
 		.expect("the released spelling still parses");
 		assert_eq!(config.client.target.url, None);
 
-		let err = config.check_deprecated().expect_err("must refuse").to_string();
+		let err = cli::check_deprecated(&config.client, &config.quic)
+			.expect_err("must refuse")
+			.to_string();
 		assert!(
 			err.contains("--client-connect / MOQ_CLIENT_CONNECT -> --connect / MOQ_CONNECT"),
 			"{err}"
