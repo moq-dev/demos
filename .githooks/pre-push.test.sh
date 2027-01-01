@@ -8,6 +8,10 @@ tmp=$(mktemp -d "$PWD/.tmp/pre-push.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin" "$tmp/repo"
 cp justfile "$tmp/repo"
+mkdir "$tmp/repo/.githooks" "$tmp/landed"
+cp .githooks/docs-only "$tmp/repo/.githooks"
+# The shared git hooks run a copy of the landed hook with no docs-only beside it.
+cp "$hook" "$tmp/landed/pre-push"
 # A hook may inherit the linked worktree's Git environment.
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
@@ -43,16 +47,18 @@ STUB
 done
 
 expect() {
-    local actual
-    actual=$("$hook" origin <<< "$2")
-    if [[ $actual != "$1" ]]; then
-        echo "pre-push for $2: expected '$1', got '$actual'" >&2
-        exit 1
-    fi
+    local actual copy
+    for copy in "$hook" "$tmp/landed/pre-push"; do
+        actual=$("$copy" origin <<< "$2")
+        if [[ $actual != "$1" ]]; then
+            echo "$copy for $2: expected '$1', got '$actual'" >&2
+            exit 1
+        fi
+    done
 }
 
 mkdir docs quest
-touch README.md docs/example.txt quest/plan
+touch README.md docs/example.md quest/plan.md
 git add .
 git commit -qm docs
 docs=$(git rev-parse HEAD)
@@ -60,18 +66,13 @@ expect 'quest check' "a $docs b $base"
 expect 'quest check' "a $docs b $zero"
 expect '' "(delete) $zero b $docs"
 
-for pkg in shared/ui boy/web fleet/web stage/web voice; do
-    mkdir -p "$pkg"
-    touch "$pkg/README.md"
-    git add "$pkg/README.md"
-    git commit -qm "package readme"
+for input in docs/example.ts quest/foo.json docs/build.sh quest/task.sh new/embed/README.md fleet/sim/ASSETS.md AGENTS.md sub/CLAUDE.md; do
+    mkdir -p "$(dirname "$input")"
+    touch "$input"
+    git add "$input"
+    git commit -qm "$input"
     expect 'just ci' "a $(git rev-parse HEAD) b $(git rev-parse HEAD^)"
 done
-mkdir -p fleet/sim
-touch fleet/sim/ASSETS.md
-git add fleet/sim/ASSETS.md
-git commit -qm "fleet simulator assets"
-expect 'just ci' "a $(git rev-parse HEAD) b $(git rev-parse HEAD^)"
 
 echo code > code
 git add code

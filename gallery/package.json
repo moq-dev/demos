@@ -1,0 +1,33 @@
+{
+	"name": "@moq-demos/gallery",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "demo.moq.dev: every live demo in this repository",
+	"license": "(MIT OR Apache-2.0)",
+	"scripts": {
+		"dev": "vite --open",
+		"build": "vite build",
+		"check": "tsc --noEmit",
+		"test": "bun test --only-failures --isolate",
+		"smoke": "bun smoke.ts",
+		"smoke:local": "bun local-smoke.ts"
+	},
+	"dependencies": {
+		"@fontsource-variable/dm-sans": "^6.0.2",
+		"@fontsource-variable/public-sans": "^6.0.2",
+		"@fontsource/dm-mono": "^6.0.1",
+		"@moq/demo-boy": "workspace:*",
+		"@moq/demo-fleet": "workspace:*",
+		"@moq/demo-stage": "workspace:*",
+		"@moq/demo-ui": "workspace:*",
+		"@moq/net": "^0.22.3",
+		"@moq/watch": "^0.22.1"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.5.0",
+		"playwright": "1.65.2",
+		"typescript": "7.1.2",
+		"vite": "^8.4.6"
+	}
+}

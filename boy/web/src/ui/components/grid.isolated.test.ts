@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { Manual } from "@moq/clock/test";
+import { borrow } from "@moq/demo-ui";
 import * as Moq from "@moq/net";
 import { Effect, Signal } from "@moq/signals";
 import { stubGlobals } from "../../../../../shared/test/test.ts";
@@ -7,7 +8,7 @@ import { stubGlobals } from "../../../../../shared/test/test.ts";
 /** The element features the card builds its markup from. */
 class FakeNode extends EventTarget {
 	readonly tag: string;
-	parent?: FakeNode;
+	parentNode: FakeNode | null = null;
 	children: FakeNode[] = [];
 	className = "";
 	textContent = "";
@@ -43,7 +44,8 @@ class FakeNode extends EventTarget {
 	}
 
 	appendChild(node: FakeNode) {
-		node.parent = this;
+		node.parentNode?.removeChild(node);
+		node.parentNode = this;
 		this.children.push(node);
 	}
 
@@ -54,11 +56,13 @@ class FakeNode extends EventTarget {
 	}
 
 	replaceChildren(...nodes: FakeNode[]) {
+		for (const child of this.children) child.parentNode = null;
 		this.children = [];
 		this.append(...nodes);
 	}
 
 	removeChild(node: FakeNode) {
+		node.parentNode = null;
 		this.children = this.children.filter((child) => child !== node);
 	}
 
@@ -183,7 +187,7 @@ test("a card keeps its nodes while other games come and go, and releases its but
 		const element: unknown = grid(effect, {
 			games,
 			expanded,
-			connection: { status: new Signal<"connected">("connected") },
+			connection: { ...borrow(connection), status: new Signal<"connected">("connected") },
 		});
 		if (!(element instanceof FakeNode)) throw new Error("not built on the fake document");
 		const names = () => element.find("boy__name").map((name) => name.children[0]?.textContent);
@@ -224,10 +228,18 @@ test("a card keeps its nodes while other games come and go, and releases its but
 		expect(b.localButtons.peek()).toEqual([]);
 
 		const press = element.find("boy__ab-btn")[0];
-		press.dispatchEvent(new Event("mousedown"));
+		press.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 1 }));
 		await settle();
 		expect(b.localButtons.peek()).toEqual(["b"]);
 		expect(press.className).toContain("boy__btn--active");
+		document.dispatchEvent(Object.assign(new Event("keydown"), { key: "z", code: "KeyZ" }));
+		press.dispatchEvent(Object.assign(new Event("pointerup"), { pointerId: 1 }));
+		expect(b.localButtons.peek()).toEqual(["b"]);
+		document.dispatchEvent(Object.assign(new Event("keyup"), { key: "z", code: "KeyZ" }));
+		expect(b.localButtons.peek()).toEqual([]);
+		press.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 2, pointerType: "mouse", button: 0 }));
+		window.dispatchEvent(new Event("blur"));
+		expect(b.localButtons.peek()).toEqual([]);
 
 		games.set(new Map(Object.entries({ b, c })));
 		await settle();
@@ -281,7 +293,7 @@ test("a multiplayer game offers its controllers, and a gamepad plays the active 
 		const element: unknown = grid(effect, {
 			games: new Signal<ReadonlyMap<string, InstanceType<typeof Game>>>(new Map([["nes", game]])),
 			expanded,
-			connection: { status: new Signal<"connected">("connected") },
+			connection: { ...borrow(connection), status: new Signal<"connected">("connected") },
 		});
 		if (!(element instanceof FakeNode)) throw new Error("not built on the fake document");
 		await settle();

@@ -17,7 +17,6 @@ Every interactive demo is a custom element another page can mount on a small sta
 | `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
 | `@moq/demo-stage` | `<moq-stage>` | `Stage`, `decodeState`, `Manifest` |
 | `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
-| `@moq/demo-world` | `<moq-world>` | `World`, `Controls` |
 | `@moq/demo-fleet` | `<moq-fleet>` | `FleetController`, `FleetControl`, `mapKeyboard`, `mapGamepad` |
 
 - `./element` registers the element and default-exports its class. Import it in the browser only: it needs `HTMLElement`.
@@ -35,7 +34,9 @@ Each element adds its own attributes, listed on its class. All of them share thr
 | `compact` | Fill a 16:9 stage instead of laying out a page section. |
 | `paused` | Stay idle and show a play button, which removes the attribute. |
 
-Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud, Stage and World, `viewerPrefix` and `singleViewer` on World, and `siteKey` and `tokenUrl` on Voice.
+Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud and Stage, and `siteKey` and `tokenUrl` on Voice.
+
+On compact-default elements, `full` selects the full layout. If both `full` and `compact` are present when the browser upgrades existing markup, `full` wins. After construction, the last layout write wins even before attachment.
 
 An invalid URL or path immediately stops playback, even on a lent connection. JavaScript setters throw synchronously. The browser reports exceptions from HTML attribute changes to the page's error handler. Correct or clear each invalid input to resume. Assign `undefined` to reset a path or URL. Setting `el.url` only updates the element's own relay and does not copy the URL into the markup.
 
@@ -62,14 +63,14 @@ A compact stage shares its page, so it also:
 A page with its own `Moq.Connection` can lend it, so several demos share one session:
 
 ```ts
-const stage = document.createElement("moq-world");
+const stage = document.createElement("moq-fleet");
 stage.compact = true;
 stage.connection = connection; // assign undefined to take it back
 ```
 
 The element never dials, configures, or closes a lent connection, and its own stays idle meanwhile. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
 
-The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `viewers`, and `allocator`, and call `announced()`. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
+The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `transport`, `liveness`, `sample`, `viewers`, and `allocator`, and call `announced()` or `stats()`. Disconnected readings may be undefined. Subscribe to `probe` only while showing RTT and to `sample` only while showing detailed transport counters. The shared `NetworkStatsHud` from `@moq/demo-ui/stats` manages those subscriptions for its parent effect. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
 
 ## Size
 
@@ -103,9 +104,31 @@ Tailwind drops theme variables that no class uses, and a demo's shadow root is n
 
 ## Host build
 
+### Use published npm packages
+
+A host can install the five published npm packages (`@moq/demo-ui` and the four active demo embeds) without a git submodule:
+
+```sh
+bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
+```
+
+Import the same `./element` and `./embed` subpaths shown above. Keep one lockfile
+for the host and inspect it after every update. There must be one resolved
+`@moq/net` entry shared by `@moq/demo-ui` and the demo packages, with no linked
+workspace copies. The host still owns the `/assets/` deployment (needed both
+under a strict CSP that disallows `blob:` worklets and for the `@moq/libav`
+audio fallback in browsers without native WebCodecs audio): configure the
+`@moq/watch` and `@moq/publish` asset helpers before mounting an element and
+serve the generated files from the origin's `/assets/` path as described below.
+
+Voice hosts also need to deploy `@moq/demo-voice/worker` at `/voice/token`, pass
+the `url` and `site-key` attributes, and keep the Turnstile and Worker routes on
+the same origin. A Wrangler dry run should include that Worker before a host
+release.
+
 ### Use a git submodule
 
-Hosts such as moq.dev and kixel.ai can pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline` and `?raw` imports.
+Hosts such as moq.dev and kixel.ai can alternatively pin the demos to a commit and bundle their TypeScript source with Vite. The source uses Vite's `?inline` and `?raw` imports.
 
 ```sh
 git submodule add https://github.com/moq-dev/demos.git demos
@@ -128,27 +151,6 @@ Add `shared/ui` and the demos you use to the host's workspace. For example, merg
 Run `bun install` once at the host root and commit the host lockfile with the submodule pin. A separate install inside `demos/` can give the elements a second copy of `@moq/net`. A lent `Moq.Connection` must come from the same module instance the element uses.
 
 If the host also pins `moq/` as a submodule, include its JS packages in that same workspace (for example, `moq/js/net` and `moq/js/signals`). Use `workspace:*` for the host's direct dependencies and align the submodule revisions so the local versions satisfy the demos' `@moq/*` ranges. Check the lockfile for duplicate resolutions after each update. In particular, `@moq/net` must resolve to the same file from the host, `demos/shared/ui`, and the demo.
-
-### Use published npm packages
-
-After a release, a host can install the five published embeds without a git
-submodule:
-
-```sh
-bun add @moq/demo-ui @moq/demo-boy @moq/demo-voice @moq/demo-fleet @moq/demo-stage
-```
-
-Import the same `./element` and `./embed` subpaths shown above. Keep one lockfile
-for the host and inspect it after every update. There must be one resolved
-`@moq/net` entry shared by `@moq/demo-ui` and the demo packages, with no linked
-workspace copies. The host still owns the `/assets/` deployment. Configure the
-`@moq/watch` and `@moq/publish` asset helpers before mounting an element and
-serve the generated files from the origin's `/assets/` path as described below.
-
-Voice hosts also need to deploy `@moq/demo-voice/worker` at `/voice/token`, pass
-the `url` and `site-key` attributes, and keep the Turnstile and Worker routes on
-the same origin. A Wrangler dry run should include that Worker before a host
-release.
 
 ### Host media under a strict CSP
 
@@ -197,6 +199,8 @@ session.close();
 ```
 
 `session.agent`, `remaining`, `transcript`, `voice`, `outcome`, and `log` are also readable signals. The log updates in place and remains available after hangup. An optional `replyOrigin(effect, connection, name)` may supply the player's read origin for the duration of a call.
+
+`session.callConnection` exposes a frozen borrowed view during a call, with the token removed from its URL. `session.mediaStats()` reads current caller and agent counters. The HUD returns to the status connection after hangup.
 
 `session.freeze(durationMs)` pauses incoming reply media while buffered audio keeps playing, and `freezeRemaining` counts down the seconds. It works only while `freezeAvailable` is true, which it never is with a custom `replyOrigin`.
 

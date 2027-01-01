@@ -34,6 +34,16 @@ export const GameStatusSchema = z.object({
 	reset: z.optional(z.object({ votes: z.number(), needed: z.number() })),
 	/** Each viewer's latency breakdown, keyed by viewer id. The player count is the number of keys. */
 	latency: z.record(z.string(), z.array(LatencyEntrySchema)),
+	/** Optional on older emulators and when nobody sent a stamped input. */
+	echoes: z.optional(
+		z.record(
+			z.string(),
+			z.object({
+				seq: z.number().check(z.int(), z.nonnegative(), z.lte(4294967295)),
+				sent_ms: z.number().check(z.int(), z.nonnegative()),
+			}),
+		),
+	),
 	location: z.optional(z.string()),
 	stats: z.optional(GameStatsSchema),
 });

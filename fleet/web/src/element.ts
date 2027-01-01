@@ -25,7 +25,7 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 					status: this.values.status,
 					viewerPrefix: this.values["viewer-prefix"],
 				});
-				const pov = new PovView(controller);
+				const pov = new PovView(controller, connection);
 				board.append(pov.element);
 				const map = new MapView(controller, (id) => {
 					controller.setFocused(id);

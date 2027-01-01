@@ -1,8 +1,9 @@
-import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
-import { leaseState } from "./schemas.ts";
+import { type FleetAgent, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
 
 function gamepads(): readonly (Gamepad | null)[] {
@@ -14,8 +15,16 @@ function gamepads(): readonly (Gamepad | null)[] {
 	}
 }
 
-const POLL = Duration.millis(250);
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
+
+/** A delayed echo of a local release belongs only to the focused agent. */
+function displayedLease(effect: Moq.Signals.Effect, controller: FleetController, agent: FleetAgent) {
+	const publisher = agent.id === effect.get(controller.focused) ? effect.get(controller.control)?.publisher : undefined;
+	const state = leaseState(agent, publisher && effect.get(publisher.viewer));
+	if (state === "spectator" && publisher && !publisher.isSpectator(agent.lease.driver_id ?? undefined))
+		return "autonomous";
+	return state;
+}
 
 export class MapView {
 	readonly element: HTMLElement;
@@ -23,7 +32,6 @@ export class MapView {
 	constructor(controller: FleetController, onSelect: (id: string) => void) {
 		this.element = create("section", {
 			className: "fleet-map",
-			role: "list",
 			attributes: { "aria-label": "Fleet agents" },
 		});
 		const effect = new Moq.Signals.Effect();
@@ -45,7 +53,7 @@ export class MapView {
 					this.#cards.set(agent.id, card);
 					this.element.append(button);
 				}
-				const state = leaseState(agent, controller.control.peek()?.viewer.peek());
+				const state = displayedLease(inner, controller, agent);
 				card.button.className = `agent agent--${agent.kind} agent--${state}`;
 				card.state.textContent = `${state} · ${agent.pose.speed.toFixed(1)} m/s`;
 			}
@@ -60,7 +68,7 @@ export class MapView {
 }
 export class PovView {
 	readonly element: HTMLElement;
-	constructor(controller: FleetController) {
+	constructor(controller: FleetController, connection: BorrowedConnection) {
 		this.element = create("section", { className: "fleet-pov" });
 		const canvas = create("canvas", {
 			width: 1280,
@@ -74,19 +82,16 @@ export class PovView {
 		const controls = create("div", { className: "fleet-actions" });
 		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
 		const effect = new Moq.Signals.Effect();
-		// E-Stop and Resume claim the focused agent. The others only act on a claim.
-		for (const [label, action, claimed] of [
-			["E-Stop", () => controller.estop(true), false],
-			["Resume", () => controller.estop(false), false],
-			["Respawn", () => controller.respawn(), true],
-			["Release", () => controller.release(), true],
+		for (const [label, action] of [
+			["Respawn", () => controller.respawn()],
+			["Release", () => controller.release()],
 		] as const) {
 			const button = create("button", { type: "button", textContent: label });
 			const act = () => {
 				touch.clear();
 				action();
 			};
-			// A finger beside one already holding a pad gets no click, and E-Stop must still work.
+			// A finger beside one already holding a pad gets no click, so handle touch taps on pointerup.
 			effect.event(button, "pointerup", (event) => {
 				if (event.pointerType !== "touch" || button.disabled) return;
 				const { left, right, top, bottom } = button.getBoundingClientRect();
@@ -98,11 +103,32 @@ export class PovView {
 			});
 			effect.run((inner) => {
 				const control = inner.get(controller.control);
-				button.disabled = !control || (claimed && inner.get(control.viewer) === undefined);
+				button.disabled = !control || inner.get(control.viewer) === undefined;
 			});
 			controls.append(button);
 		}
-		this.element.append(hud, controls, touchHost);
+		// Match echoes as status arrives. Sampling the echo on the next HUD tick would inflate RTT.
+		let controlMs: number | undefined;
+		const latency = new Moq.Signals.Signal(millis(undefined));
+		const network = new NetworkStatsHud(effect, {
+			connection: () => connection,
+			media: () => {
+				const capacity = controller.status.peek()?.capacity;
+				const player = controller.player;
+				latency.set(millis(controller.videoLatency()));
+				return {
+					controlMs,
+					video: player.video.out.stats.peek(),
+					delay: player.sync.out.delay.peek(),
+					extra: {
+						Rendition: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase(),
+						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
+						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
+					},
+				};
+			},
+		});
+		this.element.append(hud, create("div", { className: "fleet-tools" }, controls, network.element), touchHost);
 		const touchButton = (label: string, value: TouchControl, group: string) => {
 			const button = create("button", {
 				type: "button",
@@ -146,7 +172,7 @@ export class PovView {
 		effect.run((inner) => {
 			const focused = inner.get(controller.focused);
 			const control = inner.get(controller.control);
-			const viewer = control?.viewer.peek();
+			const viewer = control && inner.get(control.viewer);
 			if (viewer === undefined && lastViewer !== undefined) touch.clear();
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
@@ -156,33 +182,32 @@ export class PovView {
 				touchControl = control;
 			}
 		});
-		const latency = new Moq.Signals.Signal(millis(undefined));
-		effect.interval(() => latency.set(millis(controller.videoLatency())), POLL);
 		effect.run((inner) => {
 			const status = inner.get(controller.status);
 			const displayed = inner.get(controller.displayed);
 			const agent = status?.agents.find((item) => item.id === displayed);
-			const viewer = controller.control.peek()?.viewer.peek();
-			const rtt =
+			const control = inner.get(controller.control);
+			const viewer = control && inner.get(control.viewer);
+			controlMs =
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
-					? controller.control.peek()?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
+					? control?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
 			const camera = agent?.cameras[0]?.video_state;
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
 			// A compact stage shows only the start, so what stops the pilot comes first.
 			hud.textContent = [
-				agent && leaseState(agent, viewer) === "spectator" && "spectator",
-				agent?.lease.estopped && "e-stopped",
+				agent && displayedLease(inner, controller, agent) === "spectator" && "spectator",
 				camera === "unavailable" && "camera unavailable",
 				camera === "sd_fallback" && "SD fallback",
 				inner.get(controller.message),
 				rendition.toUpperCase(),
 				`video latency ${inner.get(latency)}`,
-				`control RTT ${millis(rtt)}`,
 				status?.capacity.degraded && "encoder capacity degraded",
 			]
 				.filter(Boolean)
 				.join(" · ");
+			// Keep the numeric control readout where the pill shrinks to an icon.
+			hud.append(create("span", { className: "fleet-control-rtt" }, ` · control RTT ${millis(controlMs)}`));
 		});
 		effect.event(canvas, "click", () => {
 			if (!controller.focused.peek()) controller.setFocused(controller.displayed.peek());
@@ -211,7 +236,10 @@ export class PovView {
 export class CompactSwitcher {
 	readonly element: HTMLElement;
 	constructor(controller: FleetController) {
-		this.element = create("nav", { className: "fleet-switcher", attributes: { "aria-label": "Switch agent" } });
+		this.element = create("div", {
+			className: "fleet-switcher",
+			attributes: { role: "group", "aria-label": "Switch agent" },
+		});
 		const previous = create("button", { type: "button", textContent: "‹" });
 		const next = create("button", { type: "button", textContent: "›" });
 		previous.onclick = () => {

@@ -3,8 +3,7 @@
  * `/anon/foo.hang` loads the page locally instead of 404ing.
  */
 import type { Plugin } from "vite";
-import { isObs } from "./obs";
-import { redirect } from "./route";
+import { route } from "./route";
 
 export function routing({ obs = false }: { obs?: boolean } = {}): Plugin {
 	return {
@@ -18,23 +17,16 @@ export function routing({ obs = false }: { obs?: boolean } = {}): Plugin {
 
 				const url = new URL(req.url ?? "/", "http://localhost");
 
-				const location = redirect(url);
-				if (location) {
-					const headers: Record<string, string> = { Location: location, "Cache-Control": "no-store" };
-					if (obs && isObs(url)) headers["Referrer-Policy"] = "no-referrer";
-					res.writeHead(302, headers);
+				const { source, headers, status } = route(url, obs, req.method);
+				for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
+				if (status) {
+					res.writeHead(status);
 					res.end();
 					return;
 				}
 
-				// Serve the page for whatever path this is. The browser keeps the real
-				// URL, which is what the page reads.
-				if (obs && isObs(url)) {
-					res.setHeader("Referrer-Policy", "no-referrer");
-					req.url = "/obs.html";
-				} else {
-					req.url = "/";
-				}
+				// The browser keeps the real URL, which is what the page reads.
+				req.url = source ? "/obs.html" : "/";
 				next();
 			});
 		},

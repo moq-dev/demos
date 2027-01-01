@@ -41,6 +41,7 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 
 export async function select(page: Page, id: string, allowSd = false): Promise<void> {
 	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
+	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
 	await hud(page)
 		.filter({ hasText: allowSd ? /· (HD|SD) ·/ : "· HD ·" })
 		.waitFor();
@@ -49,7 +50,9 @@ export async function select(page: Page, id: string, allowSd = false): Promise<v
 /** The canvas shows a lit scene, not a blank or stalled picture. */
 export async function plays(page: Page): Promise<void> {
 	await page.waitForFunction(() => {
-		const canvas = document.querySelector("moq-fleet")?.shadowRoot?.querySelector("canvas");
+		const canvas = document
+			.querySelector("moq-fleet")
+			?.shadowRoot?.querySelector<HTMLCanvasElement>(".fleet-pov > canvas");
 		const pixels = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
 		if (!pixels) return false;
 		const colors = new Set<number>();
@@ -109,8 +112,9 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	}
 
 	// The echo of a command reaches its sender as a round trip.
-	const rtt = await hud(pilot)
-		.filter({ hasText: /control RTT \d+ ms/ })
+	const rtt = await pilot
+		.locator(".network-pill")
+		.filter({ hasText: /Control \d+ ms/ })
 		.textContent();
 	const echoed = await until(monitor, id, "echoed a command", (agent) => agent.lease.cmd_seq !== null);
 	assert.equal(echoed.lease.driver_id, taken.lease.driver_id);
@@ -125,20 +129,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	assert(distance(contested.pose, to) < 0.05, `a spectator moved ${id}`);
 	await rival.close();
 
-	// Stop at speed, stay stopped with the key still down, then resume.
-	await pilot.locator("canvas").focus();
-	await pilot.keyboard.down("KeyW");
-	await until(monitor, id, "sped up", (agent) => agent.pose.speed > 1);
-	await button(pilot, "E-Stop").click();
-	await until(monitor, id, "stopped", (agent) => agent.lease.estopped && agent.pose.speed === 0);
-	const stopped = (await now(monitor, id)).pose;
-	await pilot.waitForTimeout(400);
-	assert(distance((await now(monitor, id)).pose, stopped) < 0.01, `${id} moved while stopped`);
-	await button(pilot, "Resume").click();
-	await until(monitor, id, "resumed", (agent) => !agent.lease.estopped && agent.lease.mode === "piloted");
-
 	// Respawn keeps the pilot, and the agent waits at home for them.
-	await pilot.keyboard.up("KeyW");
 	await button(pilot, "Respawn").click();
 	await pilot.waitForTimeout(400);
 	const home = await now(monitor, id);
@@ -150,7 +141,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	await until(monitor, id, "went back to its patrol", patrolling);
 
 	// A pilot whose page hangs sends no heartbeats, though its session stays open.
-	await pilot.locator("canvas").focus();
+	await pilot.locator(".fleet-pov > canvas").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over again", piloted);
 	await pilot.waitForTimeout(300);
@@ -163,16 +154,19 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	const watchdog = performance.now() - hung;
 	assert(watchdog > 600 && watchdog < 1800, `the watchdog took ${watchdog} ms`);
 	await hang;
+	// Only the monitor saw the handback while the pilot was hung. Let the pilot
+	// retire its old control track before asking it to claim the agent again.
+	await button(pilot, "Release").and(pilot.locator(":disabled")).waitFor();
 
 	// Leaving hands it back too.
 	await pilot.keyboard.up("KeyW");
-	await pilot.locator("canvas").focus();
+	await pilot.locator(".fleet-pov > canvas").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over a third time", piloted);
 	await pilot.close();
 	await until(monitor, id, "was handed back on disconnect", patrolling);
-	const measured = rtt?.match(/control RTT (\d+ ms)/)?.[1];
-	console.log(`${id}: takeover, steering, exclusivity, estop, respawn, release, watchdog (${watchdog.toFixed(0)} ms)`);
+	const measured = rtt?.match(/Control (\d+ ms)/)?.[1];
+	console.log(`${id}: takeover, steering, exclusivity, respawn, release, watchdog (${watchdog.toFixed(0)} ms)`);
 	console.log(`${id}: and disconnect passed. Control RTT ${measured}`);
 }
 

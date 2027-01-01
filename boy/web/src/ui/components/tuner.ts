@@ -47,6 +47,7 @@ export function tuner(parent: Effect, { games, expanded }: Pick<GridSource, "gam
 	const next = DOM.create("button", { type: "button", className: "boy__next" }, "Next game");
 	parent.event(next, "click", () => {
 		const ids = [...games.peek().keys()];
+		if (ids.length === 0) return;
 		tune(ids[(ids.indexOf(expanded.peek() ?? "") + 1) % ids.length]);
 	});
 	parent.run((effect) => {

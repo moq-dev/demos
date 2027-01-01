@@ -8,6 +8,11 @@ on:
   push:
     branches: [release]
     paths:
+      - 'LICENSE-MIT'
+      - 'LICENSE-APACHE'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'shared/test/consumer/**'
       - 'shared/ui/**'
       - 'shared/package.ts'
       - 'shared/pack-smoke.ts'
@@ -59,7 +64,7 @@ jobs:
           if [[ "$RELEASE_BASE" =~ ^0+$ ]]; then
             echo "Initial release branch, no baseline to fetch"
           else
-            git fetch --no-tags --depth=1 origin "$RELEASE_BASE"
+            git fetch --no-tags origin "$RELEASE_BASE"
           fi
 
       - name: Release packages

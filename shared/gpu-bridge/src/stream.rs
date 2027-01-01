@@ -6,9 +6,9 @@
 //! demanded rendition. Every demanded rendition is scaled on the GPU from that
 //! one capture, so SD and HD demand together still render once.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, bail};
@@ -55,11 +55,42 @@ pub(crate) enum Work {
 	Shutdown,
 }
 
+/// Only producers and open worker sessions own this handle. The registry
+/// holds weak references and the encoder thread owns just the channel.
 pub(crate) struct Stream {
+	channel: Arc<Channel>,
+	owner: Weak<crate::Shared>,
+	thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl std::ops::Deref for Stream {
+	type Target = Channel;
+	fn deref(&self) -> &Channel {
+		&self.channel
+	}
+}
+
+impl Drop for Stream {
+	fn drop(&mut self) {
+		if let Some(owner) = self.owner.upgrade() {
+			// A concurrent open may already have replaced this expired entry.
+			let mut streams = owner.streams.lock();
+			if streams
+				.get(self.name())
+				.is_some_and(|entry| std::ptr::eq(entry.stream.as_ptr(), self) && entry.failed.lock().is_none())
+			{
+				streams.remove(self.name());
+			}
+		}
+		self.shutdown();
+	}
+}
+
+pub(crate) struct Channel {
 	name: String,
 	state: Mutex<State>,
 	work: mpsc::Sender<Work>,
-	thread: Mutex<Option<JoinHandle<()>>>,
+	output: Arc<Output>,
 }
 
 struct State {
@@ -80,7 +111,7 @@ struct State {
 	/// Why a camera's producer failed, until another camera attaches. Every
 	/// session opened meanwhile fails with it rather than wait on video that
 	/// may never come.
-	failed: Option<String>,
+	failed: Arc<Mutex<Option<String>>>,
 	/// The camera currently rendering.
 	target: Option<u64>,
 	/// Bumped whenever the target changes, so pictures submitted before a
@@ -98,6 +129,18 @@ struct Attached {
 	wanted: Arc<AtomicBool>,
 }
 
+impl Attached {
+	fn coverage(&self, tracks: &[Rendition]) -> u8 {
+		tracks.iter().enumerate().fold(0, |mask, (index, track)| {
+			if self.size.width >= track.width && self.size.height >= track.height {
+				mask | (1 << index)
+			} else {
+				mask
+			}
+		})
+	}
+}
+
 /// What to encode from one picture.
 struct Plan {
 	permits: Permits,
@@ -112,13 +155,23 @@ struct Planned {
 }
 
 impl Stream {
+	#[cfg(test)]
 	pub fn spawn(name: String, output: Arc<Output>) -> Result<Arc<Self>> {
+		Self::start(name, output, Weak::new(), Arc::default())
+	}
+
+	pub fn start(
+		name: String,
+		output: Arc<Output>,
+		owner: Weak<crate::Shared>,
+		failed: Arc<Mutex<Option<String>>>,
+	) -> Result<Arc<Self>> {
 		// No C producer can register one, and naming the thread after it would panic.
 		if name.contains('\0') {
 			bail!("stream name {name:?} contains NUL");
 		}
 		let (work, receiver) = mpsc::channel();
-		let stream = Arc::new(Self {
+		let channel = Arc::new(Channel {
 			name,
 			state: Mutex::new(State {
 				permits: Permits::default(),
@@ -129,25 +182,37 @@ impl Stream {
 				resync: 0,
 				sources: Vec::new(),
 				device: None,
-				failed: None,
+				failed,
 				target: None,
 				generation: 0,
 				latest: Vec::new(),
 			}),
 			work,
-			thread: Mutex::new(None),
+			output,
 		});
 		let thread = std::thread::Builder::new()
-			.name(format!("gpu-bridge:{}", stream.name))
+			.name(format!("gpu-bridge:{}", channel.name))
 			.spawn({
-				let stream = stream.clone();
-				move || run(&stream, &output, receiver)
+				let channel = channel.clone();
+				move || run(&channel, &channel.output, receiver)
 			})
 			.context("start the stream thread")?;
-		*stream.thread.lock() = Some(thread);
-		Ok(stream)
+		Ok(Arc::new(Self {
+			channel,
+			owner,
+			thread: Mutex::new(Some(thread)),
+		}))
 	}
 
+	pub fn shutdown(&self) {
+		if let Some(thread) = self.thread.lock().take() {
+			self.send(Work::Shutdown);
+			let _ = thread.join();
+		}
+	}
+}
+
+impl Channel {
 	pub fn name(&self) -> &str {
 		&self.name
 	}
@@ -156,13 +221,6 @@ impl Stream {
 		// Fails only after shutdown, when dropping the work is the right thing:
 		// a job hands its slot back as it drops.
 		let _ = self.work.send(work);
-	}
-
-	pub fn shutdown(&self) {
-		self.send(Work::Shutdown);
-		if let Some(thread) = self.thread.lock().take() {
-			let _ = thread.join();
-		}
 	}
 
 	pub fn generation(&self) -> u64 {
@@ -184,12 +242,15 @@ impl Stream {
 				self.send(Work::Attached);
 			}
 		}
-		state.failed = None;
-		if state.sources.is_empty() && state.requested != 0 && state.limited() {
-			self.send(Work::Readmit);
-		}
+		*state.failed.lock() = None;
 		state.sources.push(Attached { id, size, wanted });
-		state.retarget();
+		if state.limited() && state.requested != 0 {
+			// A previous detach may still be draining its encoders.
+			self.send(Work::Readmit);
+			state.retarget();
+		} else {
+			self.refresh(&mut state, false);
+		}
 		Ok(())
 	}
 
@@ -203,14 +264,7 @@ impl Stream {
 			return;
 		};
 		state.sources.remove(index).wanted.store(false, Ordering::Release);
-		if state.sources.is_empty() && state.limited() {
-			state.permits = Permits::default();
-			state.demand = 0;
-		}
-		state.retarget();
-		if state.sources.is_empty() {
-			self.wake_demand(&mut state);
-		}
+		self.refresh(&mut state, false);
 	}
 
 	/// A camera's producer can no longer feed it: stop wanting its pictures and
@@ -220,8 +274,8 @@ impl Stream {
 		self.detach(id);
 		let message = format!("camera failed: {message}");
 		let key = {
-			let mut state = self.state.lock();
-			state.failed = Some(message.clone());
+			let state = self.state.lock();
+			*state.failed.lock() = Some(message.clone());
 			state.session.as_ref().map(|session| session.key)
 		};
 		if let Some(key) = key {
@@ -238,7 +292,7 @@ impl Stream {
 		state.demand = 0;
 		state.resync = 0;
 		state.retarget();
-		if let Some(message) = &state.failed {
+		if let Some(message) = &*state.failed.lock() {
 			self.send(Work::Fail(session.key, message.clone()));
 		} else {
 			self.send(Work::Open(session));
@@ -271,29 +325,25 @@ impl Stream {
 			bail!("demand mask {renditions:#b} names renditions beyond {count}");
 		}
 		state.requested = renditions;
-		if state.sources.is_empty() && state.limited() && state.device.is_some() {
-			return Ok(Some(Event::Status {
-				id: key.id,
-				sd: false,
-				hd: false,
-				message: "no camera attached".into(),
-			}));
-		}
-		let State { session, permits, .. } = &mut *state;
-		let session = session.as_ref().expect("checked by renditions");
-		let (renditions, status) = session
-			.admission
-			.update(key.id, &session.renditions, permits, renditions);
-		if state.demand == renditions {
-			return Ok(status);
-		}
-		// A rendition that gains subscribers starts at an IDR; pictures it
-		// skipped while idle are not references anything can use.
-		state.resync |= renditions & !state.demand;
-		state.demand = renditions;
+		Ok(self.refresh(&mut state, true))
+	}
+
+	/// Enqueue under the state lock so a detach cannot be overtaken by an
+	/// older grant, even when Demand and Readmit race on different threads.
+	fn refresh(&self, state: &mut State, reply: bool) -> Option<Event> {
+		let previous = state.demand;
+		let status = state.admit(reply);
 		state.retarget();
-		self.wake_demand(&mut state);
-		Ok(status)
+		if state.demand != previous {
+			self.wake_demand(state);
+		}
+		if let Some((key, event)) = status {
+			if reply || previous != state.demand || state.sources.is_empty() {
+				self.output.send(key.connection, event.clone());
+			}
+			return Some(event);
+		}
+		None
 	}
 
 	// Parking or detaching the last camera leaves no next frame to release its encoders.
@@ -331,29 +381,31 @@ impl State {
 		self.session.as_ref().is_some_and(|s| s.admission.limited())
 	}
 
-	fn readmit(&mut self) -> Option<(SessionId, Event)> {
-		if self.sources.is_empty() || self.requested == 0 || self.demand != 0 {
-			return None;
-		}
+	/// One capture feeds all tracks. Choose the source covering the most
+	/// requested tracks, preferring one that can also supply the SD fallback.
+	fn admit(&mut self, reply: bool) -> Option<(SessionId, Event)> {
 		let session = self.session.as_ref()?;
-		let key = session.key;
-		let (mask, status) = session
-			.admission
-			.update(key.id, &session.renditions, &mut self.permits, self.requested);
+		let covered = self
+			.sources
+			.iter()
+			.map(|source| source.coverage(&session.renditions))
+			.max_by_key(|mask| ((mask & self.requested).count_ones(), mask.count_ones()))
+			.unwrap_or(0);
+		let (mask, status) = session.admission.update(
+			session.key.id,
+			&session.renditions,
+			&mut self.permits,
+			self.requested,
+			covered,
+			reply,
+		);
+		self.resync |= mask & !self.demand;
 		self.demand = mask;
-		self.resync |= mask;
-		self.retarget();
-		Some((key, status?))
+		Some((session.key, status?))
 	}
 
-	// Keep the worker's subscription mask and configs across a detach. The
-	// first frame after reattachment reconciles its encoders before encoding.
 	fn encoder_demand(&self) -> (u8, Permits) {
-		if self.sources.is_empty() {
-			(0, Permits::default())
-		} else {
-			(self.demand, self.permits.clone())
-		}
+		(self.demand, self.permits.clone())
 	}
 
 	fn take_demand(&mut self) -> Option<(SessionId, u8, Permits)> {
@@ -400,19 +452,10 @@ impl State {
 	}
 
 	fn retarget(&mut self) {
-		let largest = self.session.as_ref().and_then(|session| {
-			session
-				.renditions
-				.iter()
-				.enumerate()
-				.filter(|(index, _)| self.demand & (1 << index) != 0)
-				.map(|(_, rendition)| Size::new(rendition.width, rendition.height))
-				.max_by_key(Size::pixels)
-		});
-		let target = largest.and_then(|largest| {
+		let target = self.session.as_ref().filter(|_| self.demand != 0).and_then(|session| {
 			self.sources
 				.iter()
-				.filter(|source| source.size.width >= largest.width && source.size.height >= largest.height)
+				.filter(|source| source.coverage(&session.renditions) & self.demand == self.demand)
 				.min_by_key(|source| source.size.pixels())
 				.map(|source| source.id)
 		});
@@ -428,7 +471,7 @@ impl State {
 	}
 }
 
-fn run(stream: &Arc<Stream>, output: &Output, work: mpsc::Receiver<Work>) {
+fn run(stream: &Channel, output: &Output, work: mpsc::Receiver<Work>) {
 	let mut encoding: Option<Encoding> = None;
 	// A session opened before any camera attached, so before its device is known.
 	let mut waiting: Option<Session> = None;
@@ -448,9 +491,9 @@ fn run(stream: &Arc<Stream>, output: &Output, work: mpsc::Receiver<Work>) {
 				}
 			}
 			Work::Readmit => {
-				let status = stream.state.lock().readmit();
-				if let Some((key, status)) = status {
-					output.send(key.connection, status);
+				let mut state = stream.state.lock();
+				if state.limited() && state.requested != 0 {
+					stream.refresh(&mut state, false);
 				}
 			}
 			Work::Demand => {
@@ -494,7 +537,7 @@ fn run(stream: &Arc<Stream>, output: &Output, work: mpsc::Receiver<Work>) {
 }
 
 /// CARLA waits for all configs at Open. Fleet can demand a track before Config.
-fn open(stream: &Stream, output: &Output, session: Session, device: Device) -> Option<Encoding> {
+fn open(stream: &Channel, output: &Output, session: Session, device: Device) -> Option<Encoding> {
 	let key = session.key;
 	match Encoding::open(session, device) {
 		Ok((mut opened, configs)) => {
@@ -527,7 +570,7 @@ fn open(stream: &Stream, output: &Output, session: Session, device: Device) -> O
 }
 
 /// Report a stream failure to the worker, which treats it as fatal.
-fn fail(stream: &Stream, output: &Output, key: SessionId, err: &anyhow::Error) {
+fn fail(stream: &Channel, output: &Output, key: SessionId, err: &anyhow::Error) {
 	tracing::error!(stream = stream.name(), err = format!("{err:#}"), "stream failed");
 	stream.end(key);
 	output.send(
@@ -540,7 +583,7 @@ fn fail(stream: &Stream, output: &Output, key: SessionId, err: &anyhow::Error) {
 }
 
 fn frame(
-	stream: &Stream,
+	stream: &Channel,
 	output: &Output,
 	encoding: Option<&mut Encoding>,
 	job: Job,
@@ -676,7 +719,7 @@ impl Encoding {
 
 	fn encode(
 		&mut self,
-		stream: &Stream,
+		stream: &Channel,
 		output: &Output,
 		image: vulkan::Frame,
 		plan: Plan,

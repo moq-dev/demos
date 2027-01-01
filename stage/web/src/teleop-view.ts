@@ -23,6 +23,7 @@ class TargetGizmo {
 		new THREE.SphereGeometry(0.02),
 		new THREE.MeshBasicMaterial({ color: 0xffc14a, depthTest: false, transparent: true }),
 	);
+	readonly controller;
 	used = false;
 
 	constructor(
@@ -30,6 +31,7 @@ class TargetGizmo {
 		readonly canvas: HTMLCanvasElement,
 		readonly teleop: Teleop,
 	) {
+		this.controller = renderer.controller;
 		this.#marker.renderOrder = 1;
 		this.#controls = new TransformControls(renderer.camera, canvas);
 		this.#controls.size = 0.7;
@@ -48,7 +50,7 @@ class TargetGizmo {
 	update() {
 		const target = this.teleop.target;
 		if (target && !this.#controls.dragging) this.#marker.position.set(...target);
-		const enabled = !this.teleop.stopping;
+		const enabled = this.controller.ready && !this.teleop.stopping && !this.teleop.estopped;
 		if (!enabled && this.#controls.dragging) this.#controls.dragging = false;
 		this.#controls.enabled = enabled;
 		// OrbitControls restores touch scrolling when free view ends.
@@ -148,14 +150,17 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 							: "",
 		);
 		claim.hidden = phase !== "available";
+		claim.disabled = !stage.ready;
 		gripper.hidden = !holding || !arm;
-		gripper.disabled = stopping;
+		gripper.disabled = stopping || estopped;
 		text(gripper, teleop.gripper ? "Open gripper" : "Close gripper");
 		respawn.hidden = release.hidden = latency.hidden = !holding;
 		const stopped = holding && (stopping || estopped);
 		resume.hidden = !stopped;
+		resume.disabled = !stage.ready;
 		estop.hidden = stopped || (!holding && phase !== "available");
 		text(rtt, teleop.rttMs === undefined ? "—" : `${teleop.rttMs.toFixed(1)} ms`);
+		if (raf === undefined && (robot || gizmo)) frame();
 	}
 
 	const events = new AbortController();
@@ -208,30 +213,35 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 	// A full-page stage keeps playing in a hidden tab, but nobody is watching the robot.
 	document.addEventListener("visibilitychange", () => document.hidden && teleop.release(), { signal });
 
-	let raf = 0;
+	let raf: number | undefined;
 	const frame = () => {
+		raf = undefined;
 		const { renderer } = stage;
 		const { robot, phase } = teleop;
 		const wanted =
 			renderer && robot?.kind === "ik_target" && phase !== "spectating" && phase !== "unavailable"
 				? renderer
 				: undefined;
-		if (gizmo?.renderer !== wanted) {
+		if (gizmo?.controller !== wanted?.controller) {
 			dropGizmo();
 			if (wanted) gizmo = new TargetGizmo(wanted, canvas, teleop);
 		}
 		gizmo?.update();
-		if (teleop.holding && robot?.kind === "drive") teleop.pollGamepads(navigator.getGamepads?.() ?? []);
-		raf = requestAnimationFrame(frame);
+		let gamepad = false;
+		if (teleop.holding && robot?.kind === "drive" && canvas.matches(":focus")) {
+			const pads = navigator.getGamepads?.() ?? [];
+			teleop.pollGamepads(pads);
+			gamepad = pads.some((pad) => pad?.connected);
+		}
+		if (gizmo || gamepad) raf = requestAnimationFrame(frame);
 	};
-	frame();
 	refresh();
 	const effects = new Signals.Effect();
 	effects.interval(refresh, Duration.millis(100));
 	return {
 		close() {
 			effects.close();
-			cancelAnimationFrame(raf);
+			if (raf !== undefined) cancelAnimationFrame(raf);
 			events.abort();
 			dropGizmo();
 			teleop.release();

@@ -1,0 +1,22 @@
+{
+	"stamped": { "type": "buttons", "buttons": ["a"], "timestamps": [], "seq": 1, "sent_ms": 17 },
+	"echo": { "seq": 1, "sent_ms": 17 },
+	"commands": {
+		"multi": { "type": "buttons", "buttons": ["a"], "controller": 1, "timestamps": [], "seq": 1 },
+		"single": { "type": "buttons", "buttons": ["a"], "timestamps": [], "seq": 2 },
+		"reset": { "type": "reset", "timestamps": [], "seq": 3 }
+	},
+	"status": {
+		"buttons": ["up", "a"],
+		"inputs": { "alice": ["up", "a"] },
+		"controllers": 2,
+		"slots": { "0": { "bob": [] }, "1": { "alice": ["up", "a"] } },
+		"reset": { "votes": 1, "needed": 2 },
+		"latency": {
+			"alice": [{ "label": "encode", "ms": 2 }, { "label": "rendered", "ms": 40 }, { "label": "input", "ms": 40 }],
+			"bob": [{ "label": "encode", "ms": 2 }]
+		},
+		"location": "local",
+		"stats": { "video_secs": 1, "audio_secs": 2, "emulation_secs": 3, "wall_secs": 4 }
+	}
+}

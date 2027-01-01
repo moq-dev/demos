@@ -20,7 +20,7 @@ async function mount(page: Page, width: number, kind: AgentKind, compact: boolea
 		[width, kind, compact] as const,
 	);
 	await page.locator(".agent").nth(15).waitFor({ state: "attached" });
-	await page.locator("canvas").click({ position: { x: width / 2, y: 60 } });
+	await page.locator(".fleet-pov > canvas").click({ position: { x: width / 2, y: 60 } });
 	await page.locator(`.fleet-touch[data-kind="${kind}"]`).waitFor({ state: "attached" });
 }
 
@@ -28,7 +28,7 @@ async function mount(page: Page, width: number, kind: AgentKind, compact: boolea
 async function check(page: Page, what: string, touch: boolean, compact: boolean): Promise<void> {
 	const { host, video, boxes, font } = await page.evaluate((compact) => {
 		const root = document.querySelector("moq-fleet")?.shadowRoot;
-		const canvas = root?.querySelector("canvas");
+		const canvas = root?.querySelector(".fleet-pov > canvas");
 		const hud = root?.querySelector(".fleet-hud");
 		if (!root || !canvas || !hud) throw new Error("the fleet did not render");
 		const rect = (element: Element) => {
@@ -82,7 +82,8 @@ async function check(page: Page, what: string, touch: boolean, compact: boolean)
 			`${what}: "${box.name}" leaves the element`,
 		);
 		if (box.group === "card") continue;
-		if (!compact) assert(top >= video.bottom - TOLERANCE, `${what}: "${box.name}" covers the video`);
+		if (!compact && (touch || host.right - host.left <= 576))
+			assert(top >= video.bottom - TOLERANCE, `${what}: "${box.name}" covers the video`);
 		if (!touch || box.group === "hud") continue;
 		const least = box.group === "pad" ? 48 : 44;
 		assert(
@@ -118,24 +119,26 @@ async function drive(page: Page, what: string, names: [string, string]): Promise
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at });
 	assert.deepEqual((await pressed()).sort(), [...names].sort(), `${what}: two fingers`);
 	// Claiming the agent enables Release and Respawn, which must fit too.
-	await page.getByRole("button", { name: "Release", exact: true }).and(page.locator(":enabled")).waitFor();
+	const release = page.getByRole("button", { name: "Release", exact: true, includeHidden: true });
+	await release.and(page.locator(":enabled")).waitFor();
 	await check(page, `${what}, driving`, true, what.startsWith("compact"));
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(0, 1) });
 	assert.deepEqual(await pressed(), names.slice(1), `${what}: one finger left`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: at.slice(1) });
 	assert.deepEqual(await pressed(), [], `${what}: no finger left`);
 
-	// A second finger gets no click, yet must reach E-Stop, which lets go of the pad.
-	const estop = await page.getByRole("button", { name: "E-Stop", exact: true }).boundingBox();
-	assert(estop, `${what}: missing E-Stop`);
-	const [pad, tap] = [at[0], { id: 5, x: estop.x + estop.width / 2, y: estop.y + estop.height / 2 }];
+	// A second finger gets no click, yet must reach Release, which lets go of the pad.
+	const box = await release.boundingBox();
+	assert(box, `${what}: missing Release`);
+	const [pad, tap] = [at[0], { id: 5, x: box.x + box.width / 2, y: box.y + box.height / 2 }];
 	assert(pad);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pad] });
 	assert.deepEqual(await pressed(), names.slice(0, 1), `${what}: one finger down`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pad, tap] });
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [tap] });
-	assert.deepEqual(await pressed(), [], `${what}: E-Stop under a held pad`);
+	assert.deepEqual(await pressed(), [], `${what}: Release under a held pad`);
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [pad] });
+	await release.and(page.locator(":disabled")).waitFor({ state: "attached" });
 	await cdp.detach();
 }
 
@@ -164,17 +167,32 @@ try {
 		});
 		await page.goto(new URL("test/blank.html", site).href);
 		for (const compact of touch ? [false, true] : [false])
-			for (const width of [320, 390, ...(touch ? [700] : [])])
+			for (const width of [320, 390, ...(touch ? [700] : [1080])])
 				for (const kind of ["car", "robot", "drone"] as const) {
 					const what = `${compact ? "compact" : "full"} ${width}px ${kind}${touch ? "" : ", mouse"}`;
 					await mount(page, width, kind, compact);
 					await check(page, what, touch, compact);
 					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
-					if (shots)
-						await page.screenshot({
-							path: resolve(shots, `${what.replaceAll(/[ ,]+/g, "-")}.png`),
-							clip: { x: 0, y: 0, width: Math.max(width, 320), height: 620 },
-						});
+					const capture = async (suffix: string) => {
+						if (shots)
+							await page.screenshot({
+								path: resolve(shots, `${what.replaceAll(/[ ,]+/g, "-")}${suffix}.png`),
+								clip: { x: 0, y: 0, width: Math.max(width, 320), height: 720 },
+							});
+					};
+					await capture("");
+					const pill = page.locator(".network-pill");
+					await pill.click();
+					const panel = page.locator(".network-panel");
+					await panel.filter({ hasText: "HD encoders" }).waitFor();
+					assert.equal(await panel.locator("canvas").count(), 3);
+					const host = await page.locator("moq-fleet").boundingBox();
+					const box = await panel.boundingBox();
+					assert(host && box && box.x >= host.x && box.x + box.width <= host.x + host.width + TOLERANCE, what);
+					if (compact) assert(box.y + box.height <= host.y + host.height + TOLERANCE, what);
+					await capture("-open");
+					await pill.press("Escape");
+					await panel.waitFor({ state: "detached" });
 				}
 		await context.close();
 	}

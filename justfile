@@ -16,7 +16,8 @@ check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
-    shellcheck shared/upload-version*.sh
+    shellcheck -x shared/upload-version*.sh shared/build.sh shared/jobs.sh .githooks/{pre-push,docs-only,pre-push.test.sh} stage/run/*.sh stage/systemd/install-user-service.sh
+    (cd sites && shellcheck -x build.sh)
     shared/upload-version.test.sh
     source shared/jobs.sh
     # Divide the budget between Rust, plugin compiles and JS. Below three
@@ -53,13 +54,18 @@ fuzz-wire cases="10000" seed="2": _check-js-deps
     export FUZZ_CASES={{ quote(cases) }} FUZZ_SEED={{ quote(seed) }}
     export PROPTEST_CASES=$FUZZ_CASES PROPTEST_RNG_SEED=$FUZZ_SEED
     source shared/jobs.sh
-    run_job rust cargo test -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
+    run_job rust cargo test -p moq-demos-common -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
     run_job python env PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests/test_wire_fuzz.py
     run_job differential just stage-differential
     # Bun fails any test over five seconds by default.
     run_job web bun test --only-failures --timeout 3600000 \
         ./stage/web/src/fuzz.test.ts ./pointcloud/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
     finish_jobs
+
+# Include native simulation and in-process MoQ demand tests skipped by offline CI.
+stage-mujoco-test:
+    PYTHONPATH=stage/mujoco UV_PYTHON_PREFERENCE=managed uv run --isolated --no-project --python 3.12 \
+        --with-editable ./stage/mujoco --with pytest --with hypothesis python -m pytest -q stage/mujoco/tests
 
 stage-mujoco-venv *args:
     shared/python/venv.sh stage/mujoco {{ args }}
@@ -87,16 +93,23 @@ stage-remote-smoke url:
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
-ci:
+ci mode="offline":
     #!/usr/bin/env bash
     set -euo pipefail
     stamp=$(git rev-parse --git-dir)/ci-passed-head
     rm -f "$stamp"
     start_head=$(git rev-parse HEAD)
     status=$(git status --porcelain --untracked-files=all)
+    # Consumer and release both inspect their own exact tarballs before use.
+    case {{ quote(mode) }} in
+        offline) pack=(just check-pack) ;;
+        consumer) pack=(just check-pack-consumer) ;;
+        release) pack=(bun shared/release.ts) ;;
+        *) echo "Unknown CI mode" >&2; exit 2 ;;
+    esac
     just check
     just build
-    just check-pack
+    "${pack[@]}"
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
@@ -114,7 +127,7 @@ fix:
 build: _check-js-deps
     bun run build
 
-# Inspect the five npm tarballs offline. Pass --tarballs DIR to verify an existing release set.
+# Inspect the npm tarballs offline. Pass --tarballs DIR to verify an existing release set.
 [positional-arguments]
 check-pack *args: _check-js-deps
     bun shared/pack-smoke.ts "$@"
@@ -124,26 +137,27 @@ check-pack *args: _check-js-deps
 check-pack-consumer *args: _check-js-deps
     bun shared/pack-smoke.ts --consumer "$@"
 
-# Run the complete pre-publish gate, then pack and validate the five npm embeds.
+# Run the complete pre-publish gate, then pack and validate the npm embeds.
 # Publishing remains a dry run unless DRY_RUN=false is set by the protected
 # release workflow.
 release-js: _check-js-deps
-    just ci
-    bun shared/release.ts
+    just ci release
 
 # Rust workspace + shared GPU bridge checks.
 check-rs:
     cargo fmt --check
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
+    if [[ "$(uname -s)" == Linux ]]; then cargo test --workspace --features openh264 --test worker -- --ignored --exact browser_admission; fi
     just gpu-bridge-check
     just fleet-bridge-check
 
 # Published-moq dependency guard, and proof that it and the clock lint refuse violations.
 check-invariants: _check-js-deps
     bun shared/invariants/published.ts
+    bun shared/invariants/hygiene.ts
     bunx tsc -p shared/invariants/tsconfig.json
-    bun test --only-failures shared/invariants
+    bun test --only-failures --isolate shared/invariants
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js: _check-js-deps
@@ -154,10 +168,10 @@ check-js: _check-js-deps
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
     run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
     run_job shared-typecheck bunx tsc -p shared/test/tsconfig.json
-    run_job shared-contract bun test --only-failures --isolate shared/test/embed-contract.isolated.test.ts
+    run_job shared-contract bun test --only-failures --isolate shared/test/*.test.ts
     run_job stage-typecheck bunx tsc -p stage/fixtures/tsconfig.json
     run_job stage bun test stage/fixtures/verify.test.ts
-    for pkg in shared/ui boy/web carla/web world/web pointcloud/web fleet/web stage/web hang/app sites voice; do
+    for pkg in shared/ui boy/web carla/web pointcloud/web fleet/web stage/web hang/app sites voice gallery; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         run_job "$pkg test" bun run --cwd "$pkg" test
     done
@@ -302,7 +316,7 @@ smoke: (_smoke-suite "all")
 # CI runs hang-test-media on a separate runner.
 smoke-fast: (_smoke-suite "fast")
 
-_smoke-suite suite: _check-js-deps (_smoke-build "moq-world" "moq-pointcloud" "moq-boy")
+_smoke-suite suite: _check-js-deps (_smoke-build "moq-pointcloud" "moq-boy")
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
         just _smoke-pool {{ quote(suite) }}; \
     else \
@@ -325,27 +339,15 @@ _smoke-pool suite:
         # On small hosts, give SwiftShader and the codecs the whole CPU budget.
         if ((JOBS <= 2)); then wait_job; fi
     fi
-    run_job world just _smoke world/web smoke
     run_job stage just stage-smoke
     run_job hang just hang-smoke
     run_job voice just voice-smoke
     run_job pointcloud just _smoke pointcloud/web smoke
     run_job boy just _smoke boy/web smoke
     run_job sites just sites-smoke
+    run_job gallery just _smoke gallery smoke:local
     run_job fleet-layout just _smoke fleet/web layout.ts
     finish_jobs
-
-# --- MoQ World ---
-
-world-smoke: (_smoke-build "moq-world")
-    just _smoke world/web smoke
-
-world-producer url='http://localhost:4443' *args:
-    cargo run --release --bin moq-world --features openh264 -- --connect "{{ url }}" {{ args }}
-
-[working-directory("world/web")]
-world-web url='http://localhost:4443':
-    VITE_RELAY_URL="{{ url }}" bun --bun vite --open
 
 # --- MoQ Point Cloud ---
 
@@ -431,6 +433,25 @@ sites-deploy mode="staging": (sites-build mode)
     nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
     nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
+
+# --- demo.moq.dev ---
+
+# Open every page of a local demo.moq.dev, with a real game, through a private relay.
+gallery-smoke: (_smoke-build "moq-boy")
+    just _smoke gallery smoke:local
+
+# Dev server on the live demos, or on the relay in VITE_RELAY_URL.
+[working-directory("gallery")]
+gallery-dev:
+    bun run dev
+
+[working-directory("gallery")]
+gallery-build:
+    bun run build
+
+# Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-gallery.yml.
+gallery-deploy: gallery-build
+    nix develop .#web --command wrangler deploy --cwd gallery --env live
 
 # Offline Godot bridge module and patch preflight. This deliberately has no
 # Godot or GPU dependency, so it remains part of just ci on every host.

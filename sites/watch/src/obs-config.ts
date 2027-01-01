@@ -1,7 +1,5 @@
 import * as Broadcast from "../../lib/broadcast";
 
-const CLOUDFLARE_RELAY_DOMAIN = "cloudflare.mediaoverquic.com";
-const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export interface ObsConfig {
 	broadcast: Broadcast.Broadcast;
 	params: URLSearchParams;
@@ -27,28 +25,8 @@ export function parse(location: Pick<Location, "pathname" | "search" | "hash">):
 		throw new ObsConfigError("The #jwt= credentials conflict.");
 	const jwt = values[0]?.trim();
 	const hasRelayOverride = params.has("relay") || params.has("cloudflare");
-	if (params.getAll("relay").length > 1 || params.getAll("cloudflare").length > 1)
-		throw new ObsConfigError("A relay override may only be supplied once.");
-	if (params.has("relay") && params.has("cloudflare"))
-		throw new ObsConfigError("Use either ?relay= or ?cloudflare=, not both.");
-	if (params.has("cloudflare") && !DNS_LABEL.test(params.get("cloudflare") ?? ""))
-		throw new ObsConfigError("The ?cloudflare= relay label is invalid.");
-	if (params.has("relay")) {
-		let override: URL;
-		try {
-			override = new URL(params.get("relay") ?? "");
-		} catch {
-			throw new ObsConfigError("The ?relay= value is not a valid relay URL.");
-		}
-		if (
-			(override.protocol !== "https:" && override.protocol !== "http:") ||
-			override.username ||
-			override.password ||
-			override.search ||
-			override.hash
-		)
-			throw new ObsConfigError("The ?relay= value must be an HTTP(S) URL without credentials, query, or fragment.");
-	}
+	if (hasRelayOverride && !Broadcast.relayBase(params))
+		throw new ObsConfigError("Use one valid HTTP(S) relay without credentials, query, or fragment.");
 	return {
 		broadcast,
 		params,
@@ -62,26 +40,10 @@ function loopback(hostname: string): boolean {
 	return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 export function relay(config: ObsConfig, fallback: string, tokenSupplied = Boolean(config.jwt)): URL {
-	let base: URL;
-	if (config.params.has("cloudflare"))
-		base = new URL(`https://${config.params.get("cloudflare")}.${CLOUDFLARE_RELAY_DOMAIN}`);
-	else if (config.params.has("relay")) base = new URL(config.params.get("relay") as string);
-	else {
-		try {
-			base = new URL(fallback);
-		} catch {
-			throw new ObsConfigError("The configured relay URL is invalid.");
-		}
-	}
-	if (base.protocol !== "https:" && base.protocol !== "http:")
-		throw new ObsConfigError("The relay URL must use HTTP or HTTPS.");
-	if (base.username || base.password || base.search || base.hash)
-		throw new ObsConfigError("The relay URL must not contain credentials, query, or fragment.");
+	const base = Broadcast.relay(config.broadcast, config.params, fallback);
+	if (!base || base.search) throw new ObsConfigError("The configured relay URL is invalid.");
 	if (tokenSupplied && base.protocol === "http:" && !loopback(base.hostname))
 		throw new ObsConfigError("A token may use HTTP only with localhost, 127.0.0.1, or [::1].");
-	base.pathname = `${base.pathname.replace(/\/+$/, "")}/${encodeURIComponent(config.broadcast.project)}`;
-	base.search = "";
-	base.hash = "";
 	return base;
 }
 export function sanitize(error: unknown): string {

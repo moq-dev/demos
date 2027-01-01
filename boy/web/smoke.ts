@@ -5,46 +5,8 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { chromiumOptions } from "../../shared/test/chromium.ts";
+import { testRom } from "../../shared/test/rom.ts";
 import { smoke } from "../../shared/test/smoke.ts";
-
-/**
- * A Game Boy Color ROM written for this test: white stripes scroll over red, or over blue while a
- * D-pad button is held. The header's logo area stays blank, since only the skipped boot ROM reads it.
- */
-function testRom(): Uint8Array {
-	const init = [
-		[0xf3], // di
-		[0xf0, 0x44, 0xfe, 0x90, 0x20, 0xfa], // wait for LY == 144, the only safe time to turn the LCD off
-		[0xaf, 0xe0, 0x40, 0xe0, 0x4f], // LCDC = 0, VRAM bank 0
-		[0x21, 0x00, 0x80], // hl = tile data
-		[0x06, 0x10, 0x22, 0x05, 0x20, 0xfc], // tile 0: 16 zero bytes, color 0
-		[0x06, 0x08, 0x3e, 0xff, 0x22, 0xaf, 0x22, 0x05, 0x20, 0xf8], // tile 1: 8 rows of color 1
-		[0x21, 0x00, 0x98], // hl = tile map
-		[0x7d, 0xe6, 0x01, 0x22, 0x7c, 0xfe, 0x9c, 0x20, 0xf7], // alternate the tiles until hl == 0x9c00
-		[0x3e, 0x91, 0xe0, 0x40], // LCDC = on, with this tile data and background
-	].flat();
-	const frame = [
-		[0xf0, 0x44, 0xfe, 0x90, 0x20, 0xfa], // wait for vblank
-		[0xf0, 0x43, 0x3c, 0xe0, 0x43], // scroll right by one
-		[0x3e, 0x20, 0xe0, 0x00, 0xf0, 0x00, 0xf0, 0x00], // read the D-pad, twice to let it settle
-		[0x2f, 0xe6, 0x0f], // a = held buttons
-		[0x11, 0x1f, 0x00, 0x28, 0x03, 0x11, 0x00, 0x7c], // de = held ? blue : red
-		[0x3e, 0x80, 0xe0, 0x68], // from background palette 0, color 0
-		[0x7b, 0xe0, 0x69, 0x7a, 0xe0, 0x69], // color 0 = de
-		[0x3e, 0xff, 0xe0, 0x69, 0x3e, 0x7f, 0xe0, 0x69], // color 1 = white
-		[0xf0, 0x44, 0xfe, 0x90, 0x28, 0xfa], // wait for this line to end, so each frame runs once
-	].flat();
-	const rom = new Uint8Array(32 * 1024);
-	rom.set([0x00, 0xc3, 0x50, 0x01], 0x100); // nop; jp 0x150
-	rom.set(new TextEncoder().encode("MOQSMOKE"), 0x134);
-	rom[0x143] = 0x80; // supports Game Boy Color
-	rom[0x14a] = 0x01; // not for Japan
-	rom[0x14d] = rom.subarray(0x134, 0x14d).reduce((sum, byte) => (sum - byte - 1) & 0xff, 0);
-	rom.set([...init, ...frame, 0x18, -(frame.length + 2) & 0xff], 0x150); // jr frame
-	const checksum = rom.reduce((sum, byte) => (sum + byte) & 0xffff, 0);
-	rom.set([checksum >> 8, checksum & 0xff], 0x14e);
-	return rom;
-}
 
 await smoke(async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "boy-smoke-"));
@@ -63,7 +25,7 @@ await smoke(async (t) => {
 		}),
 	);
 	const browser = await t.open(() => chromium.launch(chromiumOptions()));
-	const page = await browser.newPage();
+	const page = await browser.newPage({ hasTouch: true });
 	t.observe("viewer", page);
 
 	/** Wait for several distinct pictures whose stripes are over this color. */
@@ -120,6 +82,31 @@ await smoke(async (t) => {
 		await page.keyboard.up("ArrowRight");
 		await Promise.all([holds(), plays("red")]);
 	});
+	await t.step("network diagnostics receive the control echo and leave the game expanded", async () => {
+		const pill = page.locator(".network-pill");
+		await pill.filter({ hasText: /Control [0-9.]+ (ms|s)/ }).waitFor();
+		await pill.press("Enter");
+		await page.locator(".network-panel").filter({ hasText: "Control RTT" }).waitFor();
+		await pill.press("Space");
+		await page.locator(".network-panel").waitFor({ state: "detached" });
+		await pill.press("Space");
+		await page.locator(".network-panel").press("Escape");
+		await page.locator(".network-panel").waitFor({ state: "detached" });
+		await page.locator(".boy__card--expanded").waitFor();
+	});
+	const clear = async () => {
+		const overlap = await page.locator(".network-pill").evaluate((pill) => {
+			const rect = pill.getBoundingClientRect();
+			const root = pill.getRootNode() as ShadowRoot;
+			for (const other of root.querySelectorAll("button, .boy__video")) {
+				if (other === pill || !other.getClientRects().length) continue;
+				const box = other.getBoundingClientRect();
+				if (box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top)
+					return other.className;
+			}
+		});
+		if (overlap) throw new Error(`diagnostics cover ${overlap}`);
+	};
 	await t.step("a phone fits the screen between or above two thumbs", async () => {
 		const box = async (selector: string) => {
 			const rect = await page.locator(`moq-boy ${selector}`).boundingBox();
@@ -135,6 +122,7 @@ await smoke(async (t) => {
 			// The page's own header may scroll away, but the game must then fit.
 			await page.locator("moq-boy").evaluate((boy) => boy.scrollIntoView());
 			const [screen, dpad, ab] = [await box("canvas"), await box(".boy__dpad"), await box(".boy__ab-buttons")];
+			await clear();
 			const start = await box('[data-button="start"]');
 			const placed =
 				width < height
@@ -143,6 +131,24 @@ await smoke(async (t) => {
 			const fits = screen.y >= -1 && Math.max(screen.bottom, dpad.bottom, ab.bottom, start.bottom) <= height;
 			if (!placed || !fits || screen.width < width * 0.4 || start.height < 44) {
 				throw new Error(`${width}x${height}: ${JSON.stringify({ screen, dpad, ab, start })}`);
+			}
+		}
+	});
+	await t.step("compact diagnostics clear the picture, Next game and two-thumb controls", async () => {
+		await page.setViewportSize({ width: 400, height: 640 });
+		await page.locator("moq-boy").evaluate((el) => {
+			el.style.cssText = "flex:none;display:block;width:100%;aspect-ratio:16/9";
+			el.setAttribute("compact", "");
+		});
+		await plays("red");
+		for (const width of [400, 390, 320]) {
+			await page.setViewportSize({ width, height: 640 });
+			for (const hidden of [true, false]) {
+				// Simulate the extra switcher when a second game is announced.
+				await page.locator(".boy__next").evaluate((el, hidden) => {
+					el.toggleAttribute("hidden", hidden);
+				}, hidden);
+				await clear();
 			}
 		}
 	});

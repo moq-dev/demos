@@ -2,6 +2,9 @@
 
 use crate::status::VideoState;
 
+#[cfg(test)]
+mod model;
+
 /// Rendition indices in the bridge's `Open`, in [`gpu_bridge::fleet_profiles`] order.
 pub const SD: usize = 0;
 pub const HD: usize = 1;
@@ -32,16 +35,19 @@ impl Admission {
 		if self.requested == mask {
 			return false;
 		}
+		// A viewer joining the fallback adds SD. That does not cure the HD
+		// shortfall. Advertising Ok before the answer would send it back to HD.
+		self.settled = self.state() == VideoState::SdFallback && mask & (1 << HD) != 0;
 		self.requested = mask;
-		self.settled = false;
 		self.outstanding += 1;
 		true
 	}
 
-	/// The bridge also sends a Status nobody asked for when a camera attaches, so an
-	/// answer can arrive early. The last one always describes the current grant.
-	pub fn status(&mut self, granted: u8) {
-		self.outstanding = self.outstanding.saturating_sub(1);
+	/// Camera changes update the grant without acknowledging a Demand.
+	pub fn status(&mut self, granted: u8, reply: bool) {
+		if reply {
+			self.outstanding = self.outstanding.saturating_sub(1);
+		}
 		self.granted = granted;
 		self.settled |= self.outstanding == 0;
 	}
@@ -104,22 +110,43 @@ mod tests {
 		}
 		assert_eq!(renewals.next(cameras.iter_mut()), None, "nothing is answered yet");
 		for camera in &mut cameras {
-			camera.status(0);
+			camera.status(0, true);
 		}
 		for expected in [0, 1, 2] {
 			assert_eq!(renewals.next(cameras.iter_mut()), Some(expected));
 		}
 		assert_eq!(renewals.next(cameras.iter_mut()), None, "all three are in flight");
-		cameras[0].status(0);
-		cameras[2].status(0b01);
+		cameras[0].status(0, true);
+		cameras[2].status(0b01, true);
 		assert_eq!(renewals.next(cameras.iter_mut()), Some(0));
 		assert_eq!(renewals.next(cameras.iter_mut()), Some(2));
-		cameras[1].status(0b10);
-		cameras[2].status(0b10);
+		cameras[1].status(0b10, true);
+		cameras[2].status(0b10, true);
 		assert!(cameras[0].request(0));
-		cameras[0].status(0);
-		cameras[0].status(0);
+		cameras[0].status(0, true);
+		cameras[0].status(0, true);
 		assert_eq!(renewals.next(cameras.iter_mut()), None, "admitted or unsubscribed");
+	}
+
+	#[test]
+	fn camera_changes_do_not_settle_pending_demands() {
+		let mut camera = Admission::default();
+		let mut renewals = Renewals::default();
+		assert!(camera.request(1));
+		assert!(camera.request(2));
+		camera.status(1, false);
+		camera.status(0, true);
+		camera.status(0, false);
+		assert_eq!(camera.missing(), 0);
+		assert_eq!(renewals.next(std::iter::once(&mut camera)), None);
+		camera.status(1, true);
+		assert_eq!(camera.state(), VideoState::SdFallback);
+		assert_eq!(renewals.next(std::iter::once(&mut camera)), Some(0));
+		camera.status(0, false);
+		assert_eq!(camera.state(), VideoState::Unavailable);
+		assert_eq!(renewals.next(std::iter::once(&mut camera)), None);
+		camera.status(2, true);
+		assert_eq!(camera.state(), VideoState::Ok);
 	}
 
 	#[test]
@@ -133,15 +160,15 @@ mod tests {
 			(0b01, VideoState::SdFallback),
 			(0b10, VideoState::Ok),
 		] {
-			camera.status(granted);
+			camera.status(granted, true);
 			assert_eq!(camera.state(), state);
 		}
 		// The answer to the first mask says nothing about the second.
 		assert!(camera.request(0b01));
 		assert!(camera.request(0b11));
-		camera.status(0);
+		camera.status(0, true);
 		assert_eq!(camera.state(), VideoState::Ok);
-		camera.status(0b10);
+		camera.status(0b10, true);
 		assert_eq!((camera.state(), camera.missing()), (VideoState::Ok, 0b01));
 	}
 }

@@ -18,7 +18,7 @@
     },
     "boy/web": {
       "name": "@moq/demo-boy",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",
@@ -54,7 +54,7 @@
     },
     "fleet/web": {
       "name": "@moq/demo-fleet",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",
@@ -67,6 +67,27 @@
       "devDependencies": {
         "@types/bun": "^1.5.0",
         "fast-check": "^5.0.1",
+        "playwright": "1.65.2",
+        "typescript": "7.1.2",
+        "vite": "^8.4.6",
+      },
+    },
+    "gallery": {
+      "name": "@moq-demos/gallery",
+      "version": "0.1.0",
+      "dependencies": {
+        "@fontsource-variable/dm-sans": "^6.0.2",
+        "@fontsource-variable/public-sans": "^6.0.2",
+        "@fontsource/dm-mono": "^6.0.1",
+        "@moq/demo-boy": "workspace:*",
+        "@moq/demo-fleet": "workspace:*",
+        "@moq/demo-stage": "workspace:*",
+        "@moq/demo-ui": "workspace:*",
+        "@moq/net": "^0.22.3",
+        "@moq/watch": "^0.22.1",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
         "playwright": "1.65.2",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
@@ -129,7 +150,7 @@
     },
     "shared/ui": {
       "name": "@moq/demo-ui",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/json": "^0.22.2",
@@ -170,7 +191,7 @@
     },
     "stage/web": {
       "name": "@moq/demo-stage",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",
@@ -194,7 +215,7 @@
     },
     "voice": {
       "name": "@moq/demo-voice",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@moq/auth": "^0.22.1",
         "@moq/clock": "^0.22.1",
@@ -209,24 +230,6 @@
         "@moq/libav": "^0.22.0",
         "@types/bun": "^1.5.0",
         "fast-check": "^5.0.1",
-        "playwright": "1.65.2",
-        "typescript": "7.1.2",
-        "vite": "^8.4.6",
-      },
-    },
-    "world/web": {
-      "name": "@moq/demo-world",
-      "version": "0.1.0",
-      "dependencies": {
-        "@moq/clock": "^0.22.1",
-        "@moq/demo-ui": "workspace:*",
-        "@moq/json": "^0.22.2",
-        "@moq/net": "^0.22.3",
-        "@moq/watch": "^0.22.1",
-        "zod": "^4.6.7",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.5.0",
         "playwright": "1.65.2",
         "typescript": "7.1.2",
         "vite": "^8.4.6",
@@ -270,6 +273,12 @@
 
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.2.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-ELEBe8PsLvvJ6QMr0zLt8ffvOHW/dc1m3CEzNMg7aJUv3bMaoDtw2TXyDAwkYBuroxxuHEwhRTLJSe5sya547g=="],
 
+    "@fontsource-variable/dm-sans": ["@fontsource-variable/dm-sans@6.0.2", "", {}, "sha512-YUmSt85eXsQp4d9QtHAVQcXWaPfL9YSSTeF2P1wIcBJZ6XbcczKXuif+/r8tW7IFpk7hgtbugrqCRNv5160fFA=="],
+
+    "@fontsource-variable/public-sans": ["@fontsource-variable/public-sans@6.0.2", "", {}, "sha512-I45nOHo7g0sszGBNarUibSwd6KbK2qBd2yUYXnSr84qzuHoDi27N/Ry6KQpFw8zcEjJ6TtYmGZW/LqJ6Rmn/eg=="],
+
+    "@fontsource/dm-mono": ["@fontsource/dm-mono@6.0.1", "", {}, "sha512-/SwJg0LIV6BjGQEPbS5H3VZy7VLaPrJvr3JoKurLGuiWYP++oSvyAIX2/eJ9Luv19ymgrAygi5X2PFY1Xlq1Pw=="],
+
     "@hang/live": ["@hang/live@workspace:hang/app"],
 
     "@happy-dom/global-registrator": ["@happy-dom/global-registrator@21.0.4", "", { "dependencies": { "@types/node": ">=20.0.0", "happy-dom": "^21.0.4" } }, "sha512-Bbr0hW9hhDhBf3Jp0EyDlkCbFgbr0z2jd3BMKYOYW+fOkPM4Nx195GMXyCtRCGEgoNn6i09FabXrSkNFm2ONzg=="],
@@ -298,6 +307,8 @@
 
     "@libav.js/types": ["@libav.js/types@6.10.9", "", {}, "sha512-AdngxD/VO8OI6/w7wlJC77kuFcsSvCUuo2RuC6gGeSW2DEvbzgBo2JtFLV6UWZp/tRNZhKm6jS0Tv8gwCKBHLg=="],
 
+    "@moq-demos/gallery": ["@moq-demos/gallery@workspace:gallery"],
+
     "@moq-demos/sites": ["@moq-demos/sites@workspace:sites"],
 
     "@moq/auth": ["@moq/auth@0.22.1", "", { "dependencies": { "@moq/clock": "^0.22.1", "@moq/net": "^0.22.2", "jose": "^6.3.1", "zod": "^4.6.7" } }, "sha512-eJ9eJ6LD7so+0MEIPevbPA42rqWXgxRp61ietu2NOgqm1XqIM4vHTVkeWkHWht2aboHI9tkO0BNGocPfLZB+fQ=="],
@@ -317,8 +328,6 @@
     "@moq/demo-ui": ["@moq/demo-ui@workspace:shared/ui"],
 
     "@moq/demo-voice": ["@moq/demo-voice@workspace:voice"],
-
-    "@moq/demo-world": ["@moq/demo-world@workspace:world/web"],
 
     "@moq/hang": ["@moq/hang@0.22.2", "", { "dependencies": { "@moq/clock": "^0.22.1", "@moq/json": "^0.22.2", "@moq/net": "^0.22.3", "@moq/signals": "^0.22.1", "zod": "^4.6.7" } }, "sha512-5fKvohY8bCsNK5RZyHxNPsx+Y4ompWjakLPNnoDU6M+SskWfWMusqsxl3pUQPO0HrwsC7s52wE/BmgrkBGo0/A=="],
 

@@ -9,6 +9,7 @@ fn status() -> Status {
 		slots: BTreeMap::new(),
 		reset: None,
 		latency: BTreeMap::new(),
+		echoes: BTreeMap::new(),
 		stats: StatsReport {
 			video_secs: 0,
 			audio_secs: 0,
@@ -127,4 +128,38 @@ fn inputs_serialize_as_an_object_even_after_release() {
 	assert_eq!(released["inputs"], json!({}));
 	assert_eq!(released["reset"], json!({"votes": 1, "needed": 2}));
 	assert_eq!(released["latency"], json!({"one": []}));
+}
+
+#[test]
+fn published_status_matches_the_web_consumer_fixture() {
+	let wire: serde_json::Value = serde_json::from_str(include_str!("../../../wire.json")).unwrap();
+	let mut status = status();
+	status.buttons = vec![Button::Up, Button::A];
+	status.inputs.insert("alice".into(), status.buttons.clone());
+	status.controllers = 2;
+	status.slots.insert(0, BTreeMap::from([("bob".into(), vec![])]));
+	status.slots.insert(1, status.inputs.clone());
+	status.reset = Some(ResetVotes { votes: 1, needed: 2 });
+	let encode = Duration::from_millis(2);
+	let elapsed = Duration::from_millis(100);
+	let rendered = TimestampEntry {
+		label: "rendered",
+		ts: Duration::from_millis(60),
+	};
+	status
+		.latency
+		.insert("alice".into(), LatencyEntry::breakdown(encode, elapsed, vec![rendered]));
+	status
+		.latency
+		.insert("bob".into(), LatencyEntry::breakdown(encode, elapsed, vec![]));
+	status.location = Some("local".into());
+	status.stats = StatsReport {
+		video_secs: 1,
+		audio_secs: 2,
+		emulation_secs: 3,
+		wall_secs: 4,
+	};
+	let mut publisher = publisher();
+	publisher.publish_at(&status, 1);
+	assert_eq!(latest(&publisher).value, wire["status"]);
 }

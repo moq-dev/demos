@@ -7,6 +7,7 @@ p {
 }
 
 .voice {
+	position: relative;
 	display: grid;
 }
 
@@ -148,7 +149,7 @@ p {
 	gap: 1rem;
 }
 
-.voice button {
+.voice__actions button {
 	min-height: 2.75rem;
 	padding: 0 clamp(1rem, 4cqw, 2rem);
 	border: 1px solid var(--_accent);
@@ -160,22 +161,22 @@ p {
 	cursor: pointer;
 }
 
-.voice button.voice__stop {
+.voice__actions button.voice__stop {
 	border-color: var(--_line-strong);
 	background: var(--_surface);
 	color: var(--_ink);
 }
 
-.voice button:hover {
+.voice__actions button:hover {
 	border-color: var(--_ink);
 }
 
-.voice button:focus-visible {
+.voice__actions button:focus-visible {
 	outline: 2px solid var(--_ink);
 	outline-offset: 3px;
 }
 
-.voice button:disabled {
+.voice__actions button:disabled {
 	border-color: transparent;
 	opacity: 0.5;
 	cursor: not-allowed;
@@ -186,7 +187,7 @@ p {
 	gap: 0.5rem;
 }
 
-:host([compact]) .voice button.voice__freeze {
+:host([compact]) .voice__actions button.voice__freeze {
 	padding-inline: 0.5rem;
 	font-size: 0.8rem;
 }
@@ -203,7 +204,19 @@ p {
 	text-align: center;
 }
 
+:host([compact]) .voice .network-stats {
+	left: 0.25rem;
+	right: auto;
+	top: 0.25rem;
+}
+
+:host([compact]) .voice .network-panel {
+	left: 0;
+	right: auto;
+}
+
 :host(:not([compact], [hidden])) {
+	container: embed / inline-size;
 	display: block;
 	margin: 2rem 0;
 	color: var(--_ink-2);
@@ -247,7 +260,7 @@ p {
 	font-size: 0.95rem;
 }
 
-:host(:not([compact])) .voice button {
+:host(:not([compact])) .voice__actions button {
 	font-size: 1rem;
 }
 
@@ -375,6 +388,7 @@ p {
 	grid-template-columns: minmax(0, 1fr);
 }
 
+:host([compact]) .voice--challenge .network-stats,
 :host([compact]) .voice--challenge .voice__visual {
 	display: none;
 }

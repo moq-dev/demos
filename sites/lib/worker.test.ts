@@ -67,6 +67,11 @@ test("OBS routing bypasses Cloudflare's HTML trailing-slash redirects", async ()
 	expect(root.headers.get("referrer-policy")).toBe("no-referrer");
 	expect(broadcast.headers.get("referrer-policy")).toBe("no-referrer");
 	expect(paths).toEqual(["/obs", "/demo/name.hang", "/obs"]);
+	for (const path of ["/obs.html", "/index.html"]) {
+		const response = await obs.fetch(new Request(`https://moq.watch${path}?obs`), { ASSETS: assets });
+		expect(response.status).toBe(307);
+		expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+	}
 });
 
 test("Vite dispatches only OBS navigations to obs.html", () => {

@@ -122,7 +122,7 @@ just fleet remote-smoke https://cdn.kixel.ai/demo
 ```
 
 This checks `fleet/status`, all 16 agents, camera playback, one short takeover and release. It
-does not kill a worker, park the yard, estop or respawn an agent. A failed check leaves the service
+does not kill a worker, park the yard, or respawn an agent. A failed check leaves the service
 running so an operator can inspect `journalctl` and `podman logs moq-fleet`.
 
 To roll back, stop the container unit, load the previously verified image tag, and restart the
@@ -204,7 +204,7 @@ fleet. Keep the ceiling at 2 on this host until CARLA retires, then measure agai
 ### Teleoperation
 
 `just fleet smoke` drives the real page against the real stack, and passed on both hosts for a
-car, a robot and a drone: takeover, steering, refusing a second driver, `estop`, `respawn`,
+car, a robot and a drone: takeover, steering, refusing a second driver, `respawn`,
 release, and a closed tab. It then kills the worker mid-drive, which releases the car, and leaves,
 which parks the yard until the next viewer.
 
@@ -269,6 +269,14 @@ Both UUIDs come from `vulkaninfo` for the GPU the simulator renders on. At start
 worker opens one encoder per rendition there to learn the exact catalog entries, because
 the bridge encodes nothing until a viewer picks a track. A camera whose first IDR does
 not match its entry is reported as `unavailable` rather than published.
+
+A focused viewer plays SD during `sd_fallback` and keeps an HD subscription open so the
+worker can retry HD. An `unavailable` camera keeps its subscribers too. A failed stream
+reopens after a second while wanted. A failed simulator capture exits for the supervisor
+to restart. The worker reads up to 64 control publications across the fleet. Additional
+publications wait for a free slot. A control publication that sends no valid command
+or heartbeat for 30 seconds yields its slot and must announce afresh to drive again.
+This limit does not apply to video viewers.
 
 The worker numbers the commands it sends the simulator itself, and `fleet/status`
 translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent_ms`.

@@ -17,6 +17,7 @@ Files to update once unblocked:
 - `sites/watch/src/main.ts:61` — update usage link `<a href="/demo/bbb.hang"><code>/demo/bbb.hang</code></a>` → `<a href="/demo/tos.hang"><code>/demo/tos.hang</code></a>`
 - `hang/app/src/room/demo.ts:7` — `export const NAME = "Tears of Steel (demo)";`
 - `hang/app/src/room/demo.ts:13` — `export const PATH = Moq.Path.from("tos.hang");` (dials `https://cdn.kixel.ai/demo` at line 21)
+- `gallery/src/demos.ts` — the `watch` entry's `title`, `summary`, `broadcast: "tos.hang"` and `href: "https://moq.watch/demo/tos.hang"`, plus a new `gallery/public/posters/watch.jpg`
 
 Non-goals:
 - Do not churn synthetic unit-test fixtures (`sites/lib/{route,share,worker}.test.ts and sites/lib/try.isolated.test.ts`, `hang/app/src/components/stream.dom.test.ts`).

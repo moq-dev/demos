@@ -87,7 +87,9 @@ export function render(effect: Effect, parent: Node, element: Element | ((effect
 	}
 
 	parent.appendChild(node);
-	effect.cleanup(() => parent.removeChild(node));
+	effect.cleanup(() => {
+		if (node.parentNode === parent) parent.removeChild(node);
+	});
 }
 
 /** Adds the given classes to `element`, removing them again when the effect reruns or closes. */

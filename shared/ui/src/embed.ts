@@ -7,33 +7,14 @@
  */
 
 import * as Moq from "@moq/net";
+import { type BorrowedConnection, borrow } from "./connection.ts";
 import frame from "./embed.css?inline";
 import { findShadowedTokens } from "./theme.ts";
 
 /** The attributes every embed observes, for a subclass to list beside its own. */
 export const EMBED_ATTRIBUTES = ["url", "compact", "paused", "full"] as const;
 
-/** The part of a connection a player can use, whoever owns it. */
-export interface BorrowedConnection
-	extends Pick<Moq.Connection, "status" | "error" | "origin" | "probe" | "viewers" | "allocator" | "announced"> {
-	readonly url: Moq.Signals.Getter<URL | undefined>;
-}
-
-function borrow(connection: Moq.Connection): BorrowedConnection {
-	// A Getter may be a writable Signal at runtime. Derived exposes only reads, and each URL
-	// is a copy so even editing its pathname or searchParams cannot retarget the page.
-	const read = <T>(source: Moq.Signals.Getter<T>) => new Moq.Signals.Derived([source], (value) => value);
-	return Object.freeze({
-		url: new Moq.Signals.Derived([connection.url], (url) => url && new URL(url)),
-		status: read(connection.status),
-		error: read(connection.error),
-		origin: read(connection.origin),
-		probe: read(connection.probe),
-		viewers: read(connection.viewers),
-		allocator: read(connection.allocator),
-		announced: connection.announced.bind(connection),
-	});
-}
+export type { BorrowedConnection } from "./connection.ts";
 
 type Parser<T> = (value: string | null) => T;
 type Attributes = Record<string, Parser<unknown>>;
@@ -134,6 +115,8 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	#lent?: Moq.Connection;
 
 	#attached = false;
+	#updating = false;
+	#dirty = false;
 	#compact = false;
 	#paused = false;
 	// The attributes holding an invalid value, which idle the element until each is fixed.
@@ -162,6 +145,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 
 	/** Called by the browser when the element joins a document. */
 	connectedCallback(): void {
+		if (this.#props.layout === "compact-default" && this.hasAttribute("full")) this.#compact = false;
 		// A custom element cannot add attributes in its constructor.
 		this.#reflect("compact", this.#compact ? "" : null);
 		this.#attached = true;
@@ -180,19 +164,12 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		if (name === "url") {
 			this.url = newValue ?? undefined;
 		} else if (name === "compact") {
-			// On upgrade, an explicitly selected full layout wins regardless of source
-			// attribute order when both compact and full are present.
-			if (
-				!this.#attached &&
-				this.#props.layout === "compact-default" &&
-				newValue !== null &&
-				this.hasAttribute("full")
-			) {
-				this.#compact = false;
-				this.#update();
-			} else {
-				this.compact = newValue !== null;
+			// The parser can supply both attributes before either callback. In that
+			// case full wins. An earlier imperative full write already set compact false.
+			if (newValue !== null && this.#props.layout === "compact-default" && this.hasAttribute("full")) {
+				if (this.#compact || !this.hasAttribute("compact")) return;
 			}
+			this.compact = newValue !== null;
 		} else if (name === "full") {
 			if (this.#props.layout === "compact-default") this.compact = newValue === null;
 		} else if (name === "paused") {
@@ -296,35 +273,73 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	}
 
 	#update(): void {
-		this.#observe();
-		const { connection } = this;
-		const compact = this.#compact;
-		const play = this.#attached && !this.#paused && this.#refused.size === 0 && (!compact || this.#onScreen);
-
-		const playing = this.#playing;
-		const keep = play && playing?.connection === connection && playing.compact === compact;
-		// The player before the connection, so what it publishes ends rather than being cut off.
-		if (playing && !keep) {
-			this.#playing = undefined;
-			playing.stop();
+		// A player's start or stop can synchronously change its host. Finish that
+		// transition first, then reconcile against the latest attributes.
+		if (this.#updating) {
+			this.#dirty = true;
+			return;
 		}
-		this.#enabled.run(play && !this.#lent);
-		if (keep || !this.#attached) return;
+		this.#updating = true;
+		let failure: { error: unknown } | undefined;
+		try {
+			do {
+				this.#dirty = false;
+				this.#observe();
+				const play = this.#attached && !this.#paused && this.#refused.size === 0 && (!this.#compact || this.#onScreen);
+				const playing = this.#playing;
+				if (!playing) {
+					this.#render(play);
+				} else if (!play || playing.connection !== this.connection || playing.compact !== this.#compact) {
+					this.#playing = undefined;
+					// End publications before disabling the connection. Reconcile the
+					// latest state (including the pause button) before reporting errors.
+					try {
+						playing.stop();
+					} catch (error) {
+						failure = { error };
+					} finally {
+						this.#enabled.run(false);
+						this.shadowRoot?.replaceChildren();
+					}
+					this.#dirty = true;
+				}
+			} while (this.#dirty);
+		} finally {
+			this.#updating = false;
+		}
+		if (failure) throw failure.error;
+	}
+
+	#render(play: boolean): void {
+		if (!this.#attached) {
+			this.shadowRoot?.replaceChildren();
+			return;
+		}
 
 		const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-		const style = document.createElement("style");
-		style.textContent = this.#css;
-		root.replaceChildren(style);
-		if (play) {
-			try {
-				const stop = this.#props.play({ root, connection: borrow(connection), compact });
-				this.#playing = { connection, compact, stop };
-			} catch (error) {
-				this.#enabled.run(false);
-				throw error;
-			}
-		} else if (this.#paused) {
-			root.append(this.#button());
+		if (!root.firstChild) {
+			const style = document.createElement("style");
+			style.textContent = this.#css;
+			root.append(style);
+		}
+		// Keep the same focused play button across visibility and property updates.
+		const button = root.querySelector(".embed__play");
+		if (this.#paused) {
+			if (!button) root.append(this.#button());
+			return;
+		}
+		button?.remove();
+		if (!play) return;
+
+		const { connection, compact } = this;
+		this.#enabled.run(!this.#lent);
+		try {
+			const stop = this.#props.play({ root, connection: borrow(connection), compact });
+			this.#playing = { connection, compact, stop };
+		} catch (error) {
+			this.#enabled.run(false);
+			root.replaceChildren();
+			throw error;
 		}
 	}
 
@@ -353,6 +368,8 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 
 		let intersecting = false;
 		const changed = () => {
+			// An entry queued before disconnect can arrive after a later mount.
+			if (this.#unobserve !== unobserve) return;
 			const onScreen = intersecting && !document.hidden;
 			if (onScreen === this.#onScreen) return;
 			this.#onScreen = onScreen;
@@ -362,11 +379,12 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 			intersecting = entries[entries.length - 1].isIntersecting;
 			changed();
 		});
-		observer.observe(this);
-		document.addEventListener("visibilitychange", changed);
-		this.#unobserve = () => {
+		const unobserve = () => {
 			observer.disconnect();
 			document.removeEventListener("visibilitychange", changed);
 		};
+		this.#unobserve = unobserve;
+		observer.observe(this);
+		document.addEventListener("visibilitychange", changed);
 	}
 }

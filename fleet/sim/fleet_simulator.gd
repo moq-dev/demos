@@ -65,7 +65,9 @@ func _start() -> void:
     if not DirAccess.dir_exists_absolute(directory):
         DirAccess.make_dir_recursive_absolute(directory)
         FileAccess.set_unix_permissions(directory, 0x1C0) # 0700
-    await _open_gpu_bridge()
+    if not await _open_gpu_bridge():
+        get_tree().quit(1)
+        return
     # A worker probes the encoder too, which must not overlap the bridge measuring its budget.
     if not _listen():
         get_tree().quit(1)
@@ -342,7 +344,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], 
     agents.append({
         "id": id, "kind": kind, "body": body, "home": at, "home_rotation": body.rotation, "route": route, "route_index": 0,
         "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes,
-        "teleop": false, "estopped": false, "control": {}, "cmd_seq": null,
+        "teleop": false, "control": {}, "cmd_seq": null,
         "stuck": 0.0, "last_progress": at, "last_yaw": 0.0, "respawns": 0
     })
 
@@ -406,42 +408,64 @@ func _exit_tree() -> void:
     if ipc_server != null:
         ipc_server.stop()
 
-func _open_gpu_bridge() -> void:
+func _open_gpu_bridge() -> bool:
     # The headless display driver never draws a frame, so it has nothing to capture or to wait for.
-    if DisplayServer.get_name() == "headless" or bridge_socket.is_empty() or not Engine.has_singleton("FleetBridge"):
-        return
+    if DisplayServer.get_name() == "headless":
+        return true
+    if not Engine.has_singleton("FleetBridge"):
+        # Stock Godot can preview the scene, but a supervised stack requires capture.
+        if _argument("--bridge-socket", OS.get_environment("FLEET_BRIDGE_SOCKET")).is_empty():
+            return true
+        push_error("FleetBridge is missing")
+        return false
     await RenderingServer.frame_post_draw
     bridge = Engine.get_singleton("FleetBridge")
     if not bridge.call("open", bridge_socket, bridge_backend, encoder_pairs):
-        push_error("FleetBridge failed to open, continuing without video capture")
-        bridge = null
-        return
+        push_error("FleetBridge failed to open")
+        return false
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
             var stream := "%s/front" % agent["id"]
             if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), stream):
-                push_error("FleetBridge rejected camera %s" % stream)
+                push_error("FleetBridge rejected camera %s/%s" % [stream, rendition])
+                return false
     gpu_bridge_ready = true
+    return _poll_bridge_demand()
 
 func _process(_delta: float) -> void:
     _poll_ipc()
-    _poll_bridge_demand()
+    if not _poll_bridge_demand():
+        get_tree().quit(1)
+        return
     if not capture_dir.is_empty() and not capture_done and not Engine.is_editor_hint():
         if Engine.get_process_frames() > 30:
             _capture_demo_views()
 
-func _poll_bridge_demand() -> void:
-    if not gpu_bridge_ready or bridge == null:
-        return
+func _poll_bridge_demand() -> bool:
+    if not gpu_bridge_ready:
+        return true
+    if not bridge.call("healthy"):
+        return _bridge_failed("FleetBridge is unhealthy")
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
             var wanted := int(bridge.call("camera_wanted", camera["viewport"].get_viewport_rid()))
             if wanted < 0:
-                continue
+                return _bridge_failed("FleetBridge lost %s/front/%s" % [agent["id"], rendition])
             camera["active"] = wanted > 0
             (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS if wanted > 0 and not parked else SubViewport.UPDATE_DISABLED
+
+    return true
+
+# quit() takes effect at the end of the frame. Stop even viewports enabled earlier this frame.
+func _bridge_failed(message: String) -> bool:
+    push_error(message)
+    for agent in agents:
+        for camera in agent["camera"].values():
+            camera["active"] = false
+            (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+    return false
 
 func _poll_ipc() -> void:
     if ipc_server == null:
@@ -524,9 +548,6 @@ func _handle_message(message: Dictionary) -> void:
     if message_type == "respawn":
         _respawn_agent(str(message.get("agent", "")))
         return
-    if message_type == "estop":
-        _set_estop(str(message.get("agent", "")), bool(message.get("active", true)))
-        return
     if message_type == "control":
         _control_agent(message)
         return
@@ -567,14 +588,6 @@ func _release_agent(id: String) -> void:
     agent["teleop"] = false
     agent["control"] = {}
     agent["cmd_seq"] = null
-    agent["estopped"] = false
-
-func _set_estop(id: String, active: bool) -> void:
-    var agent := _find_agent(id)
-    if agent.is_empty(): return
-    agent["estopped"] = active
-    if not active:
-        agent["control"] = {}
 
 func _respawn_agent(id: String) -> void:
     var agent := _find_agent(id)
@@ -586,7 +599,6 @@ func _respawn_agent(id: String) -> void:
     agent["route_index"] = 0
     agent["stuck"] = 0.0
     agent["last_progress"] = body.position
-    agent["estopped"] = false
     # A pilot keeps the agent, which waits for their next command.
     agent["control"] = {}
     agent["respawns"] += 1
@@ -618,7 +630,6 @@ func _disconnect_safety() -> void:
         agent["teleop"] = false
         agent["control"] = {}
         agent["cmd_seq"] = null
-        agent["estopped"] = false
     _park_world()
 
 func _sync_cameras() -> void:
@@ -641,9 +652,6 @@ func _physics_process(delta: float) -> void:
 
 func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
     var body: CharacterBody3D = agent["body"]
-    if agent["estopped"]:
-        body.velocity = Vector3.ZERO
-        return
     var kind: String = agent["kind"]
     var control: Dictionary = agent["control"]
     if agent["teleop"]:
@@ -736,7 +744,7 @@ func _send_pose() -> void:
         var body: CharacterBody3D = agent["body"]
         var rotation := body.rotation
         var horizontal_speed := Vector2(body.velocity.x, body.velocity.z).length()
-        output_agents.append({"id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "estopped": agent["estopped"], "cmd_seq": agent["cmd_seq"]})
+        output_agents.append({"id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "cmd_seq": agent["cmd_seq"]})
     _send_json({"type": "pose", "seq": sequence, "timestamp_us": simulation_us, "parked": parked, "agents": output_agents})
 
 func _capture_demo_views() -> void:

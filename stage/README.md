@@ -92,8 +92,8 @@ group completion and exact length, then verify the digest **before decoding**.
 
 Subscribe to coarse before fine and give coarse higher priority. Replace proxies
 as each LOD becomes ready. GLB files must be self-contained glTF 2.0 binaries
-with embedded buffers and images. Reject external URIs before any resource
-fetch. SPZ files contain baked Gaussian splats.
+with embedded buffers and images. Meshopt compression is supported, Draco is
+not. Reject external URIs before any resource fetch. SPZ files contain baked Gaussian splats.
 
 ## State
 
@@ -181,11 +181,11 @@ Each [command](fixtures/control.json) has `type`, `sequence` (increasing positiv
 JSON safe integer per publication) and `timestamps`, exactly
 one entry like `[{"label":"sent","ts":1250000}]`. Use the viewer's monotonic
 clock in microseconds (nonnegative JSON safe integer). Reject extra entries,
-fields or other labels before echoing the timestamp.
+fields, duplicate JSON keys or other labels before echoing the timestamp.
 
 | Type | Additional fields and effect |
 | --- | --- |
-| `ik_target` | Numeric `x,y,z` in stage metres and `gripper` from 0 (open) to 1 (closed). Clamp to the safe workspace and report `workspaceClamped`. |
+| `ik_target` | Numeric `x,y,z` in stage metres and numeric `gripper` clamped to 0 (open) through 1 (closed). Clamp to the safe workspace and report `workspaceClamped`. |
 | `drive` | Numeric `linear` (forward positive) and `angular` (positive about +Y). Clamp normalized axes to [−1,1]. |
 | `estop` | Hold zero motion and set `estopped`. Ignore movement while stopped. |
 | `reset_estop` | Clear the stop. Require fresh movement input. |
@@ -208,7 +208,10 @@ fields or other labels before echoing the timestamp.
 - Release immediately when the owning publication closes. There is no release
   message. On release or expiry, clear the stop, pending input and pilot fields,
   return smoothly to autonomy and prevent unchanged heartbeats from reclaiming
-  an idle lease.
+  an idle lease. Motion during an emergency stop feeds the watchdog but leaves the
+  idle deadline unchanged. After idle expiry, neither the repeated stop nor the
+  last ignored motion can reclaim the lease. A changed motion can claim a fresh
+  lease with the stop cleared.
 
 ## Demand
 
@@ -238,11 +241,18 @@ and Bob's drive and stop, before his reset and respawn.
 `just stage-differential`, also part of `just ci`, generates valid and hostile
 frames and requires the Rust, Python and TypeScript codecs to write the same bytes,
 read the same poses and reject the same messages. It also requires both producers
-to send the same deltas. Search further with `just fuzz-wire 20000 7`, giving the
+to send the same deltas. Shared control traces compare sanitized commands, lease
+handbacks and status echoes with the web schema and a TypeScript reference model.
+Search further with `just fuzz-wire 20000 7`, giving the
 cases per property and the seed.
 
+Run `just stage-mujoco-test` to include the native workcell and MoQ demand
+tests. It installs the worker dependencies in an isolated environment.
+
 To match to the last bit, normalize once in float64 as `q / sqrt(x*x + y*y + z*z + w*w)`,
-adding left to right. Library helpers such as `Math.hypot` round differently.
+adding left to right. For a nonzero finite quaternion whose squared length
+rounds to zero or infinity, first scale all components by `2^768` or `2^-768`,
+respectively. Library helpers such as `Math.hypot` round differently.
 
 ## Run it
 
@@ -302,26 +312,30 @@ and no inbound producer port. Roll back by stopping the unit, restoring the
 previous image digest, and restarting it. Keep the previous digest until a
 remote smoke has passed.
 
-### Current live deployment (2026-12-30)
+### Last live deployment (2026-12-30)
 
-The verified live CPU-only producer runs on Azure VM `stage-mujoco` in resource
+Stage has no live producer. Its Azure VM was deallocated on 2026-12-31, and
+[m3](../quest/m3/README.md) tracks where it runs next. This records how it ran
+until then.
+
+The verified live CPU-only producer ran on Azure VM `stage-mujoco` in resource
 group `kixel-demos`, region `westus`, using `Standard_D2as_v6` (2 vCPU, 8 GiB,
-x86_64, Ubuntu 24.04 LTS, Podman 4.9.3). Its NSG has no inbound rules and
-allows outbound UDP/TCP only. The VM runs the image built from
+x86_64, Ubuntu 24.04 LTS, Podman 4.9.3). Its NSG had no inbound rules and
+allowed outbound UDP/TCP only. The VM ran the image built from
 `moq-dev/demos@1777a49`, loaded as
 `localhost/moq-stage-mujoco@sha256:cd9aef0a59db69eaaa4975ec5faadd1c1c2dda822934803cd73dfb3f776e9314`.
-The root systemd unit uses that digest and a root-owned mode-600 env file. The
+The root systemd unit used that digest and a root-owned mode-600 env file. The
 relay token was signed by the dedicated `stage-mujoco-publisher` key with
 `kid` `76ad4b66ca2c2050` and the scoped `stage/bay` publish and viewer subscribe
 grants described above. No token or private key is stored in this repository.
 
-`https://cdn.kixel.ai/announced/demo` lists `stage/bay` and
-`stage/bay/cam/wrist.hang`; the live manifest and status endpoints return HTTP
+`https://cdn.kixel.ai/announced/demo` listed `stage/bay` and
+`stage/bay/cam/wrist.hang`; the live manifest and status endpoints returned HTTP
 200, with idle status reporting `parked: true` and `tickHz: 0`. `just
 stage-remote-smoke` using the `stage/web` viewer pointed at the relay
 `https://cdn.kixel.ai/demo` passed before and after a rollback drill that
 stopped the service, restored the previous image digest, and restarted the unit.
-The previous image remains available locally as
+The previous image was kept on the VM as
 `localhost/moq-stage-mujoco:previous`.
 
 ### Cloudflare Containers

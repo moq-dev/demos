@@ -159,6 +159,20 @@ test("repeats current input every 250 ms with a fresh sequence and timestamp", a
 	commands.close();
 });
 
+test("failed publication clears the stop request and allows a new claim", () => {
+	teleop.select("rover");
+	const initial = connected.peek();
+	connected.set({
+		route() {
+			throw new Error("offline");
+		},
+	});
+	expect(() => teleop.estop()).toThrow("offline");
+	expect(teleop.stopping).toBe(false);
+	connected.set(initial);
+	expect(teleop.claim()).toBe(true);
+});
+
 test("lease state follows status through claim, takeover, spectating and handback", () => {
 	expect(teleop.phase).toBe("unavailable");
 	teleop.select("rover");
@@ -335,10 +349,25 @@ test("estop repeats until resumed, then motion waits for fresh input", async () 
 		expect((await commands.next()).type).toBe("estop");
 	}
 	teleop.resume();
-	expect((await commands.next()).type).toBe("reset_estop");
-	expect(teleop.press("KeyW", true)).toBe(true);
+	const reset = await commands.next();
+	expect(reset.type).toBe("reset_estop");
+	teleop.press("KeyW");
+	teleop.pollGamepads([pad(0, 0)]);
+	teleop.pollGamepads([pad(0, -1)]);
+	expect(teleop.axes).toEqual([0, 0]);
 	await clock.advance(Duration.millis(250));
-	expect(await commands.next()).toMatchObject({ type: "drive", linear: 0, angular: 0 });
+	const beat = await commands.next();
+	expect(beat).toMatchObject({ type: "drive", linear: 0, angular: 0 });
+	// A lost reset leaves the producer stopped even as it echoes heartbeats.
+	teleop.status(piloted("rover", pilot(), beat, { estopped: true }));
+	teleop.press("KeyW");
+	expect(teleop.axes).toEqual([0, 0]);
+	teleop.resume();
+	const retry = await commands.next();
+	expect(retry.type).toBe("reset_estop");
+	teleop.status(piloted("rover", pilot(), retry));
+	expect(teleop.press("KeyW", true)).toBe(true);
+	expect(teleop.axes).toEqual([0, 0]);
 	teleop.press("KeyW");
 	expect(await commands.next()).toMatchObject({ type: "drive", linear: 1 });
 	commands.close();
@@ -385,19 +414,23 @@ test("respawn is sent once and clears the stop, aiming the arm at its initial po
 	teleop.respawn();
 	expect(route).toBeUndefined();
 	teleop.moveTarget([2, 2, 1]);
+	teleop.setGripper(true);
 	teleop.estop();
 	teleop.respawn();
-	expect(teleop.stopping).toBe(false);
+	expect(teleop.gripper).toBe(0);
 	// Bench [1, 0, 0] plus arm [0.25, 0.5, 0].
 	expect(teleop.target).toEqual([1.25, 0.5, 0]);
 	const commands = await reader();
 	await clock.advance(Duration.millis(250));
 	const types: string[] = [];
-	for (let last = 0; last < 5; ) {
+	for (let last = 0; last < 6; ) {
 		const command = await commands.next();
 		types.push(command.type);
+		if (command.type === "respawn") teleop.status(piloted("arm", pilot(), command));
+		if (command.sequence === 6) expect(command).toMatchObject({ gripper: 0 });
 		last = command.sequence;
 	}
+	expect(teleop.stopping).toBe(false);
 	expect(types.slice(-2)).toEqual(["respawn", "ik_target"]);
 	expect(types.filter((type) => type === "respawn")).toHaveLength(1);
 	commands.close();
@@ -445,4 +478,55 @@ test("every way of leaving withdraws the control broadcast", async () => {
 	}
 	teleop.status(status());
 	expect(teleop.claim()).toBe(false);
+});
+
+test("a free robot can be stopped before state arrives, but cannot be claimed for motion", async () => {
+	teleop.scene(new CameraController(camera.manifest));
+	teleop.select("arm");
+	expect(teleop.claim()).toBe(false);
+	teleop.moveTarget([1, 1, 0]);
+	expect(route).toBeUndefined();
+	teleop.estop();
+	const commands = await reader();
+	expect((await commands.next()).type).toBe("estop");
+	teleop.resume();
+	await clock.advance(Duration.millis(250));
+	expect((await commands.next()).type).toBe("estop");
+	commands.close();
+});
+
+test("a stale status cannot unlock IK or the gripper during reset", async () => {
+	teleop.select("arm");
+	teleop.claim();
+	const commands = await reader();
+	const initial = await commands.next();
+	teleop.estop();
+	await commands.next();
+	teleop.resume();
+	const reset = await commands.next();
+	const held = teleop.target;
+	teleop.status(piloted("arm", pilot(), initial));
+	teleop.setGripper(true);
+	teleop.moveTarget([2, 2, 1]);
+	expect(teleop.target).toEqual(held);
+	expect(teleop.gripper).toBe(0);
+	await clock.advance(Duration.millis(250));
+	const heartbeat = await commands.next();
+	expect(heartbeat.sequence).toBe(reset.sequence + 1);
+	teleop.status(piloted("arm", pilot(), heartbeat));
+	teleop.setGripper(true);
+	expect(teleop.gripper).toBe(1);
+	commands.close();
+});
+
+test("holding a drive key unchanged does not renew an idle lease", async () => {
+	teleop.select("rover");
+	teleop.claim();
+	teleop.press("KeyW");
+	await clock.advance(Duration.secs(29));
+	expect(teleop.holding).toBe(true);
+	teleop.press("KeyW", true);
+	await clock.advance(Duration.secs(1));
+	expect(teleop.holding).toBe(false);
+	expect(camera.wasdCaptured).toBe(false);
 });

@@ -17,11 +17,16 @@ export class BroadcastRenderer {
 	constructor(context: GLContext) {
 		this.#context = context;
 		this.#tile = new TileShader(context, broadcastFragSource);
-		this.#u_frameOpacity = this.#tile.program.uniform("u_frameOpacity");
-		this.#u_frameTexture = this.#tile.program.uniform("u_frameTexture");
-		this.#u_avatarTexture = this.#tile.program.uniform("u_avatarTexture");
-		this.#u_avatarActive = this.#tile.program.uniform("u_avatarActive");
-		this.#u_flip = this.#tile.program.uniform("u_flip");
+		try {
+			this.#u_frameOpacity = this.#tile.program.uniform("u_frameOpacity");
+			this.#u_frameTexture = this.#tile.program.uniform("u_frameTexture");
+			this.#u_avatarTexture = this.#tile.program.uniform("u_avatarTexture");
+			this.#u_avatarActive = this.#tile.program.uniform("u_avatarActive");
+			this.#u_flip = this.#tile.program.uniform("u_flip");
+		} catch (error) {
+			this.#tile.close();
+			throw error;
+		}
 	}
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, modifiers?: { dragging?: boolean }) {

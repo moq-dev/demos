@@ -30,7 +30,8 @@ export class FleetController {
 	readonly #statusPath: Moq.Signals.Getter<Moq.Path.Valid>;
 	readonly #viewerPrefix: Moq.Signals.Getter<Moq.Path.Valid>;
 	readonly #videoPath = new Moq.Signals.Signal<Moq.Path.Valid>(Moq.Path.from("fleet/none/front.hang"));
-	readonly #enabled = new Moq.Signals.Signal(true);
+	readonly #enabled = new Moq.Signals.Signal(false);
+	readonly #fallback = new Moq.Signals.Signal(false);
 	readonly #target = new Moq.Signals.Derived([this.rendition], (rendition) => ({ name: rendition }));
 	readonly #canvas = new Moq.Signals.Signal<HTMLCanvasElement | undefined>(undefined);
 	#controlAgent?: string;
@@ -58,7 +59,15 @@ export class FleetController {
 		this.#effects.cleanup(() => this.player.close());
 		this.#effects.cleanup(() => this.control.peek()?.close());
 		this.#effects.run((effect) => this.#runStatus(effect));
-		this.#effects.run((effect) => this.#runVideo(effect));
+		// Keep HD demand on this exact broadcast while the player decodes SD.
+		// Without it the worker would immediately report success and stop retrying HD.
+		this.#effects.run((effect) => {
+			if (!effect.get(this.#fallback)) return;
+			const active = effect.get(this.player.broadcast.out.active);
+			if (!active) return;
+			const hd = active.track("hd").subscribe();
+			effect.cleanup(() => hd.close());
+		});
 		this.#effects.run((effect) => this.#runControl(effect));
 	}
 	setCanvas(canvas: HTMLCanvasElement | undefined): void {
@@ -83,9 +92,6 @@ export class FleetController {
 		const index = Math.max(current, 0);
 		this.setFocused(agents[(index + direction + agents.length) % agents.length]?.id);
 	}
-	estop(active: boolean): void {
-		this.control.peek()?.estop(active);
-	}
 	respawn(): void {
 		this.control.peek()?.respawn();
 	}
@@ -102,7 +108,6 @@ export class FleetController {
 	}
 	close(): void {
 		this.#effects.close();
-		this.control.peek()?.close();
 	}
 	/** Show the hovered agent, else the focused one, else the first. Nothing takes the picture from a pilot. */
 	#display(): void {
@@ -113,13 +118,16 @@ export class FleetController {
 		const agent = hovered ?? focused ?? agents[0];
 		this.displayed.set(agent?.id);
 		const camera = agent?.cameras[0];
+		const fallback = agent === focused && camera?.video_state === "sd_fallback";
+		this.#fallback.set(fallback);
 		if (!camera) {
 			this.#enabled.set(false);
 			return;
 		}
-		this.rendition.set(agent === focused ? "hd" : "sd");
+		this.rendition.set(agent === focused && !fallback ? "hd" : "sd");
 		this.#videoPath.set(Moq.Path.from("fleet", agent.id, `${camera.id}.hang`));
-		this.#enabled.set(camera.video_state !== "unavailable");
+		// Even an unavailable camera needs demand to renew or reopen its stream.
+		this.#enabled.set(true);
 	}
 	/** Let the focused agent's lease decide whether this viewer drives or watches. */
 	#updateLease(): void {
@@ -142,12 +150,17 @@ export class FleetController {
 				return;
 			}
 			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: FleetStatusSchema });
-			session.cleanup(() => snapshots.close());
+			session.cleanup(() => {
+				snapshots.close();
+				this.status.set(undefined);
+				this.hovered.set(undefined);
+				this.#display();
+			});
 			session.spawn(async () => {
 				try {
 					for (;;) {
 						const next = await snapshots.next();
-						if (!next) break;
+						if (!next || session.abort.aborted) break;
 						this.status.set(next.value);
 						this.#updateLease();
 						this.message.set(next.value.parked ? "Fleet paused" : `${next.value.agents.length} agents online`);
@@ -159,22 +172,17 @@ export class FleetController {
 			});
 		});
 	}
-	#runVideo(effect: Moq.Signals.Effect): void {
-		effect.get(this.rendition);
-		effect.get(this.#videoPath);
-		effect.get(this.#enabled);
-	}
 	#runControl(effect: Moq.Signals.Effect): void {
 		const status = effect.get(this.status);
 		const focused = effect.get(this.focused);
 		const agent = status?.agents.find((candidate) => candidate.id === focused);
 		if (!agent) {
-			effect.get(this.control)?.close();
+			this.control.peek()?.close();
 			this.#controlAgent = undefined;
 			this.control.set(undefined);
 			return;
 		}
-		const current = effect.get(this.control);
+		const current = this.control.peek();
 		if (current && this.#controlAgent === agent.id) return;
 		if (current) {
 			current.close();

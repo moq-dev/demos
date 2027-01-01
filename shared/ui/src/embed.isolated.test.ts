@@ -321,3 +321,103 @@ test("the page's tokens replace Midnight Tide inside the shadow root", () => {
 		"--font-sans": "Brand",
 	});
 });
+
+test("a paused update keeps the stylesheet and focused button until disconnect", () => {
+	const demo = add("compact paused");
+	const style = demo.shadowRoot?.firstChild;
+	const play = button(demo);
+	play?.focus();
+	scroll(demo, true);
+	demo.label = "new";
+	hideTab(true);
+	expect(button(demo)).toBe(play);
+	expect(demo.shadowRoot?.activeElement).toBe(play);
+	expect(demo.shadowRoot?.firstChild).toBe(style);
+	demo.remove();
+	expect(demo.shadowRoot?.childNodes.length).toBe(0);
+});
+
+test("a throwing stop still idles the connection, clears player DOM and permits a restart", () => {
+	const demo = new Demo({
+		play: ({ root }) => {
+			root.append(document.createElement("video"));
+			return () => {
+				throw new Error("stop failed");
+			};
+		},
+	});
+	demo.connectedCallback();
+	for (let i = 0; i < 2; i++) {
+		expect(dialing(demo)).toBe(true);
+		expect(() => demo.disconnectedCallback()).toThrow("stop failed");
+		expect(dialing(demo)).toBe(false);
+		expect(demo.shadowRoot?.childNodes.length).toBe(0);
+		if (!i) demo.connectedCallback();
+	}
+	demo.connection.close();
+});
+
+test("a failed stop while pausing still renders a working play button", () => {
+	let fail = true;
+	const demo = new Demo({
+		play: () => () => {
+			if (fail) {
+				fail = false;
+				throw new Error("stop failed");
+			}
+		},
+	});
+	document.body.append(demo);
+	expect(() => demo.setAttribute("paused", "")).toThrow("stop failed");
+	expect(dialing(demo)).toBe(false);
+	button(demo)?.click();
+	expect(dialing(demo)).toBe(true);
+});
+
+test("writes during mount and stop cannot overlap players or mount with stale settings", () => {
+	const lent = new Moq.Connection({ enabled: false });
+	const demo = new Demo({
+		play: ({ root }) => {
+			log.push("play");
+			demo.label = "mounted";
+			root.append(document.createElement("video"));
+			return () => {
+				log.push("stopping");
+				demo.label = "stopped";
+				if (demo.connection === lent) demo.connection = undefined;
+				log.push("stopped");
+			};
+		},
+	});
+	document.body.append(demo);
+	demo.connection = lent;
+	expect(dialing(demo)).toBe(true);
+	expect(log).toEqual(["play", "stopping", "stopped", "play"]);
+	demo.remove();
+	expect(demo.shadowRoot?.childNodes.length).toBe(0);
+	expect(log.slice(4)).toEqual(["stopping", "stopped"]);
+	lent.close();
+});
+
+test("full wins on HTML upgrade, but the last detached layout write wins after construction", () => {
+	const tag = "x-layout-upgrade";
+	document.body.innerHTML = `<${tag} full compact></${tag}><${tag} compact full></${tag}>`;
+	class Compact extends Demo {
+		constructor() {
+			super({ layout: "compact-default" });
+		}
+	}
+	customElements.define(tag, Compact);
+	for (const element of document.querySelectorAll<Compact>(tag)) {
+		expect(element.compact).toBe(false);
+		expect(element.hasAttribute("compact")).toBe(false);
+		expect(dialing(element)).toBe(true);
+	}
+	const detached = new Compact();
+	detached.setAttribute("full", "");
+	detached.setAttribute("compact", "");
+	expect(detached.compact).toBe(true);
+	expect(detached.hasAttribute("full")).toBe(false);
+	document.body.append(detached);
+	expect(dialing(detached)).toBe(false);
+});

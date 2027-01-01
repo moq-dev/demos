@@ -46,7 +46,7 @@ class Command:
 
 
 def _integer(n: Any, minimum: int) -> bool:
-    return type(n) is int and minimum <= n < 2**53
+    return type(n) in (int, float) and minimum <= n < 2**53 and int(n) == n
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -56,7 +56,7 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
-def parse_control(payload: bytes, agent: str) -> Command | None:
+def parse_control(payload: bytes, agent: str, *, workspace: tuple[Vec3, Vec3] | None = WORKSPACE) -> Command | None:
     # The five flat command shapes (including decimal binary64 coordinates) fit in 1 KiB.
     if len(payload) > 1024:
         return None
@@ -77,11 +77,12 @@ def parse_control(payload: bytes, agent: str) -> Command | None:
         seq, sent = obj["sequence"], stamp["ts"]
         if not _integer(seq, 1) or not _integer(sent, 0):
             return None
+        seq, sent = int(seq), int(sent)
         if any(type(obj[k]) not in (int, float) or not math.isfinite(obj[k]) for k in axes):
             return None
         if kind == "ik_target":
             point = yup_to_zup((obj["x"], obj["y"], obj["z"]))
-            safe = clamp_vec(point, *WORKSPACE)
+            safe = clamp_vec(point, *workspace) if workspace else point
             return Command(seq, sent, Input(kind, safe, clamp(obj["gripper"], 0, 1)), safe != point)
         if kind == "drive":
             return Command(
@@ -97,7 +98,7 @@ class Publication:
     # Object identity distinguishes even successive publishers of the same pilot path.
     pilot: str
     sequence: int = 0
-    idle_input: Input | None = None
+    idle_inputs: tuple[Input, ...] = ()
 
 
 @dataclass
@@ -107,18 +108,26 @@ class Lease:
     seen: float = 0
     changed: float = 0
     stopped: bool = False
+    ignored: Input | None = None
 
     def close(self, publication: Publication) -> None:
+        publication.idle_inputs = ()
         if self.owner is publication:
             self.owner = None
             self.last = None
             self.stopped = False
+            self.ignored = None
+
+    @property
+    def deadline(self) -> float:
+        return min(self.changed + IDLE, self.seen + WATCHDOG)
 
     def expire(self, now: float) -> None:
         if self.owner and self.last:
             if now - self.changed >= IDLE:
-                self.owner.idle_input = self.last.motion
-                self.close(self.owner)
+                owner, motion, ignored = self.owner, self.last.motion, self.ignored
+                self.close(owner)
+                owner.idle_inputs = (motion, ignored) if ignored else (motion,)
             elif now - self.seen >= WATCHDOG:
                 self.close(self.owner)
 
@@ -130,10 +139,15 @@ class Lease:
         if self.owner is not None and self.owner is not publication:
             return False
         if self.stopped and cmd.motion.kind in ("drive", "ik_target"):
+            # Feed the watchdog without applying motion or extending the idle deadline.
+            self.seen = now
+            self.ignored = cmd.motion
             return False
-        if cmd.motion == publication.idle_input:
+        if cmd.motion in publication.idle_inputs:
             return False
-        publication.idle_input = None
+        publication.idle_inputs = ()
+        if cmd.motion.kind != "estop":
+            self.ignored = None
         if not self.last or cmd.motion != self.last.motion:
             self.changed = now
         self.owner, self.last, self.seen = publication, cmd, now

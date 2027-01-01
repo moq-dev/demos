@@ -1894,9 +1894,11 @@ dependencies = [
  "anyhow",
  "kio",
  "moq-net",
+ "moq-tokio",
  "proptest",
  "tokio",
  "tracing",
+ "usage-rs",
 ]
 
 [[package]]
@@ -2138,25 +2140,6 @@ dependencies = [
  "tracing",
  "windows 0.62.2",
  "yuv",
-]
-
-[[package]]
-name = "moq-world"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "kio",
- "moq-demos-common",
- "moq-json",
- "moq-mux",
- "moq-net",
- "moq-tokio",
- "moq-video",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "usage-rs",
 ]
 
 [[package]]
