@@ -7,7 +7,6 @@ on:
       - "gallery/**"
       - "boy/web/**"
       - "fleet/web/**"
-      - "stage/web/**"
       - "shared/ui/**"
       - "shared/test/**"
       - "shared/upload-version.sh"

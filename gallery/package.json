@@ -19,7 +19,6 @@
 		"@fontsource/dm-mono": "^6.0.1",
 		"@moq/demo-boy": "workspace:*",
 		"@moq/demo-fleet": "workspace:*",
-		"@moq/demo-stage": "workspace:*",
 		"@moq/demo-ui": "workspace:*",
 		"@moq/net": "^0.22.3",
 		"@moq/watch": "^0.22.1"

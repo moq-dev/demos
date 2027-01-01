@@ -26,4 +26,4 @@ Verification when executing:
 
 ## Required
 
-- [Add per-agent MoQ LiDAR point-cloud and path/proximity overlay tracks to Fleet](/quest/m2/fleet-sensor-tracks-and-lidar.md) - supersedes standalone `pointcloud/` by bringing WebGL2 LiDAR point-cloud streaming into Fleet
+- [Add per-agent Fleet sensor manifests, on-demand LiDAR track, and LiDAR-only robots](/quest/m2/fleet-sensor-tracks-and-lidar.md) - supersedes standalone `pointcloud/` by bringing WebGL2 LiDAR point-cloud streaming into Fleet
