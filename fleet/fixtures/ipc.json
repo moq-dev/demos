@@ -183,6 +183,6 @@
 		"{\"type\":\"respawn\",\"agent\":\"car-1\"}",
 		"{\"type\":\"park\",\"active\":true}",
 		"{\"type\":\"park\",\"active\":false}",
-		"{\"type\":\"sensor_demand\",\"agent\":\"robot-1\",\"lidar\":true}"
+		"{\"type\":\"sensor_demand\",\"agent\":\"robot-1\",\"lidar\":true,\"overlay\":true}"
 	]
 }

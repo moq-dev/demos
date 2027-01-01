@@ -128,8 +128,8 @@ def check(stage):
         == expected
     ):
         problems.append(f"expected {expected} active LiDAR tracks")
-    if expected and (stage["lidar"]["fps_min"] or 0) < min(15, 30 / expected) * 0.9:
-        problems.append("LiDAR sweeps fell behind the round-robin budget")
+    if expected and (stage["lidar"]["fps_min"] or 0) < 15 * 0.9:
+        problems.append("LiDAR sweeps fell behind the 15 Hz budget")
     for name in ("sd", "hd"):
         granted, video = stage["capacity"][f"{name}_active"], stage[name]
         if video["streams"] != granted:

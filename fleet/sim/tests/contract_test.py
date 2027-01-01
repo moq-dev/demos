@@ -62,7 +62,7 @@ def check_layout() -> None:
                 assert bounds[low] <= coordinate - extent / 2 <= coordinate + extent / 2 <= bounds[high]
     for name, agent in yard["agents"].items():
         assert agent["cameras"] == ([] if name in ("robot-04", "robot-05") else ["front"])
-        assert agent["sensors"] == ([] if name.startswith("drone-") else ["lidar"])
+        assert agent["sensors"] == (["overlay"] if name.startswith("drone-") else ["lidar", "overlay"])
         x, y, z = agent["home"]
         lane = yard["lanes"][agent["lane"]]
         left, top, right, bottom = lane["rect"]

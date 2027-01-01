@@ -5,10 +5,16 @@ them over MoQ and take one over without signing in. Nothing renders or encodes u
 watches.
 
 Cars and the first three robots have RGB and LiDAR. Robots 04 and 05 use LiDAR alone.
-Drones have RGB alone. Open **Layers** on a small display to switch views. Switching
-unsubscribes the previous track. The simulator casts no LiDAR rays without subscribers.
-With subscribers it takes one sweep of 1,536 rays per physics tick across the fleet in round-robin
-order, up to 15 Hz per agent (about 2.7 Hz each when all 11 are watched).
+Drones have RGB cameras. Open **Layers** on a small display to switch views, or choose
+**LiDAR overlay** to see returns on the RGB picture and the yard map. All 16 vehicles
+offer **Path/Radar** independently. Its 10 Hz feed shows the autonomous plan on the map
+and nearby obstacles in both views. Each subscribed radar uses 36 horizontal rays per
+update. With no radar demand, the simulator skips both the path samples and the rays.
+
+The simulator casts no LiDAR rays without subscribers.
+Watched vehicles take turns in two groups, each sweeping at 15 Hz. The vehicles
+on each physics tick split a budget of 1,536 rays. With all 11 watched, each
+sweep casts 256 or 307 rays across the same 12 elevations and full circle.
 
 | Directory | Contents |
 | --- | --- |
@@ -60,7 +66,8 @@ Roll out the LiDAR viewer first, including pinned embeds. It hides the switcher 
 previous worker. Version 0.2.0 of `@moq/demo-fleet` still plays RGB and can control all agents,
 but shows no live picture for the two camera-free robots. Upgrade the engine, simulator and
 worker together using the packaged stack below. The sensor socket and capture clock require
-the matching build. No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
+the matching build. Deploy the overlay simulator and worker together too. LiDAR viewers
+ignore the extra sensor and the new viewer hides unavailable toggles. No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
 
 Over SSH, in the standalone clone `~/work/demos-fleet`. The Nix unit, `fleet-worker.service`, runs it.
 A linked worktree would not do, since the host removes idle ones.
@@ -315,6 +322,7 @@ tests only what it really encodes or decodes:
 | [`ipc.json`](fixtures/ipc.json) `poses` | simulator | worker |
 | [`ipc.json`](fixtures/ipc.json) `commands` | worker | simulator |
 | [`control.json`](fixtures/control.json) | viewer | worker, which turns each input into the listed commands |
+| [`overlay.json`](fixtures/overlay.json) | simulator, worker | worker, viewer |
 | [`lidar.json`](fixtures/lidar.json) | simulator | worker, viewer (payload) |
 | [`status.json`](fixtures/status.json) | worker | viewer |
 

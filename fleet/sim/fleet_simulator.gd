@@ -38,7 +38,7 @@ var sun: DirectionalLight3D
 var simulation_seconds := 0.0
 var simulation_us: int = 0
 var sequence: int = 0
-var telemetry_sequence: int = 0
+var overlay_count := 0
 var gpu_bridge_ready := false
 var _materials: Dictionary = {}
 
@@ -359,7 +359,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void
     query.exclude = [body.get_rid()]
     agents.append({
         "id": id, "kind": kind, "body": body, "home": at, "patrol": patrol,
-        "lidar": false, "last_scan": -2, "phase": 0, "chase": Transform3D.IDENTITY,
+        "overlay": false, "lidar": false, "last_scan": -2, "phase": 0, "chase": Transform3D.IDENTITY,
         "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes, "collision": collision,
         "chassis": chassis, "rear": rear, "beacon": beacon, "query": query, "arm": Vector3.ZERO,
         "teleop": false, "control": {}, "cmd_seq": null, "speed": 0.0, "steer": 0.0, "yaw_rate": 0.0,
@@ -557,8 +557,9 @@ func _handle_message(message: Dictionary) -> void:
         return
     if message_type == "sensor_demand":
         var agent := _find_agent(str(message.get("agent", "")))
-        if not parked and not agent.is_empty() and "lidar" in layout.agents[agent.id].sensors:
-            agent.lidar = message.get("lidar") is bool and message.lidar
+        if not parked and not agent.is_empty():
+            for sensor in layout.agents[agent.id].sensors:
+                agent[sensor] = message.get(sensor) is bool and message[sensor]
         return
     if message_type == "release":
         _release_agent(str(message.get("agent", "")))
@@ -645,6 +646,8 @@ func _respawn_agent(id: String) -> void:
 
 func _park_world() -> void:
     lidar.reset(agents)
+    for agent in agents:
+        agent.overlay = false
     if parked: return
     parked = true
     set_physics_process(false)
@@ -714,8 +717,52 @@ func _physics_process(_delta: float) -> void:
         _step_agent(agent, STEP)
     _sync_cameras()
     lidar.tick(agents, sequence, get_world_3d().direct_space_state, bridge)
+    # Stagger the 10 Hz updates and skip optional work if the worker is behind.
+    for i in range(sequence % 3, agents.size(), 3):
+        if agents[i].overlay and ipc_peer and ipc_outbox.is_empty():
+            _send_overlay(agents[i])
     sequence += 1
     _send_pose()
+
+func _xyz(point: Vector3) -> Array:
+    return [snappedf(point.x, 0.01), snappedf(point.y, 0.01), snappedf(point.z, 0.01)]
+
+func _send_overlay(agent: Dictionary) -> void:
+    var body: CharacterBody3D = agent.body
+    var patrol: Patrol = agent.patrol
+    var at := body.position
+    var yaw := body.rotation.y
+    var state := "piloted"
+    var path := []
+    if not agent.teleop:
+        state = "yielding" if patrol.yielding else ("passing" if not patrol.passing.is_empty() else "patrol")
+        # Include any passing manoeuvre before rejoining the rounded lane.
+        var start := at
+        for target in patrol.passing:
+            path.append(_xyz(target))
+            start = target
+        var offset := patrol.path.get_closest_offset(start)
+        var spacing := 1.0 if agent.kind == "robot" else 2.0
+        for i in 10 - path.size():
+            var distance := fposmod(offset + (i + 1) * spacing, patrol.path.get_baked_length())
+            path.append(_xyz(patrol.path.sample_baked(distance)))
+
+    # Clockwise from the nose. Sample the centre and both sides of each 30° sector.
+    var space := get_world_3d().direct_space_state
+    var ray := PhysicsRayQueryParameters3D.create(at, at, 1, [body.get_rid()])
+    var proximity := []
+    for sector in 12:
+        var distance := 12.0
+        for sample in range(-1, 2):
+            var angle := deg_to_rad(sector * 30 + sample * 10) - yaw
+            ray.to = at + Vector3(sin(angle), 0, -cos(angle)) * 12.0
+            var hit := space.intersect_ray(ray)
+            if not hit.is_empty():
+                distance = minf(distance, at.distance_to(hit.position))
+        proximity.append(snappedf(distance, 0.01))
+    overlay_count += 1
+    _send_json({"type": "overlay", "version": 1, "agent": agent.id, "timestamp_us": bridge.call("monotonic_time_us"),
+        "origin": _xyz(at), "yaw": yaw, "state": state, "path": path, "proximity": proximity})
 
 func _step_agent(agent: Dictionary, delta: float) -> void:
     var body: CharacterBody3D = agent.body

@@ -2,9 +2,16 @@
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { lend } from "../../../shared/test/lend.ts";
+import overlays from "../../fixtures/overlay.json";
 import "../src/element.ts";
 import type { AgentKind, FleetStatus } from "../src/embed.ts";
 import yard from "../src/yard_layout.json";
+
+let demand: () => boolean[];
+export let sendRadar: () => void;
+export function sensorDemand() {
+	return demand();
+}
 
 let snapshot: (driver: string | null) => void;
 export function spectate() {
@@ -57,10 +64,32 @@ export function mount(width: number, kind: AgentKind, compact: boolean): void {
 			}),
 		),
 	};
+	const route = origin.route(Moq.Path.from("fleet", status.agents[0].id, "sensors")).broadcast;
+	const lidar = route.createTrack("lidar")?.demand().wanted;
+	const overlay = route.createTrack("overlay", { timescale: Moq.Time.Timescale.MICRO });
+	const radar = overlay?.demand().wanted;
+	demand = () => [!!lidar?.peek(), !!radar?.peek()];
+	let time = 1;
+	sendRadar = () => {
+		const first = status.agents[0];
+		const frame = {
+			...overlays.valid[first.lease.mode === "piloted" ? 1 : 0],
+			agent: first.id,
+			origin: [first.pose.x, first.pose.y, first.pose.z],
+			yaw: first.pose.yaw,
+			timestamp_us: ++time,
+		};
+		overlay?.writeFrame({
+			timestamp: Moq.Time.Timestamp.fromMicros(time),
+			payload: new TextEncoder().encode(JSON.stringify(frame)),
+		});
+	};
 	const producer = new Json.Snapshot.Producer<FleetStatus>({ track, deltas: false });
 	snapshot = (driver) => {
 		const first = status.agents[0];
 		first.lease = { ...first.lease, mode: driver ? "piloted" : "autonomous", driver_id: driver };
+		// Place the selected agent against the south wall while spectating.
+		if (driver === "other-driver") first.pose.z = 29;
 		first.pose.speed = driver ? 12.7 : 3;
 		first.pose.y = driver ? 18.2 : first.pose.y;
 		status.seq++;

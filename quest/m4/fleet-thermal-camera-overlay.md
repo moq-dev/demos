@@ -44,7 +44,3 @@ Verification when executing:
 ## Required
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - frees `nixos` GPU capacity and establishes solo NVIDIA encoder headroom before adding 14 thermal encoder sessions
-
-## Related
-
-- [Add RGB+LiDAR projection, minimap sweep, and path/proximity overlay tracks to Fleet](/quest/m2/fleet-lidar-projection-and-path-overlays.md) - sibling Fleet overlay layer in the same Track Layer Switcher
