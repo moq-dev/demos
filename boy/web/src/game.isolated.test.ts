@@ -67,9 +67,21 @@ test("audio downloads only while the tile is active and audible", async () => {
 	}
 });
 
-// Either way the loop ends instead of reading on: the publisher broke its contract or the track failed.
-test.each(["fails the schema", "errors"] as const)("status ends when the value %s", async (ending) => {
-	onTestFinished(new Manual().install().close);
+// The publisher broke its contract or a read failed. Either way the last good status stays up while
+// the reader backs off, then follows the same broadcast again.
+test.each(["fails the schema", "rejects"] as const)("status recovers after a read %s", async (failure) => {
+	const clock = new Manual();
+	onTestFinished(clock.install().close);
+	// Wrapped rather than replaced, so every read still reaches the track.
+	const read = Json.Snapshot.Consumer.prototype.latest;
+	let failing = false;
+	using latest = spyOn(Json.Snapshot.Consumer.prototype, "latest").mockImplementation(async function (
+		this: Json.Snapshot.Consumer<unknown>,
+	) {
+		const next = await read.call(this);
+		if (failing) throw new Error("transient");
+		return next;
+	} as typeof read);
 	const error = spyOn(console, "error").mockImplementation(() => {});
 
 	const connection = new Moq.Connection({ enabled: false });
@@ -104,14 +116,49 @@ test.each(["fails the schema", "errors"] as const)("status ends when the value %
 		await settle(30);
 		expect(game.status.peek()).toEqual(valid);
 
-		if (ending === "errors") track.close();
-		else publish({ buttons: "a" });
+		failing = failure === "rejects";
+		publish(failing ? { ...valid, location: "lost" } : { buttons: "a" });
 		await settle(30);
-		expect(error.mock.calls.filter(([msg]) => msg === "spawn error")).toHaveLength(1);
 		expect(game.status.peek()).toEqual(valid);
+
+		// Each failure doubles the wait: a second, then two.
+		for (const wait of [1000, 2000]) {
+			latest.mockClear();
+			await clock.advance(Duration.millis(wait - 1));
+			await settle(30);
+			expect(latest).not.toHaveBeenCalled();
+			await clock.advance(Duration.millis(1));
+			await settle(30);
+			expect(latest).toHaveBeenCalledTimes(1);
+		}
+		failing = false;
+		const recovered = { ...valid, location: "recovered" };
+		publish(recovered);
+		await clock.advance(Duration.secs(4));
+		await settle(30);
+		expect(game.status.peek()).toEqual(recovered);
+
+		// A good read resets the wait.
+		latest.mockClear();
+		publish({ buttons: "a" });
+		await settle(30);
+		const again = { ...valid, location: "again" };
+		publish(again);
+		await clock.advance(Duration.secs(1));
+		await settle(30);
+		expect(game.status.peek()).toEqual(again);
+
+		// Going away mid-backoff stops the retries.
+		publish({ buttons: "a" });
+		await settle(30);
 		publication.close();
 		await settle(30);
 		expect(game.status.peek()).toBeUndefined();
+		latest.mockClear();
+		await clock.advance(Duration.secs(60));
+		await settle(30);
+		expect(latest).not.toHaveBeenCalled();
+		expect(error).not.toHaveBeenCalled();
 	} finally {
 		game.close();
 		origin.close();

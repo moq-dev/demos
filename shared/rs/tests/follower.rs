@@ -3,7 +3,7 @@
 //!
 //! The seed is fixed so CI is deterministic. Stress with `PROPTEST_CASES` and `PROPTEST_RNG_SEED`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,6 +55,12 @@ struct Read {
 struct Log {
 	/// Entered and not yet released.
 	reads: BTreeMap<String, Read>,
+	/// Departures still being handled. Each keeps its slot and its path.
+	leaving: BTreeSet<String>,
+	/// Hold the next departure of a path until the sender fires or drops.
+	stalls: BTreeMap<String, oneshot::Receiver<()>>,
+	/// Every read entered, in order.
+	entered: Vec<Viewer>,
 	most: usize,
 	violations: Vec<String>,
 }
@@ -94,7 +100,11 @@ impl ViewerHandler for Handler {
 			if viewer.id == "refused" {
 				log.violations.push("read a refused path".into());
 			}
-			log.most = log.most.max(log.reads.len());
+			if log.leaving.contains(&viewer.id) {
+				log.violations.push(format!("{viewer:?} was read during a departure"));
+			}
+			log.entered.push(viewer.clone());
+			log.most = log.most.max(log.reads.len() + log.leaving.len());
 		}
 		let _guard = Guard(self.clone(), viewer.clone());
 		anyhow::ensure!(finished.await?, "the track failed");
@@ -102,17 +112,23 @@ impl ViewerHandler for Handler {
 	}
 
 	async fn left(&self, viewer: Viewer, _: Departure) {
-		{
+		let stall = {
 			let mut log = self.0.lock().unwrap();
 			match log.reads.remove(&viewer.id) {
 				Some(read) if read.viewer == viewer && read.dropped => {}
 				_ => log.violations.push(format!("{viewer:?} left without a finished read")),
 			}
+			log.leaving.insert(viewer.id.clone());
+			log.stalls.remove(&viewer.id)
+		};
+		if let Some(stall) = stall {
+			let _ = stall.await;
 		}
 		// Releasing input takes a while, so cancellation can land in the middle.
 		for _ in 0..3 {
 			tokio::task::yield_now().await;
 		}
+		self.0.lock().unwrap().leaving.remove(&viewer.id);
 	}
 }
 
@@ -132,6 +148,8 @@ struct Harness {
 	max: Option<usize>,
 	routes: [Vec<origin::Route>; PATHS.len()],
 	states: [State; PATHS.len()],
+	/// The waiting paths, longest first.
+	queue: Vec<usize>,
 }
 
 impl Harness {
@@ -148,6 +166,7 @@ impl Harness {
 			max,
 			routes: Default::default(),
 			states: [State::Absent; PATHS.len()],
+			queue: Vec::new(),
 		}
 	}
 
@@ -179,18 +198,19 @@ impl Harness {
 				}
 			}
 		}
-		for path in 0..PATHS.len() {
-			let reading = self.states.iter().filter(|state| **state == State::Reading).count();
-			if self.states[path] == State::Waiting && self.max.is_none_or(|max| reading < max) {
-				self.states[path] = State::Reading;
-			}
+		self.queue.retain(|path| self.states[*path] == State::Waiting);
+		let reading = self.states.iter().filter(|state| **state == State::Reading).count();
+		let free = self.max.map_or(usize::MAX, |max| max - reading);
+		for path in self.queue.drain(..free.min(self.queue.len())) {
+			self.states[path] = State::Reading;
 		}
 	}
 
 	/// Another publisher serves the path: a read keeps its slot, and anything else queues.
 	fn replaced(&mut self, path: usize) {
-		if self.states[path] != State::Reading && PATHS[path] != "refused" {
+		if !matches!(self.states[path], State::Reading | State::Waiting) && PATHS[path] != "refused" {
 			self.states[path] = State::Waiting;
+			self.queue.push(path);
 		}
 	}
 
@@ -247,6 +267,169 @@ fn run(test: impl Future<Output = Result<(), TestCaseError>>) -> Result<(), Test
 		.build()
 		.unwrap()
 		.block_on(test)
+}
+
+/// A follower of arbitrary paths, for the cases the model's few cannot show.
+struct Crowd {
+	origin: origin::Producer,
+	handler: Handler,
+	follower: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl Crowd {
+	fn new(max_viewers: usize) -> Self {
+		let (origin, driver) = origin::Producer::new(Default::default());
+		tokio::spawn(moq_net::clock::run(driver));
+		let handler = Handler::default();
+		let (consumer, reads) = (origin.consume(), handler.clone());
+		let max_viewers = Some(max_viewers);
+		let follower = tokio::spawn(async move { ViewerFollower { max_viewers }.run(&consumer, reads).await });
+		Self {
+			origin,
+			handler,
+			follower,
+		}
+	}
+
+	async fn announce(&self, path: &str) -> origin::Route {
+		let route = self.origin.route(path, Default::default()).unwrap();
+		self.settle().await;
+		route
+	}
+
+	/// End the read at `path` while its publisher stays.
+	async fn finish(&self, path: &str) {
+		let finish = self
+			.handler
+			.0
+			.lock()
+			.unwrap()
+			.reads
+			.get_mut(path)
+			.unwrap()
+			.finish
+			.take();
+		finish.unwrap().send(true).unwrap();
+		self.settle().await;
+	}
+
+	/// Hold the next departure of `path` until the sender drops.
+	fn stall(&self, path: &str) -> oneshot::Sender<()> {
+		let (release, stall) = oneshot::channel();
+		self.handler.0.lock().unwrap().stalls.insert(path.into(), stall);
+		release
+	}
+
+	/// The paths read since the last call, in order.
+	fn entered(&self) -> Vec<String> {
+		let mut log = self.handler.0.lock().unwrap();
+		assert!(log.violations.is_empty(), "{:?}", log.violations);
+		std::mem::take(&mut log.entered)
+			.into_iter()
+			.map(|viewer| viewer.id)
+			.collect()
+	}
+
+	async fn settle(&self) {
+		tokio::time::sleep(Duration::from_secs(1)).await;
+	}
+}
+
+#[tokio::test(start_paused = true)]
+async fn finished_paths_hold_no_task_yet_still_see_a_takeover() {
+	const FINISHED: usize = 200;
+	let crowd = Crowd::new(1);
+	crowd.settle().await;
+	let tasks = || tokio::runtime::Handle::current().metrics().num_alive_tasks();
+	let idle = tasks();
+	let mut announced = crowd.origin.consume().announced();
+	let mut routes = Vec::new();
+	let paths: Vec<_> = (0..FINISHED).map(|n| format!("viewer{n}")).collect();
+	for path in &paths {
+		routes.push(crowd.announce(path).await);
+		crowd.finish(path).await;
+		announced.next().await.unwrap();
+	}
+	assert_eq!(crowd.entered(), paths);
+	assert_eq!(tasks(), idle, "finished paths cost a task");
+
+	// Newest first, so the order can only come from the takeovers.
+	for path in paths.iter().rev() {
+		let takeover = crowd.announce(path).await;
+		let served = crowd.handler.0.lock().unwrap().reads[path].viewer.identity.clone();
+		assert_eq!(served, takeover.identity());
+		assert_eq!(crowd.entered(), std::slice::from_ref(path));
+		crowd.finish(path).await;
+		routes.push(takeover);
+	}
+	assert!(
+		tokio::time::timeout(Duration::from_secs(1), announced.next())
+			.await
+			.is_err(),
+		"a takeover must be invisible to the announcements"
+	);
+	assert_eq!(tasks(), idle);
+
+	// Withdrawing them all leaves nothing that could be read.
+	drop(routes);
+	crowd.settle().await;
+	assert_eq!(tasks(), idle);
+	assert!(crowd.entered().is_empty());
+	assert!(!crowd.follower.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
+async fn slots_go_to_the_longest_waiting_path() {
+	let crowd = Crowd::new(1);
+	let _first = crowd.announce("m").await;
+	let _z = crowd.announce("z").await;
+	let y = crowd.announce("y").await;
+	let _b = crowd.announce("b").await;
+	// Leaving the queue gives up its place.
+	y.withdraw();
+	crowd.settle().await;
+	let _y = crowd.announce("y").await;
+	assert_eq!(crowd.entered(), ["m"]);
+
+	// Early names keep arriving, and every one of them waits its turn.
+	let mut churn = Vec::new();
+	for (n, (reading, next)) in [("m", "z"), ("z", "b"), ("b", "y"), ("y", "a0")]
+		.into_iter()
+		.enumerate()
+	{
+		churn.push(crowd.announce(&format!("a{n}")).await);
+		crowd.finish(reading).await;
+		assert_eq!(crowd.entered(), [next]);
+	}
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stuck_departure_costs_only_its_own_slot() {
+	let crowd = Crowd::new(2);
+	// One departs for good, and another is replaced by a fresh announcement.
+	let release = crowd.stall("a");
+	let a = crowd.announce("a").await;
+	let b = crowd.announce("b").await;
+	assert_eq!(crowd.entered(), ["a", "b"]);
+	a.withdraw();
+	crowd.settle().await;
+
+	let _c = crowd.announce("c").await;
+	assert!(crowd.entered().is_empty(), "a departure keeps its slot");
+	b.withdraw();
+	crowd.settle().await;
+	assert_eq!(crowd.entered(), ["c"], "the announcements kept flowing");
+
+	// The path returns behind everyone else, and not before its departure is done.
+	let _a = crowd.announce("a").await;
+	crowd.finish("c").await;
+	assert!(crowd.entered().is_empty());
+	let _d = crowd.announce("d").await;
+	assert_eq!(crowd.entered(), ["d"]);
+	drop(release);
+	crowd.settle().await;
+	assert_eq!(crowd.entered(), ["a"]);
+	assert_eq!(crowd.handler.0.lock().unwrap().most, 2);
 }
 
 proptest! {
