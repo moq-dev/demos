@@ -15,6 +15,7 @@
 			"agents": [
 				{
 					"id": "car-1",
+					"sensors": [{ "id": "lidar", "active": true }],
 					"kind": "car",
 					"cameras": [
 						{
@@ -105,6 +106,7 @@
 		}
 	],
 	"hostile": [
+		{ "reason": "invalid sensor demand", "path": ["agents", 0, "sensors", 0, "active"], "value": 1 },
 		{
 			"reason": "fractional cmd_sent_ms",
 			"path": ["agents", 0, "lease", "cmd_sent_ms"],

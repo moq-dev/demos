@@ -19,6 +19,9 @@ const DRONE_SPEED := 4.5
 
 var layout: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://yard_layout.json"))
 var socket_path := ""
+var sensor_socket := ""
+var sensor_server: UDSServer
+var lidar := preload("res://lidar.gd").new()
 var bridge_socket := ""
 var bridge_backend := "vulkan"
 var encoder_pairs := 0
@@ -46,6 +49,9 @@ func _ready() -> void:
     socket_path = _argument("--sim-socket", OS.get_environment("FLEET_SIM_SOCKET"))
     if socket_path.is_empty():
         socket_path = _default_socket_path()
+    sensor_socket = _argument("--sensor-socket", OS.get_environment("FLEET_SENSOR_SOCKET"))
+    if sensor_socket.is_empty():
+        sensor_socket = socket_path.get_base_dir().path_join("sensor.sock")
     bridge_socket = _argument("--bridge-socket", OS.get_environment("FLEET_BRIDGE_SOCKET"))
     if bridge_socket.is_empty():
         bridge_socket = socket_path.get_base_dir().path_join("bridge.sock")
@@ -60,7 +66,7 @@ func _ready() -> void:
     _build_agents(yard)
     yard.finish()
     # By default, enough to watch every camera at once.
-    encoder_pairs = int(_argument("--encoder-pairs", str(agents.size())))
+    encoder_pairs = int(_argument("--encoder-pairs", str(agents.filter(func(a): return not a.camera.is_empty()).size())))
     _sync_cameras()
     set_physics_process(false)
     if capture_dir.is_empty():
@@ -344,7 +350,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void
     var beacon := _cylinder(chassis, 0.15 if kind == "drone" else 0.19, 0.13, mount, light, "pilot")
     beacon.visible = false
     add_child(body)
-    var camera := _make_agent_camera(id)
+    var camera := _make_agent_camera(id) if "front" in layout.agents[id].cameras else {}
     var rotor_nodes: Array[Node] = []
     for node in visual.find_children("ROTOR_*", "Node3D", true, false):
         rotor_nodes.append(node)
@@ -353,6 +359,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void
     query.exclude = [body.get_rid()]
     agents.append({
         "id": id, "kind": kind, "body": body, "home": at, "patrol": patrol,
+        "lidar": false, "last_scan": -2, "phase": 0, "chase": Transform3D.IDENTITY,
         "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes, "collision": collision,
         "chassis": chassis, "rear": rear, "beacon": beacon, "query": query, "arm": Vector3.ZERO,
         "teleop": false, "control": {}, "cmd_seq": null, "speed": 0.0, "steer": 0.0, "yaw_rate": 0.0,
@@ -381,19 +388,26 @@ func _make_agent_camera(id: String) -> Dictionary:
     return result
 
 func _listen() -> bool:
+    sensor_server = _server(sensor_socket)
+    if not sensor_server: return false
+    ipc_server = _server(socket_path)
+    return ipc_server != null
+
+func _server(path: String) -> UDSServer:
     # Listening replaces any socket at the path. That is right for a crashed simulator's, but
     # never take a live one.
-    if _is_listening(socket_path):
-        push_error("another simulator owns %s" % socket_path)
-        return false
+    if _is_listening(path):
+        push_error("another simulator owns %s" % path)
+        return null
     var server := UDSServer.new()
-    var result := server.listen(socket_path)
+    var result := server.listen(path)
     if result != OK:
-        push_error("could not listen on %s: %s" % [socket_path, error_string(result)])
-        return false
-    FileAccess.set_unix_permissions(socket_path, 0x180) # 0600
-    ipc_server = server
-    return true
+        push_error("could not listen on %s: %s" % [path, error_string(result)])
+        return null
+    if FileAccess.set_unix_permissions(path, 0x180) != OK: # 0600
+        server.stop()
+        return null
+    return server
 
 ## Asks the kernel, since connecting would make a live simulator drop its worker.
 func _is_listening(path: String) -> bool:
@@ -404,10 +418,12 @@ func _is_listening(path: String) -> bool:
     return false
 
 func _exit_tree() -> void:
-    if ipc_server != null:
-        ipc_server.stop()
+    if sensor_server: sensor_server.stop()
+    if ipc_server: ipc_server.stop()
 
 func _open_gpu_bridge() -> bool:
+    if Engine.has_singleton("FleetBridge"):
+        bridge = Engine.get_singleton("FleetBridge")
     # The headless display driver never draws a frame, so it has nothing to capture or to wait for.
     if DisplayServer.get_name() == "headless":
         return true
@@ -418,12 +434,11 @@ func _open_gpu_bridge() -> bool:
         push_error("FleetBridge is missing")
         return false
     await RenderingServer.frame_post_draw
-    bridge = Engine.get_singleton("FleetBridge")
     if not bridge.call("open", bridge_socket, bridge_backend, encoder_pairs):
         push_error("FleetBridge failed to open")
         return false
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             var camera: Dictionary = agent["camera"][rendition]
             var stream := "%s/front" % agent["id"]
             if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), stream):
@@ -444,7 +459,7 @@ func _poll_bridge_demand() -> bool:
     if not bridge.call("healthy"):
         return _bridge_failed("FleetBridge is unhealthy")
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             var camera: Dictionary = agent["camera"][rendition]
             var wanted := int(bridge.call("camera_wanted", camera["viewport"].get_viewport_rid()))
             if wanted < 0:
@@ -474,6 +489,7 @@ func _poll_ipc() -> void:
         print("Fleet IPC connected")
         ipc_peer = incoming
         _send_pose()
+    lidar.poll(sensor_server, agents)
     if ipc_peer == null:
         return
     # Everything the worker sent before leaving is moot, since leaving hands back every agent.
@@ -525,6 +541,7 @@ func _disconnect() -> void:
     ipc_peer = null
     ipc_buffer.clear()
     ipc_outbox.clear()
+    lidar.disconnect_peer(agents)
     _disconnect_safety()
 
 func _send_error(message: String) -> void:
@@ -537,6 +554,11 @@ func _handle_message(message: Dictionary) -> void:
             _park_world()
         else:
             _wake_world()
+        return
+    if message_type == "sensor_demand":
+        var agent := _find_agent(str(message.get("agent", "")))
+        if not parked and not agent.is_empty() and "lidar" in layout.agents[agent.id].sensors:
+            agent.lidar = message.get("lidar") is bool and message.lidar
         return
     if message_type == "release":
         _release_agent(str(message.get("agent", "")))
@@ -622,11 +644,12 @@ func _respawn_agent(id: String) -> void:
         return
 
 func _park_world() -> void:
+    lidar.reset(agents)
     if parked: return
     parked = true
     set_physics_process(false)
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             (agent["camera"][rendition]["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
     _send_pose()
     print("Fleet parked")
@@ -635,7 +658,7 @@ func _wake_world() -> void:
     if not parked: return
     parked = false
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             var camera: Dictionary = agent["camera"][rendition]
             if camera["active"]:
                 (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -652,6 +675,7 @@ func _sync_cameras() -> void:
     var space := get_world_3d().direct_space_state
     for agent in agents:
         var body: CharacterBody3D = agent.body
+        if agent.camera.is_empty() and not agent.lidar: continue
         var drone: bool = agent.kind == "drone"
         var pivot := body.position + Vector3.UP * 0.4
         var desired := body.basis * (Vector3(0, 3.0, 3.8) if drone else Vector3(1.35, 2.8, 4.2))
@@ -679,6 +703,7 @@ func _sync_cameras() -> void:
         var pose := Transform3D(Basis.IDENTITY, pivot + arm)
         var lead := (1.2 if drone else 1.7) * smoothstep(1.0, 4.0, arm.dot(body.basis.z))
         pose = pose.looking_at(pivot - body.basis.z * maxf(0.12, lead))
+        agent.chase = pose
         for camera in agent.camera.values():
             camera.camera.global_transform = pose
 
@@ -688,6 +713,7 @@ func _physics_process(_delta: float) -> void:
     for agent in agents:
         _step_agent(agent, STEP)
     _sync_cameras()
+    lidar.tick(agents, sequence, get_world_3d().direct_space_state, bridge)
     sequence += 1
     _send_pose()
 
@@ -810,7 +836,7 @@ func _send_pose() -> void:
         var body: CharacterBody3D = agent["body"]
         var rotation := body.rotation
         var horizontal_speed := Vector2(body.velocity.x, body.velocity.z).length()
-        output_agents.append({"id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "cmd_seq": agent["cmd_seq"]})
+        output_agents.append({"cameras": layout.agents[agent.id].cameras, "sensors": layout.agents[agent.id].sensors, "id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "cmd_seq": agent["cmd_seq"]})
     _send_json({"type": "pose", "seq": sequence, "timestamp_us": simulation_us, "parked": parked, "agents": output_agents})
 
 func _capture_demo_views() -> void:

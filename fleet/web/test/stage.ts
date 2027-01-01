@@ -34,13 +34,19 @@ export function mount(width: number, kind: AgentKind, compact: boolean): void {
 					id,
 					{
 						home: [x, y, z],
+						cameras,
+						sensors,
 					},
 				],
 				i,
 			) => ({
 				id,
 				kind: id.split("-")[0] as AgentKind,
-				cameras: [{ id: "front", video_state: i === 7 ? "unavailable" : i === 8 ? "sd_fallback" : "ok" }],
+				cameras: cameras.map((id) => ({
+					id,
+					video_state: i === 0 ? "ok" : i === 1 ? "unavailable" : i === 2 ? "sd_fallback" : "ok",
+				})),
+				sensors: sensors.map((id) => ({ id, active: false })),
 				pose: { x: i === 3 ? -40.9 : x, y, z: i === 3 ? 28.9 : z, yaw: (i * Math.PI) / 4, pitch: 0, roll: 0, speed: 3 },
 				lease: {
 					mode: i === 3 ? "piloted" : "autonomous",

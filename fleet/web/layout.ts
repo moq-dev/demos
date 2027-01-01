@@ -20,7 +20,7 @@ async function mount(page: Page, width: number, kind: AgentKind, compact: boolea
 		[width, kind, compact] as const,
 	);
 	await page.locator(".marker").nth(15).waitFor({ state: "attached" });
-	await page.locator(".fleet-pov > canvas").click({ position: { x: width / 2, y: 60 } });
+	await page.locator(".fleet-stage > canvas:first-child").click({ position: { x: width / 2, y: 60 } });
 	await page.locator(`.fleet-touch[data-kind="${kind}"]`).waitFor({ state: "attached" });
 }
 
@@ -34,7 +34,7 @@ async function check(
 ): Promise<number[][]> {
 	const { host, video, boxes, font } = await page.evaluate((compact) => {
 		const root = document.querySelector("moq-fleet")?.shadowRoot;
-		const canvas = root?.querySelector(".fleet-pov > canvas");
+		const canvas = root?.querySelector(".fleet-stage > canvas:first-child");
 		const hud = root?.querySelector(".fleet-hud");
 		if (!root || !canvas || !hud) throw new Error("the fleet did not render");
 		const rect = (element: Element) => {
@@ -223,7 +223,7 @@ async function inputs(page: Page) {
 			return respawn.call(this);
 		};
 	});
-	const canvas = page.locator(".fleet-pov > canvas");
+	const canvas = page.locator(".fleet-stage > canvas:first-child");
 	await canvas.focus();
 	const frames = async () => {
 		// Let the last change paint.
@@ -323,11 +323,32 @@ try {
 					if (compact) assert.equal(await page.locator(".yard .aerial").count(), 0);
 					else await page.locator(".yard .aerial").waitFor();
 					const pads = await check(page, what, touch, compact);
+					const toggle = page.locator(".layers-toggle");
+					if (kind !== "drone" && (compact || width <= 390)) {
+						await toggle.click();
+						const panel = page.locator(".layers-panel");
+						const box = await panel.boundingBox();
+						const host = await page.locator("moq-fleet").boundingBox();
+						assert(
+							host &&
+								box &&
+								box.x >= host.x &&
+								box.x + box.width <= host.x + host.width &&
+								box.y >= host.y &&
+								box.y + box.height <= host.y + host.height,
+							what,
+						);
+						await panel.locator('[data-layer="lidar"]').click();
+						await page.locator(".cloud").waitFor();
+						await toggle.click();
+						await panel.locator('[data-layer="rgb"]').click();
+						await page.locator(".cloud").waitFor({ state: "hidden" });
+					}
 					await page.locator(`.identity [data-icon="${kind}"] svg`).waitFor();
 					if (!compact) {
 						assert.equal(await page.locator(".agent .pill:visible").count(), 16);
 						assert.equal(await page.locator(".agent--spectator .pill").textContent(), "Live pilot");
-						assert.equal(await page.locator(".agent .availability:visible").count(), 2);
+						assert.equal(await page.locator(".agent .availability:visible").count(), 4);
 					}
 
 					const capture = async (suffix: string) => {
@@ -350,7 +371,7 @@ try {
 						}
 					}
 					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
-					const canvas = page.locator(".fleet-pov > canvas");
+					const canvas = page.locator(".fleet-stage > canvas:first-child");
 					await canvas.focus();
 					await page.keyboard.down("KeyW");
 					await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();

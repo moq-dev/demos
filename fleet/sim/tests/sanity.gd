@@ -406,6 +406,8 @@ func check_commands(simulator: Node) -> void:
         var respawns: int = target["respawns"]
         simulator._handle_message(command)
         match command["type"]:
+            "sensor_demand":
+                check(target.lidar == command.lidar, "wrong demand for " + line)
             "control":
                 check(target["teleop"], "ignored " + line)
                 # Godot parses JSON numbers as floats. The u64::MAX wire vector exceeds its integer range.
@@ -477,6 +479,7 @@ func check_ipc(simulator: Node) -> void:
     check(first.get("parked") == true and first["agents"].size() == 16, "no parked snapshot on connect")
 
     var rival = preload("res://fleet_simulator.gd").new()
+    rival.sensor_socket = simulator.sensor_socket
     rival.socket_path = simulator.socket_path
     check(not rival._listen(), "a second simulator took a live socket")
     rival.free()
@@ -505,6 +508,48 @@ func check_ipc(simulator: Node) -> void:
         var released := await pose(client, func(p): return agent(p, id)["cmd_seq"] == null and agent(p, id)["speed"] > 0)
         check(not released.is_empty(), "%s did not resume its patrol" % id)
 
+    check(simulator.lidar.rays == 0, "raycasts without demand")
+    check(FileAccess.get_unix_permissions(simulator.sensor_socket) == 0x180, "sensor socket permissions")
+    var sensors := StreamPeerUDS.new()
+    check(sensors.connect_to_host(simulator.sensor_socket) == OK, "cannot connect sensor socket")
+    var robot: Dictionary = simulator._find_agent("robot-04")
+    check(robot.camera.is_empty() and agent(first, robot.id).cameras.is_empty(), "LiDAR robot has cameras")
+    send(client, {"type":"sensor_demand", "agent":robot.id, "lidar":true})
+    for tick in 8:
+        await physics_frame
+    sensors.poll()
+    var packet: PackedByteArray = sensors.get_partial_data(65536)[1]
+    check(packet.size() > 90 and packet.decode_u16(0) == simulator.agents.find(robot), "no robot sweep")
+    if packet.size() > 90:
+        var count := packet.decode_u16(88)
+        check(packet.decode_u32(2) == 84 + count * 10 and packet[6] == 1 and count <= 1536, "invalid envelope")
+        var solid := false
+        for i in count:
+            if packet[90 + i * 10 + 8] != 0: solid = true
+        check(solid, "no yard solids in sweep")
+    send(client, {"type":"park", "active":true})
+    await pose(client, func(p): return p.parked)
+    check(not robot.lidar and simulator.parked, "park left lidar on")
+    send(client, {"type":"park", "active":false})
+    for item in first.agents:
+        if "lidar" in item.sensors:
+            send(client, {"type":"sensor_demand", "agent":item.id, "lidar":true})
+    await pose(client, func(p): return not p.parked)
+    await physics_frame
+    var begin: int = simulator.sequence
+    var start: int = simulator.bridge.call("monotonic_time_us")
+    for tick in 90:
+        var before: int = simulator.lidar.rays
+        await physics_frame
+        sensors.poll()
+        sensors.get_partial_data(65536)
+        client.get_partial_data(65536)
+        check(simulator.lidar.rays - before <= 1536, "fleet ray budget exceeded")
+    var elapsed: int = simulator.bridge.call("monotonic_time_us") - start
+    check(simulator.sequence == begin + 90 and elapsed < 3000000, "expected 90 ticks in under 3s, got %d in %d us" % [simulator.sequence - begin, elapsed])
+    for item in simulator.agents:
+        if item.kind != "drone": check(simulator.sequence - item.last_scan <= 11, "starved " + item.id)
+
     # A worker that vanishes while piloting must not leave anything held.
     var hold: Dictionary = commands["car-01"].duplicate()
     hold.merge({"type": "control", "agent": "car-01", "cmd_seq": 42})
@@ -516,6 +561,7 @@ func check_ipc(simulator: Node) -> void:
     client.connect_to_host(simulator.socket_path)
     var after := await pose(client, func(_pose): return true)
     check(after.get("parked") == true, "a lost worker left the world running")
+    check(simulator.agents.all(func(a): return not a.lidar), "disconnect left lidar on")
     for item in after["agents"]:
         check(item["cmd_seq"] == null, "%s is still held" % item["id"])
 

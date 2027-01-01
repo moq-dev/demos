@@ -8,6 +8,7 @@ import { drivingKeys } from "./controls.ts";
 import type { FleetController } from "./fleet.ts";
 import { Hints } from "./hints.ts";
 import { icon } from "./icons.ts";
+import { layers } from "./layers.ts";
 import { displayedLease, measurement, pilotTag, update, video } from "./presence.ts";
 import { type AgentKind, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
@@ -32,7 +33,8 @@ export class PovView {
 			tabIndex: 0,
 			attributes: { "aria-label": "Fleet camera" },
 		});
-		this.element.append(canvas);
+		const track = layers(effect, controller, canvas, compact);
+		this.element.append(track.stage);
 		controller.setCanvas(canvas);
 		const id = create("bdi");
 		const identity = create("strong", { className: "identity" });
@@ -78,7 +80,12 @@ export class PovView {
 		const canDrive = () => {
 			const control = controller.control.peek();
 			const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
-			return Boolean(control && !control.isSpectator() && agent && video(agent) !== "unavailable");
+			return Boolean(
+				control &&
+					!control.isSpectator() &&
+					agent &&
+					(controller.lidar.peek() === agent.id ? track.ready.peek() === agent.id : video(agent) !== "unavailable"),
+			);
 		};
 		const controls = create("div", { className: "fleet-actions" });
 		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
@@ -131,10 +138,8 @@ export class PovView {
 		// Match echoes as status arrives. Sampling the echo on the next HUD tick would inflate RTT.
 		let controlMs: number | undefined;
 		const latency = new Moq.Signals.Signal(millis(undefined));
-		const visible = new Moq.Signals.Signal(!document.hidden);
-		effect.event(document, "visibilitychange", () => visible.set(!document.hidden));
 		effect.run((inner) => {
-			if (!inner.get(visible)) return;
+			if (!inner.get(controller.visible) || inner.get(controller.lidar)) return;
 			const age = () => latency.set(millis(controller.videoLatency()));
 			age();
 			if (inner.get(controller.displayed) !== undefined) inner.interval(age, Duration.secs(1));
@@ -144,16 +149,20 @@ export class PovView {
 			media: () => {
 				const capacity = controller.status.peek()?.capacity;
 				const player = controller.player;
+				const lidar = controller.lidar.peek();
 				return {
 					controlMs,
-					video: player.video.out.stats.peek(),
-					delay: player.sync.out.delay.peek(),
+					video: lidar ? undefined : player.video.out.stats.peek(),
+					delay: lidar ? undefined : player.sync.out.delay.peek(),
 					extra: {
 						"Yard capacity": capacity?.degraded ? "Limited" : undefined,
 						// A narrow compact stage has no room for the HUD's own rendition.
 						Rendition: compact
-							? (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase()
+							? lidar
+								? "LiDAR"
+								: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase()
 							: undefined,
+						LiDAR: lidar ? track.bitrate() : undefined,
 						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
 						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
 					},
@@ -177,7 +186,7 @@ export class PovView {
 		}
 		this.element.append(
 			hud,
-			create("div", { className: "fleet-tools" }, controls, switcher, toggle, network.element),
+			create("div", { className: "fleet-tools" }, controls, track.controls, switcher, toggle, network.element),
 			touchHost,
 			create("div", { className: "guidance" }, banner, hints.element),
 		);
@@ -226,8 +235,13 @@ export class PovView {
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
 			if (touchHost.dataset.kind !== (agent?.kind ?? "none")) touchHost.dataset.kind = agent?.kind ?? "none";
-			touchHost.hidden = !agent || control?.isSpectator() === true || video(agent) === "unavailable";
-			if (control !== touchControl || control?.isSpectator() || !agent || video(agent) === "unavailable") {
+			const unavailable =
+				!agent ||
+				(inner.get(controller.lidar) === agent.id
+					? inner.get(track.ready) !== agent.id
+					: video(agent) === "unavailable");
+			touchHost.hidden = unavailable || control?.isSpectator() === true;
+			if (control !== touchControl || control?.isSpectator() || unavailable) {
 				touch.clear();
 				control?.clear();
 				touchControl = control;
@@ -244,7 +258,8 @@ export class PovView {
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
 					? control?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
-			const camera = agent && video(agent);
+			const lidar = inner.get(controller.lidar);
+			const camera = lidar ? "lidar" : agent && video(agent);
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
 			const state = agent && displayedLease(inner, controller, agent);
 			const watching = state === "spectator";
@@ -267,9 +282,11 @@ export class PovView {
 							: viewer
 								? "Claiming…"
 								: focused
-									? camera === "unavailable"
-										? "Waiting for video"
-										: "Ready to drive"
+									? lidar && !inner.get(track.ready)
+										? "Waiting for LiDAR"
+										: camera === "unavailable"
+											? "Waiting for video"
+											: "Ready to drive"
 									: "Select camera",
 			);
 			if (header.dataset.state !== state) header.dataset.state = state ?? "";
@@ -281,7 +298,8 @@ export class PovView {
 			}
 			hints.update(watching || camera === "unavailable" ? undefined : kind, control && inner.get(control.held));
 			telemetry.hidden = !agent;
-			update(quality, rendition === "hd" ? "HD" : "SD");
+			latencyChip.hidden = !!lidar;
+			update(quality, lidar ? "LiDAR" : rendition === "hd" ? "HD" : "SD");
 			update(speed, agent ? measurement(agent.pose.speed, "m/s") : "");
 			altitude.hidden = kind !== "drone";
 			if (kind === "drone" && agent) {

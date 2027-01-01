@@ -1,6 +1,6 @@
 //! The loop joining the simulator, the GPU bridge and the relay.
 //!
-//! Losing either socket ends [`run`]. Both close with it, so the simulator hands every
+//! Losing any socket ends [`run`]. The others close with it, so the simulator hands every
 //! agent back and the bridge stops encoding, and a supervisor starts over.
 
 use std::collections::HashSet;
@@ -14,11 +14,13 @@ use gpu_bridge::fleet_profiles;
 use gpu_bridge::protocol::{Event, Request};
 use kio::clock::{self, Instant};
 use moq_demos_common::{DemandGate, ViewerFollower};
+use moq_mux::catalog::{self, Timebase};
 use moq_net::{Path, Prefixes, Timescale, Timestamp, origin, track};
 use tokio::sync::mpsc;
 
 use crate::admission::{Admission, HD, Renewals, SD};
 use crate::bridge::Bridge;
+use crate::lidar::{self, Lidar};
 use crate::sim::{AgentPose, Command, Pose, Sim};
 use crate::status::{self, Capacity, Snapshot, VideoState};
 use crate::teleop::{self, Followers, HEARTBEAT, Teleop};
@@ -33,8 +35,7 @@ const MAX_VIEWERS: usize = 64;
 pub struct Options {
 	pub sim_socket: PathBuf,
 	pub bridge_socket: PathBuf,
-	/// Every agent's cameras. The simulator registers each as bridge stream `{agent}/{camera}`.
-	pub cameras: Vec<String>,
+	pub sensor_socket: PathBuf,
 	pub catalog: Catalog,
 	/// Hand back an agent whose pilot stops sending.
 	pub watchdog: Duration,
@@ -50,6 +51,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	// The roster comes from a pose, and a parked simulator sends none.
 	sim.send(Command::Park { active: false });
 	let first = sim.next().await?;
+	let mut scans = lidar::connect(&options.sensor_socket).await?;
 
 	// One FIFO preserves command/Left order. Budget a command and a departure per
 	// reader, then backpressure senders in FIFO order even under a command flood.
@@ -76,9 +78,14 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	let mut deadline = clock::now().saturating_add(HEARTBEAT);
 	loop {
 		tokio::select! {
+			scan = scans.recv() => {
+				let scan = scan.context("sensor reader stopped")??;
+				let agent = worker.agents.get_mut(scan.index).context("unknown sensor agent")?;
+				agent.lidar.as_mut().context("undeclared lidar")?.publish(scan, &agent.timebase)?;
+			}
 			pose = worker.sim.next() => worker.pose(pose?)?,
 			event = worker.bridge.next() => worker.video(event?)?,
-			changed = changed(&mut worker.gate, worker.awake, &mut worker.status_demand, &mut worker.cameras) => {
+			changed = changed(&mut worker.gate, worker.awake, &mut worker.status_demand, &mut worker.cameras, &mut worker.agents) => {
 				changed?;
 				worker.demand()?;
 			}
@@ -98,12 +105,19 @@ async fn changed(
 	awake: bool,
 	status: &mut track::Demand,
 	cameras: &mut [Camera],
+	agents: &mut [Agent],
 ) -> Result<(), moq_net::Error> {
 	if !awake {
 		return gate.wait().await;
 	}
 	kio::wait(|waiter| {
-		for demand in std::iter::once(&mut *status).chain(cameras.iter_mut().flat_map(|camera| &mut camera.demands)) {
+		for demand in std::iter::once(&mut *status)
+			.chain(cameras.iter_mut().flat_map(|camera| &mut camera.demands))
+			.chain(
+				agents
+					.iter_mut()
+					.filter_map(|agent| Some(&mut agent.lidar.as_mut()?.demand)),
+			) {
 			if let Poll::Ready(changed) = demand.poll_wanted_changed(waiter) {
 				return Poll::Ready(changed.map(|_| ()));
 			}
@@ -114,6 +128,9 @@ async fn changed(
 }
 
 struct Agent {
+	lidar: Option<Lidar>,
+	catalog: catalog::Producer,
+	timebase: Timebase,
 	pose: AgentPose,
 	teleop: Teleop,
 }
@@ -161,8 +178,6 @@ struct Worker {
 	gate: DemandGate,
 	agents: Vec<Agent>,
 	cameras: Vec<Camera>,
-	/// Cameras per agent.
-	per_agent: usize,
 	renewals: Renewals,
 	last_id: u32,
 	status: moq_json::snapshot::Producer<serde_json::Value>,
@@ -177,22 +192,29 @@ struct Worker {
 	published_us: u64,
 }
 
+fn validate_names<'a>(names: impl Iterator<Item = &'a String>) -> Result<()> {
+	let mut seen = HashSet::new();
+	for name in names {
+		ensure!(seen.insert(name), "duplicate name {name:?}");
+		ensure!(
+			!matches!(name.as_str(), "" | "." | "..")
+				&& !name.contains('/')
+				&& name.len() <= 255
+				&& Path::new(name)?.parts().count() == 1,
+			"invalid name {name:?}"
+		);
+	}
+	Ok(())
+}
+
 impl Worker {
 	fn new(options: Options, publish: &origin::Producer, sim: Sim, bridge: Bridge, first: Pose) -> Result<Self> {
-		for names in [
-			first.agents.iter().map(|agent| &agent.id).collect::<Vec<_>>(),
-			options.cameras.iter().collect(),
-		] {
-			ensure!(!names.is_empty(), "no agents or no cameras");
-			ensure!(
-				names.iter().collect::<HashSet<_>>().len() == names.len(),
-				"duplicate names in {names:?}"
-			);
-			for name in names {
-				ensure!(Path::new(name)?.parts().count() == 1, "invalid name {name:?}");
-			}
+		ensure!((1..=24).contains(&first.agents.len()), "invalid roster size");
+		validate_names(first.agents.iter().map(|agent| &agent.id))?;
+		for agent in &first.agents {
+			validate_names(agent.cameras.iter().chain(&agent.sensors))?;
+			ensure!(agent.sensors.iter().all(|sensor| sensor == "lidar"), "unknown sensor");
 		}
-
 		let status_route = publish.route("fleet/status", origin::RouteOptions::default())?;
 		let info = track::Info::default()
 			.with_timescale(Timescale::MICRO)
@@ -207,10 +229,12 @@ impl Worker {
 
 		let mut demands = vec![status_demand.clone()];
 		let mut cameras = Vec::new();
-		for (index, agent) in first.agents.iter().enumerate() {
-			for name in &options.cameras {
+		let mut agents = Vec::new();
+		for (index, agent) in first.agents.into_iter().enumerate() {
+			let mut shared = None;
+			for name in &agent.cameras {
 				let path = Path::new(&format!("fleet/{}/{name}.hang", agent.id))?;
-				let video = Video::new(publish, &path, &options.catalog)?;
+				let video = Video::new(publish, &path, &options.catalog, &mut shared)?;
 				let tracks = video.demands();
 				demands.extend(tracks.clone());
 				cameras.push(Camera {
@@ -223,21 +247,28 @@ impl Worker {
 					fault: None,
 				});
 			}
+			let lidar = if agent.sensors.is_empty() {
+				None
+			} else {
+				let lidar = Lidar::new(publish, &agent.id, &mut shared)?;
+				demands.push(lidar.demand.clone());
+				Some(lidar)
+			};
+			let catalog = shared.context("agent without sensors or cameras")?;
+			agents.push(Agent {
+				teleop: Teleop::new(agent.id.clone(), options.watchdog, options.idle),
+				pose: agent,
+				lidar,
+				timebase: catalog.timebase(),
+				catalog,
+			});
 		}
 		let mut worker = Self {
 			sim,
 			bridge,
 			gate: DemandGate::new(demands),
 			timestamp_us: first.timestamp_us,
-			agents: first
-				.agents
-				.into_iter()
-				.map(|pose| Agent {
-					teleop: Teleop::new(pose.id.clone(), options.watchdog, options.idle),
-					pose,
-				})
-				.collect(),
-			per_agent: options.cameras.len(),
+			agents,
 			renewals: Renewals::default(),
 			last_id: 0,
 			status,
@@ -274,9 +305,26 @@ impl Worker {
 	/// Match the bridge and the simulator to what is watched right now.
 	fn demand(&mut self) -> Result<()> {
 		let wanted: Vec<u8> = self.cameras.iter().map(Camera::wanted).collect();
-		let awake = self.status_demand.wanted() || wanted.iter().any(|mask| *mask != 0);
+		let awake = self
+			.agents
+			.iter()
+			.any(|a| a.lidar.as_ref().is_some_and(|l| l.demand.wanted()))
+			|| self.status_demand.wanted()
+			|| wanted.iter().any(|mask| *mask != 0);
 		if awake && !self.awake {
 			self.sim.send(Command::Park { active: false });
+		}
+		for agent in &mut self.agents {
+			if let Some(lidar) = &mut agent.lidar {
+				let active = awake && lidar.demand.wanted();
+				if active != lidar.active {
+					lidar.active = active;
+					self.sim.send(Command::SensorDemand {
+						agent: agent.pose.id.clone(),
+						lidar: active,
+					});
+				}
+			}
 		}
 		for (camera, mask) in self.cameras.iter_mut().zip(wanted) {
 			if camera.fault.is_some() || !camera.admission.request(mask) {
@@ -290,9 +338,10 @@ impl Worker {
 		}
 		if !awake && self.awake {
 			for camera in &mut self.cameras {
-				camera.video.park()?;
+				camera.video.stop(0)?;
 			}
 			for agent in &mut self.agents {
+				agent.timebase = agent.catalog.timebase();
 				for command in agent.teleop.park() {
 					self.sim.send(command);
 				}
@@ -313,7 +362,10 @@ impl Worker {
 					.agents
 					.iter()
 					.zip(&self.agents)
-					.all(|(new, old)| new.id == old.pose.id && new.kind == old.pose.kind),
+					.all(|(new, old)| new.id == old.pose.id
+						&& new.kind == old.pose.kind
+						&& new.cameras == old.pose.cameras
+						&& new.sensors == old.pose.sensors),
 			"the simulator changed its agents"
 		);
 		self.timestamp_us = pose.timestamp_us;
@@ -371,7 +423,7 @@ impl Worker {
 				if !wanted {
 					return Ok(());
 				}
-				return camera.video.publish(frame);
+				return camera.video.publish(frame, &self.agents[camera.agent].timebase);
 			}
 			Event::Config { rendition, init, .. } => match camera.video.configure(rendition, &init) {
 				Ok(()) => return Ok(()),
@@ -459,12 +511,22 @@ impl Worker {
 			agents: self
 				.agents
 				.iter()
-				.zip(self.cameras.chunks(self.per_agent))
-				.map(|(agent, cameras)| status::Agent {
+				.enumerate()
+				.map(|(index, agent)| status::Agent {
 					id: &agent.pose.id,
 					kind: agent.pose.kind,
-					cameras: cameras
+					sensors: agent
+						.lidar
 						.iter()
+						.map(|lidar| status::Sensor {
+							id: "lidar",
+							active: lidar.active,
+						})
+						.collect(),
+					cameras: self
+						.cameras
+						.iter()
+						.filter(|camera| camera.agent == index)
 						.map(|camera| status::Camera {
 							id: &camera.name,
 							video_state: camera.state(),
@@ -481,5 +543,27 @@ impl Worker {
 		self.status
 			.update(&snapshot, Timestamp::from_micros(self.published_us)?)?;
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn manifest_names_are_single_unique_segments() {
+		for names in [
+			vec![""],
+			vec!["a/b"],
+			vec!["front", "front"],
+			vec!["."],
+			vec![".."],
+			vec!["/front"],
+		] {
+			assert!(
+				validate_names(names.iter().map(|s| s.to_string()).collect::<Vec<_>>().iter()).is_err(),
+				"{names:?}"
+			);
+		}
 	}
 }

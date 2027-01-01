@@ -66,21 +66,21 @@
 		"central": { "rect": [-17, -13, 17, 14], "radius": 7 }
 	},
 	"agents": {
-		"car-01": { "home": [-20, 0.55, -9], "lane": "outer" },
-		"car-02": { "home": [23, 0.55, -9], "lane": "outer" },
-		"car-03": { "home": [20, 0.55, 14], "lane": "outer" },
-		"car-04": { "home": [-23, 0.55, 14], "lane": "outer" },
-		"car-05": { "home": [-12, 0.55, -3], "lane": "inner" },
-		"car-06": { "home": [12, 0.55, 8], "lane": "inner" },
-		"robot-01": { "home": [10, 0.46, -19], "lane": "westBay" },
-		"robot-02": { "home": [25, 0.46, -19], "lane": "eastBay" },
-		"robot-03": { "home": [-10, 0.46, -20], "lane": "freight" },
-		"robot-04": { "home": [-29, 0.46, 19], "lane": "westAisle" },
-		"robot-05": { "home": [10, 0.46, 19], "lane": "eastAisle" },
-		"drone-01": { "home": [-16, 6, -10], "lane": "low" },
-		"drone-02": { "home": [16, 10.5, 22], "lane": "high" },
-		"drone-03": { "home": [0, 13, -13], "lane": "central" },
-		"drone-04": { "home": [0, 15.5, 12], "lane": "low" },
-		"drone-05": { "home": [-16, 18, -21], "lane": "high" }
+		"car-01": { "cameras": ["front"], "sensors": ["lidar"], "home": [-20, 0.55, -9], "lane": "outer" },
+		"car-02": { "cameras": ["front"], "sensors": ["lidar"], "home": [23, 0.55, -9], "lane": "outer" },
+		"car-03": { "cameras": ["front"], "sensors": ["lidar"], "home": [20, 0.55, 14], "lane": "outer" },
+		"car-04": { "cameras": ["front"], "sensors": ["lidar"], "home": [-23, 0.55, 14], "lane": "outer" },
+		"car-05": { "cameras": ["front"], "sensors": ["lidar"], "home": [-12, 0.55, -3], "lane": "inner" },
+		"car-06": { "cameras": ["front"], "sensors": ["lidar"], "home": [12, 0.55, 8], "lane": "inner" },
+		"robot-01": { "cameras": ["front"], "sensors": ["lidar"], "home": [10, 0.46, -19], "lane": "westBay" },
+		"robot-02": { "cameras": ["front"], "sensors": ["lidar"], "home": [25, 0.46, -19], "lane": "eastBay" },
+		"robot-03": { "cameras": ["front"], "sensors": ["lidar"], "home": [-10, 0.46, -20], "lane": "freight" },
+		"robot-04": { "cameras": [], "sensors": ["lidar"], "home": [-29, 0.46, 19], "lane": "westAisle" },
+		"robot-05": { "cameras": [], "sensors": ["lidar"], "home": [10, 0.46, 19], "lane": "eastAisle" },
+		"drone-01": { "cameras": ["front"], "sensors": [], "home": [-16, 6, -10], "lane": "low" },
+		"drone-02": { "cameras": ["front"], "sensors": [], "home": [16, 10.5, 22], "lane": "high" },
+		"drone-03": { "cameras": ["front"], "sensors": [], "home": [0, 13, -13], "lane": "central" },
+		"drone-04": { "cameras": ["front"], "sensors": [], "home": [0, 15.5, 12], "lane": "low" },
+		"drone-05": { "cameras": ["front"], "sensors": [], "home": [-16, 18, -21], "lane": "high" }
 	}
 }

@@ -5,6 +5,8 @@
 
 #include <array>
 
+uint64_t fleet_monotonic_time_us();
+
 // The render thread owns each camera until its one pending callback
 // completes, including when the command buffer is abandoned.
 struct Camera {
