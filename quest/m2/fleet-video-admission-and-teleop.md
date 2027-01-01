@@ -18,7 +18,7 @@ Implementation guidance:
   - Delete dead `#runVideo` (`fleet.ts:160-164`), fix `#runControl` (`fleet.ts:171-176`) reading `effect.get(this.control)` while mutating `this.control`, and remove duplicate `track::Demand` clones in `fleet/worker/src/worker.rs:89-115`.
   - In `fleet/worker/src/worker.rs:372`, derive the frame filter from `camera.admission.requested()` alone: accept `requested`, plus SD whenever HD is requested (and accept nothing when `requested == 0`), so switched-off HD IDRs cannot publish after switching to SD, late IDRs cannot anchor `Video::park`'s fresh timebase (`fleet/worker/tests/worker.rs:376-393`), and SD fallback's opening keyframe (`requested = 0b10`, `granted = 0b01`) is still published immediately.
 - **Worker viewer bounds & teleop (`fleet/worker/src/worker.rs`, `fleet/sim/fleet_simulator.gd`, `fleet/web/src/{controls,views,schemas}.ts`, `fleet/systemd/fleet-container.service`):**
-  - Configure a generous deployment-wide `ViewerFollower { max_viewers: Some(64) }` (4x the 16-agent fleet, backed by disconnected/finished reader slot cleanup from `/quest/m2/harden-shared-rs-lease-and-follower.md`) in `fleet/worker/src/worker.rs:66` and widen/restructure the viewer event channel (`worker.rs:50`, currently `mpsc::channel(1)`) so anonymous viewer floods cannot OOM or stall `Event::Left` departures.
+  - Configure a generous deployment-wide `ViewerFollower { max_viewers: Some(64) }` (4x the 16-agent fleet, backed by disconnected/finished reader slot cleanup in `shared/rs`) in `fleet/worker/src/worker.rs:66` and widen/restructure the viewer event channel (`worker.rs:50`, currently `mpsc::channel(1)`) so anonymous viewer floods cannot OOM or stall `Event::Left` departures.
   - In `fleet/sim/fleet_simulator.gd:349-368`, fail fast if `add_camera()` fails on startup (before opening `sim.sock`), and on `camera_wanted() < 0` or `!FleetBridge.healthy()`, set `SubViewport.UPDATE_DISABLED` and exit non-zero for supervisor restart.
   - In `fleet/web/src/views.ts:142,159`, read `control.viewer` reactively inside `effect.run` (not `.peek()`). (Fleet E-Stop/Resume removal is tracked separately in `/quest/m2/fleet-remove-estop.md`, so do not invest in E-Stop button/control fixes.)
   - Add `.int()` to `timestamp_us` and `cmd_sent_ms` in `fleet/web/src/schemas.ts:11,30` to match `fleet/WIRE.md`; add `SuccessExitStatus=130 143` to `fleet/systemd/fleet-container.service`.
@@ -37,7 +37,6 @@ Verification when executing:
 
 ## Related
 
-- [Harden shared/rs ExclusiveLease and ViewerFollower invariants](/quest/m2/harden-shared-rs-lease-and-follower.md) - shared lease and follower fixes used by `fleet/worker`
 - [Fix gpu-bridge v2 lifecycle and Godot Vulkan synchronization hazards](/quest/m2/gpu-bridge-vulkan-and-lifecycle.md) - bridge-side admission and failure-signaling fixes
 - [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - deletes Fleet E-Stop end-to-end instead of patching E-Stop paths
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - redesigns `fleet/web` views and controls

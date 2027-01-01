@@ -40,6 +40,5 @@ Verification when executing:
 ## Related
 
 - [Display upstream full-path publisher RTT, hop count, and broadcast stats across demos](/quest/m2/adopt-upstream-full-path-rtt.md) - lights up full-path RTT and viewer count in this HUD once `moq-dev/moq#15136` publishes
-- [Rewrite moq-boy emulator loop, bound viewer input, and harden rom.moq.dev Worker](/quest/m2/boy-emulator-and-rom-worker-hardening.md) - sibling `boy/rs` input/status rewrite and golden vectors
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - sibling `<moq-fleet>` UI layout
 - [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - Hang's existing `Inspect MoQ` overlay

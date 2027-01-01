@@ -1,7 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
+use std::pin::Pin;
 
 use moq_net::{Identity, Path, announce::Event, broadcast, origin};
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::{
+	sync::{mpsc, oneshot},
+	task::JoinHandle,
+};
 
 /// One publishing run. `id` is the whole path relative to the follower origin.
 /// Scope it to one agent to get a pilot ID. Never expose `identity` in status.
@@ -27,9 +31,12 @@ pub trait ViewerHandler: Clone + Send + Sync + 'static {
 		true
 	}
 
+	/// Returning frees the viewer's slot. It is not read again until another publisher takes
+	/// over the path or the path is announced afresh.
 	fn read(&self, viewer: &Viewer, broadcast: broadcast::Consumer) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-	/// The old read has stopped and the next one at this path has not started.
+	/// Called exactly once for each viewer whose [`read`](Self::read) was entered, after that
+	/// read stopped and before the next one at this path starts.
 	fn left(&self, viewer: Viewer, reason: Departure) -> impl Future<Output = ()> + Send;
 }
 
@@ -43,90 +50,163 @@ pub struct ViewerFollower {
 impl ViewerFollower {
 	pub async fn run(&self, origin: &origin::Consumer, handler: impl ViewerHandler) -> anyhow::Result<()> {
 		let mut announced = origin.announced();
+		let (signals, mut signalled) = mpsc::unbounded_channel();
+		let mut started = 0;
+		let mut start = |path: &Path| {
+			started += 1;
+			Reader::start(origin, path, handler.clone(), started, signals.clone())
+		};
+		// Each reader holds a slot until its read finishes. Its path can stay announced, and a
+		// takeover beneath that announcement is only visible to the reader, so keep it watching.
 		let mut readers = HashMap::<Path, Reader>::new();
+		let mut finished = HashMap::<Path, Reader>::new();
 		let mut waiting = BTreeSet::new();
-		while let Some(event) = announced.next().await {
-			let (path, present) = match event {
-				Event::Present(a) => (a.prefix, true),
-				Event::Absent(a) => (a.prefix, false),
-				_ => continue,
-			};
-			if !handler.accepts(&path) {
-				continue;
-			}
-			if let Some(old) = readers.remove(&path) {
-				let reason = if present {
-					Departure::Replaced
-				} else {
-					Departure::Disconnected
-				};
-				old.stop(&handler, reason).await?;
-				if present {
-					// A replacement keeps its slot, but cannot race the old reader's cleanup.
-					let reader = Reader::start(origin, &path, handler.clone())?;
-					readers.insert(path, reader);
+		loop {
+			tokio::select! {
+				// Free slots first. Each reader signals at most twice, so this cannot starve the rest.
+				biased;
+				Some((path, id, signal)) = signalled.recv() => match signal {
+					// A reader stopped since it signalled has already been removed.
+					Signal::Finished => {
+						if readers.get(&path).is_some_and(|reader| reader.id == id)
+							&& let Some(reader) = readers.remove(&path)
+						{
+							finished.insert(path, reader);
+						}
+					}
+					Signal::Changed => {
+						if finished.get(&path).is_some_and(|reader| reader.id == id) {
+							finished.remove(&path);
+							waiting.insert(path);
+						}
+					}
+				},
+				event = announced.next() => {
+					let (path, present) = match event {
+						Some(Event::Present(a)) => (a.prefix, true),
+						Some(Event::Absent(a)) => (a.prefix, false),
+						Some(_) => continue,
+						None => break,
+					};
+					if !handler.accepts(&path) {
+						continue;
+					}
+					if let Some(old) = finished.remove(&path) {
+						old.stop(&handler, Departure::Disconnected).await?;
+					}
+					if let Some(old) = readers.remove(&path) {
+						let reason = if present {
+							Departure::Replaced
+						} else {
+							Departure::Disconnected
+						};
+						old.stop(&handler, reason).await?;
+						if present {
+							// A replacement keeps its slot, but cannot race the old reader's cleanup.
+							let reader = start(&path)?;
+							readers.insert(path, reader);
+						}
+					} else if present {
+						waiting.insert(path);
+					} else {
+						waiting.remove(&path);
+					}
 				}
-			} else if present {
-				waiting.insert(path);
-			} else {
-				waiting.remove(&path);
 			}
 			while self.max_viewers.is_none_or(|max| readers.len() < max)
 				&& let Some(path) = waiting.pop_first()
 			{
-				let reader = Reader::start(origin, &path, handler.clone())?;
+				let reader = start(&path)?;
 				readers.insert(path, reader);
 			}
 		}
-		for reader in readers.into_values() {
+		for reader in readers.into_values().chain(finished.into_values()) {
 			reader.stop(&handler, Departure::Disconnected).await?;
 		}
 		anyhow::bail!("viewer origin closed")
 	}
 }
 
+enum Signal {
+	/// The read ended or the path refused to resolve, so nothing here needs the slot.
+	Finished,
+	/// A finished path has something new to read, and this reader is done.
+	Changed,
+}
+
 struct Reader {
+	/// Tells a signal from this reader apart from one sent by an earlier reader of the path.
+	id: u64,
 	cancel: Option<oneshot::Sender<()>>,
 	task: JoinHandle<Option<Viewer>>,
 }
 
+struct Reading<F> {
+	viewer: Viewer,
+	/// Whether `read` was ever polled. Cancellation can come first, and then nothing is owed.
+	entered: bool,
+	read: Pin<Box<F>>,
+}
+
+impl<F: Future<Output = anyhow::Result<()>>> Reading<F> {
+	async fn finish(&mut self) -> anyhow::Result<()> {
+		self.entered = true;
+		self.read.as_mut().await
+	}
+
+	/// Drop the read, returning the viewer if it must be released.
+	fn stop(self) -> Option<Viewer> {
+		self.entered.then_some(self.viewer)
+	}
+}
+
 impl Reader {
-	fn start(origin: &origin::Consumer, path: &Path, handler: impl ViewerHandler) -> anyhow::Result<Self> {
+	fn start(
+		origin: &origin::Consumer,
+		path: &Path,
+		handler: impl ViewerHandler,
+		id: u64,
+		signals: mpsc::UnboundedSender<(Path, u64, Signal)>,
+	) -> anyhow::Result<Self> {
 		let mut following = origin.follow(path, None)?;
-		let id = path.to_string();
+		let path = path.clone();
 		let (cancel, mut cancelled) = oneshot::channel();
 		let task = tokio::spawn(async move {
-			let mut active = None;
-			let mut reading = None;
+			let mut reading: Option<Reading<_>> = None;
 			loop {
-				let next = tokio::select! {
+				// `finished` is the end of this reader's claim to a slot, even while still announced.
+				let (next, finished) = tokio::select! {
 					biased;
-					_ = &mut cancelled => return active,
+					_ = &mut cancelled => return reading.and_then(Reading::stop),
 					change = following.available() => match change {
-						Ok(next) => next,
-						Err(moq_net::Error::Closed) => return active,
+						Ok(next) => (next, false),
+						Err(moq_net::Error::Closed) => (None, true),
 						Err(err) => {
-							// Refusal is retried by the follower on a route change.
-							tracing::debug!(%id, %err, "viewer not resolved");
-							continue;
+							tracing::debug!(%path, %err, "viewer not resolved");
+							if reading.is_some() {
+								continue;
+							}
+							(None, true)
 						}
 					},
-					result = async { reading.as_mut().expect("guarded").await }, if reading.is_some() => {
+					result = async { reading.as_mut().expect("guarded").finish().await }, if reading.is_some() => {
 						if let Err(err) = result {
-							tracing::warn!(%id, %err, "viewer track failed");
+							tracing::warn!(%path, %err, "viewer track failed");
 						}
-						None
+						(None, true)
 					}
 				};
 				// Drop a pending read before releasing any input it held.
-				reading = None;
-				if let Some(old) = active.take() {
+				if let Some(old) = reading.take().and_then(Reading::stop) {
 					let reason = if next.is_some() {
 						Departure::Replaced
 					} else {
 						Departure::Disconnected
 					};
 					handler.left(old, reason).await;
+				}
+				if finished {
+					break;
 				}
 				if let Some(broadcast) = next {
 					let identity = broadcast
@@ -135,16 +215,36 @@ impl Reader {
 						.clone()
 						.expect("origin stamps every resolution");
 					let viewer = Viewer {
-						id: id.clone(),
+						id: path.to_string(),
 						identity,
 					};
-					active = Some(viewer.clone());
 					let handler = &handler;
-					reading = Some(Box::pin(async move { handler.read(&viewer, broadcast).await }));
+					reading = Some(Reading {
+						viewer: viewer.clone(),
+						entered: false,
+						read: Box::pin(async move { handler.read(&viewer, broadcast).await }),
+					});
 				}
 			}
+			let _ = signals.send((path.clone(), id, Signal::Finished));
+			loop {
+				let change = tokio::select! {
+					biased;
+					_ = &mut cancelled => return None,
+					change = following.available() => change,
+				};
+				match change {
+					Ok(Some(_)) => break,
+					Err(moq_net::Error::Closed) => return None,
+					// Refusal is retried by the follower on a route change.
+					Ok(None) | Err(_) => {}
+				}
+			}
+			let _ = signals.send((path, id, Signal::Changed));
+			None
 		});
 		Ok(Self {
+			id,
 			cancel: Some(cancel),
 			task,
 		})

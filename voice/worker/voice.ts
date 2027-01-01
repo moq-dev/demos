@@ -3,7 +3,7 @@
 // publishes only its caller broadcast and watches only that call's agent reply and the status.
 
 import * as Auth from "@moq/auth";
-import { wall } from "@moq/clock";
+import { Duration, timeoutSignal, wall } from "@moq/clock";
 import * as Voice from "../src/lib.ts";
 
 export interface VoiceEnv {
@@ -25,7 +25,8 @@ const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const MAX_CHALLENGE = 2048;
 
 export async function ticket(request: Request, env: VoiceEnv): Promise<Response> {
-	if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+	if (request.method !== "POST")
+		return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
 	// Requiring JSON forces a browser preflight across origins. Reject simple POSTs before charging quota.
 	const mediaType = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
 	if (mediaType !== "application/json") {
@@ -72,20 +73,34 @@ export async function ticket(request: Request, env: VoiceEnv): Promise<Response>
 
 	// Cloudflare sets this on every request; a Worker without it is misconfigured.
 	const ip = request.headers.get("CF-Connecting-IP");
-	if (!ip) throw new Error("request has no CF-Connecting-IP");
-	if (!(await limiter.limit({ key: address(ip) })).success) return refuse("rate_limited", 429);
+	if (!ip) return refuse("unconfigured", 503);
+	try {
+		if (!(await limiter.limit({ key: address(ip) })).success) return refuse("rate_limited", 429);
+	} catch {
+		return refuse("unavailable", 503);
+	}
 
 	const body: unknown = await request.json().catch(() => undefined);
 	const challenge = (body as { challenge?: unknown } | undefined)?.challenge;
-	if (typeof challenge !== "string" || !challenge || challenge.length > MAX_CHALLENGE) return refuse("challenge", 403);
+	if (typeof challenge !== "string" || challenge.length > MAX_CHALLENGE || !challenge.trim())
+		return refuse("challenge", 403);
 
 	const form = new FormData();
 	form.set("secret", secret);
-	form.set("response", challenge);
+	form.set("response", challenge.trim());
 	form.set("remoteip", ip);
-	const verified = await fetch(SITEVERIFY, { method: "POST", body: form });
-	if (!verified.ok) throw new Error(`Turnstile siteverify answered ${verified.status}`);
-	const result = (await verified.json()) as { success?: unknown; hostname?: unknown } | null;
+	const done = new AbortController();
+	let result: { success?: unknown; hostname?: unknown } | null;
+	try {
+		const signal = timeoutSignal(Duration.secs(5), { signal: done.signal });
+		const verified = await fetch(SITEVERIFY, { method: "POST", body: form, signal });
+		if (!verified.ok) return refuse("unavailable", 502);
+		result = await verified.json();
+	} catch {
+		return refuse("unavailable", 502);
+	} finally {
+		done.abort();
+	}
 	if (
 		result?.success !== true ||
 		typeof result.hostname !== "string" ||
@@ -95,10 +110,16 @@ export async function ticket(request: Request, env: VoiceEnv): Promise<Response>
 		return refuse("challenge", 403);
 	}
 
-	const token = await Auth.Key.sign(key, {
-		...claims,
-		expires: Math.floor(wall().asUnixMillis() / 1000) + Voice.TOKEN_SECS,
-	});
+	let token: string;
+	try {
+		token = await Auth.Key.sign(key, {
+			...claims,
+			expires: Math.floor(wall().asUnixMillis() / 1000) + Voice.TOKEN_SECS,
+		});
+	} catch {
+		// Signing errors may contain private key material.
+		return unconfigured("VOICE_KEY");
+	}
 	const ticket: Voice.Ticket = { project, id, token };
 	return Response.json(ticket, { headers: { "Cache-Control": "no-store" } });
 }
