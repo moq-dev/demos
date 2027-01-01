@@ -4,6 +4,7 @@ import { Paths } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
 import type { Broadcast } from "./broadcast";
 import { fallbackName } from "./name";
+import { coarsePointer, passDrags } from "./pointer";
 import type { WatchBroadcast } from "./watch";
 
 /** The square volume button's size in CSS pixels, also the space a status badge leaves for it. */
@@ -133,11 +134,9 @@ export class Volume {
 		});
 		this.#broadcast.overlay(parent, root, (tile, canvas) => {
 			const left = Math.max(canvas.left, Math.min(tile.right, canvas.right) - INSET - VOLUME_SIZE);
-			// Stay clear of the toolbar, which wraps onto more rows below sm.
-			const toolbar = canvas.width < 640 ? 160 : 80;
 			// Keep the button on the tile so the mouse can reach it without losing hover.
-			const bottom = Math.min(tile.bottom - INSET, canvas.bottom - toolbar);
-			const top = Math.max(canvas.top, tile.top, bottom - VOLUME_SIZE);
+			const bottom = Math.min(tile.bottom - INSET, canvas.bottom);
+			const top = Math.max(canvas.top, Math.min(canvas.bottom - VOLUME_SIZE, Math.max(tile.top, bottom - VOLUME_SIZE)));
 			root.style.left = `${Math.round(left)}px`;
 			root.style.top = `${Math.round(top)}px`;
 			side.set(left - SLIDER < canvas.left ? "right" : "left");
@@ -152,7 +151,6 @@ export class Volume {
 		const focused = new Signal(false);
 		const pressed = new Signal(false);
 		const tapped = new Signal(false);
-		const dragging = new Signal(false);
 
 		// A finger lifts without leaving, so its tap opens the slider until the next one elsewhere.
 		parent.event(root, "pointerenter", (e) => {
@@ -181,17 +179,8 @@ export class Volume {
 		// Pressing the control must not reach the tile beneath it.
 		const stop = (e: Event) => e.stopPropagation();
 		for (const type of ["mousedown", "touchstart", "wheel"]) parent.event(root, type, stop, { passive: true });
-		// Leaving the canvas ends a drag, so let one that began outside pass beneath the control.
-		parent.event(window, "mousedown", (e) => {
-			if (e.button === 0) dragging.set(true);
-		});
-		parent.event(window, "mouseup", (e) => {
-			if (e.button === 0) dragging.set(false);
-		});
-		parent.event(window, "blur", () => dragging.set(false));
-		parent.event(window, "contextmenu", () => dragging.set(false));
-
-		const coarse = window.matchMedia("(any-pointer: coarse)").matches;
+		const interactive = passDrags(parent, root);
+		const coarse = coarsePointer(parent, "any-pointer");
 		parent.run((effect) => {
 			const open = effect.get(inside) || effect.get(focused) || effect.get(pressed) || effect.get(tapped);
 			panel.classList.toggle("invisible", !open);
@@ -200,10 +189,10 @@ export class Volume {
 			if (open) DOM.setClass(effect, root, "z-[999]!");
 
 			const changed = effect.get(this.#source.muted) || effect.get(this.#source.volume) < 1;
-			const shown = open || changed || coarse || effect.get(this.#hovering);
+			const shown = open || changed || effect.get(coarse) || effect.get(this.#hovering);
 			// Faded rather than hidden, so the keyboard can still reach it, but nothing presses what it can't see.
 			root.classList.toggle("opacity-0", !shown);
-			root.style.pointerEvents = shown && !effect.get(dragging) ? "auto" : "none";
+			interactive(shown);
 		});
 	}
 

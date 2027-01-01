@@ -13,6 +13,7 @@ import {
 	Show,
 	Switch,
 } from "solid-js";
+import { meterLevel } from "../room/audio";
 import type { Local } from "../room/local";
 import Settings from "../settings";
 import { onClickOutside, solid } from "../util/solid";
@@ -406,7 +407,7 @@ export function Microphone(props: { local: Local; preview?: boolean }): JSX.Elem
 			suspended={suspendedMic}
 			menu={() => enabled()}
 			missing="No microphone found. Connect one to be heard."
-			meter={!props.preview && <Meter level={level()} />}
+			meter={!props.preview && <Meter level={meterLevel(level())} />}
 			extra={
 				<>
 					<div class="flex items-center gap-2">

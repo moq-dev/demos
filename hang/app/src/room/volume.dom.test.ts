@@ -168,12 +168,16 @@ test("the slider opens for a mouse, the keyboard, and a tap", async () => {
 });
 
 test("a touchscreen shows the button even when a mouse is the primary pointer", async () => {
-	const media = spyOn(window, "matchMedia").mockImplementation(
-		(query) => ({ matches: query === "(any-pointer: coarse)" }) as MediaQueryList,
-	);
+	const coarse = window.matchMedia("(any-pointer: coarse)");
+	Object.defineProperty(coarse, "matches", { value: true, configurable: true });
+	const media = spyOn(window, "matchMedia").mockReturnValue(coarse);
 	try {
 		await mount();
+		expect(media).toHaveBeenCalledWith("(any-pointer: coarse)");
 		expect([open(), ...shown()]).toEqual([false, true, true]);
+		Object.defineProperty(coarse, "matches", { value: false });
+		await fire(coarse, new Event("change"));
+		expect(shown()).toEqual([false, false]);
 	} finally {
 		media.mockRestore();
 	}
@@ -205,7 +209,7 @@ test("a tile's drag passes beneath the button, and pressing the button drags not
 
 test("the control stays in the window and above the toolbars, wherever its tile is", async () => {
 	await mount();
-	const canvas = new DOMRect(0, 0, 320, 640);
+	const canvas = new DOMRect(0, 0, 320, 480);
 	const at = async (tile: DOMRect) => {
 		place(tile, canvas);
 		await settle();
@@ -218,11 +222,13 @@ test("the control stays in the window and above the toolbars, wherever its tile 
 	// A tile larger than the window stays clear of the wrapped toolbar until it fits on one row.
 	const large = new DOMRect(-50, -50, 800, 800);
 	expect(await at(large)).toEqual([280, 448, "left"]);
-	// A low tile keeps the button attached so hover can reach it.
+	// Even a tile underneath the toolbar leaves the control within reach.
 	canvas.width = 600;
-	expect(await at(new DOMRect(100, 500, 200, 80))).toEqual([260, 500, "left"]);
+	expect(await at(new DOMRect(100, 500, 200, 80))).toEqual([260, 448, "left"]);
 	canvas.width = 639;
 	expect(await at(large)).toEqual([599, 448, "left"]);
 	canvas.width = 640;
+	expect(await at(large)).toEqual([600, 448, "left"]);
+	canvas.height = 560;
 	expect(await at(large)).toEqual([600, 528, "left"]);
 });

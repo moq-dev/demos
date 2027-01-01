@@ -10,7 +10,7 @@ import type * as Metadata from "./metadata";
 import { Name } from "./name";
 import { Deform } from "./physics";
 import { badge } from "./status";
-import { Video } from "./video";
+import { displaySize, Video } from "./video";
 import { Volume } from "./volume";
 import { WatchBroadcast } from "./watch";
 
@@ -31,6 +31,7 @@ interface BroadcastProps<T extends BroadcastSource = BroadcastSource> {
 	screen?: boolean;
 	source: T;
 	canvas: Canvas;
+	area: Getter<Bounds | undefined>;
 	scale: Signal<number>;
 }
 
@@ -40,6 +41,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	readonly screen: boolean;
 	source: T;
 	canvas: Canvas;
+	#area: Getter<Bounds | undefined>;
 
 	audio: Audio;
 	video: Video;
@@ -99,6 +101,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		this.screen = !!props.screen;
 		this.source = props.source;
 		this.canvas = props.canvas;
+		this.#area = props.area;
 		this.scale = props.scale;
 
 		// Unless provided, start them at the center of the screen with a tiiiiny bit of variance to break ties.
@@ -187,7 +190,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 			effect.set(source.video.target, { pixels: pixels(slot, ratio) });
 			return;
 		}
-		const display = effect.get(source.video.display);
+		const display = displaySize(effect.get(source.video.display));
 		if (!display) return;
 
 		const scale = effect.get(this.scale);
@@ -210,11 +213,18 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	 * Returns a function that places it again now, for when its own size changes.
 	 */
 	overlay(effect: Effect, root: HTMLElement, place: (tile: DOMRect, canvas: DOMRect) => void): () => void {
-		const update = () => place(this.canvas.page(this.bounds.peek()), this.canvas.element.getBoundingClientRect());
+		const update = () => {
+			const area = this.#area.peek();
+			place(
+				this.canvas.page(this.bounds.peek()),
+				area ? this.canvas.page(area) : this.canvas.element.getBoundingClientRect(),
+			);
+		};
 
 		effect.run((effect) => {
 			effect.get(this.bounds);
 			effect.get(this.canvas.viewport);
+			effect.get(this.#area);
 			update();
 		});
 		effect.event(window, "scroll", update, { passive: true });
@@ -239,40 +249,21 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		// Guide the body towards the target position with a bit of force.
 		const target = Vector.create((targetPosition.x + 0.5) * viewport.x, (targetPosition.y + 0.5) * viewport.y);
 
-		// Make sure the target position is within the viewport.
-		target.x = Math.max(0, Math.min(target.x, viewport.x));
-		target.y = Math.max(0, Math.min(target.y, viewport.y));
-
-		const middle = bounds.middle();
-		const force = target.sub(middle);
-		this.velocity = this.velocity.add(force);
-
-		const PADDING = 32;
-
-		const top = PADDING - bounds.position.y;
-		const down = bounds.position.y + bounds.size.y - viewport.y + PADDING;
-		const left = PADDING - bounds.position.x;
-		const right = bounds.position.x + bounds.size.x - viewport.x + PADDING;
-
-		if (top > 0) {
-			if (down > 0) {
-				// Do nothing, this element is huge.
-			} else {
-				this.velocity.y += top;
-			}
-		} else if (down > 0) {
-			this.velocity.y -= down;
+		// Departing tiles aim offscreen and pass straight through the walls.
+		if (this.visible.peek()) {
+			target.x = Math.max(0, Math.min(target.x, viewport.x));
+			target.y = Math.max(0, Math.min(target.y, viewport.y));
+			const padding = 32;
+			const wall = (start: number, size: number, extent: number) => {
+				const near = padding - start;
+				const far = start + size - extent + padding;
+				if (near > 0 && far > 0) return 0;
+				return Math.max(0, near) - Math.max(0, far);
+			};
+			target.x += wall(bounds.position.x, bounds.size.x, viewport.x);
+			target.y += wall(bounds.position.y, bounds.size.y, viewport.y);
 		}
-
-		if (left > 0) {
-			if (right > 0) {
-				// Do nothing, this element is huge.
-			} else {
-				this.velocity.x += left;
-			}
-		} else if (right > 0) {
-			this.velocity.x -= right;
-		}
+		this.velocity = this.velocity.add(target.sub(bounds.middle()));
 
 		// Apply everything now.
 		const targetSize = this.video.targetSize.peek().mult(this.zoom.peek() * this.scale.peek());

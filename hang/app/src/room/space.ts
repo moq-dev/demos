@@ -15,6 +15,7 @@ import type { GLContext } from "./gl/context";
 import { grid, type Slot, Speaker, stage } from "./layout";
 import type { HangLocalSource } from "./local";
 import { LIVE_EXPIRY, type Point, type Position } from "./metadata";
+import { translation } from "./peers";
 import * as Physics from "./physics";
 
 // The tiles laid out in the room: their order, physics, and drag and touch input.
@@ -92,6 +93,25 @@ export class Space {
 		});
 	}
 
+	/** Keep the layout and overlays in canvas coordinates even when only the render scale changes. */
+	measure(stage: HTMLElement, toolbar: HTMLElement) {
+		const update = () => {
+			const rect = stage.getBoundingClientRect();
+			const top = this.canvas.relative(rect.left, rect.top);
+			const bottom = this.canvas.relative(rect.right, toolbar.getBoundingClientRect().top);
+			const size = bottom.sub(top);
+			this.area.set(size.x > 0 && size.y > 0 ? new Bounds(top, size) : undefined);
+		};
+		const observer = new ResizeObserver(update);
+		observer.observe(stage);
+		observer.observe(toolbar);
+		const stop = this.canvas.viewport.watch(update);
+		return () => {
+			stop();
+			observer.disconnect();
+		};
+	}
+
 	#spatialInput(effect: Effect) {
 		const canvas = this.canvas;
 		effect.event(canvas.element, "mousedown", this.#onMouseDown.bind(this));
@@ -125,7 +145,7 @@ export class Space {
 		if (!tiles.length || !area.area()) return;
 		const aspects = tiles.map((tile) => {
 			const size = effect.get(tile.video.targetSize);
-			return size.x / size.y;
+			return size.y > 0 ? size.x / size.y : 1;
 		});
 		let slots: Slot[];
 		if (mode === "grid") {
@@ -181,6 +201,7 @@ export class Space {
 	#onMouseLeave() {
 		this.#pointer = undefined;
 		this.#release(this.#gesture.up());
+		document.body.style.cursor = "default";
 	}
 
 	// Leaving the canvas ends hover even when no tile was held.
@@ -279,6 +300,7 @@ export class Space {
 			source,
 			screen,
 			canvas: this.canvas,
+			area: this.area,
 			scale: this.#scale,
 		});
 
@@ -359,7 +381,7 @@ export class Space {
 				effect.run((effect) => {
 					// A datagram that switches windows can reach this run before the new target does.
 					const peer = effect.get(source.location.live.peer);
-					hold(effect, window, broadcast, peer && peer.handle === handle ? peer.position : undefined);
+					hold(effect, window, broadcast, peer && peer.handle === handle ? translation(peer.position) : undefined);
 				});
 			});
 
@@ -511,7 +533,7 @@ export class Space {
 				tile.audio.tick();
 				if (mode !== "speaker" || tile.screen || tile.path === Demo.PATH) continue;
 				if (tile.source.role !== "watch" || tile.source.muted.peek()) continue;
-				if (tile.audio.volume > (loudest?.audio.volume ?? 0.05)) loudest = tile;
+				if (tile.audio.volume > (loudest?.audio.volume ?? 0.0125)) loudest = tile;
 			}
 			const speaker = this.#activity.update(loudest);
 			if (speaker && speaker !== this.#speaker.peek()) this.#speaker.set(speaker);
@@ -560,45 +582,26 @@ export class Space {
 		const renderers = this.#renderers;
 		if (!renderers) return;
 
-		const broadcasts = this.ordered.peek();
-
-		// Render in order: black borders (back) -> audio viz (middle) -> videos (front)
-		// This way audio viz shows through overlapping black borders
-
-		// 1. Render black borders (furthest back)
-		for (const broadcast of this.#rip) {
-			renderers.border.render(broadcast, this.canvas.camera, this.#stack.top);
-		}
-		for (const broadcast of broadcasts) {
-			renderers.border.render(broadcast, this.canvas.camera, this.#stack.top);
-		}
-
-		// 2. Render audio visualizations (middle layer)
-		for (const broadcast of this.#rip) {
-			renderers.audio.render(broadcast, this.canvas.camera, this.#stack.top, now);
-		}
-		for (const broadcast of broadcasts) {
-			renderers.audio.render(broadcast, this.canvas.camera, this.#stack.top, now);
-		}
-
-		// 3. Render video content (front layer)
-		for (const broadcast of this.#rip) {
-			renderers.broadcast.render(broadcast, this.canvas.camera, this.#stack.top);
-		}
-
-		// Render all broadcasts (except dragging)
-		const dragging = this.#gesture.dragging;
-		for (const broadcast of broadcasts) {
-			if (dragging !== broadcast) {
-				renderers.broadcast.render(broadcast, this.canvas.camera, this.#stack.top);
+		const draw = (tiles: Broadcast[], dragging?: Broadcast) => {
+			const camera = this.canvas.camera;
+			const top = this.#stack.top;
+			for (const tile of tiles) renderers.border.render(tile, camera, top);
+			for (const tile of tiles) renderers.audio.render(tile, camera, top, now);
+			for (const tile of tiles) {
+				if (tile !== dragging) renderers.broadcast.render(tile, camera, top);
 			}
-		}
+			if (dragging) renderers.broadcast.render(dragging, camera, top, { dragging: true });
+		};
 
-		// Render the dragging broadcast last so it's always on top
-		if (dragging) {
-			renderers.broadcast.render(dragging, this.canvas.camera, this.#stack.top, {
-				dragging: true,
-			});
+		draw(this.ordered.peek(), this.#gesture.dragging);
+		// Blend departures over the live scene without occluding anything behind them.
+		if (!this.#rip.length) return;
+		const gl = renderers.gl;
+		gl.depthMask(false);
+		try {
+			draw(this.#rip);
+		} finally {
+			gl.depthMask(true);
 		}
 	}
 
@@ -610,6 +613,7 @@ export class Space {
 		}
 
 		const canvasArea = effect.get(this.canvas.viewport).area();
+		if (!canvasArea) return;
 
 		let broadcastArea = 0;
 		for (const broadcast of broadcasts) {
@@ -669,14 +673,26 @@ function hold(effect: Effect, target: Broadcast, sender: Broadcast, position: Po
 
 // The WebGL renderers for one live context.
 class Renderers {
+	readonly gl: WebGL2RenderingContext;
 	border: BorderRenderer;
 	audio: AudioRenderer;
 	broadcast: BroadcastRenderer;
 
 	constructor(context: GLContext) {
+		this.gl = context.gl;
 		this.border = new BorderRenderer(context);
-		this.audio = new AudioRenderer(context);
-		this.broadcast = new BroadcastRenderer(context);
+		try {
+			this.audio = new AudioRenderer(context);
+			try {
+				this.broadcast = new BroadcastRenderer(context);
+			} catch (error) {
+				this.audio.close();
+				throw error;
+			}
+		} catch (error) {
+			this.border.close();
+			throw error;
+		}
 	}
 
 	close() {

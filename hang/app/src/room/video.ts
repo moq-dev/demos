@@ -7,6 +7,15 @@ import { Vector } from "./geometry";
 import type { GLContext } from "./gl/context";
 import * as Sanitize from "./sanitize";
 
+/** Limit a tile's influence on room scale and simulcast demand, preserving ordinary aspect ratios. */
+export function displaySize(display: { width: number; height: number } | undefined) {
+	if (!display) return;
+	const { width, height } = display;
+	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+	const scale = Math.min(1, 1920 / Math.max(width, height));
+	return { width: Math.max(1, width * scale), height: Math.max(1, height * scale) };
+}
+
 /** One tile's textures on a live GL context. */
 export class Textures {
 	gl: WebGL2RenderingContext;
@@ -149,14 +158,14 @@ export class Video {
 	}
 
 	#runTargetSize(effect: Effect) {
-		const display = effect.get(this.broadcast.source.video.display);
+		const display = displaySize(effect.get(this.broadcast.source.video.display));
 		if (display) {
 			this.targetSize.set(Vector.create(display.width, display.height));
 			return;
 		}
 
 		const avatar = effect.get(this.avatarSize);
-		if (avatar) {
+		if (avatar && avatar.x > 0 && avatar.y > 0) {
 			// Scale the avatar to match a 256x256 target area, preserving its aspect ratio.
 			const ratio = Math.sqrt(avatar.x * avatar.y) / 256;
 			this.targetSize.set(avatar.div(ratio));
@@ -184,7 +193,7 @@ export class Video {
 		const size = Math.sqrt(target.x * target.y) * scale;
 		// Increase to the nearest power of 2
 		const power = Math.ceil(Math.log2(size));
-		this.#renderSize.set(Math.min(2 ** power, 512 * scale));
+		this.#renderSize.set(Math.max(1, Math.min(2 ** power, 512 * scale) || 1));
 	}
 
 	// Update opacity values based on current time (called once per frame)

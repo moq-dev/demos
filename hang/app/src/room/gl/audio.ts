@@ -15,11 +15,16 @@ export class AudioRenderer {
 
 	constructor(context: GLContext) {
 		this.#tile = new TileShader(context, audioFragSource);
-		this.#u_volume = this.#tile.program.uniform("u_volume");
-		this.#u_border = this.#tile.program.uniform("u_border");
-		this.#u_color = this.#tile.program.uniform("u_color");
-		this.#u_time = this.#tile.program.uniform("u_time");
-		this.#u_finalAlpha = this.#tile.program.uniform("u_finalAlpha");
+		try {
+			this.#u_volume = this.#tile.program.uniform("u_volume");
+			this.#u_border = this.#tile.program.uniform("u_border");
+			this.#u_color = this.#tile.program.uniform("u_color");
+			this.#u_time = this.#tile.program.uniform("u_time");
+			this.#u_finalAlpha = this.#tile.program.uniform("u_finalAlpha");
+		} catch (error) {
+			this.#tile.close();
+			throw error;
+		}
 	}
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, now: DOMHighResTimeStamp) {
@@ -30,7 +35,7 @@ export class AudioRenderer {
 		this.#tile.begin(broadcast, camera, maxZ, {
 			expand: border * 1.5,
 			depthOffset: -0.02,
-			opacity: Math.min(10 * volume, 1) * broadcast.opacity,
+			opacity: Math.min(40 * volume, 1) * broadcast.opacity,
 		});
 
 		const gl = this.#tile.program.gl;

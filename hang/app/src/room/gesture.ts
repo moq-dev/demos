@@ -332,24 +332,25 @@ export class Gesture<T extends Tile> {
 		// A rejected move should still return to the spot from before any move we have pending.
 		if (tile.source.role !== "watch") return;
 		const handle = tile.source.location.window.handle.peek();
-		if (handle && this.#carrier()?.peek()?.[handle]) return;
+		if (handle && Peers.pending(this.#carrier()?.peek(), handle)) return;
 		this.#homes.set(tile, { ...tile.position.peek() });
 	}
 
 	// Drag `tile` to `point`, wobbling it toward the move, without publishing yet.
 	#follow(tile: T, point: Vector) {
+		if (!this.#place(tile, point)) return;
 		const delta = point.sub(tile.bounds.peek().middle());
 		tile.deform.velocity = tile.deform.velocity.add(delta.mult(0.12));
-		this.#place(tile, point);
 	}
 
 	// Center the held `tile` on `point` without publishing it.
 	#place(tile: T, point: Vector) {
+		const viewport = this.#props.viewport.peek();
+		if (!viewport.x || !viewport.y) return false;
 		if (!this.#moved) this.#begin(tile);
 		this.#moved = true;
-
-		const viewport = this.#props.viewport.peek();
 		tile.position.update((prev) => ({ ...prev, x: point.x / viewport.x - 0.5, y: point.y / viewport.y - 0.5 }));
+		return true;
 	}
 
 	// Publish where `tile` sits: our own directly, and a remote one by asking its peer.
@@ -387,6 +388,7 @@ export class Gesture<T extends Tile> {
 // Where `point` falls within `tile`, from 0 to 1 on each axis.
 function within(tile: Tile, point: Vector): Vector {
 	const bounds = tile.bounds.peek();
+	if (!bounds.area()) return Vector.create(0.5, 0.5);
 	return Vector.create((point.x - bounds.position.x) / bounds.size.x, (point.y - bounds.position.y) / bounds.size.y);
 }
 

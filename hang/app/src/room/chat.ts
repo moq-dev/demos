@@ -40,7 +40,7 @@ export class Chat {
 
 		// Place the message below the tile, centered on it and kept within the canvas.
 		const place = this.broadcast.overlay(effect, root, (tile, canvas) => {
-			const top = Math.round(Math.min(canvas.bottom - root.clientHeight - 40, tile.bottom));
+			const top = Math.round(Math.min(canvas.bottom - root.clientHeight, tile.bottom));
 			const center = tile.x + tile.width / 2;
 			const left = Math.round(
 				Math.min(Math.max(canvas.left, center - root.clientWidth / 2), canvas.right - root.clientWidth),
