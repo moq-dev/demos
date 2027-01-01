@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as Auth from "@moq/auth";
+import { Duration } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import * as Voice from "../src/lib";
 import worker from "./index";
 import { address } from "./voice";
@@ -50,12 +52,15 @@ afterEach(() => {
 	verifies.length = 0;
 });
 
-const mint = (e: Env, init: { ip?: string; challenge?: unknown; method?: string; contentType?: string | null } = {}) =>
+const mint = (
+	e: Env,
+	init: { ip?: string | null; challenge?: unknown; method?: string; contentType?: string | null } = {},
+) =>
 	worker.fetch(
 		new Request("https://moq.dev/voice/token", {
 			method: init.method ?? "POST",
 			headers: {
-				"CF-Connecting-IP": init.ip ?? "203.0.113.7",
+				...(init.ip === null ? {} : { "CF-Connecting-IP": init.ip ?? "203.0.113.7" }),
 				...(init.contentType === null ? {} : { "Content-Type": init.contentType ?? "application/json" }),
 			},
 			body:
@@ -120,7 +125,7 @@ describe("POST /voice/token", () => {
 
 	test("refuses a failed or missing challenge", async () => {
 		using _ = siteverify();
-		for (const challenge of ["wrong", "", undefined, 7, "x".repeat(2049)]) {
+		for (const challenge of ["wrong", "", " \n\t ", undefined, 7, "x".repeat(2049)]) {
 			const res = await mint(env(), { challenge });
 			expect(res.status).toBe(403);
 			expect(await res.json()).toEqual({ error: "challenge" });
@@ -217,10 +222,60 @@ describe("POST /voice/token", () => {
 		expect((await mint(env({ VOICE_RATE_LIMIT: limit }))).status).toBe(200);
 	});
 
+	test("trims the challenge and refuses missing IPs or unavailable rate limits before verification", async () => {
+		using _ = siteverify();
+		const e = env({ VOICE_RATE_LIMIT: limiter(1) });
+		const missing = await mint(e, { ip: null });
+		expect(missing.status).toBe(503);
+		expect(missing.headers.get("Cache-Control")).toBe("no-store");
+		expect(await missing.json()).toEqual({ error: "unconfigured" });
+		const failed = await mint(
+			env({
+				VOICE_RATE_LIMIT: {
+					limit: async () => {
+						throw new Error("down");
+					},
+				},
+			}),
+		);
+		expect(failed.status).toBe(503);
+		expect(await failed.json()).toEqual({ error: "unavailable" });
+		expect(verifies).toHaveLength(0);
+		expect((await mint(e, { challenge: `  ${PASS} ` })).status).toBe(200);
+		expect(verifies[0].get("response")).toBe(PASS);
+	});
+
+	test("siteverify timeout aborts the request and refuses the ticket", async () => {
+		const manual = new Manual();
+		const installed = manual.install();
+		const started = Promise.withResolvers<AbortSignal>();
+		using _ = spyOn(globalThis, "fetch").mockImplementation((async (_url: string, init: RequestInit) => {
+			const signal = init.signal;
+			if (!signal) throw new Error("missing deadline");
+			started.resolve(signal);
+			return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+		}) as typeof fetch);
+		try {
+			const pending = mint(env());
+			const signal = await started.promise;
+			await manual.advance(Duration.millis(4999));
+			expect(signal.aborted).toBe(false);
+			await manual.advance(Duration.millis(1));
+			expect(signal.aborted).toBe(true);
+			const res = await pending;
+			expect(res.status).toBe(502);
+			expect(res.headers.get("Cache-Control")).toBe("no-store");
+			expect(await res.json()).toEqual({ error: "unavailable" });
+		} finally {
+			installed.close();
+		}
+	});
+
 	test("answers only POST", async () => {
 		const res = await mint(env(), { method: "GET" });
 		expect(res.status).toBe(405);
 		expect(res.headers.get("Allow")).toBe("POST");
+		expect(res.headers.get("Cache-Control")).toBe("no-store");
 	});
 });
 
