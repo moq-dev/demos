@@ -20,7 +20,7 @@ try {
 		const errors: string[] = [];
 		page.on("pageerror", (error) => {
 			errors.push(error.message);
-			console.error(error);
+			console.error(error.stack || error);
 		});
 		page.on("console", (message) => {
 			if (message.text().includes("INVALID_OPERATION")) errors.push(message.text());
@@ -70,19 +70,31 @@ try {
 			await page.evaluate((original) => original === document.querySelector("moq-stage")?.stage?.renderer, original),
 		);
 		await playing();
-		// Lose the real context, leave it lost across a frame, then check that
-		// the render loop and both surfaces come back on that same canvas.
+		// Lose the real context exactly when Three polls a pending Spark
+		// readback. Its promise rejects before webglcontextlost is dispatched.
 		const extension = await page.evaluateHandle(() => {
 			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
-			const ext = renderer?.canvas?.getContext("webgl2")?.getExtension("WEBGL_lose_context");
-			if (!ext) throw new Error("WEBGL_lose_context unavailable");
-			ext.loseContext();
+			const gl = renderer?.canvas?.getContext("webgl2");
+			const ext = gl?.getExtension("WEBGL_lose_context");
+			if (!renderer || !gl || !ext) throw new Error("WEBGL_lose_context unavailable");
+			const wait = gl.clientWaitSync;
+			gl.clientWaitSync = (...args) => {
+				gl.clientWaitSync = wait;
+				ext.loseContext();
+				const result = wait.apply(gl, args);
+				if (result !== gl.WAIT_FAILED) throw new Error("readback did not fail on context loss");
+				return result;
+			};
+			// Force a depth sort even if the director view has settled.
+			renderer.controller.setFreeCam(true);
+			renderer.controller.moveFreeCam([0.25, 0, 0]);
 			return ext;
 		});
 		await page.waitForFunction(() => document.querySelector("moq-stage")?.stage?.message.includes("context lost"));
 		const pausedAt = await page.evaluate(async () => {
 			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
 			if (!renderer) throw new Error("no renderer");
+			renderer.controller.setFreeCam(false);
 			const before = renderer.frames;
 			await new Promise(requestAnimationFrame);
 			if (renderer.frames !== before) throw new Error("drew while context lost");
@@ -95,7 +107,12 @@ try {
 		await page.evaluate((ext) => ext.restoreContext(), extension);
 		await page.waitForFunction((before) => {
 			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
-			return renderer && renderer.frames > before && renderer.levels.get("bay") === "fine";
+			return (
+				renderer &&
+				renderer.frames > before &&
+				renderer.levels.get("bay") === "fine" &&
+				renderer.scene.children.some((object) => "activeSplats" in object && Number(object.activeSplats) > 0)
+			);
 		}, pausedAt);
 		await playing();
 		if (process.env.SMOKE_SCREENSHOT) await page.screenshot({ path: process.env.SMOKE_SCREENSHOT });
