@@ -10,6 +10,7 @@ import * as UI from "@moq/demo-ui";
 import * as Control from "@moq/demo-ui/control";
 import * as DOM from "@moq/demo-ui/dom";
 import { EmbedElement } from "@moq/demo-ui/embed";
+import * as Gamepad from "@moq/demo-ui/gamepad";
 import * as Stats from "@moq/demo-ui/stats";
 import * as Cat from "@moq/demo-voice/cat";
 import VoiceElement from "@moq/demo-voice/element";
@@ -17,7 +18,7 @@ import * as Session from "@moq/demo-voice/embed";
 import * as Lib from "@moq/demo-voice/lib";
 import * as Moq from "@moq/net";
 
-export const api = { Boy, Fleet, Stage, UI, Stats, Control, DOM, Cat, Session, Lib };
+export const api = { Boy, Fleet, Stage, UI, Stats, Control, DOM, Gamepad, Cat, Session, Lib };
 
 export function exercise() {
 	const url = "https://relay.example.org/demo";
