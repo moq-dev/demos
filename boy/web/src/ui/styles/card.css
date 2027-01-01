@@ -306,3 +306,34 @@
 		padding: calc(var(--edge) + 3.25rem) var(--spacing-16) var(--spacing-16);
 	}
 }
+
+/* Leave room for diagnostics above the full-size volume control. */
+@container boy (min-width: 821px) {
+	.boy__card .boy__panel--right {
+		padding-top: 3.5rem;
+	}
+	.boy__card .network-stats .network-pill {
+		font-size: 11px;
+		padding-inline: 0.5rem;
+	}
+}
+
+/* Leave the top corners for Next game and the landscape disclosure. */
+:host([compact]) .boy__card .network-stats,
+:host([compact]) .boy__card .network-panel {
+	right: 50%;
+	transform: translateX(50%);
+}
+@media (max-height: 480px) and (orientation: landscape) {
+	.boy__card .network-stats,
+	.boy__card .network-panel {
+		right: 50%;
+		transform: translateX(50%);
+	}
+	.boy__card .network-pill span + span {
+		display: none;
+	}
+	.boy__card .network-panel {
+		max-height: calc(100cqh - 4.25rem);
+	}
+}

@@ -50,7 +50,9 @@ export async function select(page: Page, id: string, allowSd = false): Promise<v
 /** The canvas shows a lit scene, not a blank or stalled picture. */
 export async function plays(page: Page): Promise<void> {
 	await page.waitForFunction(() => {
-		const canvas = document.querySelector("moq-fleet")?.shadowRoot?.querySelector("canvas");
+		const canvas = document
+			.querySelector("moq-fleet")
+			?.shadowRoot?.querySelector<HTMLCanvasElement>(".fleet-pov > canvas");
 		const pixels = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
 		if (!pixels) return false;
 		const colors = new Set<number>();
@@ -110,8 +112,9 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	}
 
 	// The echo of a command reaches its sender as a round trip.
-	const rtt = await hud(pilot)
-		.filter({ hasText: /control RTT \d+ ms/ })
+	const rtt = await pilot
+		.locator(".network-pill")
+		.filter({ hasText: /Control \d+ ms/ })
 		.textContent();
 	const echoed = await until(monitor, id, "echoed a command", (agent) => agent.lease.cmd_seq !== null);
 	assert.equal(echoed.lease.driver_id, taken.lease.driver_id);
@@ -138,7 +141,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	await until(monitor, id, "went back to its patrol", patrolling);
 
 	// A pilot whose page hangs sends no heartbeats, though its session stays open.
-	await pilot.locator("canvas").focus();
+	await pilot.locator(".fleet-pov > canvas").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over again", piloted);
 	await pilot.waitForTimeout(300);
@@ -157,12 +160,12 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 
 	// Leaving hands it back too.
 	await pilot.keyboard.up("KeyW");
-	await pilot.locator("canvas").focus();
+	await pilot.locator(".fleet-pov > canvas").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over a third time", piloted);
 	await pilot.close();
 	await until(monitor, id, "was handed back on disconnect", patrolling);
-	const measured = rtt?.match(/control RTT (\d+ ms)/)?.[1];
+	const measured = rtt?.match(/Control (\d+ ms)/)?.[1];
 	console.log(`${id}: takeover, steering, exclusivity, respawn, release, watchdog (${watchdog.toFixed(0)} ms)`);
 	console.log(`${id}: and disconnect passed. Control RTT ${measured}`);
 }

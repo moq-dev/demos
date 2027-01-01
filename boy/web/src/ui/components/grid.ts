@@ -8,7 +8,7 @@ import { gameCard } from "./game-card.ts";
 export interface GridSource {
 	games: Getter<ReadonlyMap<string, Game>>;
 	expanded: Signal<string | undefined>;
-	connection: Pick<BorrowedConnection, "status">;
+	connection: BorrowedConnection;
 }
 
 /** Every discovered game, or why there is none. When `compact`, it takes focus and the game's keys. */
@@ -45,7 +45,7 @@ export function grid(parent: Effect, boy: GridSource, compact = false): HTMLElem
 			if (cards.has(game)) continue;
 			cards.set(
 				game,
-				parent.run((card) => DOM.render(card, root, gameCard(card, game, compact ? root : undefined))),
+				parent.run((card) => DOM.render(card, root, gameCard(card, game, boy.connection, compact ? root : undefined))),
 			);
 		}
 	});

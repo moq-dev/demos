@@ -42,6 +42,8 @@ By default (`--prefix boy`):
 - **Game:** `{prefix}/game/{name}` (override with `--prefix-game`) — H.264 video, Opus audio, and a `status` JSON snapshot track.
 - **Viewer:** `{prefix}/viewer/{name}/{viewer}` (override with `--prefix-viewer`) — `command` JSON snapshot track published while a viewer is giving input (stops after 60 seconds idle).
 
+Button snapshots can include a `seq` (u32) and `sent_ms` (nonnegative safe integer on the viewer’s monotonic clock). The emulator returns the last applied pair under `status.echoes[viewer]`. Both fields are optional. Older emulators ignore them and older viewers ignore the extra status field. Control RTT measures the round trip through the emulator, independently of media buffering.
+
 ## Controls
 
 - **Keyboard:** Arrow keys or WASD (D-pad), `Z` (B), `X` (A), `Enter` (Start), `Shift` (Select).

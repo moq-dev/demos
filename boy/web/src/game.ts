@@ -128,6 +128,9 @@ export class Game {
 	/** The identifier of this viewer's command broadcast while it publishes. */
 	readonly viewerId = new Moq.Signals.Signal<string | undefined>(undefined);
 
+	/** The latest round trip for an applied button state, independent of playout. */
+	readonly controlMs = new Moq.Signals.Signal<number | undefined>(undefined);
+
 	/** The canvas the video renders into, set by the UI once it is mounted. */
 	readonly canvas = new Moq.Signals.Signal<HTMLCanvasElement | undefined>(undefined);
 
@@ -183,9 +186,13 @@ export class Game {
 					...(command?.cmd ?? { type: "buttons", buttons: [] }),
 					timestamps: command?.timestamps ?? [],
 					seq: stamp.sequence,
+					...(command?.cmd.type === "buttons" ? { sent_ms: stamp.sentMs } : {}),
 				};
 			},
-			onStop: () => this.#command.set(undefined),
+			onStop: () => {
+				this.controlMs.set(undefined);
+				this.#command.set(undefined);
+			},
 		});
 		this.#signals.cleanup(() => this.#publisher.close());
 		this.#signals.run((effect) => this.viewerId.set(effect.get(this.#publisher.viewer)));
@@ -346,6 +353,7 @@ export class Game {
 		if (!active) {
 			if (this.#statusRead) {
 				this.status.set(undefined);
+				this.controlMs.set(undefined);
 				this.#statusRead = false;
 			}
 			return;
@@ -369,6 +377,14 @@ export class Game {
 					const status = (await consumer.latest())?.value;
 					if (!status) break;
 
+					const viewer = this.#publisher.viewer.peek();
+					const echo = viewer && status.echoes?.[viewer];
+					if (viewer && echo) {
+						const ms = this.#publisher.echo(viewer, echo.seq, echo.sent_ms);
+						if (ms !== undefined) this.controlMs.set(ms);
+					} else {
+						this.controlMs.set(undefined);
+					}
 					this.#statusRead = true;
 					this.status.set(status);
 				}

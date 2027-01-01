@@ -1,4 +1,6 @@
 {
+	"stamped": { "type": "buttons", "buttons": ["a"], "timestamps": [], "seq": 1, "sent_ms": 17 },
+	"echo": { "seq": 1, "sent_ms": 17 },
 	"commands": {
 		"multi": { "type": "buttons", "buttons": ["a"], "controller": 1, "timestamps": [], "seq": 1 },
 		"single": { "type": "buttons", "buttons": ["a"], "timestamps": [], "seq": 2 },

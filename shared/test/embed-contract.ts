@@ -12,6 +12,7 @@ import { dirname } from "node:path";
 import { Duration, timeoutSignal, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import type * as Moq from "@moq/net";
+import { borrow } from "../ui/src/connection.ts";
 import type { EmbedElement } from "../ui/src/embed.ts";
 import { hideTab, lend, scroll, shadowed } from "./test-dom.ts";
 
@@ -221,6 +222,13 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 	if (lent) {
 		element.url = url;
 		Object.freeze(connection);
+		const view = borrow(connection);
+		expect(Object.isFrozen(view)).toBe(true);
+		for (const key of ["transport", "liveness", "sample"] as const) {
+			expect("set" in view[key]).toBe(false);
+			expect(view[key].peek()).toBe(connection[key].peek());
+		}
+		expect(await view.stats()).toBeUndefined();
 		element.connection = connection;
 	}
 

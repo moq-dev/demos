@@ -1,5 +1,6 @@
-import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
 import { type FleetAgent, leaseState } from "./schemas.ts";
@@ -14,7 +15,6 @@ function gamepads(): readonly (Gamepad | null)[] {
 	}
 }
 
-const POLL = Duration.millis(250);
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
 
 /** A delayed echo of a local release belongs only to the focused agent. */
@@ -68,7 +68,7 @@ export class MapView {
 }
 export class PovView {
 	readonly element: HTMLElement;
-	constructor(controller: FleetController) {
+	constructor(controller: FleetController, connection: BorrowedConnection) {
 		this.element = create("section", { className: "fleet-pov" });
 		const canvas = create("canvas", {
 			width: 1280,
@@ -107,7 +107,28 @@ export class PovView {
 			});
 			controls.append(button);
 		}
-		this.element.append(hud, controls, touchHost);
+		// Match echoes as status arrives. Sampling the echo on the next HUD tick would inflate RTT.
+		let controlMs: number | undefined;
+		const latency = new Moq.Signals.Signal(millis(undefined));
+		const network = new NetworkStatsHud(effect, {
+			connection: () => connection,
+			media: () => {
+				const capacity = controller.status.peek()?.capacity;
+				const player = controller.player;
+				latency.set(millis(controller.videoLatency()));
+				return {
+					controlMs,
+					video: player.video.out.stats.peek(),
+					delay: player.sync.out.delay.peek(),
+					extra: {
+						Rendition: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase(),
+						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
+						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
+					},
+				};
+			},
+		});
+		this.element.append(hud, create("div", { className: "fleet-tools" }, controls, network.element), touchHost);
 		const touchButton = (label: string, value: TouchControl, group: string) => {
 			const button = create("button", {
 				type: "button",
@@ -161,16 +182,15 @@ export class PovView {
 				touchControl = control;
 			}
 		});
-		const latency = new Moq.Signals.Signal(millis(undefined));
-		effect.interval(() => latency.set(millis(controller.videoLatency())), POLL);
 		effect.run((inner) => {
 			const status = inner.get(controller.status);
 			const displayed = inner.get(controller.displayed);
 			const agent = status?.agents.find((item) => item.id === displayed);
-			const viewer = controller.control.peek()?.viewer.peek();
-			const rtt =
+			const control = inner.get(controller.control);
+			const viewer = control && inner.get(control.viewer);
+			controlMs =
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
-					? controller.control.peek()?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
+					? control?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
 			const camera = agent?.cameras[0]?.video_state;
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
@@ -182,11 +202,13 @@ export class PovView {
 				inner.get(controller.message),
 				rendition.toUpperCase(),
 				`video latency ${inner.get(latency)}`,
-				`control RTT ${millis(rtt)}`,
+
 				status?.capacity.degraded && "encoder capacity degraded",
 			]
 				.filter(Boolean)
 				.join(" · ");
+			// Keep the numeric control readout where the pill shrinks to an icon.
+			hud.append(create("span", { className: "fleet-control-rtt" }, ` · control RTT ${millis(controlMs)}`));
 		});
 		effect.event(canvas, "click", () => {
 			if (!controller.focused.peek()) controller.setFocused(controller.displayed.peek());

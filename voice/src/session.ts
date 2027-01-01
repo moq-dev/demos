@@ -1,4 +1,6 @@
 /** One voice agent and its calls. The host owns the status connection and the bot-check UI. */
+import { type BorrowedConnection, borrow } from "@moq/demo-ui";
+import type { MediaStats } from "@moq/demo-ui/stats";
 import * as Json from "@moq/json";
 import * as Publish from "@moq/publish";
 import { Clock, MediaClock, Net } from "@moq/publish";
@@ -137,6 +139,15 @@ export class VoiceSession {
 	readonly #props: VoiceSessionProps;
 	readonly #effects = new Effect();
 	#call?: Effect;
+	readonly #callConnection = new Signal<BorrowedConnection | undefined>(undefined);
+	/** Call diagnostics use the media link, which owns a separate one-call token. */
+	readonly callConnection: Getter<BorrowedConnection | undefined> = new Derived([this.#callConnection], (link) => link);
+	#media?: () => MediaStats;
+
+	/** Snapshot counters on demand, without retaining the call after hangup. */
+	mediaStats(): MediaStats {
+		return this.#media?.() ?? {};
+	}
 
 	readonly #agent = new Signal<AgentStatus | undefined>(undefined);
 	readonly #state = new Signal<VoiceState>("idle");
@@ -313,7 +324,18 @@ export class VoiceSession {
 		this.#log.set(log);
 		const connection = new Net.Connection({ url });
 		call.cleanup(() => connection.close());
-		const announced = this.#publish(call, connection, id);
+		const link = borrow(connection);
+		// Keep the one-call JWT out of diagnostics.
+		const address = new Derived([link.url], (url) => {
+			if (url) url.search = "";
+			return url;
+		});
+		this.#callConnection.set(Object.freeze({ ...link, url: address }));
+		call.cleanup(() => {
+			this.#callConnection.set(undefined);
+			this.#media = undefined;
+		});
+		const { announced, encoder } = this.#publish(call, connection, id);
 		const cancelPickup = call.run((effect) => {
 			// Only a terminal error ends pickup. The relay can still redial after a transient failure.
 			if (effect.get(connection.error)) return this.#finish("unavailable");
@@ -354,6 +376,13 @@ export class VoiceSession {
 		});
 		call.cleanup(() => player.close());
 		const audio = player.audio.out;
+		this.#media = () => ({
+			audio: audio.stats.peek(),
+			sentAudioBytes: encoder.out.stats.peek().bytes,
+			jitter: audio.jitter?.peek(),
+			delay: player.sync.out.delay.peek(),
+			extra: { "Buffer ahead": `${log.bufferLead.toFixed(2)} s` },
+		});
 		call.run((effect) => effect.set(this.#voice, effect.get(audio.root)));
 		call.watch(audio.timestamp, (time) => log.playhead(time?.asMillis()));
 		call.watch(audio.buffered, (ranges) =>
@@ -422,7 +451,7 @@ export class VoiceSession {
 			});
 			producer.append(ready, at);
 		});
-		return announce;
+		return { announced: announce, encoder };
 	}
 
 	#listen(call: Effect, player: Watch.Player, log: CallLog, limit: number, cancelPickup: () => void) {

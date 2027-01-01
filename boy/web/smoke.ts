@@ -82,6 +82,15 @@ await smoke(async (t) => {
 		await page.keyboard.up("ArrowRight");
 		await Promise.all([holds(), plays("red")]);
 	});
+	await t.step("network diagnostics receive the control echo and leave the game expanded", async () => {
+		const pill = page.locator(".network-pill");
+		await pill.filter({ hasText: /Control [0-9.]+ (ms|s)/ }).waitFor();
+		await pill.press("Enter");
+		await page.locator(".network-panel").filter({ hasText: "Control RTT" }).waitFor();
+		await pill.press("Escape");
+		await page.locator(".network-panel").waitFor({ state: "detached" });
+		await page.locator(".boy__card--expanded").waitFor();
+	});
 	await t.step("a phone fits the screen between or above two thumbs", async () => {
 		const box = async (selector: string) => {
 			const rect = await page.locator(`moq-boy ${selector}`).boundingBox();

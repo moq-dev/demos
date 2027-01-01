@@ -301,3 +301,27 @@ test("a gamepad plays a compact element only while it has focus", async () => {
 		Reflect.deleteProperty(navigator, "getGamepads");
 	}
 });
+
+test("Enter and Escape on network stats never play Start or collapse an expanded game", async () => {
+	const { el, find, tuned, settled } = await compact("opossum");
+	el.compact = false;
+	await settled();
+	el.expanded.set("opossum");
+	await settled();
+	const button = find(".network-pill");
+	scroll(button, true);
+	await settled();
+	const key = (target: HTMLElement, key: string) =>
+		target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true }));
+	key(button, "Enter");
+	await settled();
+	expect(button.getAttribute("aria-expanded")).toBe("true");
+	const panel = find(".network-panel");
+	key(panel, "Enter");
+	key(panel, "Escape");
+	await settled();
+	expect(button.getAttribute("aria-expanded")).toBe("false");
+	expect(el.expanded.peek()).toBe("opossum");
+	expect(tuned()?.localButtons.peek()).toEqual([]);
+	expect(tuned()?.viewerId.peek()).toBeUndefined();
+});
