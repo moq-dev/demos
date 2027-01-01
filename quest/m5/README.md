@@ -18,7 +18,7 @@ Non-goals:
 | --- | --- | ---: | --- | --- |
 | `moq-demos-common` | `shared/rs` | 8 / 1,822 | `false` | Wave 1: `rattle/demos_lease` (transitions proved) + `rattle/demos_follower` (`viewer-follower-rattle-core.md`); Wave 2: `rattle/demos_runtime` (`demos-runtime-rattle-helpers.md` for `DemandGate` + CLI) + delete `shared/rs/` in `retire-rust-workspace.md` |
 | `gpu-bridge` | `shared/gpu-bridge` | 20 / 7,465 | `false` | `ffi/carla.rs` + `cdylib` retire in [`retire-carla.md`](/quest/m2/retire-carla.md); Wave 1: `rattle/gpu_bridge_core` (`gpu-bridge-rattle-core.md`); Wave 2: native Rattle `libgpu_bridge.a` (`gpu-bridge-native-rattle-staticlib.md`) |
-| `moq-boy` | `boy/rs` | 12 / 2,916 | `false` | Wave 1: `rattle/boy_core` (`boy-rattle-core.md`); Wave 2: native Rattle binary + permissive C/Rattle emulator cores (`boy-native-rattle-bin.md`) |
+| `moq-boy` | `boy/rs` | 12 / 2,916 | `false` | Wave 1: `rattle/boy_core` (transitions proved); Wave 2: native Rattle binary + permissive C/Rattle emulator cores (`boy-native-rattle-bin.md`) |
 | `moq-fleet-worker` | `fleet/worker` | 15 / 4,112 | `false` | Wave 1: `rattle/fleet_core` (`fleet-worker-rattle-core.md`); Wave 2: native Rattle binary (`fleet-worker-native-rattle-bin.md`) |
 | `moq-stage-godot` | `stage/godot/rs` | 9 / 2,564 | `false` | Wave 1 (held on `m3`): `rattle/stage_core` (`stage-wire-and-teleop-rattle-core.md`); Wave 2: native Rattle binary (`stage-godot-native-rattle-bin.md`) |
 
@@ -38,6 +38,7 @@ Non-goals:
 ### Proven vs validated vs tested boundaries
 
 - **Proven (64-bit Rattle MIR):** Every `rattle/*` crate's panic-freedom, bounds, monotonic timestamps, lease exclusivity, admission/slot-lifecycle invariants, and acyclic scene validation (conditional on explicit `imports.axioms` where Wave 2 links foreign C GPU/codec/emulator libraries).
+- Boy keeps the input queue, player and vote maps in Rattle. The proofs cover their park transitions, invalid controller eviction, quorum, button union, latency bounds and tick ordering. Rust supplies path identities, command decoding and limits, clock samples, track observations and the JSON and console bindings. Tests cover this composition.
 - The lease transition proof assumes correct viewer and motion equality and a parked record for the requesting viewer. Rust currently binds the pilot, compares the full viewer key and motion, and maintains the per-viewer map. The model tests cover that composition. Prove these bindings and storage when moving the callers to native Rattle.
 - **Validated (`mir2llvm-tv` pre-`opt` where applicable):** MIR-to-LLVM translation before `opt` for covered native targets and C wrappers.
 - **Tested only:** `mir2rs` generated Rust and `rustc` (transitional Wave 1), LLVM `opt`/`llc`/linking, C/C++ Godot module (`fleet_bridge.cpp`), foreign GPU/codec/emulator libraries, Nix closures, and real-relay browser/GPU smokes.

@@ -1,0 +1,71 @@
+from Prim.Native.Nat use bit_or
+from Rattle.boy_core.types use
+    anarchy-Player as Player, input-Change as Change, input-Command as Command,
+    playback-Track as Track, playback-Wake as Wake
+pub from Rattle.core.specs.Sequences.Search use HasAny
+pub from Rattle.core.specs.Traits.Cmp use text_cmp
+pub from Rattle.std.specs.Collections.BTree use has
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, max, min, true, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌∷◌
+
+abbrev pub active : Track → Bool
+active Track.Start = true
+active Track.Playing = true
+active _ = false
+
+abbrev pub edge : Bool → Bool → Track
+edge false false = Track.Idle
+edge false true = Track.Start
+edge true true = Track.Playing
+edge true false = Track.Stop
+
+abbrev pub advance : ℕ → ℕ → Option ℕ
+advance p raw = cond (eqb p (2 ^ 64 - 1)) None (Some (max raw (p + 1)))
+
+abbrev pub tick : Option ℕ → Option ℕ → ℕ → Option ℕ
+tick None None raw = Some raw
+tick (Some p) None raw = advance p raw
+tick None (Some p) raw = advance p raw
+tick (Some a) (Some b) raw = advance (max a b) raw
+
+abbrev pub reanchor : Track → Bool → Bool
+reanchor Track.Start _ = true
+reanchor Track.Playing skipped = skipped
+reanchor _ _ = false
+
+abbrev pub coalesce : Change → Command → Change
+coalesce old Command.Left = record { left = true; buttons = None; reset = false }
+coalesce old Command.Reset = record old { reset = true }
+coalesce old (Command.Buttons b) = record old { buttons = Some b }
+
+abbrev pub count : Option ℕ → ℕ
+count None = 0
+count (Some _) = 1
+
+abbrev pub oldest : Option ℕ → Option ℕ → Option ℕ
+oldest old None = old
+oldest None next = next
+oldest (Some a) (Some b) = Some (min a b)
+
+abbrev pub add_time : ℕ → ℕ → ℕ → Bool → ℕ
+add_time total last now on = cond on (min (total + (now - last)) (2 ^ 64 - 1)) total
+
+-- Count voter paths that have no controller, once per key.
+abbrev pub unjoined : List (List ℕ × Player) → List (List ℕ × ℕ) → ℕ
+unjoined players [] = 0
+unjoined players (vote ∷ votes) = cond (has (text_cmp vote.0) players) 0 1 + unjoined players votes
+
+abbrev pub wake : Bool → Bool → Wake
+wake true _ = Wake.Resume
+wake false true = Wake.Wait
+wake false false = Wake.End
+
+abbrev pub matches : Option ℕ → ℕ → Bool
+matches None _ = true
+matches (Some a) b = eqb a b
+
+abbrev pub union : Option ℕ → ℕ → List (List ℕ × Player) → ℕ
+union _ held [] = held
+union slot held (entry ∷ rest) =
+    let buttons = entry.1.buttons in
+    union slot (cond (matches slot buttons.controller) (bit_or held buttons.mask) held) rest

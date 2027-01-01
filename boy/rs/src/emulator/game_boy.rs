@@ -1,13 +1,12 @@
 //! The Game Boy (Color) core, wrapping `boytacean`.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::Result;
 use boytacean::gb::{AudioProvider, GameBoy, GameBoyMode};
 use boytacean::pad::PadKey;
 
-use super::{Button, Core};
+use super::{Button, Core, Held};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 144;
@@ -118,9 +117,9 @@ impl Core for GameBoyCore {
 		samples
 	}
 
-	fn set_buttons(&mut self, _controller: u8, held: &BTreeSet<Button>) {
+	fn set_buttons(&mut self, _controller: u8, held: Held) {
 		for button in Button::ALL {
-			if held.contains(&button) {
+			if held.contains(button) {
 				self.gb.key_press(button.to_pad_key());
 			} else {
 				self.gb.key_lift(button.to_pad_key());

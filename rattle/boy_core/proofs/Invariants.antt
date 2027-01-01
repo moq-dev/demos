@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.boy_core.crate.given use
+    anarchy-impl-Crowd-frame-given, anarchy-impl-Crowd-players-given,
+    anarchy-impl-Crowd-tally-given, anarchy-impl-Crowd-union-given
+from Rattle.boy_core.specs use union, unjoined
+from RattleGenerated.Prelude use length, ◌++◌, ◌+◌, ◌≡◌, ◌≤◌
+
+abbrev pub anarchy-impl-Crowd-frame {𝓁} : anarchy-impl-Crowd-frame-given {𝓁, _}
+anarchy-impl-Crowd-frame = record {
+  edits = λ s.
+      (s.self.old.last_reset ≡ s.args.self.old.last_reset)
+      × (s.self.old.controllers ≡ s.args.self.old.controllers);
+}
+
+abbrev pub anarchy-impl-Crowd-tally {𝓁} : anarchy-impl-Crowd-tally-given {𝓁, _}
+anarchy-impl-Crowd-tally = record {
+  voters = λ s.
+      let players = s.args.self.now.players in
+      let votes = s.args.self.now.votes in
+      (s.voters-iterator.len ≡ length s.voters-iterator.left)
+      × (s.unjoined + s.voters-iterator.len ≤ length votes)
+      × (s.unjoined + unjoined players s.voters-iterator.left ≡ unjoined players votes);
+}
+
+abbrev pub anarchy-impl-Crowd-union {𝓁} : anarchy-impl-Crowd-union-given {𝓁, _}
+anarchy-impl-Crowd-union = record {
+  held = λ s.
+      (s.held-iterator.len ≡ length s.held-iterator.left)
+      × (union s.args.controller s.mask s.held-iterator.left
+          ≡ union s.args.controller 0 s.args.self.now.players);
+}
+
+abbrev pub anarchy-impl-Crowd-players {𝓁} : anarchy-impl-Crowd-players-given {𝓁, _}
+anarchy-impl-Crowd-players = record {
+  snapshot = λ s.
+      (s.snapshot-iterator.len ≡ length s.snapshot-iterator.left)
+      × (s.players ++ s.snapshot-iterator.left ≡ s.args.self.now.players);
+}
