@@ -6,36 +6,52 @@
 //! deltas between snapshots so frequent small changes stay cheap.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
+use boy_core::{Label, Stages};
 use serde::Serialize;
 
-use crate::emulator::{Button, Emulator, ResetVotes};
-use crate::input::TimestampEntry;
+use crate::emulator::{Button, Emulator, Held, ResetVotes};
+use crate::input::ViewerId;
 use crate::stats::StatsReport;
 
 /// A single latency component measurement.
 #[derive(Serialize)]
 pub struct LatencyEntry {
-	pub label: String,
+	pub label: &'static str,
 	pub ms: u32,
 }
 
 impl LatencyEntry {
-	pub fn breakdown(encode: Duration, elapsed: Duration, timestamps: Vec<TimestampEntry>) -> Vec<Self> {
-		let entry = |label: &str, duration: Duration| Self {
-			label: label.to_owned(),
-			ms: u32::try_from(duration.as_millis()).unwrap_or(u32::MAX),
-		};
-		let mut entries = vec![entry("encode", encode)];
-		let oldest = timestamps.iter().map(|t| t.ts).min();
-		for t in timestamps {
-			entries.push(entry(t.label, elapsed.saturating_sub(t.ts)));
+	fn breakdown(encode: u128, elapsed: u128, timestamps: Stages) -> Vec<Self> {
+		boy_core::breakdown(encode, elapsed, timestamps)
+			.into_iter()
+			.map(|part| Self {
+				label: match part.label {
+					Label::Encode => "encode",
+					Label::Received => "received",
+					Label::Decoded => "decoded",
+					Label::Rendered => "rendered",
+					Label::Input => "input",
+				},
+				ms: part.ms,
+			})
+			.collect()
+	}
+}
+
+/// An opaque local-clock stamp. The emulator never compares clocks.
+#[derive(Serialize)]
+pub struct Echo {
+	seq: u32,
+	sent_ms: u64,
+}
+
+impl From<boy_core::Echo> for Echo {
+	fn from(value: boy_core::Echo) -> Self {
+		Self {
+			seq: value.seq,
+			sent_ms: value.sent_ms,
 		}
-		if let Some(ts) = oldest {
-			entries.push(entry("input", elapsed.saturating_sub(ts)));
-		}
-		entries
 	}
 }
 
@@ -45,21 +61,21 @@ pub struct Status {
 	/// Currently pressed buttons (union across all viewers).
 	pub buttons: Vec<Button>,
 	/// Nonempty held buttons by viewer. Keep the empty object when everyone releases.
-	pub inputs: BTreeMap<crate::input::ViewerId, Vec<Button>>,
+	pub inputs: BTreeMap<ViewerId, Vec<Button>>,
 	/// How many controllers are plugged in.
 	pub controllers: u8,
 	/// Every controller, counted from 0, with its viewers and the buttons each holds. Unlike
 	/// `inputs`, a viewer holding nothing is listed, so these count each controller's players.
-	pub slots: BTreeMap<u8, BTreeMap<crate::input::ViewerId, Vec<Button>>>,
+	pub slots: BTreeMap<u8, BTreeMap<ViewerId, Vec<Button>>>,
 	/// The vote to reset in progress, if any.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub reset: Option<ResetVotes>,
 	/// Per-viewer latency breakdown: viewer id to its ordered components. The player count is
 	/// the number of keys.
-	pub latency: BTreeMap<crate::input::ViewerId, Vec<LatencyEntry>>,
+	pub latency: BTreeMap<ViewerId, Vec<LatencyEntry>>,
 	/// Last applied button stamp per viewer, independent of media latency.
 	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
-	pub echoes: BTreeMap<crate::input::ViewerId, crate::input::Echo>,
+	pub echoes: BTreeMap<ViewerId, Echo>,
 	/// Encoding and emulation performance stats.
 	pub stats: StatsReport,
 	/// Optional server location label (e.g. "Dallas, TX").
@@ -69,23 +85,47 @@ pub struct Status {
 
 impl Status {
 	pub fn new(emu: &Emulator, stats: StatsReport, location: Option<String>) -> Self {
-		Self {
+		let mut status = Self {
 			buttons: Vec::new(),
 			inputs: BTreeMap::new(),
 			controllers: emu.core().controllers(),
-			slots: emu.slots(),
+			slots: BTreeMap::new(),
 			reset: None,
 			latency: BTreeMap::new(),
 			echoes: BTreeMap::new(),
 			stats,
 			location,
-		}
+		};
+		status.update_buttons(emu);
+		status
 	}
 
+	/// Rebuild the wire projections together from one native snapshot. No work
+	/// on frames with unchanged inputs, even when the vote timer expires.
 	pub fn update_buttons(&mut self, emu: &Emulator) {
-		self.inputs = emu.viewer_buttons();
-		self.slots = emu.slots();
-		self.buttons = emu.pressed_buttons().into_iter().collect();
+		self.buttons = Held(emu.crowd().union(None)).buttons();
+		self.inputs.clear();
+		self.latency.clear();
+		self.echoes.clear();
+		self.slots = (0..self.controllers).map(|n| (n, BTreeMap::new())).collect();
+		for (id, player) in emu.crowd().players() {
+			let buttons = player.buttons;
+			let held = Held(buttons.mask).buttons();
+			if !held.is_empty() {
+				self.inputs.insert(id.clone(), held.clone());
+			}
+			self.slots
+				.entry(buttons.controller)
+				.or_default()
+				.insert(id.clone(), held);
+			if let Some(echo) = buttons.echo {
+				self.echoes.insert(id.clone(), echo.into());
+			}
+			self.latency.insert(
+				id,
+				LatencyEntry::breakdown(player.encode, player.elapsed, buttons.timestamps),
+			);
+		}
 	}
 }
 
@@ -132,8 +172,7 @@ impl StatusPublisher {
 		let refresh = self.producer.poll_refresh(&kio::Waiter::noop());
 		let largest = self.track.largest();
 		let last_tick = self.last_tick;
-		let previous = last_tick.max(largest.map(|position| position.group));
-		let tick = previous.map_or(Some(raw_ms), |p| p.checked_add(1).map(|next| raw_ms.max(next)));
+		let tick = boy_core::tick(last_tick, largest.map(|position| position.group), raw_ms);
 		if let std::task::Poll::Ready(Err(err)) = refresh {
 			tracing::warn!(%err, generation = %self.generation, ?tick, ?last_tick, ?largest, "failed to refresh status");
 		}

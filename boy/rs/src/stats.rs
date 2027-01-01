@@ -4,58 +4,35 @@
 //! and audio encoding. Published to viewers via the status track.
 
 use kio::clock::Instant;
-use std::time::Duration;
-
 use serde::Serialize;
 
-/// Accumulates timing stats across emulation frames.
-pub struct Stats {
-	start: Instant,
-	emulation: Duration,
-	video: Duration,
-	audio: Duration,
-	last_tick: Instant,
+/// kio instants are u64 nanoseconds, including the offset at runtime startup.
+pub fn nanos(at: Instant) -> u64 {
+	(at - Instant::ZERO).as_nanos() as u64
 }
+
+pub struct Stats(boy_core::Stats);
 
 impl Stats {
 	pub fn new() -> Self {
-		let now = Instant::now();
-		Self {
-			start: now,
-			emulation: Duration::ZERO,
-			video: Duration::ZERO,
-			audio: Duration::ZERO,
-			last_tick: now,
-		}
+		Self(boy_core::Stats::new(nanos(Instant::now())))
 	}
 
-	/// Accumulate one frame's worth of time.
 	pub fn tick(&mut self, video_active: bool, audio_active: bool) {
-		let now = Instant::now();
-		let elapsed = now - self.last_tick;
-		self.last_tick = now;
-
-		self.emulation += elapsed;
-		if video_active {
-			self.video += elapsed;
-		}
-		if audio_active {
-			self.audio += elapsed;
-		}
+		self.0.frame(nanos(Instant::now()), video_active, audio_active);
 	}
 
-	/// Reset the tick timer (e.g. after a pause so the gap isn't counted).
 	pub fn reset_tick(&mut self) {
-		self.last_tick = Instant::now();
+		self.0.resume(nanos(Instant::now()));
 	}
 
 	pub fn report(&self) -> StatsReport {
-		let to_secs = |d: Duration| d.as_secs_f64().round() as u64;
+		let report = self.0.report(nanos(Instant::now()));
 		StatsReport {
-			video_secs: to_secs(self.video),
-			audio_secs: to_secs(self.audio),
-			emulation_secs: to_secs(self.emulation),
-			wall_secs: to_secs(self.start.elapsed()),
+			video_secs: report.video_secs,
+			audio_secs: report.audio_secs,
+			emulation_secs: report.emulation_secs,
+			wall_secs: report.wall_secs,
 		}
 	}
 }
@@ -67,4 +44,38 @@ pub struct StatsReport {
 	pub audio_secs: u64,
 	pub emulation_secs: u64,
 	pub wall_secs: u64,
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::Duration;
+
+	#[test]
+	fn pauses_count_only_toward_wall_time_and_track_totals_round_like_duration() {
+		let mut stats = boy_core::Stats::new(0);
+		stats.frame(499_999_999, true, false);
+		stats.resume(2_499_999_999);
+		stats.frame(2_999_999_999, false, true);
+		let report = stats.report(2_999_999_999);
+		assert_eq!(
+			(
+				report.emulation_secs,
+				report.video_secs,
+				report.audio_secs,
+				report.wall_secs
+			),
+			(1, 0, 1, 3)
+		);
+
+		for ns in [0, 500_000_000, 1_500_000_000, u64::MAX - 1, u64::MAX] {
+			let mut stats = boy_core::Stats::new(0);
+			stats.frame(ns, true, true);
+			let report = stats.report(ns);
+			let expected = Duration::from_nanos(ns).as_secs_f64().round() as u64;
+			assert_eq!(report.wall_secs, expected);
+			assert_eq!(report.emulation_secs, expected);
+			assert_eq!(report.video_secs, expected);
+			assert_eq!(report.audio_secs, expected);
+		}
+	}
 }

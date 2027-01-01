@@ -1,8 +1,12 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+
+use boy_core::{Buttons, Command, Queue};
 
 use super::Button::*;
 use super::*;
-use crate::input::{Buttons, Change};
+
+const VOTE_WINDOW: Duration = Duration::from_secs(30);
 
 /// What a [`FakeCore`] was told, shared with the test.
 #[derive(Default)]
@@ -46,8 +50,8 @@ impl Core for FakeCore {
 	fn audio_samples(&mut self) -> Vec<i16> {
 		Vec::new()
 	}
-	fn set_buttons(&mut self, controller: u8, held: &BTreeSet<Button>) {
-		let held = held.iter().copied().collect();
+	fn set_buttons(&mut self, controller: u8, held: Held) {
+		let held = held.buttons();
 		self.log.lock().unwrap().held.insert(controller, held);
 	}
 }
@@ -65,46 +69,52 @@ impl Emulator {
 	pub(crate) fn for_test(controllers: u8) -> Self {
 		emulator(controllers).0
 	}
-}
 
-fn buttons(controller: u8, held: impl IntoIterator<Item = Button>) -> Change {
-	Change {
-		buttons: Some(Buttons {
-			controller,
-			buttons: held.into_iter().collect(),
-			timestamps: vec![],
-			echo: Some(crate::input::Echo { seq: 1, sent_ms: 17 }),
-		}),
-		..Default::default()
+	fn snapshot(&self) -> Status {
+		Status::new(self, crate::stats::Stats::new().report(), None)
+	}
+
+	fn pressed_buttons(&self) -> BTreeSet<Button> {
+		self.snapshot().buttons.into_iter().collect()
+	}
+
+	fn viewer_buttons(&self) -> BTreeMap<String, Vec<Button>> {
+		self.snapshot().inputs
+	}
+
+	fn slots(&self) -> BTreeMap<u8, BTreeMap<String, Vec<Button>>> {
+		self.snapshot().slots
 	}
 }
 
-fn left() -> Change {
-	Change {
-		left: true,
-		..Default::default()
+fn buttons(controller: u8, held: impl IntoIterator<Item = Button>) -> Command {
+	Command::Buttons(Buttons {
+		controller,
+		mask: held.into_iter().collect::<Held>().0,
+		timestamps: boy_core::stages(vec![]),
+		echo: Some(boy_core::Echo { seq: 1, sent_ms: 17 }),
+	})
+}
+
+fn left() -> Command {
+	Command::Left
+}
+
+fn vote() -> Command {
+	Command::Reset
+}
+
+fn frame<const N: usize>(emu: &mut Emulator, now: Instant, status: &mut Status, changes: [(&str, Command); N]) -> bool {
+	let mut queue = Queue::new();
+	queue.resume();
+	for (id, command) in changes {
+		queue.record(id.into(), command);
 	}
+	emu.apply(queue.take(), now, Duration::ZERO, Duration::ZERO, status)
+		.unwrap()
 }
 
-fn vote() -> Change {
-	Change {
-		reset: true,
-		..Default::default()
-	}
-}
-
-fn frame<const N: usize>(emu: &mut Emulator, now: Instant, status: &mut Status, changes: [(&str, Change); N]) -> bool {
-	emu.apply(
-		changes.into_iter().map(|(id, change)| (id.into(), change)).collect(),
-		now,
-		Duration::ZERO,
-		Duration::ZERO,
-		status,
-	)
-	.unwrap()
-}
-
-fn send(emu: &mut Emulator, id: &str, change: Change) {
+fn send(emu: &mut Emulator, id: &str, change: Command) {
 	let mut status = Status::new(emu, crate::stats::Stats::new().report(), None);
 	frame(emu, Instant::now(), &mut status, [(id, change)]);
 }
@@ -319,4 +329,62 @@ fn the_extension_picks_the_console() {
 	assert_eq!((emu.core().width(), emu.core().controllers()), (256, 2));
 
 	std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn every_button_mask_round_trips_in_wire_order() {
+	for mask in 0..=u8::MAX {
+		let buttons: Vec<_> = [Up, Down, Left, Right, A, B, Start, Select]
+			.into_iter()
+			.enumerate()
+			.filter_map(|(i, b)| (mask & (1 << i) != 0).then_some(b))
+			.collect();
+		assert_eq!(Held(mask).buttons(), buttons);
+		assert_eq!(buttons.iter().chain(&buttons).copied().collect::<Held>().0, mask);
+	}
+}
+
+#[test]
+fn takeover_invalid_controller_and_vote_settle_against_the_whole_frame() {
+	let (mut emu, log) = emulator(4);
+	let mut status = emu.snapshot();
+	let now = Instant::now();
+	assert!(!frame(
+		&mut emu,
+		now,
+		&mut status,
+		[("a", vote()), ("z", buttons(3, [A])), ("a", buttons(2, [B])),]
+	));
+	assert_eq!(status.reset, Some(ResetVotes { votes: 1, needed: 2 }));
+	// Replacement drops the old vote. The last button state wins even if invalid.
+	assert!(!frame(
+		&mut emu,
+		now,
+		&mut status,
+		[
+			("a", left()),
+			("a", buttons(1, [Up])),
+			("z", vote()),
+			("z", buttons(0, [Right])),
+			("z", buttons(4, [B])),
+		]
+	));
+	assert_eq!(status.reset, None);
+	assert_eq!(status.buttons, [Up]);
+	assert_eq!(status.latency.keys().collect::<Vec<_>>(), ["a"]);
+	assert_eq!(status.echoes.keys().collect::<Vec<_>>(), ["a"]);
+	assert_eq!(log.lock().unwrap().held[&1], [Up]);
+	assert!(frame(&mut emu, now, &mut status, [("a", vote())]));
+	emu.park();
+	status.update_buttons(&emu);
+	assert!(status.latency.is_empty() && status.echoes.is_empty());
+	assert!(status.slots.values().all(BTreeMap::is_empty));
+	let before = now.saturating_add(VOTE_WINDOW - Duration::from_nanos(1));
+	assert!(!frame(&mut emu, before, &mut status, [("b", vote())]));
+	assert!(frame(
+		&mut emu,
+		now.saturating_add(VOTE_WINDOW),
+		&mut status,
+		[("b", vote())]
+	));
 }

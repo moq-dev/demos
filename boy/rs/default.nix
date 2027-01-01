@@ -14,7 +14,7 @@ rustPlatform.buildRustPackage {
   # List every input in the `boy` filter of .github/workflows/check.yml too, or its changes go unbuilt.
   src = lib.fileset.toSource {
     inherit root;
-    # Cargo resolves the whole workspace, but only compiles Boy and its path dependency.
+    # Cargo resolves the whole workspace, but only compiles Boy and its path dependencies.
     fileset = lib.fileset.unions (
       [
         ../../Cargo.toml

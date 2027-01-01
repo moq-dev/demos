@@ -6,13 +6,12 @@
 //! deltas are reconstructed into a full command before dispatch. This module
 //! coalesces updates between frames, with no queue for a parked emulator.
 
-use std::collections::BTreeMap;
+use boy_core::{Batch, Buttons, Command, Queue, Stages};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use moq_demos_common::{Departure, Viewer as Publisher, ViewerFollower, ViewerHandler};
 
-use crate::emulator::Button;
+use crate::emulator::{Button, Held};
 
 /// A single timestamp entry from the viewer.
 #[derive(serde::Deserialize, Debug)]
@@ -22,27 +21,8 @@ struct RawTimestamp {
 	ts: f64,
 }
 
-/// The pipeline stages a viewer reports, in order. Anything else is dropped, so the latency the
-/// shared status retains per viewer stays this small whatever a viewer sends.
-const STAGES: [&str; 3] = ["received", "decoded", "rendered"];
-
-/// A parsed timestamp entry with Duration.
-#[derive(Debug)]
-pub struct TimestampEntry {
-	pub label: &'static str,
-	pub ts: Duration,
-}
-
-/// The first timestamp of each known stage, in pipeline order, dropping one no Duration can hold.
-fn stages(timestamps: Vec<RawTimestamp>) -> Vec<TimestampEntry> {
-	STAGES
-		.iter()
-		.filter_map(|&label| {
-			let t = timestamps.iter().find(|t| t.label == label)?;
-			let ts = Duration::try_from_secs_f64(t.ts / 1000.0).ok()?;
-			Some(TimestampEntry { label, ts })
-		})
-		.collect()
+fn stages(timestamps: Vec<RawTimestamp>) -> Stages {
+	boy_core::stages(timestamps.into_iter().map(|t| (t.label, t.ts)).collect())
 }
 
 /// A command sent by a viewer.
@@ -70,78 +50,50 @@ enum RawCommand {
 /// A viewer's broadcast path under the game's viewer prefix, which keys its buttons and latency.
 pub type ViewerId = String;
 
-const MAX_COMMAND: usize = 1024;
-const MAX_ID: usize = 64;
+/// The lock only guards a batch swap or one viewer edit, never an await.
+#[derive(Clone)]
+pub struct Inputs(Arc<Mutex<Queue>>);
 
-/// An opaque local-clock stamp. The emulator never compares clocks.
-#[derive(Debug, serde::Serialize)]
-pub struct Echo {
-	pub seq: u32,
-	pub sent_ms: u64,
+impl Default for Inputs {
+	fn default() -> Self {
+		Self(Arc::new(Mutex::new(Queue::new())))
+	}
 }
-
-#[derive(Debug)]
-pub struct Buttons {
-	pub controller: u8,
-	pub buttons: Vec<Button>,
-	pub timestamps: Vec<TimestampEntry>,
-	pub echo: Option<Echo>,
-}
-
-/// One frame's changes for one path. A takeover releases the old publisher
-/// before applying any input from the new one, even in the same frame.
-#[derive(Debug, Default)]
-pub struct Change {
-	pub left: bool,
-	pub buttons: Option<Buttons>,
-	pub reset: bool,
-}
-
-pub type Batch = BTreeMap<ViewerId, Change>;
-
-/// None while parked. The lock only guards a map swap or one viewer edit,
-/// never an await, JSON decoding, encoding or a tick of the console.
-#[derive(Clone, Default)]
-pub struct Inputs(Arc<Mutex<Option<Batch>>>);
 
 impl Inputs {
 	pub fn resume(&self) {
-		*self.0.lock().unwrap() = Some(Batch::new());
+		self.0.lock().unwrap().resume();
 	}
 
 	pub fn park(&self) {
-		let _discard = self.0.lock().unwrap().take();
+		self.0.lock().unwrap().park();
 	}
 
 	pub fn take(&self) -> Batch {
-		self.0.lock().unwrap().as_mut().map(std::mem::take).unwrap_or_default()
+		self.0.lock().unwrap().take()
 	}
 
 	fn record(&self, viewer: &Publisher, command: RawCommand) {
-		let Some(batch) = &mut *self.0.lock().unwrap() else {
+		let mut queue = self.0.lock().unwrap();
+		if !queue.accepting() {
 			return;
-		};
-		let change = batch.entry(viewer.id.clone()).or_default();
-		match command {
+		}
+		let command = match command {
 			RawCommand::Buttons {
 				controller,
 				buttons,
 				timestamps,
 				seq,
 				sent_ms,
-			} => {
-				change.buttons = Some(Buttons {
-					controller,
-					buttons,
-					timestamps: stages(timestamps),
-					// Never echo a number the web status reader cannot represent.
-					echo: seq
-						.zip(sent_ms.filter(|ms| *ms < (1 << 53)))
-						.map(|(seq, sent_ms)| Echo { seq, sent_ms }),
-				});
-			}
-			RawCommand::Reset {} => change.reset = true,
-		}
+			} => Command::Buttons(Buttons {
+				controller,
+				mask: buttons.into_iter().collect::<Held>().0,
+				timestamps: stages(timestamps),
+				echo: boy_core::echo(seq, sent_ms),
+			}),
+			RawCommand::Reset {} => Command::Reset,
+		};
+		queue.record(viewer.id.clone(), command);
 	}
 
 	pub async fn follow(&self, viewers: &moq_net::origin::Consumer) -> anyhow::Result<()> {
@@ -151,26 +103,17 @@ impl Inputs {
 
 impl ViewerHandler for Inputs {
 	fn accepts(&self, path: &moq_net::Path) -> bool {
-		let id = path.as_str();
-		(1..=MAX_ID).contains(&id.len()) && !id.contains(['/', '\\'])
+		boy_core::accepts(path.as_str())
 	}
 
 	async fn left(&self, viewer: Publisher, _: Departure) {
-		if let Some(batch) = &mut *self.0.lock().unwrap() {
-			batch.insert(
-				viewer.id,
-				Change {
-					left: true,
-					..Default::default()
-				},
-			);
-		}
+		self.0.lock().unwrap().record(viewer.id, Command::Left);
 	}
 
 	async fn read(&self, viewer: &Publisher, broadcast: moq_net::broadcast::Consumer) -> anyhow::Result<()> {
 		// Limit both individual frames and the reconstructed merge-patch document.
 		let mut config = moq_json::snapshot::consumer::Config::default();
-		config.max_size = Some(MAX_COMMAND);
+		config.max_size = Some(boy_core::max_command());
 		let mut commands = moq_json::snapshot::Consumer::<serde_json::Value>::new(broadcast.track("command")?, config);
 		while let Some(command) = commands.latest().await? {
 			// Unknown commands are forward compatible. Bad frames skip their
@@ -187,10 +130,14 @@ impl ViewerHandler for Inputs {
 
 #[cfg(test)]
 mod tests {
+	use boy_core::Change;
 	use moq_net::frame::Frame;
 	use std::time::Duration;
 
 	use super::*;
+
+	const MAX_ID: usize = 64;
+	const MAX_COMMAND: usize = 1024;
 
 	/// An origin whose viewer broadcasts the handler reads, as the emulator scopes it.
 	fn setup() -> (moq_net::origin::Producer, Inputs) {
@@ -241,10 +188,15 @@ mod tests {
 	}
 
 	async fn recv(rx: &Inputs) -> (String, Change) {
+		recv_batch(rx).await.pop_first().unwrap()
+	}
+
+	async fn recv_batch(rx: &Inputs) -> Batch {
 		kio::clock::timeout(Duration::from_secs(5), async {
 			loop {
-				if let Some(item) = rx.take().pop_first() {
-					return item;
+				let batch = rx.take();
+				if !batch.is_empty() {
+					return batch;
 				}
 				kio::clock::sleep(Duration::from_millis(1)).await;
 			}
@@ -272,7 +224,7 @@ mod tests {
 		let (from, change) = recv(&rx).await;
 		let Some(Buttons {
 			controller,
-			buttons,
+			mask,
 			timestamps,
 			..
 		}) = change.buttons
@@ -282,15 +234,15 @@ mod tests {
 		assert_eq!(from, "alice");
 		// A viewer that names no controller plays the first.
 		assert_eq!(controller, 0);
-		assert_eq!(buttons, vec![Button::A]);
+		assert_eq!(Held(mask).buttons(), vec![Button::A]);
 		// Only known stages, the first of each, in pipeline order, without the one no Duration holds.
-		let timestamps: Vec<_> = timestamps.iter().map(|t| (t.label, t.ts)).collect();
 		assert_eq!(
 			timestamps,
-			[
-				("decoded", Duration::from_millis(1500)),
-				("rendered", Duration::from_millis(3000))
-			]
+			Stages {
+				received: None,
+				decoded: Some(Duration::from_millis(1500).as_nanos()),
+				rendered: Some(Duration::from_millis(3000).as_nanos()),
+			}
 		);
 	}
 
@@ -328,7 +280,14 @@ mod tests {
 				ts: n as f64,
 			})
 			.collect();
-		assert_eq!(stages(timestamps).len(), STAGES.len());
+		assert_eq!(
+			stages(timestamps),
+			Stages {
+				received: Some(0),
+				decoded: Some(1_000_000),
+				rendered: Some(2_000_000),
+			}
+		);
 	}
 
 	/// A frame that isn't JSON skips only its group: the viewer stays, and its next snapshot applies.
@@ -352,11 +311,11 @@ mod tests {
 		viewer.at = 1;
 		viewer.send(r#"{"type":"buttons","buttons":["b"]}"#);
 		let (from, change) = recv(&rx).await;
-		let Some(Buttons { buttons, .. }) = change.buttons else {
+		let Some(Buttons { mask, .. }) = change.buttons else {
 			panic!("the undecodable frame ended the viewer");
 		};
 		assert_eq!(from, "mallory");
-		assert_eq!(buttons, vec![Button::B]);
+		assert_eq!(Held(mask).buttons(), vec![Button::B]);
 	}
 
 	/// A command still in flight when a newer one lands is superseded, not a failure: the newer
@@ -380,11 +339,11 @@ mod tests {
 		viewer.send(r#"{"type":"buttons","buttons":["a"]}"#);
 
 		let (from, change) = recv(&rx).await;
-		let Some(Buttons { buttons, .. }) = change.buttons else {
+		let Some(Buttons { mask, .. }) = change.buttons else {
 			panic!("the superseded command ended the viewer");
 		};
 		assert_eq!(from, "alice");
-		assert_eq!(buttons, vec![Button::A]);
+		assert_eq!(Held(mask).buttons(), vec![Button::A]);
 	}
 
 	#[tokio::test(start_paused = true)]
@@ -468,6 +427,10 @@ mod tests {
 
 	#[test]
 	fn viewer_ids_are_bounded_segments() {
+		assert!(!boy_core::accepts(r"one\two"));
+		assert!(boy_core::accepts(&"é".repeat(32)));
+		assert!(!boy_core::accepts(&"é".repeat(33)));
+		assert_eq!(boy_core::max_command(), MAX_COMMAND);
 		let inputs = Inputs::default();
 		for (id, allowed) in [
 			("", false),
@@ -487,19 +450,27 @@ mod tests {
 		for (key, controller) in [("multi", 1), ("single", 0)] {
 			viewer.send(&wire["commands"][key].to_string());
 			let buttons = recv(&inputs).await.1.buttons.unwrap();
-			assert_eq!(buttons.buttons, [Button::A]);
+			assert_eq!(Held(buttons.mask).buttons(), [Button::A]);
 			assert_eq!(buttons.controller, controller);
 			// Published viewers send seq alone.
 			assert!(buttons.echo.is_none());
 		}
 		viewer.send(&wire["stamped"].to_string());
 		let buttons = recv(&inputs).await.1.buttons.unwrap();
-		assert_eq!(serde_json::to_value(buttons.echo).unwrap(), wire["echo"]);
+		assert_eq!(
+			serde_json::to_value(buttons.echo.map(crate::status::Echo::from)).unwrap(),
+			wire["echo"]
+		);
+		assert_eq!(
+			boy_core::echo(Some(0), Some((1 << 53) - 1)).unwrap().sent_ms,
+			(1 << 53) - 1
+		);
+		assert_eq!(boy_core::echo(None, Some(1)), None);
 		// A hostile viewer cannot poison every web reader with an unsafe integer.
 		viewer.send(r#"{"type":"buttons","buttons":["a"],"seq":2,"sent_ms":9007199254740992}"#);
 		let buttons = recv(&inputs).await.1.buttons.unwrap();
 		assert!(buttons.echo.is_none());
-		assert_eq!(buttons.buttons, [Button::A]);
+		assert_eq!(Held(buttons.mask).buttons(), [Button::A]);
 
 		// The deployed decoder ignores extra fields on buttons.
 		#[derive(serde::Deserialize)]
@@ -572,35 +543,29 @@ mod tests {
 		let (origin, inputs) = setup();
 		let mut emu = Emulator::for_test(2);
 		let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
-		let mut apply = |(id, change)| {
-			emu.apply(
-				Batch::from([(id, change)]),
-				kio::clock::now(),
-				Duration::ZERO,
-				Duration::ZERO,
-				&mut status,
-			)
-			.unwrap()
+		let mut apply = |batch| {
+			emu.apply(batch, kio::clock::now(), Duration::ZERO, Duration::ZERO, &mut status)
+				.unwrap()
 		};
 		let mut alice = Viewer::new(&origin, "alice");
 		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
-		assert!(!apply(recv(&inputs).await));
+		assert!(!apply(recv_batch(&inputs).await));
 		let mut bob = Viewer::new(&origin, "bob");
 		bob.send(r#"{"type":"buttons","controller":1}"#);
-		assert!(!apply(recv(&inputs).await));
+		assert!(!apply(recv_batch(&inputs).await));
 
 		// One producer can mint as many distinct stream identities as it wants.
 		let mut aliases = Vec::new();
 		for index in 0..17 {
 			let mut alias = Viewer::new(&origin, &format!("alias{index}"));
 			alias.send(r#"{"type":"buttons"}"#);
-			assert!(!apply(recv(&inputs).await));
+			assert!(!apply(recv_batch(&inputs).await));
 			alias.send(r#"{"type":"reset"}"#);
-			assert!(!apply(recv(&inputs).await));
+			assert!(!apply(recv_batch(&inputs).await));
 			aliases.push(alias);
 		}
 		bob.send(r#"{"type":"reset"}"#);
-		assert!(!apply(recv(&inputs).await));
+		assert!(!apply(recv_batch(&inputs).await));
 		assert_eq!(status.reset, Some(ResetVotes { votes: 18, needed: 19 }));
 	}
 }

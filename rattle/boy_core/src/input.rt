@@ -1,0 +1,202 @@
+//! One bounded command per viewer. A departure erases the old publication
+//! before a replacement on the same path can contribute to this frame.
+use std::collections::BTreeMap;
+use std::num::MaybeNan;
+use std::time::Duration;
+
+pub fn max_command() -> usize
+    ensures { result ≡ 1024 }
+{
+    1024
+}
+
+pub fn accepts(id: &str) -> bool
+    ensures slash { result ≡ true → ¬ (specs.HasAny (λ x. eqb x 47) id.now) }
+    ensures escape { result ≡ true → ¬ (specs.HasAny (λ x. eqb x 92) id.now) }
+    ensures bounded { result ≡ true → (0 < length id.now) × (length id.now ≤ 64) }
+{
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.as_bytes().contains(&b'/')
+        && !id.as_bytes().contains(&b'\\')
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Echo {
+    pub seq: u32,
+    pub sent_ms: u64,
+}
+
+pub fn echo(seq: Option<u32>, sent_ms: Option<u64>) -> Option<Echo>
+    ensures safe { (e : _) → result ≡ Some e → e.sent_ms < 2 ^ 53 }
+{
+    let seq = seq?;
+    let sent_ms = sent_ms?;
+    if sent_ms >= 1 << 53 {
+        return None;
+    }
+    Some(Echo { seq, sent_ms })
+}
+
+// Keep the sub-microsecond remainder. Truncating before subtraction can
+// change the millisecond reported on the wire at a boundary.
+fn timestamp(ms: f64) -> Option<u128> {
+    let seconds = MaybeNan::new(ms) / 1000.0;
+    let d = Duration::try_from_secs_f64(f64::from_bits(seconds.to_bits())).ok()?;
+    Some(d.as_nanos())
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Stages {
+    pub received: Option<u128>,
+    pub decoded: Option<u128>,
+    pub rendered: Option<u128>,
+}
+
+// The first occurrence claims a stage even when its time is invalid.
+pub fn stages(raw: Vec<(String, f64)>) -> Stages {
+    let mut received = None;
+    let mut decoded = None;
+    let mut rendered = None;
+    for (label, ms) in raw {
+        if label == "received" && received.is_none() {
+            received = Some(timestamp(ms));
+        } else if label == "decoded" && decoded.is_none() {
+            decoded = Some(timestamp(ms));
+        } else if label == "rendered" && rendered.is_none() {
+            rendered = Some(timestamp(ms));
+        }
+    }
+    Stages {
+        received: received.unwrap_or(None),
+        decoded: decoded.unwrap_or(None),
+        rendered: rendered.unwrap_or(None),
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Buttons {
+    pub controller: u8,
+    pub mask: u8,
+    pub timestamps: Stages,
+    pub echo: Option<Echo>,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Change {
+    pub left: bool,
+    pub buttons: Option<Buttons>,
+    pub reset: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Command {
+    Left,
+    Reset,
+    Buttons(Buttons),
+}
+
+fn coalesce(previous: Change, command: Command) -> Change
+    ensures { result ≡ specs.coalesce previous command }
+{
+    match command {
+        Command::Left => Change {
+            left: true,
+            buttons: None,
+            reset: false,
+        },
+        Command::Reset => Change {
+            reset: true,
+            ..previous
+        },
+        Command::Buttons(input) => Change {
+            buttons: Some(input),
+            ..previous
+        },
+    }
+}
+
+#[derive(Drop)]
+pub struct Batch {
+    pub(crate) changes: BTreeMap<String, Change>,
+}
+
+impl Batch {
+    pub fn new() -> Batch
+        ensures { result.changes ≡ [] }
+    {
+        Batch {
+            changes: BTreeMap::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.changes) 0 }
+    {
+        self.changes.is_empty()
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.changes }
+    {
+        self.changes.len()
+    }
+
+    pub fn pop_first(&mut self) -> Option<(String, Change)> {
+        self.changes.pop_first()
+    }
+}
+
+#[derive(Drop)]
+pub struct Queue {
+    pending: Option<Batch>,
+}
+
+impl Queue {
+    pub fn new() -> Queue
+        ensures { result.pending ≡ None }
+    {
+        Queue { pending: None }
+    }
+
+    pub fn accepting(&self) -> bool
+        ensures { result ≡ elim self.now.pending [ None ↦ false | Some _ ↦ true ] }
+    {
+        self.pending.is_some()
+    }
+
+    pub fn resume(&mut self)
+        ensures { self.new.pending ≡ Some (record { changes = [] }) }
+    {
+        self.pending = Some(Batch::new());
+    }
+
+    pub fn park(&mut self)
+        ensures { self.new.pending ≡ None }
+    {
+        self.pending = None;
+    }
+
+    pub fn take(&mut self) -> Batch
+        ensures drained { result.changes ≡ elim self.old.pending [ None ↦ [] | Some b ↦ b.changes ] }
+        ensures next { self.new.pending ≡ elim self.old.pending [ None ↦ None | Some _ ↦ Some (record { changes = [] }) ] }
+    {
+        match &mut self.pending {
+            None => Batch::new(),
+            Some(batch) => std::mem::replace(batch, Batch::new()),
+        }
+    }
+
+    pub fn record(&mut self, id: String, command: Command)
+        ensures parked { self.old.pending ≡ None → self.new.pending ≡ None }
+    {
+        if let Some(batch) = &mut self.pending {
+            let change = batch.changes.entry(id).or_insert(Change {
+                left: false,
+                buttons: None,
+                reset: false,
+            });
+            *change = coalesce(*change, command);
+        }
+    }
+}
