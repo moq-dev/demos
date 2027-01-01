@@ -9,6 +9,7 @@ use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -161,11 +162,24 @@ impl Output {
 pub(crate) fn listen(shared: &Arc<Shared>, listener: UnixListener) {
 	let mut incoming = listener.incoming();
 	let mut connection = 0u64;
+	// A replacement never races the old reader. Join before installing its
+	// successor, and on listener exit (Bridge::drop joins the listener).
+	let mut threads = Vec::with_capacity(2);
 	while let Some(socket) = next_worker(shared, &mut incoming, std::thread::park_timeout) {
+		disconnect(&shared.output, &mut threads);
 		connection += 1;
-		if let Err(err) = accept(shared, connection, socket) {
+		if let Err(err) = accept(shared, connection, socket, &mut threads) {
+			disconnect(&shared.output, &mut threads);
 			tracing::error!(err = format!("{err:#}"), "start a worker connection");
 		}
+	}
+	disconnect(&shared.output, &mut threads);
+}
+
+fn disconnect(output: &Output, threads: &mut Vec<JoinHandle<()>>) {
+	output.shutdown();
+	for thread in threads.drain(..) {
+		let _ = thread.join();
 	}
 }
 
@@ -193,41 +207,45 @@ fn next_worker(
 	None
 }
 
-fn accept(shared: &Arc<Shared>, connection: u64, socket: UnixStream) -> Result<()> {
+fn accept(shared: &Arc<Shared>, connection: u64, socket: UnixStream, threads: &mut Vec<JoinHandle<()>>) -> Result<()> {
 	let reader = Arc::new(socket);
 	let writer = reader.clone();
 	let output = shared.output.clone();
 	output.connect(connection, reader.clone());
 
-	std::thread::Builder::new()
-		.name("gpu-bridge:write".into())
-		.spawn(move || output.write(connection, &writer))
-		.context("start the worker writer")?;
+	threads.push(
+		std::thread::Builder::new()
+			.name("gpu-bridge:write".into())
+			.spawn(move || output.write(connection, &writer))
+			.context("start the worker writer")?,
+	);
 
 	let shared = shared.clone();
-	std::thread::Builder::new()
-		.name("gpu-bridge:read".into())
-		.spawn(move || {
-			let mut connection = Connection {
-				shared: &shared,
-				key: connection,
-				streams: HashMap::new(),
-				hello: false,
-			};
-			let result = connection.serve(&mut BufReader::new(&*reader));
-			if let Err(err) = &result {
-				tracing::error!(err = format!("{err:#}"), "worker protocol error");
-				shared.output.send(
-					connection.key,
-					Event::Error {
-						id: 0,
-						message: format!("{err:#}"),
-					},
-				);
-			}
-			connection.finish();
-		})
-		.context("start the worker reader")?;
+	threads.push(
+		std::thread::Builder::new()
+			.name("gpu-bridge:read".into())
+			.spawn(move || {
+				let mut connection = Connection {
+					shared: &shared,
+					key: connection,
+					streams: HashMap::new(),
+					hello: false,
+				};
+				let result = connection.serve(&mut BufReader::new(&*reader));
+				if let Err(err) = &result {
+					tracing::error!(err = format!("{err:#}"), "worker protocol error");
+					shared.output.send(
+						connection.key,
+						Event::Error {
+							id: 0,
+							message: format!("{err:#}"),
+						},
+					);
+				}
+				connection.finish();
+			})
+			.context("start the worker reader")?,
+	);
 	Ok(())
 }
 
@@ -248,11 +266,9 @@ impl Connection<'_> {
 	}
 
 	fn handle(&mut self, request: Request) -> Result<()> {
-		// A replaced connection's reader can still be mid-request. Holding the
-		// connection lock orders each request against a replacement, and a
-		// superseded connection may not touch the streams its successor owns.
-		let current = self.shared.output.current.lock();
-		if current.as_ref().map(|worker| worker.key) != Some(self.key) {
+		// Never hold the output lock while taking stream state or joining
+		// a stream. Source changes enqueue status under the state lock.
+		if self.shared.output.current.lock().as_ref().map(|w| w.key) != Some(self.key) {
 			bail!("superseded by a newer worker connection");
 		}
 		if !self.hello && !matches!(request, Request::Hello { .. }) {
@@ -267,7 +283,6 @@ impl Connection<'_> {
 					bail!("worker speaks protocol {version}, bridge speaks {VERSION}");
 				}
 				self.hello = true;
-				drop(current);
 				self.shared.output.send(self.key, Event::Hello { version: VERSION });
 			}
 			Request::Open { id, name, renditions } => {
@@ -292,11 +307,7 @@ impl Connection<'_> {
 				self.streams.insert(id, stream);
 			}
 			Request::Demand { id, renditions } => {
-				let status = self.stream(id)?.demand(self.session(id), renditions)?;
-				drop(current);
-				if let Some(status) = status {
-					self.shared.output.send(self.key, status);
-				}
+				self.stream(id)?.demand(self.session(id), renditions)?;
 			}
 			Request::Keyframe { id, rendition } => self.stream(id)?.keyframe(self.session(id), rendition)?,
 			Request::Close { id } => {

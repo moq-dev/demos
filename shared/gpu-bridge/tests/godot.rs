@@ -168,6 +168,24 @@ fn godot_to_moq() -> Result<()> {
 	for reader in readers {
 		reader.join().expect("subscriber panicked")?;
 	}
-	socket.write_all(&Request::Close { id: 1 }.encode()?)?;
+	// Keep both tracks live until the renderer closes its sources and joins
+	// the connected worker. A wedged GPU or reader must fail the probe.
+	socket.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+	std::fs::write(dir.join("done"), [])?;
+	while let Some((kind, body)) = protocol::read(&mut socket)? {
+		ensure!(std::time::Instant::now() < deadline, "renderer did not shut down");
+		match Event::decode(kind, body)? {
+			Event::Frame(_)
+			| Event::Status {
+				id: 1,
+				reply: false,
+				sd: false,
+				hd: false,
+				..
+			} => {}
+			other => bail!("unexpected event during shutdown: {other:?}"),
+		}
+	}
 	Ok(())
 }

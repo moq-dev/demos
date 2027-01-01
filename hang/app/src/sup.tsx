@@ -13,7 +13,6 @@ import { Prejoin } from "./prejoin";
 import { Room } from "./room";
 import type { Canvas } from "./room/canvas";
 import { NetworkDebug } from "./room/debug";
-import { Bounds } from "./room/geometry";
 import { Local } from "./room/local";
 import { solid } from "./util/solid";
 import { wakes } from "./util/wake";
@@ -134,17 +133,7 @@ function App(props: {
 	// Measure the space left by the wrapping header, demo prompt and toolbar, including phone safe areas.
 	const stage = (<div class="flex-1 pointer-events-none" />) as HTMLElement;
 	let toolbar: HTMLDivElement;
-	onSettled(() => {
-		const observer = new ResizeObserver(() => {
-			const rect = stage.getBoundingClientRect();
-			const top = props.canvas.relative(rect.left, rect.top);
-			const bottom = props.canvas.relative(rect.right, toolbar.getBoundingClientRect().top);
-			room.space.area.set(new Bounds(top, bottom.sub(top)));
-		});
-		observer.observe(stage);
-		observer.observe(toolbar);
-		return () => observer.disconnect();
-	});
+	onSettled(() => room.space.measure(stage, toolbar));
 
 	const names = solid(room.names);
 

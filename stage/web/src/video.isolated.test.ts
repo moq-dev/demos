@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { yieldNow } from "@moq/clock";
 import * as Moq from "@moq/net";
 import * as THREE from "three";
@@ -416,4 +417,102 @@ test("a live feed subscribes on the borrowed origin and releases it", async () =
 	await yieldNow();
 	expect(catalog.demand().wanted.peek()).toBe(false);
 	expect(borrowed.peek()).toBe(origin);
+});
+
+test("proxy, coarse and fine GLB screens return their geometry before disposal and share one live texture", async () => {
+	const [screen, other] = screens(2);
+	const manifest = scene(
+		[
+			{ ...screen, targetEntityId: 5 },
+			{ ...other, broadcast: screen.broadcast },
+		],
+		1,
+		true,
+	);
+	const panel = manifest.entities.find(({ id }) => id === 5);
+	if (!panel) throw new Error("missing panel");
+	panel.proxyBox = manifest.bounds;
+	const videos = player();
+	const renderer = render(manifest, videos);
+	const mesh = () => {
+		const root = renderer.entityGeometry(5);
+		const mesh = root?.getObjectByProperty("isMesh", true);
+		if (!(mesh instanceof THREE.Mesh)) throw new Error("missing mesh");
+		return mesh;
+	};
+	const feed = FakeFeed.open[0];
+	await feed.push(new Frame());
+	let disposed = 0;
+	for (const level of ["coarse", "fine"] as const) {
+		const old = mesh();
+		const { geometry, material: original } = old;
+		let releases = 0;
+		geometry.addEventListener("dispose", () => releases++);
+		original.addEventListener("dispose", () => releases++);
+		renderer.update();
+		const texture = old.material.map;
+		expect(texture).toBeTruthy();
+		expect(texture).toBe(material(renderer, 101).map);
+		texture.addEventListener("dispose", () => disposed++);
+		old.material.addEventListener("dispose", () => disposed++);
+		const projected = old.geometry;
+		expect(projected).not.toBe(geometry);
+		projected.addEventListener("dispose", () => releases++);
+		const bytes = readFileSync(new URL(`../../fixtures/${level}.glb`, import.meta.url));
+		await renderer.setAsset("panel", { level, bytes, ref: base.assets.panel.lods[level] });
+		expect(old.geometry).toBe(geometry);
+		expect(old.material).toBe(original);
+		expect(releases).toBe(3);
+		expect(disposed).toBe(0);
+	}
+	renderer.update();
+	expect(mesh().material.map).toBe(material(renderer, 101).map);
+	expect(FakeFeed.opened).toBe(1);
+});
+
+test("a failed stream gives up its slot and retries after backoff", async () => {
+	const videos = player();
+	const renderer = render(scene(screens(5)), videos);
+	const first = FakeFeed.open[0];
+	await first.push(new Frame());
+	renderer.update();
+	expect(material(renderer, 100).map).toBeTruthy();
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	closers.push(() => warn.mockRestore());
+	first.failure = new Error("lost feed");
+	const now = nowMs();
+	renderer.update(now);
+	expect(material(renderer, 100).map).toBeNull();
+	expect(names()).toEqual(["cam/1.hang", "cam/2.hang", "cam/3.hang", "cam/4.hang"]);
+	renderer.update(now + 100);
+	expect(FakeFeed.opened).toBe(5);
+	renderer.update(now + 5000);
+	expect(names()).toEqual(["cam/0.hang", "cam/1.hang", "cam/2.hang", "cam/3.hang"]);
+	expect(FakeFeed.opened).toBe(6);
+});
+
+test("a mesh name wins over an ancestor and primitives without positions are skipped", async () => {
+	expect(project(new THREE.BufferGeometry()).hasAttribute("uv")).toBe(false);
+	const videos = player();
+	const renderer = render(scene([{ ...screens(1)[0], targetEntityId: 5, meshName: "panel" }], 1, true), videos);
+	const bytes = readFileSync(new URL("../../fixtures/coarse.glb", import.meta.url));
+	await renderer.setAsset("panel", { level: "coarse", bytes, ref: base.assets.panel.lods.coarse });
+	const root = renderer.entityGeometry(5);
+	if (!root) throw new Error("missing model");
+	root.name = "panel";
+	root.traverse((object) => {
+		if (object instanceof THREE.Mesh) {
+			object.name = "other";
+			object.userData = {};
+		}
+	});
+	const empty = new THREE.Mesh();
+	empty.name = "panel";
+	const screen = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial());
+	screen.name = "panel";
+	root.add(empty, screen);
+	renderer.update();
+	await FakeFeed.open[0].push(new Frame());
+	renderer.update();
+	expect(screen.material.map).toBeTruthy();
 });

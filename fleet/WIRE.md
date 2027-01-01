@@ -20,6 +20,13 @@ The bridge listens on `FLEET_BRIDGE_SOCKET`, by default `${XDG_RUNTIME_DIR:-/tmp
 It registers each camera as stream `{agentId}/{camera}` and carries demand one way and H.264 the
 other. [`shared/gpu-bridge/src/protocol.rs`](../shared/gpu-bridge/src/protocol.rs) defines it.
 
+A worker may open a stream before a camera registers. A limited bridge
+answers each valid `Demand` with a status (`0x85`). It sends a separate change (`0x86`, same
+body) when a camera change affects admission or the last camera detaches. Both report the
+current SD and HD grants. Only replies settle outstanding demand. A track needs a camera
+that covers its width and height, and HD can fall back to SD. The unlimited CARLA bridge
+uses the same `Hello(1)` and sends neither status event.
+
 ## MoQ broadcasts
 
 - `fleet/{agentId}/{camera}.hang` — H.264 renditions `sd` (426×240, map previews) and `hd` (1280×720, focused POV), encoded strictly on demand (0 frames rendered/encoded while unwatched).
