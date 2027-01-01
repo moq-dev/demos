@@ -27,7 +27,9 @@ test("drag hints are tolerated and errors are sanitized", () => {
 		at("/demo/name.hang", "?obs=1&layer-name=CEF&layer-width=1920&layer-height=1080", "#jwt=secret"),
 	);
 	expect(config.params.get("layer-width")).toBe("1920");
-	expect(sanitize(new Error("https://relay.example/?jwt=secret#jwt=secret"))).not.toContain("secret");
+	const diagnostic = "failed https://relay.example/?jwt=secret#jwt=secret token=secret";
+	expect(sanitize(diagnostic)).toBe("failed [redacted] [redacted]");
+	expect(sanitize(Object.assign(new Error(), { name: diagnostic }))).toBe("failed [redacted] [redacted]");
 	expect(sanitize("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature")).not.toContain("eyJ");
 });
 

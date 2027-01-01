@@ -165,6 +165,20 @@ try {
 			served(watchOrigin, RENDER, script),
 		]);
 	});
+	await step("OBS pages and canonical redirects suppress referrers", async () => {
+		for (const path of ["/obs", "/obs.html", "/index.html", "/anon/smoke.hang"]) {
+			const response = await fetch(new URL(`${path}?obs=1`, watchOrigin), {
+				method: "HEAD",
+				redirect: "manual",
+				headers: { Accept: "text/html" },
+				signal: AbortSignal.timeout(TIMEOUT),
+			});
+			if (response.status >= 400 || response.headers.get("referrer-policy") !== "no-referrer")
+				throw new Error(
+					`${path} answered ${response.status} with Referrer-Policy ${response.headers.get("referrer-policy")}`,
+				);
+		}
+	});
 	const chromium = await step("launch Chromium", () =>
 		Playwright.chromium.launch({
 			channel: "chromium",
