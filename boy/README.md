@@ -18,7 +18,7 @@ The ROM's file extension selects the console:
 | `.gb`, `.gbc` | Game Boy Color | 160×144 | 1 |
 | `.nes` | NES | 256×240 | 2 by default (1–4 via `--controllers`) |
 
-With multiple controllers, viewers pick which controller to play, and resetting the game requires a majority vote (with a 30-second vote window). Only viewers who have joined a controller vote in an active match. Each publishing identity gets one vote. With a single controller or no players, anyone can reset. After a viewer reset, the game ignores reset requests for 30 seconds, even across pauses.
+With multiple controllers, viewers pick which controller to play. Every active player must vote within 30 seconds to reset the game. A viewer can vote before pressing any buttons. Each extra anonymous viewer adds one required vote, so opening more connections cannot override another player. One player can also block a reset until they leave. With a single controller, anyone can reset. After a viewer reset, the game ignores reset requests for 30 seconds, even across pauses.
 
 ## Running locally
 

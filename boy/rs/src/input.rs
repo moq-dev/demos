@@ -84,7 +84,7 @@ pub struct Buttons {
 pub struct Change {
 	pub left: bool,
 	pub buttons: Option<Buttons>,
-	pub reset: Option<moq_net::Identity>,
+	pub reset: bool,
 }
 
 pub type Batch = BTreeMap<ViewerId, Change>;
@@ -124,7 +124,7 @@ impl Inputs {
 					timestamps: stages(timestamps),
 				});
 			}
-			RawCommand::Reset {} => change.reset = Some(viewer.identity.clone()),
+			RawCommand::Reset {} => change.reset = true,
 		}
 	}
 
@@ -298,7 +298,7 @@ mod tests {
 
 		viewer.send(r#"{"type":"reset"}"#);
 		let (viewer, change) = recv(&rx).await;
-		assert!(change.reset.is_some());
+		assert!(change.reset);
 		assert_eq!(viewer, "alice");
 	}
 
@@ -378,7 +378,7 @@ mod tests {
 			let id = format!("player{index}");
 			let mut player = Viewer::new(&origin, &id);
 			player.send(r#"{"type":"reset"}"#);
-			assert!(matches!(recv(&rx).await, (viewer, change) if viewer == id && change.reset.is_some()));
+			assert!(matches!(recv(&rx).await, (viewer, change) if viewer == id && change.reset));
 			players.push(player);
 		}
 	}
@@ -406,7 +406,7 @@ mod tests {
 		assert_eq!(viewer, "alice");
 
 		bob.send(r#"{"type":"reset"}"#);
-		assert!(recv(&rx).await.1.reset.is_some());
+		assert!(recv(&rx).await.1.reset);
 	}
 
 	/// A restarted viewer whose new broadcast takes over the path while the old one is still live
@@ -425,7 +425,7 @@ mod tests {
 		assert_eq!(viewer, "alice");
 
 		new.send(r#"{"type":"reset"}"#);
-		assert!(recv(&rx).await.1.reset.is_some());
+		assert!(recv(&rx).await.1.reset);
 		drop(old);
 	}
 
@@ -446,7 +446,7 @@ mod tests {
 		let mut viewer = Viewer::new(&origin, "alice");
 		kio::clock::sleep(Duration::from_secs(1)).await;
 		viewer.send(r#"{"type":"reset"}"#);
-		assert!(recv(&rx).await.1.reset.is_some());
+		assert!(recv(&rx).await.1.reset);
 	}
 
 	#[test]
@@ -474,7 +474,7 @@ mod tests {
 			assert_eq!(buttons.controller, controller);
 		}
 		viewer.send(&wire["commands"]["reset"].to_string());
-		assert_eq!(recv(&inputs).await.1.reset, Some(viewer.route.identity()));
+		assert!(recv(&inputs).await.1.reset);
 	}
 
 	#[tokio::test(start_paused = true)]
@@ -513,7 +513,7 @@ mod tests {
 		inputs.record(&viewer, RawCommand::Reset {});
 		inputs.left(viewer.clone(), Departure::Replaced).await;
 		let change = inputs.take().pop_first().unwrap().1;
-		assert!(change.left && change.reset.is_none());
+		assert!(change.left && !change.reset);
 		inputs.record(&viewer, RawCommand::Reset {});
 		inputs.park();
 		for _ in 0..1000 {
@@ -523,5 +523,44 @@ mod tests {
 		inputs.record(&viewer, RawCommand::Reset {});
 		inputs.resume();
 		assert!(inputs.take().is_empty());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn extra_routes_cannot_outvote_an_active_player() {
+		use crate::emulator::{Emulator, ResetVotes};
+		use crate::status::Status;
+		let (origin, inputs) = setup();
+		let mut emu = Emulator::for_test(2);
+		let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
+		let mut apply = |(id, change)| {
+			emu.apply(
+				Batch::from([(id, change)]),
+				kio::clock::now(),
+				Duration::ZERO,
+				Duration::ZERO,
+				&mut status,
+			)
+			.unwrap()
+		};
+		let mut alice = Viewer::new(&origin, "alice");
+		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
+		assert!(!apply(recv(&inputs).await));
+		let mut bob = Viewer::new(&origin, "bob");
+		bob.send(r#"{"type":"buttons","controller":1}"#);
+		assert!(!apply(recv(&inputs).await));
+
+		// One producer can mint as many distinct stream identities as it wants.
+		let mut aliases = Vec::new();
+		for index in 0..17 {
+			let mut alias = Viewer::new(&origin, &format!("alias{index}"));
+			alias.send(r#"{"type":"buttons"}"#);
+			assert!(!apply(recv(&inputs).await));
+			alias.send(r#"{"type":"reset"}"#);
+			assert!(!apply(recv(&inputs).await));
+			aliases.push(alias);
+		}
+		bob.send(r#"{"type":"reset"}"#);
+		assert!(!apply(recv(&inputs).await));
+		assert_eq!(status.reset, Some(ResetVotes { votes: 18, needed: 19 }));
 	}
 }

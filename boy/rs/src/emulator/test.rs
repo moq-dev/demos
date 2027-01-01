@@ -61,6 +61,12 @@ fn emulator(controllers: u8) -> (Emulator, Arc<Mutex<Log>>) {
 	(Emulator::with_core(Box::new(core)), log)
 }
 
+impl Emulator {
+	pub(crate) fn for_test(controllers: u8) -> Self {
+		emulator(controllers).0
+	}
+}
+
 fn buttons(controller: u8, held: impl IntoIterator<Item = Button>) -> Change {
 	Change {
 		buttons: Some(Buttons {
@@ -79,9 +85,9 @@ fn left() -> Change {
 	}
 }
 
-fn vote(identity: &str) -> Change {
+fn vote() -> Change {
 	Change {
-		reset: Some(identity.parse().unwrap()),
+		reset: true,
 		..Default::default()
 	}
 }
@@ -187,7 +193,7 @@ fn invalid_controllers_and_departures_evict_latency_and_votes() {
 		[("a", buttons(0, [A])), ("b", buttons(1, [])), ("c", buttons(255, []))],
 	);
 	assert_eq!(status.latency.keys().collect::<Vec<_>>(), ["a", "b"]);
-	assert!(!frame(&mut emu, now, &mut status, [("a", vote("a"))]));
+	assert!(!frame(&mut emu, now, &mut status, [("a", vote())]));
 	assert!(status.reset.is_some());
 	assert!(!frame(
 		&mut emu,
@@ -209,7 +215,7 @@ fn cooldown_survives_identity_churn_departures_and_parking() {
 		if controllers == 1 {
 			frame(&mut emu, now, &mut status, [("player", buttons(0, [A]))]);
 		}
-		assert!(frame(&mut emu, now, &mut status, [("first", vote("first"))]));
+		assert!(frame(&mut emu, now, &mut status, [("first", vote())]));
 		emu.park();
 		for i in 1..1000 {
 			let id = i.to_string();
@@ -217,19 +223,19 @@ fn cooldown_survives_identity_churn_departures_and_parking() {
 				&mut emu,
 				now.saturating_add(Duration::from_millis(i)),
 				&mut status,
-				[(&id, vote(&id))]
+				[(&id, vote())]
 			));
 			assert!(status.reset.is_none());
 		}
 		let later = now.saturating_add(VOTE_WINDOW);
 		assert!(!frame(&mut emu, later, &mut status, []));
-		assert!(frame(&mut emu, later, &mut status, [("second", vote("second"))]));
+		assert!(frame(&mut emu, later, &mut status, [("second", vote())]));
 		assert_eq!(log.lock().unwrap().resets, 2);
 	}
 }
 
 #[test]
-fn multiplayer_votes_need_players_and_distinct_publishers_and_cannot_refresh() {
+fn reset_can_be_the_first_command_and_repeats_do_not_extend_the_window() {
 	let (mut emu, log) = emulator(2);
 	let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
 	let now = Instant::now();
@@ -237,36 +243,26 @@ fn multiplayer_votes_need_players_and_distinct_publishers_and_cannot_refresh() {
 		&mut emu,
 		now,
 		&mut status,
-		[
-			("0", vote("outsider")),
-			("one", buttons(0, [A])),
-			("two", buttons(1, [])),
-			("three", buttons(1, []))
-		]
+		[("idle", vote()), ("one", buttons(0, [A])), ("two", buttons(1, []))]
 	));
-	assert_eq!(status.reset, None);
-	assert!(!frame(
-		&mut emu,
-		now,
-		&mut status,
-		[("one", vote("shared")), ("two", vote("shared"))]
-	));
-	assert_eq!(status.reset, Some(ResetVotes { votes: 1, needed: 2 }));
+	assert_eq!(status.reset, Some(ResetVotes { votes: 1, needed: 3 }));
 	assert!(!frame(
 		&mut emu,
 		now.saturating_add(Duration::from_secs(29)),
 		&mut status,
-		[("one", vote("shared"))]
+		[("idle", vote())]
 	));
 	let later = now.saturating_add(VOTE_WINDOW);
 	assert!(!frame(&mut emu, later, &mut status, []));
 	assert_eq!(status.reset, None);
-	assert!(frame(
+	assert!(!frame(
 		&mut emu,
 		later,
 		&mut status,
-		[("one", vote("shared")), ("three", vote("other"))]
+		[("one", vote()), ("idle", vote())]
 	));
+	assert_eq!(status.reset, Some(ResetVotes { votes: 2, needed: 3 }));
+	assert!(frame(&mut emu, later, &mut status, [("two", vote())]));
 	assert_eq!(status.reset, None);
 	assert!(status.buttons.is_empty());
 	assert!(status.slots[&0].contains_key("one"));
@@ -285,7 +281,7 @@ fn a_departure_can_settle_a_vote_but_a_park_discards_it() {
 			&mut status,
 			[("one", buttons(0, [A])), ("two", buttons(1, []))],
 		);
-		assert!(!frame(&mut emu, now, &mut status, [("one", vote("one"))]));
+		assert!(!frame(&mut emu, now, &mut status, [("one", vote())]));
 		if park {
 			emu.park();
 			assert!(emu.pressed_buttons().is_empty());

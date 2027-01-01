@@ -4,7 +4,7 @@
 //! [`Emulator`] adds the crowd: each viewer plays one controller, and a button is pressed on a
 //! controller as long as at least one of its viewers holds it (union semantics - "anarchy mode").
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -95,7 +95,7 @@ struct Viewer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ResetVotes {
 	pub votes: usize,
-	/// Votes that make a majority of the current players.
+	/// Votes needed to reset the current game.
 	pub needed: usize,
 }
 
@@ -104,8 +104,8 @@ pub struct Emulator {
 	core: Box<dyn Core>,
 	/// Every viewer that has sent input, including those holding nothing right now.
 	viewers: BTreeMap<ViewerId, Viewer>,
-	/// First vote per path in this window. A publisher may announce several paths.
-	votes: BTreeMap<ViewerId, (moq_net::Identity, Instant)>,
+	/// First vote per active path in this window.
+	votes: BTreeMap<ViewerId, Instant>,
 	last_reset: Option<Instant>,
 }
 
@@ -158,11 +158,10 @@ impl Emulator {
 	) -> Result<bool> {
 		let changed = !changes.is_empty();
 		self.votes
-			.retain(|_, (_, at)| now.saturating_duration_since(*at) < VOTE_WINDOW);
+			.retain(|_, at| now.saturating_duration_since(*at) < VOTE_WINDOW);
 		let cooling = self
 			.last_reset
 			.is_some_and(|at| now.saturating_duration_since(at) < VOTE_WINDOW);
-		let mut requests = Vec::new();
 		for (id, change) in changes {
 			if change.left {
 				self.viewer_left(&id);
@@ -179,14 +178,8 @@ impl Emulator {
 					.latency
 					.insert(id.clone(), LatencyEntry::breakdown(encode, elapsed, input.timestamps));
 			}
-			if !cooling && let Some(identity) = change.reset {
-				requests.push((id, identity));
-			}
-		}
-		for (id, identity) in requests {
-			// A reset-only path cannot join an existing multiplayer match by voting.
-			if self.core.controllers() == 1 || self.viewers.is_empty() || self.viewers.contains_key(&id) {
-				self.votes.entry(id).or_insert((identity, now));
+			if !cooling && change.reset {
+				self.votes.entry(id).or_insert(now);
 			}
 		}
 		let tally = self.reset_votes();
@@ -208,14 +201,17 @@ impl Emulator {
 		if self.votes.is_empty() {
 			return None;
 		}
-		let identities: HashSet<_> = self.votes.values().map(|(identity, _)| identity).collect();
+		// Stream identities are self-issued. Every new anonymous route must
+		// add as much to the quorum as to the vote count, or one publisher
+		// can outvote an entire match. Reset can be a viewer's first command.
+		let needed = if self.core.controllers() == 1 {
+			1
+		} else {
+			self.viewers.len() + self.votes.keys().filter(|id| !self.viewers.contains_key(*id)).count()
+		};
 		Some(ResetVotes {
-			votes: identities.len(),
-			needed: if self.core.controllers() == 1 {
-				1
-			} else {
-				self.viewers.len() / 2 + 1
-			},
+			votes: self.votes.len(),
+			needed,
 		})
 	}
 
