@@ -247,14 +247,15 @@ test("the panel shows transport counters as soon as they are read", async () => 
 	expect(cell(element, "Packets lost")?.textContent).toBe("4");
 });
 
-test.each(["closed", "disconnected"])("transport counters that arrive once %s are dropped", async (reason) => {
+test.each(["unmounted", "disconnected", "folded"])("transport counters that arrive once %s are dropped", async (reason) => {
 	const { button, effect, probe, stats, status, advance } = await mount();
 	probe.set(undefined);
 	const reading = Promise.withResolvers<Moq.Connection.Stats>();
 	stats.mockReturnValue(reading.promise);
 	button.click();
 	await advance();
-	if (reason === "closed") effect.close();
+	if (reason === "unmounted") effect.close();
+	else if (reason === "folded") button.click();
 	else status.set("disconnected");
 	await advance();
 	const label = button.textContent;

@@ -223,6 +223,8 @@ export class NetworkStatsHud {
 			true,
 		);
 		effect.cleanup(link.sample.subscribe(() => {}));
+		// Folding the panel reruns this effect, which replaces its signal.
+		const { abort } = effect;
 		let stats: Moq.Connection.Stats | undefined;
 		let pending = false;
 		const counted = () => link.sample.peek() ?? stats;
@@ -236,7 +238,7 @@ export class NetworkStatsHud {
 			} finally {
 				pending = false;
 			}
-			if (!effect.abort.aborted) redraw();
+			if (!abort.aborted) redraw();
 		};
 
 		/** Extend the graphs, once per tick. */
