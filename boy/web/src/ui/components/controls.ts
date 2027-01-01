@@ -155,11 +155,13 @@ function gameButton(
 	const pointers = new Set<number>();
 	const source = (event: Event) => `pointer:${(event as PointerEvent).pointerId}`;
 	const press = (event: Event) => {
+		const pointer = event as PointerEvent;
+		if (pointer.pointerType === "mouse" && pointer.button !== 0) return;
+		if (pointer.pointerType === "mouse") button.focus?.();
 		event.preventDefault();
-		const pointer = (event as PointerEvent).pointerId;
-		if (Number.isInteger(pointer)) {
-			pointers.add(pointer);
-			button.setPointerCapture?.(pointer);
+		if (Number.isInteger(pointer.pointerId)) {
+			pointers.add(pointer.pointerId);
+			button.setPointerCapture?.(pointer.pointerId);
 		}
 		game.hold(source(event), name);
 	};
@@ -173,6 +175,11 @@ function gameButton(
 	parent.event(button, "pointerup", release);
 	parent.event(button, "pointercancel", release);
 	parent.event(button, "lostpointercapture", release);
+	parent.event(button, "contextmenu", (event) => event.preventDefault());
+	parent.event(window, "blur", () => {
+		for (const pointer of pointers) game.release(`pointer:${pointer}`);
+		pointers.clear();
+	});
 	parent.cleanup(() => {
 		for (const pointer of pointers) game.release(`pointer:${pointer}`);
 	});

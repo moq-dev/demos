@@ -236,6 +236,9 @@ test("a card keeps its nodes while other games come and go, and releases its but
 		expect(b.localButtons.peek()).toEqual(["b"]);
 		document.dispatchEvent(Object.assign(new Event("keyup"), { key: "z", code: "KeyZ" }));
 		expect(b.localButtons.peek()).toEqual([]);
+		press.dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 2, pointerType: "mouse", button: 0 }));
+		window.dispatchEvent(new Event("blur"));
+		expect(b.localButtons.peek()).toEqual([]);
 
 		games.set(new Map(Object.entries({ b, c })));
 		await settle();

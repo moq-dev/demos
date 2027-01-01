@@ -93,9 +93,13 @@ export class ControlPublisher<T> {
 		const route = origin.route(Moq.Path.from(prefix, id), { hidden: true });
 		this.#starting = true;
 		try {
+			const timescale = this.#props.timescale ?? Moq.Time.Timescale.MICRO;
+			if (timescale !== Moq.Time.Timescale.MILLI && timescale !== Moq.Time.Timescale.MICRO) {
+				throw new Error("ControlPublisher supports only millisecond and microsecond tracks");
+			}
 			if (this.#props.timescale === Moq.Time.Timescale.MILLI) this.#millis = -1;
 			const track = route.broadcast.createTrack(this.#props.track ?? "control", {
-				timescale: this.#props.timescale ?? Moq.Time.Timescale.MICRO,
+				timescale,
 				maxAge: this.#props.heartbeat ? HEARTBEAT : undefined,
 			});
 			if (!track) throw new Error("the control track already exists");

@@ -50,7 +50,8 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 			connect: (enabled) => new Moq.Connection({ enabled, share: false }),
 			play: ({ root, connection, compact }) => {
 				const effect = new Moq.Signals.Effect();
-				effect.run((inner) => this.#runDiscovery(connection, compact, inner));
+				effect.run((inner) => this.#runDiscovery(connection, inner));
+				effect.run((inner) => this.#runExpandedGrace(compact, inner));
 				effect.cleanup(mount({ games: this.games, expanded: this.expanded, connection }, root, compact));
 				return () => effect.close();
 			},
@@ -84,7 +85,7 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 		this.setValue("prefix-viewer", value);
 	}
 
-	#runDiscovery(connection: BorrowedConnection, compact: boolean, effect: Moq.Signals.Effect) {
+	#runDiscovery(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
 		const base = effect.get(this.values.prefix);
 		const gamePrefix = effect.get(this.values["prefix-game"]) ?? Moq.Path.from(base, "game");
 		const viewerPrefix = effect.get(this.values["prefix-viewer"]) ?? Moq.Path.from(base, "viewer");
@@ -124,15 +125,19 @@ export default class MoqBoy extends EmbedElement<typeof attributes> {
 						game.close();
 						sessions.delete(id);
 						this.games.set(new Map(sessions));
-						if (!compact && this.expanded.peek() === id) {
-							effect.timer(() => {
-								if (!sessions.has(id) && this.expanded.peek() === id) this.expanded.set(undefined);
-							}, GRACE);
-						}
 					}
 				}
 			}
 		});
+	}
+
+	#runExpandedGrace(compact: boolean, effect: Moq.Signals.Effect) {
+		if (compact) return;
+		const id = effect.get(this.expanded);
+		if (id === undefined || effect.get(this.games).has(id)) return;
+		effect.timer(() => {
+			if (this.expanded.peek() === id && !this.games.peek().has(id)) this.expanded.set(undefined);
+		}, GRACE);
 	}
 }
 

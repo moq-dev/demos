@@ -151,7 +151,25 @@ function isEditable(target: EventTarget | null | undefined): boolean {
 	if (!target || typeof target !== "object") return false;
 	const element = target as HTMLElement;
 	const tag = typeof element.tagName === "string" ? element.tagName.toLowerCase() : "";
-	return tag === "input" || tag === "textarea" || tag === "select" || element.isContentEditable === true;
+	if (tag === "input") {
+		const type = typeof (element as HTMLInputElement).type === "string" ? (element as HTMLInputElement).type : "text";
+		return ![
+			"button",
+			"checkbox",
+			"color",
+			"date",
+			"file",
+			"image",
+			"month",
+			"radio",
+			"range",
+			"reset",
+			"submit",
+			"time",
+			"week",
+		].includes(type.toLowerCase());
+	}
+	return tag === "textarea" || tag === "select" || element.isContentEditable === true;
 }
 
 const arrows = new Map([

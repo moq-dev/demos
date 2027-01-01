@@ -175,6 +175,7 @@ export class Game {
 			viewerPrefix: new Moq.Signals.Signal(Moq.Path.from(config.viewerPrefix, sessionId)),
 			track: "command",
 			timescale: Moq.Time.Timescale.MILLI,
+			deltas: true,
 			idle: FEEDBACK_IDLE,
 			snapshot: (stamp) => {
 				const command = this.#command.peek();
@@ -308,6 +309,7 @@ export class Game {
 		this.heldButtons.clear();
 		this.localButtons.set([]);
 		this.#signals.close();
+		this.viewerId.set(undefined);
 	}
 
 	// --- Effect callbacks ---
