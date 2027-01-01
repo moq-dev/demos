@@ -1109,8 +1109,7 @@ test("dragging the LiDAR view orbits by pointer position, without movementX or m
 	);
 	Object.assign(canvas, { getContext: () => gl });
 	Object.defineProperty(input, "clientHeight", { value: 300 });
-	// Browsers capture every touch on its own, a second finger included.
-	Object.assign(input, { setPointerCapture: () => {}, hasPointerCapture: () => true });
+	Object.assign(input, { setPointerCapture: () => {} });
 	const send = (type: string, pointerId: number, clientX: number, clientY: number, isPrimary = true) => {
 		const event = new PointerEvent(type, { button: 0, clientX, clientY, isPrimary, pointerId, pointerType: "touch" });
 		Object.defineProperties(event, { movementX: { value: undefined }, movementY: { value: undefined } });
@@ -1127,15 +1126,22 @@ test("dragging the LiDAR view orbits by pointer position, without movementX or m
 		vertices: new Uint8Array(),
 	} as unknown as Parameters<typeof cloud.push>[0]);
 	expect(drawn).toMatchObject({ orbit: 0, tilt: 0.45 });
-	send("pointerdown", 1, 100, 100);
-	send("pointermove", 1, 130, 110);
-	send("pointerdown", 2, 500, 500, false);
-	send("pointermove", 2, 900, 900, false);
-	send("pointermove", 1, 150, 120);
+	// The first finger here is not the primary one while another holds a driving control.
+	send("pointerdown", 2, 100, 100, false);
+	send("pointermove", 2, 130, 110, false);
+	send("pointerdown", 3, 500, 500, false);
+	send("pointermove", 3, 900, 900, false);
+	send("pointerup", 3, 900, 900, false);
+	send("pointermove", 2, 150, 120, false);
 	expect(drawn.orbit).toBeCloseTo(0.5);
 	expect(drawn.tilt).toBeCloseTo(0.65);
-	send("pointerdown", 3, 10, 10);
-	send("pointermove", 3, 20, 10);
+	for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+		send(end, 2, 150, 120, false);
+		send("pointermove", 2, 300, 300, false);
+		expect(drawn.orbit).toBeCloseTo(0.5);
+		send("pointerdown", 2, 10, 10, false);
+	}
+	send("pointermove", 2, 20, 10, false);
 	expect(drawn.orbit).toBeCloseTo(0.6);
 	expect(drawn.tilt).toBeCloseTo(0.65);
 	scope.close();
@@ -1167,8 +1173,9 @@ test("the LiDAR stage yields compact scrolling until focused, ignores zero heigh
 	expect(wheel()).toBe(false);
 	height = 0;
 	expect(wheel()).toBe(true);
-	Object.assign(input, { hasPointerCapture: () => true });
-	input.dispatchEvent(new PointerEvent("pointermove", { clientX: 3, isPrimary: true }));
+	Object.assign(input, { setPointerCapture: () => {} });
+	input.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1 }));
+	input.dispatchEvent(new PointerEvent("pointermove", { clientX: 3, pointerId: 1 }));
 	canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
 	expect(message).toContain("Restoring");
 	canvas.dispatchEvent(new Event("webglcontextrestored"));
