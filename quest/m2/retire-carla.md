@@ -25,4 +25,11 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule. Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
+- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule (held until the Fleet polish quests below land, publish the bumped `@moq/demo-fleet` `0.2.0` to npm, and deploy the updated worker/sim to `nixos`). Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
+
+## Related
+
+- [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - Fleet polish prerequisite before `moq.dev` cutover
+- [Add Fleet yard collisions, smooth physics, chase cameras, and calm routes](/quest/m2/fleet-physics-collision-and-autonomy.md) - Fleet polish prerequisite before `moq.dev` cutover
+- [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - Fleet polish prerequisite before `moq.dev` cutover
+- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - Fleet polish prerequisite before `moq.dev` cutover

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Fix the broken `sd_fallback` and `unavailable` feedback loops between `fleet/worker` and `fleet/web`, eliminate the Godot camera-failure spin loop and autonomous-patrol lease bug, cap anonymous viewer DoS in `fleet/worker`, and prove the closed-loop worker↔status↔browser behavior mechanically.
+Fix the broken `sd_fallback` and `unavailable` feedback loops between `fleet/worker` and `fleet/web`, eliminate the Godot camera-failure spin loop, cap anonymous viewer DoS in `fleet/worker`, and prove the closed-loop worker↔status↔browser behavior mechanically.
 
 ## Plan
 
@@ -19,16 +19,14 @@ Implementation guidance:
   - In `fleet/worker/src/worker.rs:372`, derive the frame filter from `camera.admission.requested()` alone: accept `requested`, plus SD whenever HD is requested (and accept nothing when `requested == 0`), so switched-off HD IDRs cannot publish after switching to SD, late IDRs cannot anchor `Video::park`'s fresh timebase (`fleet/worker/tests/worker.rs:376-393`), and SD fallback's opening keyframe (`requested = 0b10`, `granted = 0b01`) is still published immediately.
 - **Worker viewer bounds & teleop (`fleet/worker/src/worker.rs`, `fleet/sim/fleet_simulator.gd`, `fleet/web/src/{controls,views,schemas}.ts`, `fleet/systemd/fleet-container.service`):**
   - Configure a generous deployment-wide `ViewerFollower { max_viewers: Some(64) }` (4x the 16-agent fleet, backed by disconnected/finished reader slot cleanup from `/quest/m2/harden-shared-rs-lease-and-follower.md`) in `fleet/worker/src/worker.rs:66` and widen/restructure the viewer event channel (`worker.rs:50`, currently `mpsc::channel(1)`) so anonymous viewer floods cannot OOM or stall `Event::Left` departures.
-  - In `fleet/sim/fleet_simulator.gd:467-471`, set `agent["teleop"] = true` inside `_set_estop()` so claiming an autonomous agent via `E-Stop` / `Resume` / `Respawn` keeps it in piloted mode instead of resuming autonomous patrol while `mode == "piloted"`.
   - In `fleet/sim/fleet_simulator.gd:349-368`, fail fast if `add_camera()` fails on startup (before opening `sim.sock`), and on `camera_wanted() < 0` or `!FleetBridge.healthy()`, set `SubViewport.UPDATE_DISABLED` and exit non-zero for supervisor restart.
-  - Fix `FleetControl.estop()` (`fleet/web/src/controls.ts:199-207`) so `estop(false)` does not pass `held: true` (which suspends the 30 s idle timer) and claiming via `estop` does not emit duplicate or neutral `control` frames before `estop`.
-  - In `fleet/web/src/views.ts:75-97,142,159`, disable `E-Stop`/`Resume` while `control.isSpectator()` is true and read `control.viewer` reactively inside `effect.run` (not `.peek()`).
+  - In `fleet/web/src/views.ts:142,159`, read `control.viewer` reactively inside `effect.run` (not `.peek()`). (Fleet E-Stop/Resume removal is tracked separately in `/quest/m2/fleet-remove-estop.md`, so do not invest in E-Stop button/control fixes.)
   - Add `.int()` to `timestamp_us` and `cmd_sent_ms` in `fleet/web/src/schemas.ts:11,30` to match `fleet/WIRE.md`; add `SuccessExitStatus=130 143` to `fleet/systemd/fleet-container.service`.
 - **Mechanical proofs:**
   - Add a closed-loop test pairing `fleet/worker` admission/status semantics with `FleetController` covering `sd_fallback`, `unavailable`, `Fault::Retry`, and HD→SD rendition switch with stale in-flight IDRs.
   - Add a state-machine test for `fleet/worker` `Admission` + `Renewals` under unsolicited `Event::Status` messages.
-  - Extend `fleet/sim/tests/sanity.gd` to replay `fleet/fixtures/ipc.json`, test autonomous→`E-Stop`→`Resume`/`Respawn` staying in teleop, and verify `camera_wanted() < 0` disables the viewport.
-  - Extend `fleet/web/src/element.isolated.test.ts` for spectator button disabled states, `Resume` idle timeout, and zero pre-status `"fleet/none/front.hang"` subscription.
+  - Extend `fleet/sim/tests/sanity.gd` to replay `fleet/fixtures/ipc.json` and verify `camera_wanted() < 0` disables the viewport.
+  - Extend `fleet/web/src/element.isolated.test.ts` for reactive viewer state and zero pre-status `"fleet/none/front.hang"` subscription.
 
 Verification when executing:
 - Run `just ci`, `just fleet-headless`, and `just fleet-smoke` on a Linux GPU host.
@@ -41,3 +39,5 @@ Verification when executing:
 
 - [Harden shared/rs ExclusiveLease and ViewerFollower invariants](/quest/m2/harden-shared-rs-lease-and-follower.md) - shared lease and follower fixes used by `fleet/worker`
 - [Fix gpu-bridge v2 lifecycle and Godot Vulkan synchronization hazards](/quest/m2/gpu-bridge-vulkan-and-lifecycle.md) - bridge-side admission and failure-signaling fixes
+- [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - deletes Fleet E-Stop end-to-end instead of patching E-Stop paths
+- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - redesigns `fleet/web` views and controls
