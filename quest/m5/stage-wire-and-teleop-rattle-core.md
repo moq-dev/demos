@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once `stage/` exits its `m3` local-R&D hold (or when Wave 2 Rust retirement reaches `stage/godot/rs`), rewrite all pure logic in `stage/godot/rs`—Stage v1 binary state encode/decode and delta suppression (`wire.rs`, 834 LOC), iterative acyclic manifest/scene validation (`scene.rs`, 304 LOC), LOD/base64 asset size framing (`protocol.rs`), and teleop command parsing/clamping/leases (`teleop.rs`, built on `rattle/demos_lease`)—into a proven native Rattle crate (`rattle/stage_core`) consumed by `stage/godot/rs` via transitional `mir2rs`, proving wire bounds and scene acyclicity while maintaining byte-for-byte parity in `just fuzz-wire` (`stage-differential`).
+Once `stage/` exits its `m3` local-R&D hold (or when Wave 2 Rust retirement reaches `stage/godot/rs`), rewrite all pure logic in `stage/godot/rs`—Stage v1 binary state encode/decode and delta suppression (`wire.rs`, 834 LOC), iterative acyclic manifest/scene validation (`scene.rs`, 304 LOC), LOD/base64 asset size framing (`protocol.rs`), and teleop command parsing/clamping/leases (`teleop.rs`, built on `rattle/demos_lease`)—into a proven native Rattle crate (`rattle/stage_core`) consumed by `stage/godot/rs` via transitional `mir2rs`, proving wire bounds and scene acyclicity while keeping `just fuzz-wire` (`stage-differential`) passing and matching the previous Rust encoder byte for byte on its corpus, since the differential allows one packed step per rotation component.
 
 ## Plan
 
