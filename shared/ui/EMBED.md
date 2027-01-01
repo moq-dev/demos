@@ -14,7 +14,6 @@ Every interactive demo is a custom element another page can mount on a small sta
 | --- | --- | --- |
 | `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP`, `Gamepads` |
 | `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
-| `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
 | `@moq/demo-stage` | `<moq-stage>` | `Stage`, `decodeState`, `Manifest` |
 | `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-fleet` | `<moq-fleet>` | `FleetController`, `FleetControl`, `mapKeyboard`, `mapGamepad` |
@@ -34,7 +33,7 @@ Each element adds its own attributes, listed on its class. All of them share thr
 | `compact` | Fill a 16:9 stage instead of laying out a page section. |
 | `paused` | Stay idle and show a play button, which removes the attribute. |
 
-Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud and Stage, and `siteKey` and `tokenUrl` on Voice.
+Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Stage, and `siteKey` and `tokenUrl` on Voice.
 
 On compact-default elements, `full` selects the full layout. If both `full` and `compact` are present when the browser upgrades existing markup, `full` wins. After construction, the last layout write wins even before attachment.
 
