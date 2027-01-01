@@ -1,0 +1,10 @@
+[package]
+name = "demos_lease"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(mir2rs_scalar)", "cfg(mir2rs_test_sets)"] }

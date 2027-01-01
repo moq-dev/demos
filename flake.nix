@@ -49,7 +49,28 @@
           ...
         }:
         let
-          moqPackages = moq.packages.${pkgs.stdenv.hostPlatform.system};
+          system = pkgs.stdenv.hostPlatform.system;
+          moqPackages = moq.packages.${system};
+          upstream = (pkgs.lib.importTOML ./snek.toml).upstream.snek;
+          tags = builtins.attrNames upstream.pins;
+          tag =
+            assert builtins.length tags == 1;
+            builtins.head tags;
+          # SHA256SUMS from the pinned release, indexed by proving host.
+          hashes = {
+            aarch64-darwin = "0ceb1282523beeb8fb7bd65e7f1053184b9f3bf3b796692b4e65958567280a6b";
+            aarch64-linux = "027546fdab338a213f7caad7d26491b9ac547e9fcb42a8c64d00f9b6cbf2afdc";
+            x86_64-linux = "eccbce8b7040e0699750a79975c0df183d973e8201882f5bde508887f5c99d79";
+          };
+          archive = pkgs.fetchurl {
+            url = "${upstream.url}/releases/download/${tag}/snek-${system}.tar.gz";
+            name = "${tag}-${system}.tar.gz";
+            sha256 = hashes.${system};
+          };
+          snek = pkgs.runCommand tag { } ''
+            mkdir -p "$out/bin"
+            tar -xzf ${archive} -C "$out/bin" snek
+          '';
           moqTools = [
             moqPackages.moq-relay
             moqPackages.moq
@@ -68,19 +89,23 @@
             fleet // stage // { inherit moq-boy; }
           );
           shell = {
-            packages = moqTools ++ [
-              pkgs.nodejs_24
-              pkgs.pkg-config
-              pkgs.cmake
-              pkgs.clang
-              # Replaces the preset interpreter of the same name to add hypothesis.
-              (pkgs.python3.withPackages (ps: [
-                ps.hypothesis
-                ps.pytest
-                ps.pytest-asyncio
-                ps.pytest-timeout
-              ]))
-            ];
+            packages =
+              moqTools
+              ++ pkgs.lib.optional (builtins.hasAttr system hashes) snek
+              ++ [
+                pkgs.curl
+                pkgs.nodejs_24
+                pkgs.pkg-config
+                pkgs.cmake
+                pkgs.clang
+                # Replaces the preset interpreter of the same name to add hypothesis.
+                (pkgs.python3.withPackages (ps: [
+                  ps.hypothesis
+                  ps.pytest
+                  ps.pytest-asyncio
+                  ps.pytest-timeout
+                ]))
+              ];
           };
           # What `just fleet-bridge-gpu` needs, including the patched engine.
           devShells.fleet = pkgs.mkShell {

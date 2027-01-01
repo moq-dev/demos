@@ -29,7 +29,7 @@ git update-ref refs/remotes/origin/main "$base"
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
 export IN_NIX_SHELL=impure PATH="$tmp/bin:$PATH"
-for tool in quest just nix cargo bun; do
+for tool in quest just nix cargo bun snek; do
     cat > "$tmp/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 echo "${0##*/} $*"

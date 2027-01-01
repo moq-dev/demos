@@ -11,7 +11,7 @@ install:
 _check-js-deps:
     @[[ -x node_modules/.bin/tsc && -x node_modules/.bin/biome ]] || { echo "missing JS dependencies; run 'just install'" >&2; exit 1; }
 
-# Run all offline checks (Rust, JS/TS, Python, CARLA C/C++/shell tests).
+# Check Rust, Rattle, JS/TS, Python and CARLA C/C++/shell tests.
 check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
@@ -25,6 +25,7 @@ check: _check-js-deps
     carla=$((JOBS >= 5 ? 2 : 1))
     js=$((JOBS - carla - 1))
     run_job invariants just check-invariants
+    run_job rattle just check-rattle
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job fleet just fleet-sim-check
@@ -61,7 +62,7 @@ fuzz-wire cases="10000" seed="2": _check-js-deps
         ./stage/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
     finish_jobs
 
-# Include native simulation and in-process MoQ demand tests skipped by offline CI.
+# Include native simulation and in-process MoQ demand tests skipped by just ci.
 stage-mujoco-test:
     PYTHONPATH=stage/mujoco UV_PYTHON_PREFERENCE=managed uv run --isolated --no-project --python 3.12 \
         --with-editable ./stage/mujoco --with pytest --with hypothesis python -m pytest -q stage/mujoco/tests
@@ -121,6 +122,7 @@ fix:
     bunx biome check --write .
     cargo fmt
     cd shared/gpu-bridge && cargo fmt
+    snek fmt rattle
 
 # Build all web apps and components.
 build: _check-js-deps
@@ -141,6 +143,39 @@ check-pack-consumer *args: _check-js-deps
 # release workflow.
 release-js: _check-js-deps
     just ci release
+
+# Check every proof and MIR record, then compare the exact Rust used by offline Cargo and Nix.
+check-rattle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bun shared/invariants/published.ts
+    case "$(uname -sm)" in
+        "Linux x86_64"|"Linux aarch64"|"Darwin arm64")
+            snek fmt --check rattle
+            snek prove --check ;;
+        *)
+            command -v snek >/dev/null || {
+                echo "Install snek for MIR verification or run just check-rattle on x86-64/ARM64 Linux or ARM64 macOS." >&2
+                exit 1
+            }
+            snek fetch ;;
+    esac
+    programs=$(snek list)
+    while read -r crate; do
+        snek rs emit "$crate"
+        diff -ru "rattle/$crate/generated" ".tmp/generated/$crate"
+    done <<< "$programs"
+
+# Refresh the MIR records and their checked-in Rust translations. Publish with snek upload.
+prove:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bun shared/invariants/published.ts
+    snek prove --write
+    programs=$(snek list)
+    while read -r crate; do
+        snek rs emit "$crate" --out "rattle/$crate/generated"
+    done <<< "$programs"
 
 # Rust workspace + shared GPU bridge checks.
 check-rs:

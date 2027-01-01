@@ -30,10 +30,6 @@ Verification when executing:
 
 - linux - proves `rattle/demos_follower`, runs `just ci`, and builds `.#moq-boy` + `.#fleet-worker`
 
-## Required
-
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml`, `just check-rattle`, and `mir2rs` build wiring
-
 ## Related
 
 - [Rewrite Fleet worker as a standalone native Rattle binary](/quest/m5/fleet-worker-native-rattle-bin.md) - consumes `rattle/demos_follower` directly in native Rattle without `mir2rs`

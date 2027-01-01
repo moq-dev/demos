@@ -29,7 +29,7 @@ jobs:
           if .githooks/docs-only "$BEFORE" "$SHA"; then code=false; fi
           # Every input of boy/rs/default.nix. An unknown base makes git fail, which builds the package.
           boy=true
-          if git diff --quiet "$BEFORE" "$SHA" -- boy/rs boy/wire.json shared/rs Cargo.lock \
+          if git diff --quiet "$BEFORE" "$SHA" -- boy/rs boy/wire.json shared/rs rattle snek.toml Cargo.lock \
             ':(glob)**/Cargo.toml' rust-toolchain.toml flake.nix flake.lock .github/workflows/check.yml; then boy=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "boy=$boy" >> "$GITHUB_OUTPUT"
@@ -90,6 +90,7 @@ jobs:
           nix develop --command bash -euo pipefail -c '
             bun install --frozen-lockfile
             just ci consumer
+            snek upload --check
           '
 
   # Nothing caches this 11-minute build, so run it only when one of its inputs changes.
@@ -104,7 +105,7 @@ jobs:
       - name: Build and test the Linux emulator
         run: nix build --no-link --print-build-logs .#moq-boy
 
-  # Live browsers, relays and producers, kept out of `just ci` so local pushes stay offline and fast.
+  # Live browsers, relays and producers, kept out of `just ci` to keep local pushes fast.
   smoke:
     needs: changes
     if: needs.changes.outputs.code == 'true'

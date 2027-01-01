@@ -146,6 +146,17 @@ export function cargo(file: string, text: string): string[] {
 	return found;
 }
 
+/** Snek externals are source checkouts. Until there is a published format,
+ * no external is approved, even under an alias or at a pinned revision. */
+export function snek(file: string, text: string): string[] {
+	const manifest = table(Bun.TOML.parse(text));
+	if (!Object.hasOwn(manifest, "external")) return [];
+	const external = manifest.external;
+	if (!external || typeof external !== "object" || Array.isArray(external))
+		return [`${file}: invalid [external] table`];
+	return Object.keys(external).map((name) => `${file}: [external.${name}] is not a published dependency`);
+}
+
 /** PEP 508 direct references and source overrides can bypass the PyPI release. */
 export function python(file: string, text: string): string[] {
 	const manifest = table(Bun.TOML.parse(text));
@@ -212,15 +223,18 @@ export async function check(root: string): Promise<string[]> {
 	const modules = Bun.file(join(root, ".gitmodules"));
 	const found = submodules((await modules.exists()) ? await modules.text() : "", staged);
 	for (const file of new Set(listed.split("\0"))) {
-		const rule = /(^|\/)package\.json$/.test(file)
-			? npm
-			: /(^|\/)(Cargo\.toml|\.cargo\/config(\.toml)?)$/.test(file)
-				? cargo
-				: /(^|\/)pyproject\.toml$/.test(file)
-					? python
-					: /\.([cm]?[jt]sx?|css|html)$/.test(file)
-						? imports
-						: undefined;
+		const rule =
+			posix.basename(file) === "snek.toml"
+				? snek
+				: /(^|\/)package\.json$/.test(file)
+					? npm
+					: /(^|\/)(Cargo\.toml|\.cargo\/config(\.toml)?)$/.test(file)
+						? cargo
+						: /(^|\/)pyproject\.toml$/.test(file)
+							? python
+							: /\.([cm]?[jt]sx?|css|html)$/.test(file)
+								? imports
+								: undefined;
 		// A file deleted but not yet staged is still listed.
 		if (rule && existsSync(join(root, file))) found.push(...rule(file, await Bun.file(join(root, file)).text()));
 	}

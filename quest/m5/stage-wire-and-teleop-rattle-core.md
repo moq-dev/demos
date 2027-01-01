@@ -7,14 +7,14 @@ Once `stage/` exits its `m3` local-R&D hold (or when Wave 2 Rust retirement reac
 ## Plan
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` Rattle/`snek` rewrite review):
-- ✅ Hold this quest on `m3`'s local-R&D scene decision (rather than running immediately after `bootstrap-snek-workspace.md`) so agents do not invest in porting 2,564 LOC of on-hold Stage code if `stage/` retires before a local-GPU scene is chosen (rejected: starting the Stage rewrite while `quest/m3/README.md` defers Stage work).
+- ✅ Hold this quest on `m3`'s local-R&D scene decision (rather than running immediately after the snek bootstrap) so agents do not invest in porting 2,564 LOC of on-hold Stage code if `stage/` retires before a local-GPU scene is chosen (rejected: starting the Stage rewrite while `quest/m3/README.md` defers Stage work).
 
 Implementation guidance:
 - **Native Rattle `rattle/stage_core` (`rattle/stage_core/`, depending on `rattle/demos_lease`):**
   - `wire`: port `encode_state`, `decode_state`, `StateEncoder` (keyframe/delta suppression, deterministic record ordering), quaternion normalization (`f64::sqrt`) + `i16` quantization (`round` + clamp to `[-32767, 32767]`), strict finite-float checks (`f32::is_finite`), `MAX_ENTITIES` (`4096`), `MAX_CAMERAS` (`64`), single-director flag check, duplicate entity/camera ID rejection, and exact little-endian header/entity/camera record layout (`HEADER_BYTES = 20`, `ENTITY_BYTES = 32`, `CAMERA_BYTES = 36`).
   - `scene`: port iterative (non-recursive) entity-parent cycle detection, entity/camera/video-texture reference integrity, unit-quaternion tolerance check (`|len - 1| <= 4 * f32::EPSILON`), positive scale/projection bounds, and revision/asset-LOD cross-checks.
   - `protocol`: port `MAX_MESSAGE`, `MAX_ASSET` (24 MiB), `MAX_FRAME` (4 MiB), base64 decode + LOD limit validation, and monotonic `last_state` / `last_status` timestamp advancement.
-  - `teleop`: port `Control::{Drive, IkTarget}` safe-integer (`<= 2^53 - 1`), sequence-monotonicity, and axis/bounds clamping rules, wired directly to `rattle/demos_lease::ExclusiveLease`.
+  - `teleop`: port `Control::{Drive, IkTarget}` safe-integer (`<= 2^53 - 1`), sequence-monotonicity, and axis/bounds clamping rules, wired directly to `rattle/demos_lease::ExclusiveLease`. Port and prove the adapter’s full viewer and motion equality, pilot binding and per-viewer parked storage when calling the transitions from native Rattle.
 - **Proof obligations (64-bit Rattle MIR, zero new axioms):**
   - Panic-freedom on untrusted wire bytes and manifest inputs (`#![never_panics]`).
   - Exact wire framing bounds: `encode_state` output length equals `HEADER_BYTES + ENTITY_BYTES * entities.len() + CAMERA_BYTES * cameras.len()`, and `decode_state` rejects truncated, trailing-byte, oversized, unknown-version, duplicate-ID, or non-finite messages without out-of-bounds indexing.
@@ -36,10 +36,6 @@ Verification when executing:
 ## Waiting
 
 - moq-dev/demos: `stage/` exits its `m3` local-R&D hold (`quest/m3/README.md`: a compelling local-GPU scene is chosen or `moq-dev/moq.dev#460` resumes) OR Wave 2 Rust retirement reaches `stage/godot/rs` ([`kixel-ai/snek#930`](https://github.com/kixel-ai/snek/issues/930) and [`moq-dev/moq#15201`](https://github.com/moq-dev/moq/issues/15201) are closed, forcing a retire-or-rewrite decision). Check: `quest/m3/README.md` no longer holds Stage feature work, OR `gh issue view 930 --repo kixel-ai/snek --json state` and `gh issue view 15201 --repo moq-dev/moq --json state` both report `CLOSED`.
-
-## Required
-
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml`, `just check-rattle`, and `rattle/demos_lease`
 
 ## Related
 
