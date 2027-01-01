@@ -151,6 +151,8 @@ check-rattle:
     bun shared/invariants/published.ts
     case "$(uname -sm)" in
         "Linux x86_64"|"Linux aarch64"|"Darwin arm64")
+            # A fresh host, such as a CI runner, lacks the pinned compiler (450 MB).
+            snek toolchain
             snek fmt --check rattle
             snek prove --check ;;
         *)
@@ -171,6 +173,7 @@ prove:
     #!/usr/bin/env bash
     set -euo pipefail
     bun shared/invariants/published.ts
+    snek toolchain
     snek prove --write
     programs=$(snek list)
     while read -r crate; do
