@@ -26,6 +26,8 @@ Use [`ViewerFollower`](rs/src/viewer.rs) on a viewer prefix and [`DemandGate`](r
 
 Lease readers should read the `control` track in order with `moq_json::snapshot::Consumer::next` and `Config.delay` set to 250 ms, matching the publisher's maximum age. Reading only the latest snapshot can skip a one-shot command followed closely by a heartbeat.
 
+Binaries that flatten moq-tokio's client config start with [`cli::parse`](rs/src/cli.rs), then refuse released flag spellings with `cli::check_deprecated`.
+
 Run `cargo test -p moq-demos-common` to check the crate.
 
 ## Web UI (`@moq/demo-ui`)

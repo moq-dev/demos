@@ -12,6 +12,7 @@
 use std::num::{NonZeroU16, NonZeroU32};
 
 use anyhow::{Context, Result};
+use moq_demos_common::cli;
 
 mod grid;
 mod scene;
@@ -52,30 +53,6 @@ struct Config {
 	log: moq_tokio::Log,
 }
 
-impl Config {
-	/// Parse the process arguments, rendering failures through [`moq_tokio::cli::answer`]
-	/// so a rejected `--connect` URL is never echoed.
-	fn parse_args() -> Self {
-		let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-		let argv: Vec<&std::ffi::OsStr> = args.iter().skip(1).map(std::ffi::OsString::as_os_str).collect();
-		if let Some(reply) = Self::completion_request(args.get(1..).unwrap_or_default()) {
-			print!("{reply}");
-			std::process::exit(0);
-		}
-		Self::parse_from(&argv)
-			.unwrap_or_else(|err| moq_tokio::cli::answer(Self::spec(), Self::command(), &argv, err).exit())
-	}
-
-	/// Refuse a config parsed from released spellings, naming what replaced each: they land on
-	/// hidden fields that nothing honors.
-	fn check_deprecated(&self) -> Result<()> {
-		let mut deprecated = self.client.deprecated();
-		deprecated.extend(self.quic.deprecated());
-		anyhow::ensure!(deprecated.is_empty(), "{deprecated}");
-		Ok(())
-	}
-}
-
 async fn run(config: Config) -> Result<()> {
 	let url = config.client.target.url.clone().context("--connect is required")?;
 	let broadcast = moq_net::Path::new(&config.broadcast).context("invalid --broadcast")?;
@@ -112,9 +89,14 @@ async fn run(config: Config) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-	let config = Config::parse_args();
+	let config = cli::parse(
+		Config::spec(),
+		Config::command(),
+		Config::completion_request,
+		Config::parse_from,
+	);
 	config.log.init()?;
-	config.check_deprecated()?;
+	cli::check_deprecated(&config.client, &config.quic)?;
 
 	tokio::select! {
 		res = run(config) => res,
