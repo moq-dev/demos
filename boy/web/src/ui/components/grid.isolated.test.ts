@@ -7,7 +7,7 @@ import { stubGlobals } from "../../../../../shared/test/test.ts";
 /** The element features the card builds its markup from. */
 class FakeNode extends EventTarget {
 	readonly tag: string;
-	parent?: FakeNode;
+	parentNode: FakeNode | null = null;
 	children: FakeNode[] = [];
 	className = "";
 	textContent = "";
@@ -43,7 +43,8 @@ class FakeNode extends EventTarget {
 	}
 
 	appendChild(node: FakeNode) {
-		node.parent = this;
+		node.parentNode?.removeChild(node);
+		node.parentNode = this;
 		this.children.push(node);
 	}
 
@@ -54,11 +55,13 @@ class FakeNode extends EventTarget {
 	}
 
 	replaceChildren(...nodes: FakeNode[]) {
+		for (const child of this.children) child.parentNode = null;
 		this.children = [];
 		this.append(...nodes);
 	}
 
 	removeChild(node: FakeNode) {
+		node.parentNode = null;
 		this.children = this.children.filter((child) => child !== node);
 	}
 

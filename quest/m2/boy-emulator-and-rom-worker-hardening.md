@@ -32,5 +32,4 @@ Verification when executing:
 
 ## Related
 
-- [Harden shared/rs ExclusiveLease and ViewerFollower invariants](/quest/m2/harden-shared-rs-lease-and-follower.md) - shared `ViewerFollower` and `DemandGate` invariants
 - [Migrate Boy web controls to ControlPublisher and fix disconnect trap](/quest/m2/boy-web-controls-and-lifecycle.md) - companion `boy/web` fixes

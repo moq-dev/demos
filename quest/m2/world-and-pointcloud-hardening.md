@@ -17,5 +17,4 @@ Verification when executing:
 
 ## Related
 
-- [Harden shared/rs ExclusiveLease and ViewerFollower invariants](/quest/m2/harden-shared-rs-lease-and-follower.md) - shared `shared/rs` crate
 - [Retire standalone pointcloud/ demo after Fleet LiDAR ships](/quest/m2/retire-pointcloud.md) - retires `pointcloud/rs` once Fleet LiDAR ships

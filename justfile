@@ -53,7 +53,7 @@ fuzz-wire cases="10000" seed="2": _check-js-deps
     export FUZZ_CASES={{ quote(cases) }} FUZZ_SEED={{ quote(seed) }}
     export PROPTEST_CASES=$FUZZ_CASES PROPTEST_RNG_SEED=$FUZZ_SEED
     source shared/jobs.sh
-    run_job rust cargo test -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
+    run_job rust cargo test -p moq-demos-common -p moq-stage-godot -p moq-pointcloud -p moq-fleet-worker
     run_job python env PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests/test_wire_fuzz.py
     run_job differential just stage-differential
     # Bun fails any test over five seconds by default.

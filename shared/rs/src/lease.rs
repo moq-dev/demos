@@ -15,9 +15,34 @@ pub enum LeaseCommand<Id> {
 	Respawn,
 }
 
+/// What [`ExclusiveLease::accept`] did. The fields are independent: a command can end a lapsed
+/// lease, claim the free one, both or neither.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AcceptResult {
+	/// The previous lease had lapsed and was handed back, clearing its stop. Release the agent
+	/// before applying the command, exactly as when [`ExclusiveLease::expire`] returns true.
+	pub expired: bool,
+	/// The command took effect and should be forwarded to the agent.
+	pub applied: bool,
+}
+
+/// What an idle viewer was still sending, none of which may reclaim the lease.
+struct Parked<Id> {
+	command: LeaseCommand<Id>,
+	/// The newest motion ignored during an emergency stop.
+	ignored: Option<Id>,
+}
+
+impl<Id: PartialEq> Parked<Id> {
+	fn contains(&self, command: &LeaseCommand<Id>) -> bool {
+		&self.command == command || matches!(command, LeaseCommand::Motion(id) if self.ignored.as_ref() == Some(id))
+	}
+}
+
 struct Holder<Id> {
 	viewer: Viewer,
-	command: LeaseCommand<Id>,
+	sending: Parked<Id>,
 	heartbeat: Instant,
 	changed: Instant,
 	estopped: bool,
@@ -32,7 +57,7 @@ pub struct ExclusiveLease<Id> {
 	holder: Option<Holder<Id>>,
 	// At most one entry per still-followed viewer. A different pilot taking and
 	// releasing the lease must not let unattended heartbeats reclaim it.
-	parked: HashMap<Viewer, LeaseCommand<Id>>,
+	parked: HashMap<Viewer, Parked<Id>>,
 }
 
 impl<Id> Default for ExclusiveLease<Id> {
@@ -65,7 +90,7 @@ impl<Id> ExclusiveLease<Id> {
 		if now.saturating_duration_since(holder.changed) >= self.idle {
 			let holder = self.holder.take().unwrap();
 			if !holder.replaced {
-				self.parked.insert(holder.viewer, holder.command);
+				self.parked.insert(holder.viewer, holder.sending);
 			}
 		} else if now.saturating_duration_since(holder.heartbeat) >= self.watchdog {
 			self.holder = None;
@@ -101,28 +126,41 @@ impl<Id> ExclusiveLease<Id> {
 }
 
 impl<Id: PartialEq> ExclusiveLease<Id> {
-	/// Accept a command or heartbeat only from the owner, claiming a free lease.
-	/// While stopped, track motion for idle detection but never apply it.
-	#[must_use]
-	pub fn accept(&mut self, viewer: &Viewer, command: LeaseCommand<Id>, now: Instant) -> bool {
-		self.expire(now);
+	/// Accept a command or heartbeat only from the owner, claiming a free lease. This expires
+	/// a lapsed lease first, so handle [`AcceptResult::expired`] even if the command is refused.
+	///
+	/// Motion while stopped is a heartbeat but not activity: it keeps the watchdog fed, is
+	/// never applied, and leaves the idle deadline alone.
+	pub fn accept(&mut self, viewer: &Viewer, command: LeaseCommand<Id>, now: Instant) -> AcceptResult {
+		let expired = self.expire(now);
+		let applied = self.apply(viewer, command, now);
+		AcceptResult { expired, applied }
+	}
+
+	fn apply(&mut self, viewer: &Viewer, command: LeaseCommand<Id>, now: Instant) -> bool {
 		if let Some(holder) = &mut self.holder {
 			if &holder.viewer != viewer {
 				return false;
 			}
 			holder.heartbeat = now;
 			holder.replaced = false;
-			if holder.command != command {
-				holder.changed = now;
-				holder.command = command;
+			let command = match command {
+				LeaseCommand::Motion(id) if holder.estopped => {
+					holder.sending.ignored = Some(id);
+					return false;
+				}
+				command => command,
+			};
+			holder.estopped = matches!(command, LeaseCommand::Estop);
+			if !holder.estopped {
+				holder.sending.ignored = None;
 			}
-			match holder.command {
-				LeaseCommand::Estop => holder.estopped = true,
-				LeaseCommand::ResetEstop | LeaseCommand::Respawn => holder.estopped = false,
-				LeaseCommand::Motion(_) => return !holder.estopped,
+			if holder.sending.command != command {
+				holder.changed = now;
+				holder.sending.command = command;
 			}
 		} else {
-			if self.parked.get(viewer) == Some(&command) {
+			if self.parked.get(viewer).is_some_and(|parked| parked.contains(&command)) {
 				return false;
 			}
 			self.parked.remove(viewer);
@@ -130,7 +168,7 @@ impl<Id: PartialEq> ExclusiveLease<Id> {
 				viewer: viewer.clone(),
 				replaced: false,
 				estopped: matches!(command, LeaseCommand::Estop),
-				command,
+				sending: Parked { command, ignored: None },
 				heartbeat: now,
 				changed: now,
 			});

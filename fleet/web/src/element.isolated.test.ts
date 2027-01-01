@@ -33,7 +33,6 @@ function agent(id: string, lease: Partial<FleetAgent["lease"]> = {}, video: "ok"
 		lease: {
 			mode: lease.driver_id ? "piloted" : "autonomous",
 			driver_id: null,
-			estopped: false,
 			cmd_seq: null,
 			cmd_sent_ms: null,
 			...lease,
@@ -68,6 +67,11 @@ async function fleet(attributes = "") {
 		);
 		await settle();
 	};
+	/** Publish a value the status schema may reject. */
+	const publishRaw = async (value: unknown) => {
+		producer.update(value as FleetStatus, Moq.Time.Timestamp.fromMicros(++seq));
+		await settle();
+	};
 	const find = <T extends HTMLElement>(selector: string) => {
 		const found = el.shadowRoot?.querySelector<T>(selector);
 		if (!found) throw new Error(`missing ${selector}`);
@@ -75,7 +79,7 @@ async function fleet(attributes = "") {
 	};
 	const press = (type: "keydown" | "keyup", code: string, init: KeyboardEventInit = {}) =>
 		find("canvas").dispatchEvent(new KeyboardEvent(type, { ...init, code, bubbles: true, cancelable: true }));
-	return { el, connection, origin, publish, find, press };
+	return { el, connection, origin, publish, publishRaw, find, press };
 }
 
 /** The viewers currently claiming `id`. */
@@ -114,6 +118,38 @@ test("a mounted fleet leaves the main landmark to its host page", async () => {
 	const { el, find } = await fleet();
 	expect(find(".board").localName).toBe("div");
 	expect(el.shadowRoot?.querySelector("main, [role=main]")).toBeNull();
+});
+
+test("the map stays a named region of agent buttons in every status state", async () => {
+	const { el, publish, publishRaw, find } = await fleet();
+	const expectMap = (...labels: string[]) => {
+		const map = find(".fleet-map");
+		expect(map.localName).toBe("section");
+		expect(map.getAttribute("aria-label")).toBe("Fleet agents");
+		expect(map.getAttribute("role")).toBeNull();
+		const cards = [...map.children];
+		expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(labels);
+		for (const card of cards) {
+			expect(card.localName).toBe("button");
+			expect(card.getAttribute("type")).toBe("button");
+			expect(card.getAttribute("role")).toBeNull();
+			expect((card as HTMLButtonElement).disabled).toBe(false);
+			(card as HTMLButtonElement).click();
+			expect(el.shadowRoot?.activeElement).toBe(find("canvas"));
+			(card as HTMLButtonElement).focus();
+			expect(el.shadowRoot?.activeElement).toBe(card);
+		}
+	};
+	expectMap();
+	await publish(agent("car-1"), agent("car-2"));
+	expectMap("car car-1", "car car-2");
+	await publish();
+	expect(find(".notice").textContent).toBe("0 agents online");
+	expectMap();
+	await publish(agent("car-1"));
+	await publishRaw({ version: "invalid" });
+	expect(find(".notice").textContent).toBe("Invalid fleet status");
+	expectMap("car car-1");
 });
 
 test("the element plays a lent connection and leaves it open", async () => {
@@ -177,6 +213,29 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	expect(live.size).toBe(1);
 });
 
+test("the focused card and HUD ignore a delayed echo after release", async () => {
+	const { origin, publish, find, press, el } = await fleet();
+	const live = claims(origin, "car-1");
+	await publish(agent("car-1"));
+	find(".agent").click();
+	await settle();
+	press("keydown", "KeyW");
+	await settle();
+	const [viewer] = live;
+	expect(viewer).toBeDefined();
+	const mine = agent("car-1", { driver_id: viewer });
+	await publish(mine);
+	find(".fleet-actions button:last-child").click();
+	await publish(mine, agent("car-2", { driver_id: viewer }));
+	expect(live.size).toBe(0);
+	expect(find(".agent").className).toContain("agent--autonomous");
+	expect(find(".fleet-hud").textContent).not.toContain("spectator");
+	expect(el.shadowRoot?.querySelectorAll(".agent")[1].className).toContain("agent--spectator");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+});
+
 test("an agent already piloted cannot be claimed before the next snapshot", async () => {
 	const { origin, publish, find, press } = await fleet();
 	const live = claims(origin, "car-1");
@@ -188,7 +247,7 @@ test("an agent already piloted cannot be claimed before the next snapshot", asyn
 	expect(live.size).toBe(0);
 });
 
-test("touch claims the agent, and losing it, switching or stopping lets go of every pad", async () => {
+test("touch claims the agent, and losing it, switching or respawning lets go of every pad", async () => {
 	const { origin, publish, find, el } = await fleet();
 	const live = claims(origin, "car-1");
 	await publish(agent("car-1"), agent("car-2"));
@@ -232,35 +291,6 @@ test("touch claims the agent, and losing it, switching or stopping lets go of ev
 	// A spectator's pads do nothing.
 	touch("pointerdown", "left", 3);
 	expect(held()).toEqual([]);
-});
-
-test("an E-Stop outlasts the idle timer, however the pilot stops touching", async () => {
-	const { origin, publish, find, press } = await fleet();
-	const live = claims(origin, "car-1");
-	await publish(agent("car-1"));
-	find(".agent").click();
-	await settle();
-	await publish(agent("car-1"));
-	const pad = (type: string) =>
-		find('[data-touch-group="pedal"][data-touch="forward"]').dispatchEvent(
-			new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch" }),
-		);
-	pad("pointerdown");
-	find(".fleet-actions button").click();
-	pad("pointerdown");
-	pad("pointerup");
-	press("keydown", "KeyW");
-	press("keyup", "KeyW");
-	find("canvas").dispatchEvent(new FocusEvent("blur"));
-	await clock.advance(Duration.secs(40));
-	await settle();
-	expect(live.size).toBe(1);
-
-	// Without one, the same lease goes idle.
-	find(".fleet-actions button:nth-child(3)").click();
-	await clock.advance(Duration.secs(40));
-	await settle();
-	expect(live.size).toBe(0);
 });
 
 test("browser shortcuts neither drive nor leave a key held", async () => {
@@ -338,15 +368,17 @@ test("actions are offered only when they can act", async () => {
 		[...(el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".fleet-actions button") ?? [])]
 			.filter((button) => !button.disabled)
 			.map((button) => button.textContent);
-	await publish(agent("car-1", { estopped: true }));
+	await publish(agent("car-1"));
 	expect(enabled()).toEqual([]);
-	expect(find(".fleet-hud").textContent).toContain("e-stopped");
 	find(".agent").click();
 	await settle();
-	expect(enabled()).toEqual(["E-Stop", "Resume"]);
+	expect(enabled()).toEqual([]);
 	press("keydown", "KeyW");
 	await settle();
-	expect(enabled()).toEqual(["E-Stop", "Resume", "Respawn", "Release"]);
+	expect(enabled()).toEqual(["Respawn", "Release"]);
+	find(".fleet-actions button:last-child").click();
+	await settle();
+	expect(enabled()).toEqual([]);
 });
 
 test("a card keeps its elements across snapshots, so a click in progress lands", async () => {
