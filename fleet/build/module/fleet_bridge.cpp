@@ -147,7 +147,8 @@ void Camera::fail(String reason) {
 }
 
 void Camera::draw(RID texture) {
-    if (failed) return;
+    // A second draw before queue submission must not replace the callback's lease.
+    if (failed || lease.token != 0) return;
     int wanted = gpu_bridge_source_wanted(source);
     if (wanted < 0) return fail(String::utf8(gpu_bridge_error()));
     if (!wanted) return;
@@ -185,7 +186,8 @@ void Camera::record(RDD *driver, RDD::CommandBufferID id, void *userdata) {
     barrier.srcQueueFamilyIndex = fresh ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_EXTERNAL;
     barrier.dstQueueFamilyIndex = fresh ? VK_QUEUE_FAMILY_IGNORED : camera.family;
     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+    // Chain the external acquire to the submission's ALL_COMMANDS timeline wait.
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             0, 0, nullptr, 0, nullptr, 1, &barrier);
 
     // COPY_FROM lets Godot track the target's real layout and all later uses.

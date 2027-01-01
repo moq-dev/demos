@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { yieldNow } from "@moq/clock";
 import * as Json from "@moq/json";
@@ -110,10 +110,15 @@ test("live state consumes each delta, discards mismatched groups and resyncs on 
 		const future = state.appendGroup(frame("keyframe", 2));
 		await yieldNow();
 		expect(viewer.ready).toBe(false);
+		// Wake both readers in one turn, then leave the group open. Neither a
+		// subsequent delta nor a group boundary should be needed to catch up.
+		future.writeFrame(frame("delta", 2));
 		manifests.update({ ...scene, revision: 2 }, time(2));
 		await yieldNow();
 		expect(viewer.manifest?.revision).toBe(2);
-		future.writeFrame(frame("delta", 2));
+		expect(viewer.ready).toBe(true);
+		viewer.camera?.update(Infinity);
+		expect(viewer.camera?.worldTransform(4).pos[2]).toBe(0.875);
 		future.finish();
 		await yieldNow();
 		expect(viewer.ready).toBe(true);
@@ -128,20 +133,69 @@ test("live state consumes each delta, discards mismatched groups and resyncs on 
 		state.appendGroup(frame("keyframe", 2)).finish();
 		await yieldNow();
 		expect(viewer.ready).toBe(true);
-		// A manifest that ends before revision 3 arrives must not strand the state reader.
-		const orphan = state.appendGroup(frame("keyframe", 3));
+		// Exceed the frame cap with small valid deltas, then the byte cap
+		// with a single large payload. Neither tail should be read or replayed.
+		for (const revision of [3, 4]) {
+			const full = state.appendGroup(frame("keyframe", revision));
+			if (revision === 3) {
+				for (let i = 0; i < 120; i++) full.writeFrame(frame("delta", revision));
+			} else full.writeFrame({ timestamp: time(++tick), payload: new Uint8Array(4 * 1024 * 1024) });
+			await yieldNow();
+			const bytes = viewer.stats.stateBytes;
+			full.writeFrame(frame("delta", revision));
+			await yieldNow();
+			expect(viewer.stats.stateBytes).toBe(bytes);
+			full.finish();
+			manifests.update({ ...scene, revision }, time(revision));
+			await yieldNow();
+			expect(viewer.manifest?.revision).toBe(revision);
+			expect(viewer.ready).toBe(false);
+			state.appendGroup(frame("keyframe", revision)).finish();
+			await yieldNow();
+			expect(viewer.ready).toBe(true);
+		}
+		// A manifest that ends before revision 5 arrives must not strand the state reader.
+		const orphan = state.appendGroup(frame("keyframe", 5));
 		await yieldNow();
 		expect(viewer.ready).toBe(false);
 		manifests.finish();
 		await yieldNow();
 		orphan.finish();
-		state.appendGroup(frame("keyframe", 2)).finish();
+		state.appendGroup(frame("keyframe", 4)).finish();
 		await yieldNow();
-		expect(viewer.manifest?.revision).toBe(2);
+		expect(viewer.manifest?.revision).toBe(4);
 		expect(viewer.ready).toBe(true);
 		viewer.close();
 		await yieldNow();
 	} finally {
+		viewer.close();
+		manifests.close();
+		origin.close();
+	}
+});
+
+test("a failed manifest releases demand on status and state", async () => {
+	const { connection, origin } = lend();
+	using route = origin.route(Moq.Path.from("stage/bay"));
+	const timescale = Moq.Time.Timescale.MICRO;
+	const track = route.broadcast.createTrack("manifest", { timescale, compression: "deflate" });
+	const state = route.broadcast.createTrack("state", { timescale });
+	const status = route.broadcast.createTrack("status", { timescale, compression: "deflate" });
+	if (!track || !state || !status) throw new Error("missing tracks");
+	const manifests = new Json.Snapshot.Producer({ track, deltas: false });
+	const viewer = new Stage(connection);
+	const warn = spyOn(console, "warn").mockImplementation(() => {});
+	try {
+		await yieldNow();
+		expect(status.demand().wanted.peek()).toBe(true);
+		expect(state.demand().wanted.peek()).toBe(true);
+		manifests.update({ revision: 0 }, Moq.Time.Timestamp.fromMicros(1));
+		await yieldNow();
+		expect(viewer.message).toContain("Invalid or unavailable manifest");
+		expect(status.demand().wanted.peek()).toBe(false);
+		expect(state.demand().wanted.peek()).toBe(false);
+	} finally {
+		warn.mockRestore();
 		viewer.close();
 		manifests.close();
 		origin.close();

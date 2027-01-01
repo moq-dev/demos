@@ -123,7 +123,12 @@ impl Bridge {
 	}
 
 	async fn status(&mut self, id: u32, granted: u8) {
+		self.admission(id, granted, true).await;
+	}
+
+	async fn admission(&mut self, id: u32, granted: u8, reply: bool) {
 		self.send(Event::Status {
+			reply,
 			id,
 			sd: granted & SD != 0,
 			hd: granted & HD != 0,
@@ -454,7 +459,7 @@ async fn refused_cameras_recover_in_turn_without_a_new_subscriber() {
 	// So does parking.
 	drop(first);
 	assert_eq!(rig.bridge.demand().await, (1, 0));
-	rig.bridge.status(2, 0).await;
+	rig.bridge.admission(2, 0, false).await;
 	rig.tick_until(&mut status, |value| video_state(value, 1) == "unavailable")
 		.await;
 	assert_eq!(rig.bridge.demand().await, (2, HD));

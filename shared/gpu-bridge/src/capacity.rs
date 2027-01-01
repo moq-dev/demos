@@ -172,9 +172,17 @@ impl Admission {
 	}
 
 	/// Keep each permit until both the demand and the encoder have gone.
-	pub fn update(&self, id: u32, tracks: &[Rendition], permits: &mut Permits, requested: u8) -> (u8, Option<Event>) {
+	pub fn update(
+		&self,
+		id: u32,
+		tracks: &[Rendition],
+		permits: &mut Permits,
+		requested: u8,
+		covered: u8,
+		reply: bool,
+	) -> (u8, Option<Event>) {
 		let Some(pool) = &self.pool else {
-			return (requested, None);
+			return (requested & covered, None);
 		};
 		let bit = |name: &str| tracks.iter().position(|track| track.name == name).map_or(0, |i| 1 << i);
 		let (hd, sd) = (bit("hd"), bit("sd"));
@@ -192,12 +200,14 @@ impl Admission {
 			grant.is_some()
 		};
 		let want_hd = requested & hd != 0;
-		let use_hd = reserve(&mut permits.hd, want_hd, true);
+		let use_hd = reserve(&mut permits.hd, want_hd && covered & hd != 0, true);
 		let want_sd = requested & sd != 0 || (want_hd && !use_hd && sd != 0);
-		let use_sd = reserve(&mut permits.sd, want_sd, false);
+		let use_sd = reserve(&mut permits.sd, want_sd && covered & sd != 0, false);
 		let mask = (hd * u8::from(use_hd)) | (sd * u8::from(use_sd));
 		let message = match (want_hd && !use_hd, use_sd, requested & sd != 0) {
 			(true, true, _) => "hd downgraded to sd",
+			_ if covered == 0 => "no camera covers the requested tracks",
+			_ if requested & !covered != 0 => "camera does not cover all requested tracks",
 			(true, false, true) => "hd and sd refused: encoder capacity exhausted",
 			(true, false, false) => "hd refused: encoder capacity exhausted",
 			(false, false, true) => "sd refused: encoder capacity exhausted",
@@ -207,6 +217,7 @@ impl Admission {
 			mask,
 			Some(Event::Status {
 				id,
+				reply,
 				sd: use_sd,
 				hd: use_hd,
 				message: message.into(),
@@ -248,17 +259,17 @@ mod tests {
 		let mut first = Permits::default();
 		let mut second = Permits::default();
 		let tracks = fleet_profiles();
-		assert_eq!(admission.update(1, &tracks, &mut first, 3).0, 3);
-		assert_eq!(admission.update(2, &tracks, &mut second, 3).0, 2);
+		assert_eq!(admission.update(1, &tracks, &mut first, 3, 255, true).0, 3);
+		assert_eq!(admission.update(2, &tracks, &mut second, 3, 255, true).0, 2);
 		drop(first);
-		assert_eq!(admission.update(2, &tracks, &mut second, 3).0, 3);
+		assert_eq!(admission.update(2, &tracks, &mut second, 3, 255, true).0, 3);
 	}
 
 	#[test]
 	fn probe_fails_closed_and_only_accepts_measured_profiles() {
 		let admission = Admission::new(Capacity::Probe(CEILING));
 		let mut tracks = fleet_profiles();
-		assert_eq!(admission.update(1, &tracks, &mut Permits::default(), 3).0, 0);
+		assert_eq!(admission.update(1, &tracks, &mut Permits::default(), 3, 255, true).0, 0);
 		assert_eq!(
 			measure::<()>(CEILING, |_| anyhow::bail!("unavailable")),
 			EncoderCapacity::default()
@@ -278,10 +289,15 @@ mod tests {
 		let admission = Admission::new(Capacity::Limited(capacity));
 		let [sd, hd] = fleet_profiles();
 		let mut grants = Permits::default();
-		assert_eq!(admission.update(1, std::slice::from_ref(&hd), &mut grants, 1).0, 0);
+		assert_eq!(
+			admission
+				.update(1, std::slice::from_ref(&hd), &mut grants, 1, 255, true)
+				.0,
+			0
+		);
 		let tracks = [hd, sd];
 		for _ in 0..2 {
-			assert_eq!(admission.update(1, &tracks, &mut grants, 1).0, 2);
+			assert_eq!(admission.update(1, &tracks, &mut grants, 1, 255, true).0, 2);
 		}
 	}
 }

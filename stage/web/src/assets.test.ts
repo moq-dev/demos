@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import * as Moq from "@moq/net";
+import * as fc from "fast-check";
 import { Object3D } from "three";
 import chunks from "../../fixtures/chunks.json";
 import manifest from "../../fixtures/manifest.json" with { type: "json" };
-import { AssetLoader, sha256, validateAsset } from "./assets.ts";
+import { AssetLoader, cacheKey, rejectExternalGlb, sha256, validateAsset } from "./assets.ts";
 import { CameraController } from "./camera.ts";
 import { StageRenderer } from "./renderer.ts";
 import { manifestSchema } from "./wire.ts";
@@ -43,14 +44,7 @@ function publish(broadcast: Moq.Broadcast.Producer, name: string, frames: Uint8A
 	track.finish();
 }
 
-test("chunked tracks upgrade a proxy through both GLBs and preserve attachments", async () => {
-	const scene = manifestSchema.parse(manifest);
-	const panel = scene.entities.find((e) => e.assetId === "panel");
-	if (!panel) throw new Error("Missing panel");
-	panel.proxyBox = scene.bounds;
-	delete scene.environment.splatAssetId;
-	delete scene.assets.bay;
-	const broadcast = new Moq.Broadcast.Producer();
+function publishModels(broadcast: Moq.Broadcast.Producer) {
 	for (const level of ["coarse", "fine"] as const) {
 		const bytes = readFileSync(new URL(`../../fixtures/${level}.glb`, import.meta.url));
 		let offset = 0;
@@ -61,6 +55,17 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 		});
 		publish(broadcast, manifest.assets.panel.lods[level].track, frames);
 	}
+}
+
+test("chunked tracks upgrade a proxy through both GLBs and preserve attachments", async () => {
+	const scene = manifestSchema.parse(manifest);
+	const panel = scene.entities.find((e) => e.assetId === "panel");
+	if (!panel) throw new Error("Missing panel");
+	panel.proxyBox = scene.bounds;
+	delete scene.environment.splatAssetId;
+	delete scene.assets.bay;
+	const broadcast = new Moq.Broadcast.Producer();
+	publishModels(broadcast);
 	const shared = new Map<string, Uint8Array>();
 	const loader = new AssetLoader(broadcast, scene, () => {}, shared);
 	const renderer = new StageRenderer(new CameraController(scene));
@@ -87,9 +92,19 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 			},
 		);
 		expect(levels).toEqual(["coarse", "fine"]);
+		expect([...shared.keys()]).toEqual([cacheKey("glb", scene.assets.panel.lods.fine)]);
 		loader.close();
 		const replacement = new AssetLoader(broadcast, scene, () => {}, shared);
 		try {
+			await replacement.stream(
+				async (_, asset) => {
+					levels.push(asset.level);
+				},
+				(_, error) => {
+					throw error;
+				},
+			);
+			expect(levels).toEqual(["coarse", "fine", "fine"]);
 			expect((await replacement.load("panel", "fine")).bytes).toEqual(
 				readFileSync(new URL("../../fixtures/fine.glb", import.meta.url)),
 			);
@@ -143,3 +158,79 @@ for (const length of [0, 42, 44, 65537]) {
 		}
 	});
 }
+
+test("malformed GLB resource tables and JSON roots fail with validation errors", () => {
+	const primitive = fc.oneof(fc.constant(null), fc.boolean(), fc.double({ noNaN: true }), fc.string());
+	const malformed = fc.oneof(
+		primitive,
+		fc.array(fc.jsonValue()),
+		fc
+			.record({
+				asset: fc.constant({ version: "2.0" }),
+				table: fc.constantFrom("images", "buffers"),
+				value: fc.oneof(
+					primitive,
+					fc.dictionary(fc.string(), fc.jsonValue()),
+					fc.tuple(fc.constant({}), primitive),
+					fc.tuple(fc.array(primitive)),
+					fc.tuple(fc.record({ uri: fc.jsonValue() })),
+				),
+			})
+			.map(({ asset, table, value }) => ({ asset, [table]: value })),
+	);
+	fc.assert(
+		fc.property(malformed, (value) => {
+			const json = new TextEncoder().encode(JSON.stringify(value));
+			const bytes = new Uint8Array(20 + Math.ceil(json.length / 4) * 4);
+			const view = new DataView(bytes.buffer);
+			for (const [index, word] of [0x46546c67, 2, bytes.length, bytes.length - 20, 0x4e4f534a].entries())
+				view.setUint32(index * 4, word, true);
+			bytes.fill(32, 20);
+			bytes.set(json, 20);
+			try {
+				rejectExternalGlb(bytes);
+			} catch (error) {
+				expect((error as Error).constructor).toBe(Error);
+				expect((error as Error).message).toMatch(/invalid GLB|external GLB/);
+				return;
+			}
+			throw new Error("accepted malformed GLB");
+		}),
+		{ seed: 1, numRuns: 256 },
+	);
+});
+
+test("an undecodable fine model cannot suppress the working coarse model on the next revision", async () => {
+	const scene = manifestSchema.parse(manifest);
+	delete scene.environment.splatAssetId;
+	delete scene.assets.bay;
+	const shared = new Map<string, Uint8Array>();
+	const broadcast = new Moq.Broadcast.Producer();
+	try {
+		const { lods } = manifest.assets.panel;
+		publishModels(broadcast);
+		for (const revision of [1, 2, 3]) {
+			const loader = new AssetLoader(broadcast, { ...scene, revision }, () => {}, shared);
+			try {
+				// Also exercise bytes cached by an interrupted load, before presentation.
+				if (revision === 3) await loader.load("panel", "fine");
+				const shown: string[] = [];
+				const failures: unknown[] = [];
+				await loader.stream(
+					async (_, asset) => {
+						if (asset.level === "fine") throw new Error("unsupported codec");
+						shown.push(asset.level);
+					},
+					(_, error) => failures.push(error),
+				);
+				expect(shown).toEqual(["coarse"]);
+				expect(failures).toHaveLength(1);
+				expect([...shared.keys()]).toEqual([cacheKey("glb", lods.coarse)]);
+			} finally {
+				loader.close();
+			}
+		}
+	} finally {
+		broadcast.close();
+	}
+});

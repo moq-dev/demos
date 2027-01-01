@@ -7,7 +7,7 @@ if (element) {
 		const { fixture } = await import("./fixture.ts");
 		const local = await fixture();
 		element.connection = local.connection;
-		Object.assign(window, { fixtureCommands: local.commands });
+		Object.assign(window, { fixtureCommands: local.commands, reviseFixture: local.revise });
 		window.addEventListener("pagehide", () => local.close(), { once: true });
 	} else {
 		element.broadcast = params.get("broadcast") ?? undefined;
