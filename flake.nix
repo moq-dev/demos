@@ -113,16 +113,12 @@
               pkgs.just
               pkgs.cmake
               pkgs.clang
-              (
-                (quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages)
-                .nightly."2026-12-01".minimal.override
-                  {
-                    extensions = [
-                      "miri"
-                      "rust-src"
-                    ];
-                  }
-              )
+              ((quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages).nightly."2026-12-01".minimal.override {
+                extensions = [
+                  "miri"
+                  "rust-src"
+                ];
+              })
             ];
           };
           devShells.web = pkgs.mkShellNoCC {
