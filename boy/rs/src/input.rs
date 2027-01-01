@@ -136,7 +136,7 @@ impl Inputs {
 					timestamps: stages(timestamps),
 					// Never echo a number the web status reader cannot represent.
 					echo: seq
-						.zip(sent_ms.filter(|ms| *ms <= (1 << 53) - 1))
+						.zip(sent_ms.filter(|ms| *ms < (1 << 53)))
 						.map(|(seq, sent_ms)| Echo { seq, sent_ms }),
 				});
 			}
@@ -495,6 +495,12 @@ mod tests {
 		viewer.send(&wire["stamped"].to_string());
 		let buttons = recv(&inputs).await.1.buttons.unwrap();
 		assert_eq!(serde_json::to_value(buttons.echo).unwrap(), wire["echo"]);
+		// A hostile viewer cannot poison every web reader with an unsafe integer.
+		viewer.send(r#"{"type":"buttons","buttons":["a"],"seq":2,"sent_ms":9007199254740992}"#);
+		let buttons = recv(&inputs).await.1.buttons.unwrap();
+		assert!(buttons.echo.is_none());
+		assert_eq!(buttons.buttons, [Button::A]);
+
 		// The deployed decoder ignores extra fields on buttons.
 		#[derive(serde::Deserialize)]
 		#[serde(tag = "type", rename_all = "lowercase")]
