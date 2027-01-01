@@ -2,12 +2,12 @@
 
 ## Goal
 
-Eliminate the inverted `gpu-bridge` / `fleet/worker` split from [#157](https://github.com/moq-dev/demos/pull/157) and [#161](https://github.com/moq-dev/demos/pull/161)—so `gpu-bridge` owns encoder capacity and catalog configs over IPC, `fleet/worker` drops Vulkan/`moq-video` linking and 30 Hz refusal polling, `fleet/status` reports real encoder caps instead of `null` (`∞`), and both the parked worker and Godot shutdown behave cleanly.
+Eliminate the inverted `gpu-bridge` / `fleet/worker` split from [#157](https://github.com/moq-dev/demos/pull/157) and [#161](https://github.com/moq-dev/demos/pull/161)—so `gpu-bridge` owns encoder capacity and catalog configs over IPC, `fleet/worker` drops Vulkan/NVENC linking and encoder probing (as well as 30 Hz refusal polling), `fleet/status` reports real encoder caps instead of `null` (`∞`), and both the parked worker and Godot shutdown behave cleanly.
 
 ## Plan
 
 Decided 2027-01-01 (maintainer, `/quest-plan` 35h audit):
-- ✅ Run the full Fleet IPC and `gpu-bridge` cleanup now: replace `Capacity::Probe` with explicit limits plus `Event::Limits`/`Config` so `fleet/worker` drops Vulkan/`moq-video`, add permit-release notifications to end 30 Hz `Demand` polling, and fix parked 250 ms wakeups and Godot teardown (rejected: minimal fixes keeping `Capacity::Probe` and duplicate worker probing; deferring until after `retire-carla.md`).
+- ✅ Run the full Fleet IPC and `gpu-bridge` cleanup now: replace `Capacity::Probe` with explicit limits plus `Event::Limits`/`Config` so `fleet/worker` drops Vulkan/NVENC linking and encoder probing, add permit-release notifications to end 30 Hz `Demand` polling, and fix parked 250 ms wakeups and Godot teardown (rejected: minimal fixes keeping `Capacity::Probe` and duplicate worker probing; deferring until after `retire-carla.md`).
 
 Implementation guidance:
 - **Replace `Capacity::Probe` with explicit limits & report limits/configs over IPC (`shared/gpu-bridge/`):**
