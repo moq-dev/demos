@@ -122,6 +122,16 @@ impl Bridge {
 		}
 	}
 
+	/// A player switch may briefly want both tracks before shedding the old one.
+	async fn switched(&mut self, id: u32, mask: u8) {
+		let mut demand = self.demand().await;
+		if demand == (id, SD | HD) {
+			self.status(id, SD | HD).await;
+			demand = self.demand().await;
+		}
+		assert_eq!(demand, (id, mask));
+	}
+
 	async fn status(&mut self, id: u32, granted: u8) {
 		self.send(Event::Status {
 			id,
@@ -306,6 +316,7 @@ fn video_state(status: &Value, agent: usize) -> &str {
 
 /// A browser driving one agent.
 struct Driver {
+	demand: track::Demand,
 	route: origin::Route,
 	control: moq_json::snapshot::Producer<Value>,
 	seq: u64,
@@ -323,6 +334,7 @@ impl Driver {
 		let config = moq_json::snapshot::Config::default().with_deltas(false);
 		route.announce().unwrap();
 		Self {
+			demand: track.demand(),
 			route,
 			control: moq_json::snapshot::Producer::new(track, config),
 			seq: 0,
@@ -374,6 +386,8 @@ async fn video_is_advertised_before_it_exists_and_encoded_only_on_demand() {
 	assert_eq!(rig.sim.command().await, json!({"type":"park","active":true}));
 	rig.bridge.status(1, 0).await;
 
+	// A late IDR must not anchor the new timebase before simulation resumes.
+	rig.bridge.idr(1, 1, 0xee).await;
 	// Simulation time stood still meanwhile, but the track's did not.
 	tokio::time::sleep(Duration::from_millis(300)).await;
 	let mut hd = rig.watch("car1", "hd").await;
@@ -679,4 +693,170 @@ async fn a_missing_socket_is_named() {
 	let origin = moq_tokio::origin::spawn();
 	let err = worker::run(options, &origin, &origin.consume()).await.unwrap_err();
 	assert!(format!("{err:#}").contains("/nonexistent/sim.sock"), "{err:#}");
+}
+
+/// Feed each real fleet/status snapshot to the web controller. Mirror the player's target
+/// and the independent HD demand handle onto the worker's in-process origin.
+struct Browser {
+	input: tokio::process::ChildStdin,
+	output: Lines<BufReader<tokio::process::ChildStdout>>,
+	hd: Option<track::Subscriber>,
+	sd: Option<track::Subscriber>,
+}
+
+impl Browser {
+	async fn update(&mut self, rig: &Rig, snapshot: Value, focus: bool) {
+		let message = json!({"snapshot": snapshot, "focus": focus});
+		self.input.write_all(format!("{message}\n").as_bytes()).await.unwrap();
+		let line = soon("FleetController", self.output.next_line()).await.unwrap().unwrap();
+		let reply: Value = serde_json::from_str(&line).unwrap();
+		// Like Watch, join the new track before letting go of its predecessor.
+		let sd = reply["target"] == "sd";
+		let hd = reply["target"] == "hd" || reply["hold"] == true;
+		if sd && self.sd.is_none() {
+			self.sd = Some(rig.watch("car1", "sd").await);
+		}
+		if hd && self.hd.is_none() {
+			self.hd = Some(rig.watch("car1", "hd").await);
+		}
+		if !sd {
+			self.sd = None;
+		}
+		if !hd {
+			self.hd = None;
+		}
+	}
+
+	async fn marker(&mut self, hd: bool) -> u8 {
+		let track = if hd { &mut self.hd } else { &mut self.sd };
+		soon("opening IDR", async {
+			loop {
+				let mut group = track.as_mut().unwrap().newest_group().await.unwrap().unwrap();
+				let frame = group.read_frame().await.unwrap().unwrap();
+				// A returning viewer may see the previous run's discontinuity first.
+				if let [.., 0x65, 0x88, 0x84, marker] = frame.payload.as_ref() {
+					return *marker;
+				}
+			}
+		})
+		.await
+	}
+}
+
+#[tokio::test]
+#[ignore = "just check-rs runs this separately with the web workspace installed"]
+async fn browser_admission() {
+	use std::process::Stdio;
+	let mut peer = tokio::process::Command::new("bun")
+		.arg("../web/test/admission.ts")
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.kill_on_drop(true)
+		.spawn()
+		.unwrap();
+	let mut browser = Browser {
+		input: peer.stdin.take().unwrap(),
+		output: BufReader::new(peer.stdout.take().unwrap()).lines(),
+		hd: None,
+		sd: None,
+	};
+	let mut rig = start(&[("car1", "car")]).await;
+	let mut status = rig.status().await;
+	let snapshot = rig.tick(&mut status).await;
+	browser.update(&rig, snapshot, true).await;
+	assert_eq!(rig.bridge.demand().await, (1, HD));
+	rig.bridge.status(1, SD).await;
+	rig.bridge.config(1, 0, LEVEL).await;
+	rig.bridge.idr(1, 0, 0xaa).await;
+	let fallback = rig
+		.tick_until(&mut status, |v| video_state(v, 0) == "sd_fallback")
+		.await;
+	assert_eq!(rig.bridge.demand().await, (1, HD)); // renewal
+	browser.update(&rig, fallback, true).await;
+	assert_eq!(rig.bridge.demand().await, (1, SD | HD));
+	assert_eq!(browser.marker(false).await, 0xaa);
+	// Adding SD doesn't end the shortfall, even if demand replies trail poses.
+	let pending = rig.tick(&mut status).await;
+	assert_eq!(video_state(&pending, 0), "sd_fallback");
+	browser.update(&rig, pending, true).await;
+	rig.bridge.status(1, SD).await;
+	rig.bridge.status(1, SD | HD).await;
+	let recovered = rig
+		.tick_until(&mut status, |v| {
+			video_state(v, 0) == "ok" && v["capacity"]["hd_active"] == 1
+		})
+		.await;
+	browser.update(&rig, recovered, true).await;
+	assert_eq!(rig.bridge.demand().await, (1, HD));
+	rig.bridge.status(1, HD).await;
+	rig.bridge
+		.send(Event::Error {
+			id: 1,
+			message: "encoder failed".into(),
+		})
+		.await;
+	assert_eq!(rig.bridge.request().await, Request::Close { id: 1 });
+	let failed = rig.tick(&mut status).await;
+	assert_eq!(video_state(&failed, 0), "unavailable");
+	browser.update(&rig, failed, true).await;
+	assert!(matches!(rig.bridge.request().await, Request::Open { id: 2, .. }));
+	assert_eq!(rig.bridge.demand().await, (2, HD));
+	rig.bridge.status(2, HD).await;
+	rig.bridge.config(2, 1, LEVEL).await;
+	rig.bridge.idr(2, 1, 0xbb).await;
+	assert_eq!(browser.marker(true).await, 0xbb);
+
+	// Switch back to preview. A late HD keyframe with a far-future timestamp
+	// would suppress the next real HD group after a stop.
+	let live = rig.tick(&mut status).await;
+	assert_eq!(video_state(&live, 0), "ok");
+	browser.update(&rig, live, false).await;
+	rig.bridge.switched(2, SD).await;
+	rig.bridge.frame = 10_000;
+	rig.bridge.idr(2, 1, 0xdd).await;
+	rig.bridge.frame = 5;
+	rig.bridge.status(2, SD).await;
+	rig.bridge.config(2, 0, LEVEL).await;
+	rig.bridge.idr(2, 0, 0xcc).await;
+	assert_eq!(browser.marker(false).await, 0xcc);
+	let preview = rig.tick(&mut status).await;
+	browser.update(&rig, preview, true).await;
+	rig.bridge.switched(2, HD).await;
+	rig.bridge.status(2, HD).await;
+	rig.bridge.idr(2, 1, 0xee).await;
+	assert_eq!(browser.marker(true).await, 0xee);
+	drop(browser);
+	assert!(soon("browser exit", peer.wait()).await.unwrap().success());
+}
+
+#[tokio::test]
+async fn control_readers_share_a_fleet_limit_and_departures_free_slots() {
+	let mut rig = start(&[("car1", "car"), ("car2", "car")]).await;
+	let _status = rig.status().await;
+	let mut pilot = Driver::new(&rig.viewers, "car1/pilot");
+	pilot.throttle(1.);
+	assert_eq!(rig.sim.command().await["agent"], "car1");
+	let mut others: Vec<_> = (0..63)
+		.map(|i| Driver::new(&rig.viewers, &format!("car1/v{i}")))
+		.collect();
+	soon("all control slots occupied", async {
+		for driver in &mut others {
+			while !driver.demand.wanted_changed().await.unwrap() {}
+		}
+	})
+	.await;
+	let mut next = Driver::new(&rig.viewers, "car2/next");
+	for _ in 0..4 {
+		for driver in &mut others {
+			driver.throttle(-1.);
+		}
+		tokio::task::yield_now().await;
+	}
+	assert!(!next.demand.wanted());
+	drop(pilot);
+	assert_eq!(rig.sim.command().await, json!({"type":"release","agent":"car1"}));
+	soon("a reader admitted from the wait list", async {
+		while !next.demand.wanted_changed().await.unwrap() {}
+	})
+	.await;
 }

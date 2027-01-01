@@ -31,6 +31,5 @@ Implementation guidance:
 
 ## Related
 
-- [Harden Fleet video admission, failure recovery, and teleop](/quest/m2/fleet-video-admission-and-teleop.md) - worker-side `Admission` consumer
 - [Bump shared/gpu-bridge to moq-video 0.23 and audit unsafe Vulkan slots](/quest/m2/bump-moq-video-023.md) - separate upstream `moq-video` 0.23 `unsafe` Slot bump
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - deletes frozen CARLA v1 shim and merges `shared/gpu-bridge` into root workspace later

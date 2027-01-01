@@ -136,6 +136,7 @@ check-rs:
     cargo fmt --check
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
+    if [[ "$(uname -s)" == Linux ]]; then cargo test --workspace --features openh264 --test worker -- --ignored --exact browser_admission; fi
     just gpu-bridge-check
     just fleet-bridge-check
 

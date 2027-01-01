@@ -27,6 +27,9 @@ use crate::video::{Catalog, Video};
 /// Give a failed stream this long before opening it again.
 const REOPEN: Duration = Duration::from_secs(1);
 
+/// Four simultaneous control readers per agent in a full fleet, shared across agents.
+const MAX_VIEWERS: usize = 64;
+
 pub struct Options {
 	pub sim_socket: PathBuf,
 	pub bridge_socket: PathBuf,
@@ -48,7 +51,9 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	sim.send(Command::Park { active: false });
 	let first = sim.next().await?;
 
-	let (events, mut inputs) = mpsc::channel(1);
+	// One FIFO preserves command/Left order. Budget a command and a departure per
+	// reader, then backpressure senders in FIFO order even under a command flood.
+	let (events, mut inputs) = mpsc::channel(MAX_VIEWERS * 2);
 	let followers = Followers {
 		kinds: Arc::new(
 			first
@@ -62,7 +67,9 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	let mut worker = Worker::new(options, publish, sim, bridge, first)?;
 	worker.demand()?;
 
-	let follower = ViewerFollower::default();
+	let follower = ViewerFollower {
+		max_viewers: Some(MAX_VIEWERS),
+	};
 	let follower = follower.run(&viewers, followers);
 	tokio::pin!(follower);
 	let mut deadline = clock::now().saturating_add(HEARTBEAT);
@@ -70,7 +77,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 		tokio::select! {
 			pose = worker.sim.next() => worker.pose(pose?)?,
 			event = worker.bridge.next() => worker.video(event?)?,
-			changed = worker.watch.changed(worker.awake) => {
+			changed = changed(&mut worker.gate, worker.awake, &mut worker.status_demand, &mut worker.cameras) => {
 				changed?;
 				worker.demand()?;
 			}
@@ -84,34 +91,25 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	}
 }
 
-/// Wakes the loop whenever any track gains or loses its audience.
-struct Watch {
-	gate: DemandGate,
-	demands: Vec<track::Demand>,
-}
-
-impl Watch {
-	fn new(demands: Vec<track::Demand>) -> Self {
-		Self {
-			gate: DemandGate::new(demands.clone()),
-			demands,
-		}
+/// Park on the shared gate. While awake, poll the handles already used to sample demand.
+async fn changed(
+	gate: &mut DemandGate,
+	awake: bool,
+	status: &mut track::Demand,
+	cameras: &mut [Camera],
+) -> Result<(), moq_net::Error> {
+	if !awake {
+		return gate.wait().await;
 	}
-
-	async fn changed(&mut self, awake: bool) -> Result<(), moq_net::Error> {
-		if !awake {
-			return self.gate.wait().await;
-		}
-		kio::wait(|waiter| {
-			for demand in &mut self.demands {
-				if let Poll::Ready(changed) = demand.poll_wanted_changed(waiter) {
-					return Poll::Ready(changed.map(|_| ()));
-				}
+	kio::wait(|waiter| {
+		for demand in std::iter::once(&mut *status).chain(cameras.iter_mut().flat_map(|camera| &mut camera.demands)) {
+			if let Poll::Ready(changed) = demand.poll_wanted_changed(waiter) {
+				return Poll::Ready(changed.map(|_| ()));
 			}
-			Poll::Pending
-		})
-		.await
-	}
+		}
+		Poll::Pending
+	})
+	.await
 }
 
 struct Agent {
@@ -159,7 +157,7 @@ impl Camera {
 struct Worker {
 	sim: Sim,
 	bridge: Bridge,
-	watch: Watch,
+	gate: DemandGate,
 	agents: Vec<Agent>,
 	cameras: Vec<Camera>,
 	/// Cameras per agent.
@@ -228,7 +226,7 @@ impl Worker {
 		let mut worker = Self {
 			sim,
 			bridge,
-			watch: Watch::new(demands),
+			gate: DemandGate::new(demands),
 			timestamp_us: first.timestamp_us,
 			agents: first
 				.agents
@@ -361,8 +359,15 @@ impl Worker {
 				return camera.video.stop(granted);
 			}
 			Event::Frame(frame) => {
-				// Encoded before the bridge heard that everyone left.
-				if camera.admission.requested() == 0 {
+				// A previous grant may outlive demand. Drop stragglers before they can
+				// anchor a fresh timebase, but let HD's fallback start at its first SD IDR.
+				let requested = camera.admission.requested();
+				let wanted = match usize::from(frame.rendition) {
+					SD => requested != 0,
+					HD => requested & (1 << HD) != 0,
+					other => bail!("the bridge named rendition {other}"),
+				};
+				if !wanted {
 					return Ok(());
 				}
 				return camera.video.publish(frame);

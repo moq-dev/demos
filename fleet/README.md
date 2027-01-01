@@ -270,6 +270,12 @@ worker opens one encoder per rendition there to learn the exact catalog entries,
 the bridge encodes nothing until a viewer picks a track. A camera whose first IDR does
 not match its entry is reported as `unavailable` rather than published.
 
+A focused viewer plays SD during `sd_fallback` and keeps an HD subscription open so the
+worker can retry HD. An `unavailable` camera keeps its subscribers too. A failed stream
+reopens after a second while wanted. A failed simulator capture exits for the supervisor
+to restart. The worker reads up to 64 control publications across the fleet. Additional
+publications wait for a free slot. This limit does not apply to video viewers.
+
 The worker numbers the commands it sends the simulator itself, and `fleet/status`
 translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent_ms`.
 `capacity.hd_max` and `capacity.sd_max` are `null` because the bridge reports what it
