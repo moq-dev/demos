@@ -1,5 +1,5 @@
 {
 	"extends": "../../tsconfig.json",
-	"compilerOptions": { "types": ["bun"] },
+	"compilerOptions": { "types": ["bun"], "allowImportingTsExtensions": true },
 	"include": ["verify.test.ts"]
 }

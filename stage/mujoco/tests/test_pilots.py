@@ -77,7 +77,7 @@ async def settle():
 
 def rover():
     lease = Lease()
-    return lease, SimpleNamespace(leases={"rover": lease})
+    return lease, SimpleNamespace(leases={"rover": lease}, wake=asyncio.Event())
 
 
 def test_failed_group_keeps_the_pilot():
@@ -145,6 +145,72 @@ def test_copied_pilot_path_cannot_take_or_release_the_lease():
         assert lease.last.motion.linear == 0.3
         successor.groups.put_nowait(None)
         available.put_nowait(MoqError("shutdown"))
+        await task
+
+    asyncio.run(run())
+
+
+def test_follow_retries_back_off_and_reset(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    async def run():
+        _, publisher = rover()
+        following = MagicMock()
+        following.__aenter__.return_value = following
+        following.available = AsyncMock(side_effect=[MoqError()] * 9 + [None, MoqError(), MoqError()])
+        sys.modules["moq"].is_shutdown.side_effect = [False] * 10 + [True]
+        pause = AsyncMock()
+        monkeypatch.setattr(asyncio, "sleep", pause)
+        await follow(SimpleNamespace(follow=lambda _: following), publisher, "path", "rover", "alice")
+        assert [call.args[0] for call in pause.await_args_list] == [0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 2, 2, 2, 0.05]
+
+    asyncio.run(run())
+
+
+def test_discovery_reclaims_finished_slots_and_paths(monkeypatch):
+    from moq_stage_mujoco import __main__ as worker
+
+    class Present:
+        def __init__(self, pilot):
+            self.announce = SimpleNamespace(prefix=f"viewer/stage/bay/rover/{pilot}")
+
+    class Absent(Present):
+        pass
+
+    async def run():
+        _, publisher = rover()
+        events = Track()
+        starts = []
+        done = asyncio.Event()
+
+        async def watch(client, publisher, path, agent, pilot):
+            starts.append(pilot)
+            if len(starts) == 1:
+                await done.wait()
+            else:
+                await asyncio.Future()
+
+        monkeypatch.setattr(worker, "follow", watch)
+        monkeypatch.setattr(worker, "MAX_PILOTS", 2)
+        sys.modules["moq"].AnnounceEventPresent = Present
+        sys.modules["moq"].AnnounceEventAbsent = Absent
+        task = asyncio.create_task(worker.discover(SimpleNamespace(announced=lambda _: events), publisher, "bay"))
+        for name in ("alice", "alice", "bob", "other"):
+            events.groups.put_nowait(Present(name))
+        await settle()
+        assert starts == ["alice", "bob"]
+        done.set()
+        await settle()
+        assert starts == ["alice", "bob", "other"]
+        events.groups.put_nowait(Absent("other"))
+        events.groups.put_nowait(Present("alice"))
+        await settle()
+        assert starts == ["alice", "bob", "other", "alice"]
+        events.groups.put_nowait(Absent("alice"))
+        events.groups.put_nowait(Present("alice"))
+        await settle()
+        assert starts[-2:] == ["alice", "alice"]
+        events.groups.put_nowait(None)
         await task
 
     asyncio.run(run())

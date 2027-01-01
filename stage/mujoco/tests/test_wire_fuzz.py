@@ -129,3 +129,11 @@ def test_deltas_never_drift(steps: list[tuple[float, float, float, bool]]) -> No
         # Allow what packing itself loses.
         assert math.dist(pose.pos, held.pos) <= 0.0005 + 1e-8
         assert math.degrees(rotation_angle(pose.quat, held.quat)) <= 0.05 + 0.006
+
+
+@pytest.mark.parametrize("scale", [1e200, 1e-200, 2.0**-1074, float.fromhex("0x1.fffffffffffffp+1023")])
+def test_extreme_quaternions(scale: float) -> None:
+    pose = Transform(quat=(scale, -scale, scale, -scale))
+    assert pose.quat == (0.5, -0.5, 0.5, -0.5)
+    frame = StateFrame(1, 0, (EntityPose(1, pose),), (), True)
+    assert decode_state(encode_state(frame)).entities[0].transform.quat == pose.quat

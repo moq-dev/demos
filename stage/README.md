@@ -181,11 +181,11 @@ Each [command](fixtures/control.json) has `type`, `sequence` (increasing positiv
 JSON safe integer per publication) and `timestamps`, exactly
 one entry like `[{"label":"sent","ts":1250000}]`. Use the viewer's monotonic
 clock in microseconds (nonnegative JSON safe integer). Reject extra entries,
-fields or other labels before echoing the timestamp.
+fields, duplicate JSON keys or other labels before echoing the timestamp.
 
 | Type | Additional fields and effect |
 | --- | --- |
-| `ik_target` | Numeric `x,y,z` in stage metres and `gripper` from 0 (open) to 1 (closed). Clamp to the safe workspace and report `workspaceClamped`. |
+| `ik_target` | Numeric `x,y,z` in stage metres and numeric `gripper` clamped to 0 (open) through 1 (closed). Clamp to the safe workspace and report `workspaceClamped`. |
 | `drive` | Numeric `linear` (forward positive) and `angular` (positive about +Y). Clamp normalized axes to [−1,1]. |
 | `estop` | Hold zero motion and set `estopped`. Ignore movement while stopped. |
 | `reset_estop` | Clear the stop. Require fresh movement input. |
@@ -208,7 +208,10 @@ fields or other labels before echoing the timestamp.
 - Release immediately when the owning publication closes. There is no release
   message. On release or expiry, clear the stop, pending input and pilot fields,
   return smoothly to autonomy and prevent unchanged heartbeats from reclaiming
-  an idle lease.
+  an idle lease. Motion during an emergency stop feeds the watchdog but leaves the
+  idle deadline unchanged. After idle expiry, neither the repeated stop nor the
+  last ignored motion can reclaim the lease. A changed motion can claim a fresh
+  lease with the stop cleared.
 
 ## Demand
 
@@ -238,11 +241,18 @@ and Bob's drive and stop, before his reset and respawn.
 `just stage-differential`, also part of `just ci`, generates valid and hostile
 frames and requires the Rust, Python and TypeScript codecs to write the same bytes,
 read the same poses and reject the same messages. It also requires both producers
-to send the same deltas. Search further with `just fuzz-wire 20000 7`, giving the
+to send the same deltas. Shared control traces compare sanitized commands, lease
+handbacks and status echoes with the web schema and a TypeScript reference model.
+Search further with `just fuzz-wire 20000 7`, giving the
 cases per property and the seed.
 
+Run `just stage-mujoco-test` to include the native workcell and MoQ demand
+tests. It installs the worker dependencies in an isolated environment.
+
 To match to the last bit, normalize once in float64 as `q / sqrt(x*x + y*y + z*z + w*w)`,
-adding left to right. Library helpers such as `Math.hypot` round differently.
+adding left to right. For a nonzero finite quaternion whose squared length
+rounds to zero or infinity, first scale all components by `2^768` or `2^-768`,
+respectively. Library helpers such as `Math.hypot` round differently.
 
 ## Run it
 
