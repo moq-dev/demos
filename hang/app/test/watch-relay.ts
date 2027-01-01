@@ -73,7 +73,10 @@ export async function watchRelay(env: Room.Relay) {
 	const viewer = await connect(new URL(".", grant.relay).href.replace(/\/$/, ""), grant.token);
 	const listing = viewer.announced();
 	assert.equal((await listing.next())?.prefix, `a/${path}`);
-	assert.equal(viewer.auth.grant.peek()?.publish.size, 0);
+	// The grant arrives on its own stream, so it can land after the first announcement.
+	let allowed = viewer.auth.grant.peek();
+	while (!allowed) allowed = await viewer.auth.grant.changed();
+	assert.equal(allowed.publish.size, 0);
 	assert.equal(await read(viewer, `a/${path}`), 1);
 	await assert.rejects(read(viewer, `ab/${path}`), { code: Moq.StreamCode.Unauthorized });
 
