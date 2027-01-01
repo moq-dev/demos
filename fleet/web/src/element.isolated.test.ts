@@ -135,7 +135,13 @@ test("the map stays a named region of agent buttons in every status state", asyn
 		expect(map.getAttribute("aria-label")).toBe("Fleet agents");
 		expect(map.getAttribute("role")).toBeNull();
 		const cards = [...find(".agent-list").children];
-		expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(labels);
+		// The icon says the kind. A label on the button would hide the state and speed it shows.
+		expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(labels.map(() => null));
+		const named = (card: Element) =>
+			[card.querySelector('[role="img"]')?.getAttribute("aria-label"), card.querySelector("bdi")?.textContent].join(
+				" ",
+			);
+		expect(cards.map(named)).toEqual(labels);
 		for (const card of cards) {
 			expect(card.localName).toBe("button");
 			expect(card.getAttribute("type")).toBe("button");
