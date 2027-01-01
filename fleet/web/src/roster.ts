@@ -80,12 +80,17 @@ export class MapView {
 					if (compact) show(false);
 					else controller.focusCanvas();
 				};
-				target.onmouseenter = () => {
+				target.onpointerenter = (event) => {
+					// A compatibility mouseenter during a tap could move the target before click.
+					if (event.pointerType !== "mouse") return;
 					target.title = item.title;
 					// The compact map covers the camera. Don't consume a preview stream behind it.
 					if (!compact) controller.setHovered(id);
 				};
-				if (!compact) target.onmouseleave = () => controller.setHovered(undefined);
+				if (!compact)
+					target.onpointerleave = (event) => {
+						if (event.pointerType === "mouse") controller.setHovered(undefined);
+					};
 			}
 			list.append(button);
 			yard.element.append(marker);
@@ -124,7 +129,10 @@ export class MapView {
 			const selected = inner.get(filter);
 			let pilots = 0;
 			// Bound DOM work for custom fleets without restricting the headless controller.
-			for (const agent of agents.slice(0, 64)) {
+			for (const [index, agent] of agents.entries()) {
+				const state = displayedLease(inner, controller, agent);
+				if (state !== "autonomous") pilots++;
+				if (index >= 64) continue;
 				const { id, kind, pose } = agent;
 				live.add(id);
 				// Retain buttons across snapshots, including between pointerdown and click.
@@ -139,8 +147,6 @@ export class MapView {
 					entries.set(id, item);
 				}
 				const { button, marker, pill, badge, metric, camera } = item;
-				const state = displayedLease(inner, controller, agent);
-				if (state !== "autonomous") pilots++;
 				const label = pilotLabel[state];
 				const speed = measurement(pose.speed, "m/s");
 				const altitude = measurement(pose.y, "m");

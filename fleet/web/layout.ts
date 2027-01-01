@@ -269,14 +269,16 @@ try {
 
 					await pill.press("Escape");
 					await panel.waitFor({ state: "detached" });
-					if (touch && compact) {
-						await page.locator(".map-toggle").click();
+					if (touch) {
+						if (compact) await page.locator(".map-toggle").click();
+						else await page.locator(".yard").scrollIntoViewIfNeeded();
 						const edge = page.locator(".marker").nth(3);
 						const box = await edge.boundingBox();
 						assert(box);
 						// A tap just outside the silhouette still selects the closest centre.
-						await page.touchscreen.tap(box.x + box.width / 2 + 17, box.y + box.height / 2);
-						await page.locator(".yard").waitFor({ state: "hidden" });
+						if (compact) await page.touchscreen.tap(box.x + box.width / 2 + 17, box.y + box.height / 2);
+						else await edge.tap();
+						if (compact) await page.locator(".yard").waitFor({ state: "hidden" });
 						assert.equal(await page.locator(".identity").textContent(), await edge.getAttribute("data-marker"));
 					}
 				}

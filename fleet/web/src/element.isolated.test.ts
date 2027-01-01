@@ -376,16 +376,16 @@ test("hovering previews another agent, but never while piloting", async () => {
 	await settle();
 	const second = el.shadowRoot?.querySelectorAll(".agent")[1];
 	const hud = find(".fleet-hud");
-	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	second?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
 	await settle();
 	expect(hud.textContent).toContain("SD");
 	expect(hud.textContent).toContain("No video");
-	second?.dispatchEvent(new MouseEvent("mouseleave"));
+	second?.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
 	await settle();
 	expect(hud.textContent).toContain("HD");
 
 	press("keydown", "KeyW");
-	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	second?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
 	await settle();
 	expect(hud.textContent).toContain("HD");
 	expect(hud.textContent).not.toContain("No video");
@@ -485,12 +485,12 @@ test("video waits for status, keeps demand during failure and drops the HD hold 
 	expect(find(".fleet-hud").textContent).toContain("SD fallback");
 	expect(first.hd.peek()).toBe(true);
 	const other = el.shadowRoot?.querySelectorAll(".agent")[1];
-	other?.dispatchEvent(new MouseEvent("mouseenter"));
+	other?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
 	await settle();
 	expect(first.hd.peek()).toBe(false);
 	expect(second.catalog.peek()).toBe(true);
 	expect(second.hd.peek()).toBe(false);
-	// Disconnect removes the hovered card without a mouseleave. Resume the focused camera.
+	// Disconnect removes the hovered card without a pointerleave. Resume the focused camera.
 	el.status = "fleet/other-status";
 	await settle();
 	expect(second.catalog.peek()).toBe(false);
@@ -568,7 +568,7 @@ test("map focus, filter and keycaps follow the vehicle kind", async () => {
 		["drone", "Altitude"],
 	]) {
 		const marker = find(`[data-marker="${kind}-1"]`);
-		marker.dispatchEvent(new MouseEvent("mouseenter"));
+		marker.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
 		await settle();
 		expect(find(".identity .icon").dataset.icon).toBe(kind);
 		expect(find(".hints").textContent).toContain(hint);
@@ -649,10 +649,12 @@ test("worker names are independent of kind and only the DOM has a roster budget"
 		agent("car1"),
 		{ ...agent("bot1"), kind: "robot" as const },
 		{ ...agent("fly1"), kind: "drone" as const },
-		...Array.from({ length: 63 }, (_, i) => agent(`custom ${i}`)),
+		...Array.from({ length: 62 }, (_, i) => agent(`custom ${i}`)),
+		agent("last", { driver_id: "visitor" }),
 	];
 	await publish(...agents);
 	expect(headless.status.peek()?.agents).toEqual(agents);
+	expect(find(".count").textContent).toBe("1 live pilot");
 	expect(el.shadowRoot?.querySelectorAll(".marker")).toHaveLength(64);
 	find('[data-agent="bot1"]').click();
 	await settle();
@@ -671,7 +673,7 @@ test("compact map hover leaves camera demand alone, clicking selects, and malfor
 	await settle();
 	find(".map-toggle").click();
 	const marker = find('[data-marker="car2"]');
-	marker.dispatchEvent(new MouseEvent("mouseenter"));
+	marker.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
 	await settle();
 	expect(marker.title).toContain("3.0 m/s");
 	expect(find(".identity").textContent).toBe("car1");
