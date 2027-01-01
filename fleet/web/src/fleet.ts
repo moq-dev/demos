@@ -6,6 +6,27 @@ import * as Watch from "@moq/watch";
 import { FleetControl } from "./controls.ts";
 import { type FleetStatus, FleetStatusSchema } from "./schemas.ts";
 
+// Mirror the worker's single-component route check. Names are independent of kind.
+function segment(name: string) {
+	if (name.length > 255) return false;
+	try {
+		return Moq.Path.parts(Moq.Path.from(name)).length === 1;
+	} catch {
+		return false;
+	}
+}
+
+const viewerStatus = FleetStatusSchema.refine(
+	({ agents }) =>
+		new Set(agents.map((agent) => agent.id)).size === agents.length &&
+		agents.every(
+			({ id, cameras, lease }) =>
+				segment(id) &&
+				cameras.every((camera) => segment(camera.id)) &&
+				(lease.mode === "piloted") === (lease.driver_id !== null),
+		),
+);
+
 export const DEFAULT_STATUS = Moq.Path.from("fleet/status");
 export const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/fleet");
 
@@ -35,6 +56,7 @@ export class FleetController {
 	readonly #target = new Moq.Signals.Derived([this.rendition], (rendition) => ({ name: rendition }));
 	readonly #canvas = new Moq.Signals.Signal<HTMLCanvasElement | undefined>(undefined);
 	#controlAgent?: string;
+	#controlKind?: string;
 
 	constructor(props: FleetControllerProps) {
 		this.#connection = props.connection;
@@ -149,7 +171,7 @@ export class FleetController {
 				this.message.set("Fleet offline");
 				return;
 			}
-			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: FleetStatusSchema });
+			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: viewerStatus });
 			session.cleanup(() => {
 				snapshots.close();
 				this.status.set(undefined);
@@ -167,7 +189,12 @@ export class FleetController {
 						this.#display();
 					}
 				} catch {
-					if (!session.abort.aborted) this.message.set("Invalid fleet status");
+					if (!session.abort.aborted) {
+						this.status.set(undefined);
+						this.hovered.set(undefined);
+						this.#display();
+						this.message.set("Invalid fleet status");
+					}
 				}
 			});
 		});
@@ -183,7 +210,7 @@ export class FleetController {
 			return;
 		}
 		const current = this.control.peek();
-		if (current && this.#controlAgent === agent.id) return;
+		if (current && this.#controlAgent === agent.id && this.#controlKind === agent.kind) return;
 		if (current) {
 			current.close();
 			this.control.set(undefined);
@@ -196,6 +223,7 @@ export class FleetController {
 			kind: new Moq.Signals.Signal(agent.kind),
 		});
 		this.#controlAgent = agent.id;
+		this.#controlKind = agent.kind;
 		this.control.set(control);
 		this.#updateLease();
 	}

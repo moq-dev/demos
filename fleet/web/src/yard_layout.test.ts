@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 
-test("the viewer and simulator share the exact same yard", async () => {
-	const layout = (path: string) => Bun.file(new URL(path, import.meta.url)).bytes();
-	expect(await layout("./yard_layout.json")).toEqual(await layout("../../sim/yard_layout.json"));
-});
+for (const file of ["yard_layout.json", "yard_aerial.json", "yard_aerial.webp"]) {
+	test(`the viewer and simulator share the exact same ${file}`, async () => {
+		const bytes = (path: string) => Bun.file(new URL(path, import.meta.url)).bytes();
+		expect(await bytes(`./${file}`)).toEqual(await bytes(`../../sim/${file}`));
+	});
+}

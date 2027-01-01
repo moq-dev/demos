@@ -25,7 +25,3 @@ Implementation guidance:
 
 Verification when executing:
 - Run `just ci`, `just check-pack-consumer`, and `bun shared/release.ts --dry-run`.
-
-## Related
-
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - will consume `yard_layout.json` in `fleet/web/src/`

@@ -25,6 +25,11 @@ await withBrowser(async (browser, site, relay) => {
 		try {
 			await select(pilot, id, true);
 			await plays(pilot);
+			assert.equal(await pilot.locator("[data-marker]").count(), status.agents.length);
+			await pilot
+				.locator(".latency")
+				.filter({ hasText: /video latency \d+ ms/ })
+				.waitFor();
 			await pilot
 				.locator(".network-pill")
 				.filter({ hasText: /QUIC|QMux/ })

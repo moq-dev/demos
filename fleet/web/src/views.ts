@@ -3,7 +3,10 @@ import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
-import { type FleetAgent, leaseState } from "./schemas.ts";
+import { Hints } from "./hints.ts";
+import { icon } from "./icons.ts";
+import { displayedLease, measurement, pilotTag, update, video } from "./presence.ts";
+import { type AgentKind, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
 
 function gamepads(): readonly (Gamepad | null)[] {
@@ -17,58 +20,16 @@ function gamepads(): readonly (Gamepad | null)[] {
 
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
 
-/** A delayed echo of a local release belongs only to the focused agent. */
-function displayedLease(effect: Moq.Signals.Effect, controller: FleetController, agent: FleetAgent) {
-	const publisher = agent.id === effect.get(controller.focused) ? effect.get(controller.control)?.publisher : undefined;
-	const state = leaseState(agent, publisher && effect.get(publisher.viewer));
-	if (state === "spectator" && publisher && !publisher.isSpectator(agent.lease.driver_id ?? undefined))
-		return "autonomous";
-	return state;
-}
+const labels = { car: "Delivery truck", robot: "Warehouse AMR", drone: "Quadcopter" };
 
-export class MapView {
-	readonly element: HTMLElement;
-	readonly #cards = new Map<string, { button: HTMLButtonElement; state: HTMLElement }>();
-	constructor(controller: FleetController, onSelect: (id: string) => void) {
-		this.element = create("section", {
-			className: "fleet-map",
-			attributes: { "aria-label": "Fleet agents" },
-		});
-		const effect = new Moq.Signals.Effect();
-		effect.run((inner) => {
-			const status = inner.get(controller.status);
-			const live = new Set<string>();
-			for (const agent of status?.agents ?? []) {
-				live.add(agent.id);
-				let card = this.#cards.get(agent.id);
-				if (!card) {
-					// Snapshots only update text, since replacing an element mid-click loses the click.
-					const label = `${agent.kind} ${agent.id}`;
-					const state = create("small");
-					const button = create("button", { type: "button", attributes: { "aria-label": label } }, label, state);
-					button.addEventListener("click", () => onSelect(agent.id));
-					button.addEventListener("mouseenter", () => controller.setHovered(agent.id));
-					button.addEventListener("mouseleave", () => controller.setHovered(undefined));
-					card = { button, state };
-					this.#cards.set(agent.id, card);
-					this.element.append(button);
-				}
-				const state = displayedLease(inner, controller, agent);
-				card.button.className = `agent agent--${agent.kind} agent--${state}`;
-				card.state.textContent = `${state} · ${agent.pose.speed.toFixed(1)} m/s`;
-			}
-			for (const [id, card] of this.#cards)
-				if (!live.has(id)) {
-					card.button.remove();
-					this.#cards.delete(id);
-				}
-		});
-		(this.element as HTMLElement & { dispose?: () => void }).dispose = () => effect.close();
-	}
-}
 export class PovView {
 	readonly element: HTMLElement;
-	constructor(controller: FleetController, connection: BorrowedConnection) {
+	constructor(
+		effect: Moq.Signals.Effect,
+		controller: FleetController,
+		connection: BorrowedConnection,
+		toggle: HTMLButtonElement,
+	) {
 		this.element = create("section", { className: "fleet-pov" });
 		const canvas = create("canvas", {
 			width: 1280,
@@ -78,15 +39,61 @@ export class PovView {
 		});
 		this.element.append(canvas);
 		controller.setCanvas(canvas);
-		const hud = create("output", { className: "fleet-hud" });
+		const id = create("bdi");
+		const identity = create("strong", { className: "identity" });
+		const label = create("span", { className: "vehicle" });
+		const statusPill = create("span", { className: "status" });
+		const warning = create("span", { className: "warning" });
+		const header = create("div", { className: "identity-line" }, identity, label, statusPill, warning);
+		const quality = create("span", { className: "rendition" });
+		const speed = create("span", { className: "speed" });
+		const altitude = create("span", { className: "altitude" });
+		const latencyChip = create("span", { className: "latency" });
+		const rtt = create("span", { className: "fleet-control-rtt" });
+		const telemetry = create(
+			"div",
+			{ className: "telemetry" },
+			speed,
+			altitude,
+			create("span", {}, icon("signal"), quality),
+			latencyChip,
+			rtt,
+		);
+		const hud = create("div", { className: "fleet-hud" }, header, telemetry);
+		const jump = create("button", { type: "button", className: "jump" });
+		const tag = create("strong");
+		const banner = create("div", { className: "spectating" }, icon("pilot"), tag, jump);
+		const hints = new Hints();
+		const freeAgent = () => {
+			const agents = controller.status.peek()?.agents ?? [];
+			const current = agents.find((agent) => agent.id === controller.displayed.peek());
+			return agents.find(
+				(agent) =>
+					agent.kind === current?.kind &&
+					agent.id !== current.id &&
+					leaseState(agent) === "autonomous" &&
+					video(agent) !== "unavailable",
+			);
+		};
+		jump.onclick = () => {
+			const free = freeAgent();
+			if (!free) return;
+			controller.setFocused(free.id);
+			controller.focusCanvas();
+		};
 		const controls = create("div", { className: "fleet-actions" });
 		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
-		const effect = new Moq.Signals.Effect();
+
 		for (const [label, action] of [
 			["Respawn", () => controller.respawn()],
 			["Release", () => controller.release()],
 		] as const) {
-			const button = create("button", { type: "button", textContent: label });
+			const button = create(
+				"button",
+				{ type: "button", title: label, attributes: { "aria-label": label } },
+				icon(label),
+				create("span", { className: "action-name" }, label),
+			);
 			const act = () => {
 				touch.clear();
 				action();
@@ -121,6 +128,7 @@ export class PovView {
 					video: player.video.out.stats.peek(),
 					delay: player.sync.out.delay.peek(),
 					extra: {
+						"Yard capacity": capacity?.degraded ? "Limited" : undefined,
 						Rendition: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase(),
 						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
 						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
@@ -128,7 +136,27 @@ export class PovView {
 				};
 			},
 		});
-		this.element.append(hud, create("div", { className: "fleet-tools" }, controls, network.element), touchHost);
+		const switcher = create("div", {
+			className: "fleet-switcher",
+			attributes: { role: "group", "aria-label": "Switch agent" },
+		});
+		for (const [name, direction] of [
+			["previous", -1],
+			["next", 1],
+		] as const) {
+			const button = create("button", { type: "button", attributes: { "aria-label": `${name} agent` } }, icon(name));
+			button.onclick = () => {
+				controller.quickSwitch(direction);
+				controller.focusCanvas();
+			};
+			switcher.append(button);
+		}
+		this.element.append(
+			hud,
+			create("div", { className: "fleet-tools" }, controls, switcher, toggle, network.element),
+			touchHost,
+			create("div", { className: "guidance" }, banner, hints.element),
+		);
 		const touchButton = (label: string, value: TouchControl, group: string) => {
 			const button = create("button", {
 				type: "button",
@@ -163,11 +191,12 @@ export class PovView {
 			canDrive: () => {
 				const control = controller.control.peek();
 				const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
-				return Boolean(control && !control.isSpectator() && agent?.cameras[0]?.video_state !== "unavailable");
+				return Boolean(control && !control.isSpectator() && agent && video(agent) !== "unavailable");
 			},
 			onChange: (held) => controller.control.peek()?.setTouch(held),
 		});
 		effect.cleanup(() => touch.dispose());
+		effect.event(toggle, "click", () => touch.clear());
 		let lastViewer: string | undefined;
 		effect.run((inner) => {
 			const focused = inner.get(controller.focused);
@@ -176,12 +205,14 @@ export class PovView {
 			if (viewer === undefined && lastViewer !== undefined) touch.clear();
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
-			touchHost.dataset.kind = agent?.kind ?? "none";
-			if (control !== touchControl || control?.isSpectator() || agent?.cameras[0]?.video_state === "unavailable") {
+			if (touchHost.dataset.kind !== (agent?.kind ?? "none")) touchHost.dataset.kind = agent?.kind ?? "none";
+			touchHost.hidden = !agent || control?.isSpectator() === true || video(agent) === "unavailable";
+			if (control !== touchControl || control?.isSpectator() || !agent || video(agent) === "unavailable") {
 				touch.clear();
 				touchControl = control;
 			}
 		});
+		let kind: AgentKind | undefined;
 		effect.run((inner) => {
 			const status = inner.get(controller.status);
 			const displayed = inner.get(controller.displayed);
@@ -192,25 +223,55 @@ export class PovView {
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
 					? control?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
-			const camera = agent?.cameras[0]?.video_state;
+			const camera = agent && video(agent);
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
-			// A compact stage shows only the start, so what stops the pilot comes first.
-			hud.textContent = [
-				agent && displayedLease(inner, controller, agent) === "spectator" && "spectator",
-				camera === "unavailable" && "camera unavailable",
-				camera === "sd_fallback" && "SD fallback",
-				inner.get(controller.message),
-				rendition.toUpperCase(),
-				`video latency ${inner.get(latency)}`,
-				status?.capacity.degraded && "encoder capacity degraded",
-			]
-				.filter(Boolean)
-				.join(" · ");
-			// Keep the numeric control readout where the pill shrinks to an icon.
-			hud.append(create("span", { className: "fleet-control-rtt" }, ` · control RTT ${millis(controlMs)}`));
+			const state = agent && displayedLease(inner, controller, agent);
+			const watching = state === "spectator";
+			const focused = inner.get(controller.focused) === displayed;
+			if (kind !== agent?.kind) {
+				kind = agent?.kind;
+				identity.replaceChildren(...(kind ? [icon(kind), id] : []));
+				if (kind) update(jump, `Jump to free ${kind}`);
+			}
+			update(id, agent?.id ?? "");
+			update(label, kind ? labels[kind] : "");
+			update(
+				statusPill,
+				!agent || status?.parked
+					? inner.get(controller.message)
+					: watching
+						? "Spectating"
+						: state === "piloted"
+							? "Controlling"
+							: viewer
+								? "Claiming…"
+								: focused
+									? "Ready to drive"
+									: "Select camera",
+			);
+			if (header.dataset.state !== state) header.dataset.state = state ?? "";
+			update(warning, camera === "unavailable" ? "No video" : camera === "sd_fallback" ? "SD fallback" : "");
+			if (banner.hidden === watching) banner.hidden = !watching;
+			if (watching) {
+				update(tag, `Spectating live driver · ${pilotTag(agent?.lease.driver_id ?? "")}`);
+				jump.disabled = !freeAgent();
+			}
+			hints.update(watching ? undefined : kind, control && inner.get(control.held));
+			telemetry.hidden = !agent;
+			update(quality, rendition === "hd" ? "HD" : "SD");
+			update(speed, agent ? measurement(agent.pose.speed, "m/s") : "");
+			altitude.hidden = kind !== "drone";
+			if (kind === "drone" && agent) {
+				const value = measurement(agent.pose.y, "m");
+				if (altitude.textContent !== value) altitude.replaceChildren(icon("altitude"), value);
+			}
+			update(latencyChip, `video latency ${inner.get(latency)}`);
+			update(rtt, `control RTT ${millis(controlMs)}`);
 		});
 		effect.event(canvas, "click", () => {
-			if (!controller.focused.peek()) controller.setFocused(controller.displayed.peek());
+			// Nothing is displayed while the fleet is away. Keep the selection for when it returns.
+			const displayed = controller.displayed.peek();
+			if (displayed !== undefined) controller.setFocused(displayed);
 			canvas.focus();
 		});
 		effect.event(canvas, "keydown", (event) => {
@@ -223,33 +284,19 @@ export class PovView {
 			controller.control.peek()?.setKey(event.code, false);
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
-		const poll = () => {
-			// Another window's game may be using the same pad.
-			if (document.hasFocus() && (canvas.getRootNode() as ShadowRoot).activeElement === canvas)
-				controller.control.peek()?.setGamepads(gamepads());
-			effect.animate(poll);
-		};
-		effect.animate(poll);
-		(this.element as HTMLElement & { dispose?: () => void }).dispose = () => effect.close();
-	}
-}
-export class CompactSwitcher {
-	readonly element: HTMLElement;
-	constructor(controller: FleetController) {
-		this.element = create("div", {
-			className: "fleet-switcher",
-			attributes: { role: "group", "aria-label": "Switch agent" },
+		const aimed = new Moq.Signals.Signal(false);
+		effect.event(canvas, "focus", () => aimed.set(true));
+		effect.event(canvas, "blur", () => aimed.set(false));
+		effect.event(document, "visibilitychange", () =>
+			aimed.set(!document.hidden && (canvas.getRootNode() as ShadowRoot).activeElement === canvas),
+		);
+		effect.run((inner) => {
+			if (!inner.get(aimed)) return;
+			const poll = () => {
+				if (document.hasFocus()) controller.control.peek()?.setGamepads(gamepads());
+				inner.animate(poll);
+			};
+			inner.animate(poll);
 		});
-		const previous = create("button", { type: "button", textContent: "‹" });
-		const next = create("button", { type: "button", textContent: "›" });
-		previous.onclick = () => {
-			controller.quickSwitch(-1);
-			controller.focusCanvas();
-		};
-		next.onclick = () => {
-			controller.quickSwitch();
-			controller.focusCanvas();
-		};
-		this.element.append(previous, next);
 	}
 }

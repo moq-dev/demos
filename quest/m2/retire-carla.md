@@ -31,5 +31,4 @@ Implementation guidance:
 ## Related
 
 - [Deploy polished Fleet to nixos and release updated @moq/demo-fleet for moq.dev cutover](/quest/m2/fleet-deploy-and-cutover-release.md) - updates `nixos` and publishes `@moq/demo-fleet` `0.3.0` to unblock `moq-dev/moq.dev#455`
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - Fleet polish prerequisite before `moq.dev` cutover
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - sequenced after this quest so `gpu-bridge` cleanup needs no CARLA v1 compat framing

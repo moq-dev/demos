@@ -22,7 +22,7 @@ Implementation guidance:
   - Stop appending a late `<style>` tag inside `this.element` (`stats.ts:82`) that outranks consumer shadow stylesheets; expose base styles in `@layer` or include them ahead of demo CSS with CSS custom properties for positioning, then delete the ~60 LoC of high-specificity overrides across `boy/web/src/ui/styles/{compact,card}.css`, `fleet/web/src/style.css`, and `voice/src/stage.css`.
 - **Remove side-effect coupling & duplicate stats in consumers:**
   - Remove the hidden `latency.set(millis(controller.videoLatency()))` side effect inside `NetworkStatsHud`'s `media()` callback (`fleet/web/src/views.ts:118`, or its `#174` equivalent) so Fleet's stage HUD latency keeps updating independently of whether the stats pill is intersecting.
-  - Consolidate overlapping stats fields between `NetworkStatsHud` and Boy's `stats-panel.ts` (`boy/web/src/ui/components/{game-card,stats-panel}.ts`) and Fleet's `.fleet-hud` (coordinating with `/quest/m2/fleet-minimap-and-ui-redesign.md`).
+  - Consolidate overlapping stats fields between `NetworkStatsHud` and Boy's `stats-panel.ts` (`boy/web/src/ui/components/{game-card,stats-panel}.ts`) and Fleet's `.fleet-hud` (coordinating with PR #174).
 - Add unit tests in `shared/ui/src/stats.isolated.test.ts` and `graph.isolated.test.ts` covering `0 ms` RTT, open/close rate stability, in-place `<dd>` updates (preserving node identity), decoder counter resets, and `undefined` graph gaps.
 
 Verification when executing:
@@ -31,4 +31,3 @@ Verification when executing:
 ## Related
 
 - [Display upstream full-path publisher RTT, hop count, and broadcast stats across demos](/quest/m4/adopt-upstream-full-path-rtt.md) - will re-introduce `publisher` path RTT once `moq-dev/moq#15136` publishes
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - also edits `fleet/web/src/views.ts` and `fleet/web/src/style.css`

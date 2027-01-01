@@ -24,7 +24,6 @@ Implementation guidance:
 
 ## Related
 
-- [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - PR `#174`, waiting on `nixos` running `#170`/`#173` before merge
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - unblocked once `moq-dev/moq.dev#455` completes the swap to `@moq/demo-fleet`
 - [Fix NetworkStatsHud telemetry/DOM bugs, CSS layering, and duplicate demo stats](/quest/m2/fix-network-stats-hud.md) - optional to include in the same `@moq/demo-ui`/`@moq/demo-fleet` release if landed first
 - [Park Boy and Fleet gamepad rAF loops when idle and fix Fleet touch tap handling](/quest/m2/gate-idle-gamepad-raf-and-fleet-touch.md) - optional to include in the same `@moq/demo-fleet` release if landed first
