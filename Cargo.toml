@@ -4,7 +4,6 @@ members = [
 	"boy/rs",
 	"pointcloud/rs",
 	"shared/rs",
-	"world/rs",
 	"stage/godot/rs",
 	"fleet/worker",
 ]

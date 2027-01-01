@@ -235,24 +235,6 @@
         "vite": "^8.4.6",
       },
     },
-    "world/web": {
-      "name": "@moq/demo-world",
-      "version": "0.1.0",
-      "dependencies": {
-        "@moq/clock": "^0.22.1",
-        "@moq/demo-ui": "workspace:*",
-        "@moq/json": "^0.22.2",
-        "@moq/net": "^0.22.3",
-        "@moq/watch": "^0.22.1",
-        "zod": "^4.6.7",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.5.0",
-        "playwright": "1.65.2",
-        "typescript": "7.1.2",
-        "vite": "^8.4.6",
-      },
-    },
   },
   "packages": {
     "@ampproject/remapping": ["@ampproject/remapping@2.3.0", "", { "dependencies": { "@jridgewell/gen-mapping": "^0.3.5", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-30iZtAPgz+LTIYoeivqYo853f02jBYSd5uGnGpkFV0M3xOt9aN73erkgYAmZU43x4VfqcnLxW9Kpg3R5LC4YYw=="],
@@ -346,8 +328,6 @@
     "@moq/demo-ui": ["@moq/demo-ui@workspace:shared/ui"],
 
     "@moq/demo-voice": ["@moq/demo-voice@workspace:voice"],
-
-    "@moq/demo-world": ["@moq/demo-world@workspace:world/web"],
 
     "@moq/hang": ["@moq/hang@0.22.2", "", { "dependencies": { "@moq/clock": "^0.22.1", "@moq/json": "^0.22.2", "@moq/net": "^0.22.3", "@moq/signals": "^0.22.1", "zod": "^4.6.7" } }, "sha512-5fKvohY8bCsNK5RZyHxNPsx+Y4ompWjakLPNnoDU6M+SskWfWMusqsxl3pUQPO0HrwsC7s52wE/BmgrkBGo0/A=="],
 

@@ -9,7 +9,7 @@ if ((JOBS > 2)); then
 else
     run_job sites env JOBS=1 bun run --cwd sites build
 fi
-for pkg in boy/web carla/web world/web pointcloud/web fleet/web stage/web hang/app voice gallery; do
+for pkg in boy/web carla/web pointcloud/web fleet/web stage/web hang/app voice gallery; do
     run_job "$pkg" bun run --cwd "$pkg" build
 done
 finish_jobs
