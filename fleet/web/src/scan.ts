@@ -69,7 +69,7 @@ export function projector(scan: Scan, width: number, height: number) {
 }
 
 /** Allow one and a half video ticks of skew. A queued future sweep cannot displace a closer one. */
-export function nearest(scans: Scan[], paintedUs?: number, drawn?: Scan) {
+export function nearest(scans: Scan[], paintedUs?: number) {
 	if (paintedUs === undefined) return;
 	let best: Scan | undefined;
 	let skew = 50_000;
@@ -79,12 +79,6 @@ export function nearest(scans: Scan[], paintedUs?: number, drawn?: Scan) {
 			best = scan;
 			skew = distance;
 		}
-	}
-	// At full demand the next sweep is eleven 30 Hz ticks away. Hold a
-	// previously matched picture across that gap, never an unmatched one.
-	if (!best && drawn && scans.includes(drawn)) {
-		const age = paintedUs - Number(drawn.timestamp);
-		if (age >= 0 && age <= 400_000) return drawn;
 	}
 	return best;
 }

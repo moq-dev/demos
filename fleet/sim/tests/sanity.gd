@@ -558,10 +558,12 @@ func check_ipc(simulator: Node) -> void:
         sensors.get_partial_data(65536)
         client.get_partial_data(65536)
         check(simulator.lidar.rays - before <= 1536, "fleet ray budget exceeded")
+        if tick >= 2:
+            for item in simulator.agents:
+                if item.kind != "drone":
+                    check(simulator.sequence - item.last_scan <= 2, "missed 15 Hz sweep for " + item.id)
     var elapsed: int = simulator.bridge.call("monotonic_time_us") - start
     check(simulator.sequence == begin + 90 and elapsed < 3000000, "expected 90 ticks in under 3s, got %d in %d us" % [simulator.sequence - begin, elapsed])
-    for item in simulator.agents:
-        if item.kind != "drone": check(simulator.sequence - item.last_scan <= 11, "starved " + item.id)
 
     # A worker that vanishes while piloting must not leave anything held.
     var hold: Dictionary = commands["car-01"].duplicate()

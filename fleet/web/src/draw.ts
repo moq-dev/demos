@@ -91,7 +91,7 @@ export function overlays(effect: Effect, controller: FleetController) {
 			if (scans.length > 5) scans.shift();
 			// A scan can arrive on either side of its RGB frame.
 			frame.run((rgb) => {
-				const scan = nearest(scans, rgb.get(controller.player.renderer.out.timestamp)?.asMicros(), drawn);
+				const scan = nearest(scans, rgb.get(controller.player.renderer.out.timestamp)?.asMicros());
 				if (scan === drawn) return;
 				drawn = scan;
 				points.hidden = !scan;

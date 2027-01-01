@@ -34,6 +34,12 @@ The v1 payload is little-endian, with an 84-byte header and at most 1,536 ten-by
 
 LiDAR and video sample the same absolute `CLOCK_MONOTONIC` clock in FleetBridge. The worker shifts both through one timebase per agent and replaces the payload time with the MoQ group start. Parking resets the shared timebase while each track retains its last timestamp to reject regressions. Pose time is a separate simulation clock.
 
+The simulator alternates two sets of watched agents on successive 30 Hz ticks.
+Each tick's sweeps split the 1,536-ray budget, keeping each agent at 15 Hz under
+steady demand. The viewer projects the nearest of up to five scans within 50 ms
+of the painted RGB timestamp using that scan's camera transform. It clears the
+projection if no scan matches, including gaps due to backpressure or older simulators.
+
 ## Path and proximity
 
 Every agent advertises `overlay`. For each demanded agent the simulator interleaves one
@@ -46,7 +52,7 @@ capture time shifted onto the agent's video and LiDAR timebase.
 - `origin` is the vehicle centre and `yaw` is its heading in radians (±π with 1e-5 float tolerance).
 - `state` is `"patrol"`, `"passing"`, `"yielding"` or `"piloted"`. The `path` is empty while piloted. Otherwise it contains ten waypoints, starting with any passing targets and continuing along the lane. The origin and waypoints are world XYZ triples in metres, bounded to ±1000 per axis.
 - `proximity` contains twelve distances in [0, 12] metres clockwise from the nose, 30° apart. Each takes the nearest of three horizontal rays from the centre, offset −10°, 0° and +10°. A clear sector reads 12.
-- The payload is at most 4,096 UTF-8 bytes. The viewer checks the agent and group start, rejects non-increasing times and expires radar after 300 ms. It matches the nearest of up to five scans within 50 ms of the painted RGB timestamp and uses that scan's camera transform, never the latest status pose. It holds a matched projection for up to 400 ms of video time between sweeps (11 vehicles take 367 ms), clearing after one second without scans.
+- The payload is at most 4,096 UTF-8 bytes. The viewer checks the agent and group start, rejects non-increasing times and expires radar after 300 ms.
 
 ## GPU bridge and worker
 

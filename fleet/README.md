@@ -12,8 +12,9 @@ and nearby obstacles in both views. Each subscribed radar uses 36 horizontal ray
 update. With no radar demand, the simulator skips both the path samples and the rays.
 
 The simulator casts no LiDAR rays without subscribers.
-With subscribers it takes one sweep of 1,536 rays per physics tick across the fleet in round-robin
-order, up to 15 Hz per agent (about 2.7 Hz each when all 11 are watched).
+Watched vehicles take turns in two groups, each sweeping at 15 Hz. The vehicles
+on each physics tick split a budget of 1,536 rays. With all 11 watched, each
+sweep casts 256 or 307 rays across the same 12 elevations and full circle.
 
 | Directory | Contents |
 | --- | --- |

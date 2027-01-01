@@ -1,6 +1,6 @@
 extends RefCounted
-## One complete sweep per physics tick fleet-wide. Even at full demand there is
-## only one pose and one capture time per sweep, with no rolling distortion.
+## Split the fixed ray budget across two alternating sets of watched vehicles.
+## Each sweep has one pose and one capture time, with no rolling distortion.
 
 const COLUMNS := 128
 const ELEVATIONS := [-36, -18, -10, -6, -4, -2, -1, 0, 1, 2, 4, 8]
@@ -60,17 +60,26 @@ func _flush(agents: Array[Dictionary]) -> void:
 func tick(agents: Array[Dictionary], sequence: int, space: PhysicsDirectSpaceState3D, bridge: Object) -> void:
     # Never queue behind a partial write. A slow reader simply gets fewer sweeps.
     if not peer or not pending.is_empty() or not bridge: return
+    var watched := 0
+    for agent in agents:
+        if agent.lidar: watched += 1
+    if not watched: return
+    var batch: Array[int] = []
     for offset in agents.size():
         var index := (cursor + offset) % agents.size()
         var agent := agents[index]
         if not agent.lidar or sequence - agent.last_scan < 2: continue
+        batch.append(index)
+        if batch.size() * 2 >= watched: break
+    for index in batch:
+        var agent := agents[index]
         cursor = (index + 1) % agents.size()
         agent.last_scan = sequence
-        pending = scan(index, agent, space, bridge.call("monotonic_time_us"))
+        pending = scan(index, agent, space, bridge.call("monotonic_time_us"), batch.size())
         _flush(agents)
-        return
+        if not peer or not pending.is_empty(): return
 
-func scan(index: int, agent: Dictionary, space: PhysicsDirectSpaceState3D, timestamp: int) -> PackedByteArray:
+func scan(index: int, agent: Dictionary, space: PhysicsDirectSpaceState3D, timestamp: int, step: int) -> PackedByteArray:
     var body: CharacterBody3D = agent.body
     var origin := body.position + Vector3.UP * 0.85
     var camera: Transform3D = agent.chase
@@ -88,10 +97,12 @@ func scan(index: int, agent: Dictionary, space: PhysicsDirectSpaceState3D, times
         packet.encode_float(16 + i * 4, values[i])
     var at := 6 + HEADER
     var ray := PhysicsRayQueryParameters3D.create(origin, origin, 1, [body.get_rid()])
-    var rotation := body.basis.rotated(Vector3.UP, agent.phase * TAU / (COLUMNS * 4))
+    # Sample every elevation around the full circle. Interleave four azimuth
+    # offsets so the 3D viewer's four-sweep history fills in the gaps.
+    var rotation := body.basis.rotated(Vector3.UP, agent.phase * step * TAU / (COLUMNS * 4))
     agent.phase = (agent.phase + 1) % 4
-    for direction in directions:
-        var delta := rotation * direction * RANGE
+    for i in range(step - 1, directions.size(), step):
+        var delta := rotation * directions[i] * RANGE
         # The yard's asphalt is visual only. Clip the ray at its plane.
         var ground := delta.y < -origin.y
         ray.to = origin + (delta * (-origin.y / delta.y) if ground else delta)
