@@ -122,7 +122,7 @@ just fleet remote-smoke https://cdn.kixel.ai/demo
 ```
 
 This checks `fleet/status`, all 16 agents, camera playback, one short takeover and release. It
-does not kill a worker, park the yard, estop or respawn an agent. A failed check leaves the service
+does not kill a worker, park the yard, or respawn an agent. A failed check leaves the service
 running so an operator can inspect `journalctl` and `podman logs moq-fleet`.
 
 To roll back, stop the container unit, load the previously verified image tag, and restart the
@@ -204,7 +204,7 @@ fleet. Keep the ceiling at 2 on this host until CARLA retires, then measure agai
 ### Teleoperation
 
 `just fleet smoke` drives the real page against the real stack, and passed on both hosts for a
-car, a robot and a drone: takeover, steering, refusing a second driver, `estop`, `respawn`,
+car, a robot and a drone: takeover, steering, refusing a second driver, `respawn`,
 release, and a closed tab. It then kills the worker mid-drive, which releases the car, and leaves,
 which parks the yard until the next viewer.
 

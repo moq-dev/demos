@@ -37,7 +37,6 @@ pub struct Input {
 enum Action {
 	Control(Motion),
 	Release,
-	Estop { active: bool },
 	Respawn,
 }
 
@@ -135,9 +134,8 @@ impl Teleop {
 	}
 
 	pub fn expire(&mut self, now: Instant) -> Vec<Command> {
-		let stopped = self.lease.estopped();
 		if self.lease.expire(now) {
-			self.hand_back(stopped)
+			self.hand_back()
 		} else {
 			Vec::new()
 		}
@@ -154,9 +152,8 @@ impl Teleop {
 	pub fn apply(&mut self, event: Event, now: Instant) -> Vec<Command> {
 		match event {
 			Event::Left(viewer, reason) => {
-				let stopped = self.lease.estopped();
 				if self.lease.left(&viewer, reason) {
-					self.hand_back(stopped)
+					self.hand_back()
 				} else {
 					Vec::new()
 				}
@@ -168,14 +165,11 @@ impl Teleop {
 	fn command(&mut self, viewer: &Viewer, input: Input, now: Instant) -> Vec<Command> {
 		let command = match input.action {
 			Action::Control(motion) => LeaseCommand::Motion(motion),
-			Action::Estop { active: true } => LeaseCommand::Estop,
-			Action::Estop { active: false } => LeaseCommand::ResetEstop,
 			Action::Respawn => LeaseCommand::Respawn,
 			Action::Release => return self.release(viewer),
 		};
-		let stopped = self.lease.estopped();
 		let AcceptResult { expired, applied } = self.lease.accept(viewer, command, now);
-		let mut commands = if expired { self.hand_back(stopped) } else { Vec::new() };
+		let mut commands = if expired { self.hand_back() } else { Vec::new() };
 		if !applied {
 			return commands;
 		}
@@ -197,44 +191,24 @@ impl Teleop {
 					motion,
 				});
 			}
-			Action::Estop { active } => commands.push(Command::Estop { agent, active }),
-			Action::Respawn => {
-				// A handback already cleared the stop.
-				commands.extend(self.clear_stop(stopped && !expired));
-				commands.push(Command::Respawn { agent });
-			}
+			Action::Respawn => commands.push(Command::Respawn { agent }),
 			Action::Release => unreachable!("returned above"),
 		}
 		commands
 	}
 
 	fn release(&mut self, viewer: &Viewer) -> Vec<Command> {
-		let stopped = self.lease.estopped();
 		if self.lease.release(viewer) {
-			self.hand_back(stopped)
+			self.hand_back()
 		} else {
 			Vec::new()
 		}
 	}
 
-	fn hand_back(&mut self, stopped: bool) -> Vec<Command> {
+	fn hand_back(&mut self) -> Vec<Command> {
 		self.sent.clear();
 		self.echo = None;
-		let mut commands = self.clear_stop(stopped);
-		commands.push(Command::Release { agent: self.id.clone() });
-		commands
-	}
-
-	/// A stop never outlives its lease or a respawn. Say so rather than rely on the
-	/// simulator to infer it.
-	fn clear_stop(&self, stopped: bool) -> Vec<Command> {
-		if !stopped {
-			return Vec::new();
-		}
-		vec![Command::Estop {
-			agent: self.id.clone(),
-			active: false,
-		}]
+		vec![Command::Release { agent: self.id.clone() }]
 	}
 
 	/// Record the command a pose says was applied.
@@ -257,7 +231,6 @@ impl Teleop {
 				None => status::Mode::Autonomous,
 			},
 			driver_id,
-			estopped: self.lease.estopped(),
 			cmd_seq: self.echo.map(|(seq, _)| seq),
 			cmd_sent_ms: self.echo.map(|(_, sent_ms)| sent_ms),
 		}
@@ -305,9 +278,11 @@ mod tests {
 	fn kinds(commands: Vec<Command>) -> Vec<String> {
 		commands
 			.into_iter()
-			.map(|command| match command {
-				Command::Estop { active, .. } => format!("estop {active}"),
-				command => serde_json::to_value(command).unwrap()["type"].as_str().unwrap().into(),
+			.map(|command| {
+				serde_json::to_value(command).unwrap()["type"]
+					.as_str()
+					.unwrap()
+					.to_owned()
 			})
 			.collect()
 	}
@@ -364,7 +339,6 @@ mod tests {
 		}
 		for bad in [
 			json!({"type":"control","seq":1,"sent_ms":1,"kind":"car","throttle":1}),
-			json!({"type":"estop","seq":1,"sent_ms":1}),
 			json!({"type":"release","seq":MAX_SAFE + 1,"sent_ms":1}),
 			json!({"type":"release","seq":1,"sent_ms":MAX_SAFE + 1}),
 			json!({"type":"fly","seq":1,"sent_ms":1}),
@@ -383,7 +357,6 @@ mod tests {
 			for value in [
 				throttle(9, 0.),
 				json!({"type":"release","seq":9,"sent_ms":9}),
-				json!({"type":"estop","seq":9,"sent_ms":9,"active":true}),
 				json!({"type":"respawn","seq":9,"sent_ms":9}),
 			] {
 				assert!(send(&mut teleop, other, value, at(500)).is_empty());
@@ -420,38 +393,6 @@ mod tests {
 		assert!(send(&mut teleop, &owner, throttle(121, 1.), at(30_250)).is_empty());
 		assert_eq!(teleop.status().mode, status::Mode::Autonomous);
 		assert_eq!(send(&mut teleop, &owner, throttle(122, 0.), at(30_500)), ["control"]);
-	}
-
-	#[test]
-	fn a_stop_ends_with_reset_respawn_release_or_expiry() {
-		let owner = viewer("ann", "one");
-		let stop = json!({"type":"estop","seq":1,"sent_ms":1,"active":true});
-		for (value, expected) in [
-			(
-				json!({"type":"estop","seq":2,"sent_ms":2,"active":false}),
-				vec!["estop false"],
-			),
-			(
-				json!({"type":"respawn","seq":2,"sent_ms":2}),
-				vec!["estop false", "respawn"],
-			),
-			(
-				json!({"type":"release","seq":2,"sent_ms":2}),
-				vec!["estop false", "release"],
-			),
-		] {
-			let mut teleop = teleop();
-			assert_eq!(send(&mut teleop, &owner, stop.clone(), at(0)), ["estop true"]);
-			assert!(send(&mut teleop, &owner, throttle(1, 1.), at(1)).is_empty());
-			assert!(teleop.status().estopped);
-			assert_eq!(send(&mut teleop, &owner, value, at(2)), expected);
-			assert!(!teleop.status().estopped);
-		}
-		let mut teleop = teleop();
-		send(&mut teleop, &owner, stop, at(0));
-		assert!(teleop.expire(at(999)).is_empty());
-		assert_eq!(kinds(teleop.expire(at(1000))), ["estop false", "release"]);
-		assert!(!teleop.status().estopped);
 	}
 
 	#[test]

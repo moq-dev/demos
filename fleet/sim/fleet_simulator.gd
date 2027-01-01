@@ -342,7 +342,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], 
     agents.append({
         "id": id, "kind": kind, "body": body, "home": at, "home_rotation": body.rotation, "route": route, "route_index": 0,
         "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes,
-        "teleop": false, "estopped": false, "control": {}, "cmd_seq": null,
+        "teleop": false, "control": {}, "cmd_seq": null,
         "stuck": 0.0, "last_progress": at, "last_yaw": 0.0, "respawns": 0
     })
 
@@ -524,9 +524,6 @@ func _handle_message(message: Dictionary) -> void:
     if message_type == "respawn":
         _respawn_agent(str(message.get("agent", "")))
         return
-    if message_type == "estop":
-        _set_estop(str(message.get("agent", "")), bool(message.get("active", true)))
-        return
     if message_type == "control":
         _control_agent(message)
         return
@@ -567,14 +564,6 @@ func _release_agent(id: String) -> void:
     agent["teleop"] = false
     agent["control"] = {}
     agent["cmd_seq"] = null
-    agent["estopped"] = false
-
-func _set_estop(id: String, active: bool) -> void:
-    var agent := _find_agent(id)
-    if agent.is_empty(): return
-    agent["estopped"] = active
-    if not active:
-        agent["control"] = {}
 
 func _respawn_agent(id: String) -> void:
     var agent := _find_agent(id)
@@ -586,7 +575,6 @@ func _respawn_agent(id: String) -> void:
     agent["route_index"] = 0
     agent["stuck"] = 0.0
     agent["last_progress"] = body.position
-    agent["estopped"] = false
     # A pilot keeps the agent, which waits for their next command.
     agent["control"] = {}
     agent["respawns"] += 1
@@ -618,7 +606,6 @@ func _disconnect_safety() -> void:
         agent["teleop"] = false
         agent["control"] = {}
         agent["cmd_seq"] = null
-        agent["estopped"] = false
     _park_world()
 
 func _sync_cameras() -> void:
@@ -641,9 +628,6 @@ func _physics_process(delta: float) -> void:
 
 func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
     var body: CharacterBody3D = agent["body"]
-    if agent["estopped"]:
-        body.velocity = Vector3.ZERO
-        return
     var kind: String = agent["kind"]
     var control: Dictionary = agent["control"]
     if agent["teleop"]:
@@ -736,7 +720,7 @@ func _send_pose() -> void:
         var body: CharacterBody3D = agent["body"]
         var rotation := body.rotation
         var horizontal_speed := Vector2(body.velocity.x, body.velocity.z).length()
-        output_agents.append({"id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "estopped": agent["estopped"], "cmd_seq": agent["cmd_seq"]})
+        output_agents.append({"id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "cmd_seq": agent["cmd_seq"]})
     _send_json({"type": "pose", "seq": sequence, "timestamp_us": simulation_us, "parked": parked, "agents": output_agents})
 
 func _capture_demo_views() -> void:

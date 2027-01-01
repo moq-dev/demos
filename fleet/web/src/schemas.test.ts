@@ -16,7 +16,7 @@ const status = {
 			kind: "car",
 			cameras: [{ id: "front", video_state: "ok" }],
 			pose: { x: 0, y: 1, z: 2, yaw: 0, pitch: 0, roll: 0, speed: 3 },
-			lease: { mode: "piloted", driver_id: "alice", estopped: false, cmd_seq: 4, cmd_sent_ms: 990 },
+			lease: { mode: "piloted", driver_id: "alice", cmd_seq: 4, cmd_sent_ms: 990 },
 		},
 	],
 } as const;
@@ -31,6 +31,13 @@ test("parses fleet/status and distinguishes pilot, spectator, autonomous", () =>
 			"bob",
 		),
 	).toBe("autonomous");
+});
+test("the viewer ignores the deployed worker's extra lease flag during rollout", () => {
+	const [agent] = status.agents;
+	for (const estopped of [false, true]) {
+		const deployed = { ...agent, lease: { ...agent.lease, estopped } };
+		expect(parseFleetStatus({ ...status, agents: [deployed] })).toEqual(parseFleetStatus(status));
+	}
 });
 test("maps car, robot, and drone controls to their wire shapes", () => {
 	const stamp = { sequence: 7, sentMs: 42, sentUs: 42000 };
