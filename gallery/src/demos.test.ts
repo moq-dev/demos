@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { build } from "vite";
 import root from "../../package.json";
 import { demos, local, RELAY } from "./demos.ts";
 import { json, render } from "./render.ts";
@@ -43,5 +44,27 @@ test("/demos.json lists them for other sites", () => {
 	const list: { title: string; url: string }[] = JSON.parse(json());
 	expect(list.map(({ title }) => title)).toEqual(demos.map(({ title }) => title));
 	for (const { url } of list) expect(new URL(url).protocol).toBe("https:");
+	for (const demo of demos)
+		if (demo.kind === "link") expect(list.find(({ title }) => title === demo.title)?.url).toBe(demo.href);
 	expect(new URL(RELAY).protocol).toBe("https:");
 });
+
+test("the featured demo waits behind its own poster", () => {
+	const featured = demos.find(({ kind }) => kind === "page");
+	const index = render(RELAY).get("index.html");
+	expect(index).toMatch(new RegExp(`paused style="--poster: url\\(/posters/${featured?.slug}\\.jpg\\)"`));
+	expect(readFileSync(join(import.meta.dir, "style.css"), "utf8")).not.toContain("/posters/");
+});
+
+test("the site bundles only the demos it mounts", async () => {
+	const result = await build({ root: join(REPO, "gallery"), logLevel: "error", build: { write: false } });
+	if (!("output" in result)) throw new Error("expected one build");
+	const files = result.output.flatMap((file) => (file.type === "chunk" ? file.moduleIds : []));
+	const local = files.map((id) => relative(REPO, id)).filter((path) => !/^\0|^\.\.|node_modules/.test(path));
+	const mounted = demos.flatMap((demo) => (demo.kind === "page" ? [demo.source] : []));
+	expect([...new Set(local.map((path) => path.split("/")[0]))].sort()).toEqual(
+		["gallery", "shared", ...mounted].sort(),
+	);
+	// Stage's renderer, several times the size of everything else here.
+	expect(files.filter((id) => /node_modules\/(three|@sparkjsdev)\//.test(id))).toEqual([]);
+}, 60_000);
