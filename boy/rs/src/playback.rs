@@ -34,22 +34,21 @@ impl Track {
 /// its input never race to catch up.
 pub struct Frames {
 	interval: clock::Interval,
-	last: Option<clock::Instant>,
 }
 
 impl Frames {
 	fn new(period: Duration) -> Self {
 		let mut interval = clock::interval(period);
 		interval.set_missed_tick_behavior(clock::MissedTickBehavior::Skip);
-		Self { interval, last: None }
+		Self { interval }
 	}
 
-	/// Wait for the next frame. Returns whether frames were skipped before it,
-	/// so the caller re-anchors audio, which is stamped by sample count.
+	/// Wait for the next frame. Returns whether it is late enough that the frames
+	/// after it are skipped, so the caller re-anchors audio, which is stamped by
+	/// sample count, before this frame's samples land past the gap.
 	pub async fn tick(&mut self) -> bool {
 		let scheduled = self.interval.tick().await;
-		let last = self.last.replace(scheduled);
-		last.is_some_and(|last| scheduled.duration_since(last) > self.interval.period())
+		clock::now().saturating_duration_since(scheduled) >= self.interval.period()
 	}
 }
 
@@ -144,8 +143,17 @@ mod tests {
 		assert!(!frames.tick().await, "late, with nothing skipped yet");
 		assert!(!frames.tick().await, "back on schedule");
 		tokio::time::advance(period * 5).await;
-		assert!(!frames.tick().await, "the overdue frame runs once");
-		assert!(frames.tick().await, "the next one follows the gap");
+		assert!(frames.tick().await, "the overdue frame itself follows the gap");
 		assert!(!frames.tick().await, "and only that one");
+		assert!(!frames.tick().await, "still on schedule");
+
+		// A frame counts as missed from the moment the one after it was due.
+		let ms = Duration::from_millis(1);
+		tokio::time::advance(period * 2 - ms).await;
+		assert!(!frames.tick().await, "just short of missing one");
+		assert!(!frames.tick().await, "back on schedule");
+		tokio::time::advance(period * 2).await;
+		assert!(frames.tick().await, "exactly one missed");
+		assert!(!frames.tick().await, "back on schedule");
 	}
 }
