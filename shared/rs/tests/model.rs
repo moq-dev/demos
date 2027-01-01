@@ -10,7 +10,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use kio::clock::Instant;
-use moq_demos_common::{DemandGate, Departure, ExclusiveLease, LeaseCommand, Viewer};
+use moq_demos_common::{AcceptResult, DemandGate, Departure, ExclusiveLease, LeaseCommand, Viewer};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
@@ -102,6 +102,8 @@ fn op() -> impl Strategy<Value = Op> {
 struct Owner {
 	viewer: usize,
 	input: Input,
+	/// The newest motion ignored since the stop.
+	ignored: Option<Input>,
 	heartbeat: u64,
 	changed: u64,
 	estopped: bool,
@@ -112,7 +114,7 @@ struct Owner {
 struct Model {
 	owner: Option<Owner>,
 	/// What each idled-out viewer was still sending.
-	idled: HashMap<usize, Input>,
+	idled: HashMap<usize, Vec<Input>>,
 }
 
 impl Model {
@@ -123,7 +125,10 @@ impl Model {
 			return false;
 		}
 		if idle && !owner.replaced {
-			self.idled.insert(owner.viewer, owner.input);
+			self.idled.insert(
+				owner.viewer,
+				[Some(owner.input), owner.ignored].into_iter().flatten().collect(),
+			);
 		}
 		self.owner = None;
 		true
@@ -145,16 +150,26 @@ impl Model {
 		false
 	}
 
-	fn accept(&mut self, viewer: usize, input: Input, now: u64) -> bool {
-		self.expire(now);
+	fn idled(&self, viewer: usize, input: Input) -> bool {
+		self.idled.get(&viewer).is_some_and(|inputs| inputs.contains(&input))
+	}
+
+	fn accept(&mut self, viewer: usize, input: Input, now: u64) -> AcceptResult {
+		let expired = self.expire(now);
+		let applied = self.apply(viewer, input, now);
+		AcceptResult { expired, applied }
+	}
+
+	fn apply(&mut self, viewer: usize, input: Input, now: u64) -> bool {
 		if self.owner.is_none() {
-			if self.idled.get(&viewer) == Some(&input) {
+			if self.idled(viewer, input) {
 				return false;
 			}
 			self.idled.remove(&viewer);
 			self.owner = Some(Owner {
 				viewer,
 				input,
+				ignored: None,
 				heartbeat: now,
 				changed: now,
 				estopped: false,
@@ -165,14 +180,19 @@ impl Model {
 		if owner.viewer != viewer {
 			return false;
 		}
+		(owner.heartbeat, owner.replaced) = (now, false);
+		if owner.estopped && matches!(input, Input::Motion(_)) {
+			owner.ignored = Some(input);
+			return false;
+		}
 		if owner.input != input {
 			owner.changed = now;
 		}
-		(owner.input, owner.heartbeat, owner.replaced) = (input, now, false);
+		owner.input = input;
 		match input {
-			Input::Motion(_) => return !owner.estopped,
+			Input::Motion(_) => {}
 			Input::Estop => owner.estopped = true,
-			Input::Reset | Input::Respawn => owner.estopped = false,
+			Input::Reset | Input::Respawn => (owner.estopped, owner.ignored) = (false, None),
 		}
 		true
 	}
@@ -192,13 +212,19 @@ impl Harness {
 	}
 
 	fn accept(&mut self, viewer: usize, input: Input) -> Result<(), TestCaseError> {
-		// Expire separately so what follows is only the effect of the command.
-		self.expire()?;
-		let before = (self.lease.pilot().cloned(), self.lease.estopped());
-		let idled = self.model.idled.get(&viewer) == Some(&input);
+		let mut before = (self.lease.pilot().cloned(), self.lease.estopped());
 		let expected = self.model.accept(viewer, input, self.now);
-		let accepted = self.lease.accept(&self.viewers[viewer], input.command(), self.now());
-		prop_assert_eq!(accepted, expected);
+		let result = self.lease.accept(&self.viewers[viewer], input.command(), self.now());
+		prop_assert_eq!(result, expected);
+		if result.expired {
+			prop_assert!(before.0.is_some(), "a free lease expired");
+			before = (None, false);
+			if !result.applied {
+				self.handed_back()?;
+			}
+		}
+		let accepted = result.applied;
+		let idled = self.model.idled(viewer, input);
 		let after = (self.lease.pilot().cloned(), self.lease.estopped());
 		match &before.0 {
 			Some(owner) if *owner != self.viewers[viewer] => {
@@ -294,6 +320,8 @@ impl Wake for Woken {
 enum Watch {
 	Join(usize),
 	Leave(usize),
+	/// End a track, which ends the producer.
+	Close(usize),
 	/// Start a fresh wait on the same gate, as the next frame of a producer does.
 	Restart,
 }
@@ -302,8 +330,31 @@ fn watch() -> impl Strategy<Value = Watch> {
 	prop_oneof![
 		3 => (0..3usize).prop_map(Watch::Join),
 		4 => (0..3usize).prop_map(Watch::Leave),
+		1 => (0..3usize).prop_map(Watch::Close),
 		1 => Just(Watch::Restart),
 	]
+}
+
+/// A producer's track, or one still reserved, which can end with a reason of its own.
+enum Track {
+	Live(moq_net::track::Producer),
+	Reserved(moq_net::track::Request),
+}
+
+impl Track {
+	fn demand(&self) -> moq_net::track::Demand {
+		match self {
+			Self::Live(track) => track.demand(),
+			Self::Reserved(track) => track.demand(),
+		}
+	}
+
+	fn close(self) {
+		match self {
+			Self::Live(track) => drop(track),
+			Self::Reserved(track) => track.reject(moq_net::Error::Closed),
+		}
+	}
 }
 
 proptest! {
@@ -322,11 +373,53 @@ proptest! {
 		}
 	}
 
+	/// However a stopped pilot mixes stops and motion, the lease ends thirty seconds after the
+	/// stop, and neither of the commands it was still sending takes it back.
 	#[test]
-	fn gate_parks_exactly_while_nobody_watches(ops in prop::collection::vec(watch(), 1..60)) {
+	fn motion_while_stopped_never_extends_the_lease(
+		beats in prop::collection::vec((prop::option::of(0..3u8), 1..WATCHDOG), 1..200)
+	) {
+		let viewer = &viewers()[0];
+		let mut lease = ExclusiveLease::default();
+		let at = |ms| Instant::ZERO.saturating_add(Duration::from_millis(ms));
+		prop_assert!(lease.accept(viewer, LeaseCommand::Estop, at(0)).applied);
+		let (mut now, mut latest) = (0, None);
+		for (motion, gap) in beats.into_iter().cycle() {
+			if now + gap >= IDLE {
+				break;
+			}
+			now += gap;
+			let command = motion.map_or(LeaseCommand::Estop, LeaseCommand::Motion);
+			let result = lease.accept(viewer, command, at(now));
+			prop_assert_eq!(result, AcceptResult { expired: false, applied: motion.is_none() });
+			prop_assert!(lease.estopped());
+			latest = motion.or(latest);
+		}
+		prop_assert!(!lease.expire(at(IDLE - 1)));
+		let mut expired = true;
+		for command in [Some(LeaseCommand::Estop), latest.map(LeaseCommand::Motion)].into_iter().flatten() {
+			prop_assert_eq!(lease.accept(viewer, command, at(IDLE)), AcceptResult { expired, applied: false });
+			expired = false;
+		}
+		prop_assert_eq!(lease.pilot(), None);
+	}
+
+	#[test]
+	fn gate_matches_its_tracks(
+		reserved in prop::collection::vec(any::<bool>(), 0..4),
+		ops in prop::collection::vec(watch(), 1..60),
+	) {
 		let broadcast = moq_net::broadcast::Info::new().produce();
-		let tracks: Vec<_> = (0..3).map(|i| broadcast.create_track(format!("{i}"), None).unwrap()).collect();
-		let mut gate = DemandGate::new(tracks.iter().map(|track| track.demand()));
+		let consumer = broadcast.consume();
+		let mut tracks: Vec<_> = reserved.iter().enumerate().map(|(i, reserved)| {
+			let name = format!("{i}");
+			Some(if *reserved {
+				Track::Reserved(broadcast.reserve_track(name).unwrap())
+			} else {
+				Track::Live(broadcast.create_track(name, None).unwrap())
+			})
+		}).collect();
+		let mut gate = DemandGate::new(tracks.iter().flatten().map(|track| track.demand()));
 		let mut watchers: Vec<Vec<_>> = tracks.iter().map(|_| Vec::new()).collect();
 		let woken = Arc::new(Woken::default());
 		let waker = Waker::from(woken.clone());
@@ -337,23 +430,33 @@ proptest! {
 			let mut wait = Box::pin(gate.wait());
 			let mut parked = false;
 			loop {
-				let active: usize = watchers.iter().map(Vec::len).sum();
-				if parked && active > 0 {
-					prop_assert!(woken.0.load(Ordering::Acquire), "a join did not wake the parked gate");
+				// The first track that is closed or watched decides. With no tracks, nothing ever does.
+				let expected = tracks.iter().zip(&reserved).zip(&watchers).find_map(|((track, reserved), watchers)| match track {
+					None => Some(if *reserved { "closed" } else { "dropped" }),
+					Some(_) => (!watchers.is_empty()).then_some("watched"),
+				});
+				if parked && expected.is_some() {
+					prop_assert!(woken.0.load(Ordering::Acquire), "a join or close did not wake the parked gate");
 				}
 				woken.0.store(false, Ordering::Release);
-				match wait.as_mut().poll(&mut context) {
-					Poll::Ready(result) => {
-						prop_assert!(result.is_ok());
-						prop_assert!(active > 0, "the gate opened with nobody watching");
-					}
-					Poll::Pending => prop_assert_eq!(active, 0, "the gate parked while watched"),
-				}
-				parked = active == 0;
+				let polled = match wait.as_mut().poll(&mut context) {
+					Poll::Ready(Ok(())) => Some("watched"),
+					Poll::Ready(Err(moq_net::Error::Closed)) => Some("closed"),
+					Poll::Ready(Err(moq_net::Error::Dropped)) => Some("dropped"),
+					Poll::Ready(Err(err)) => return Err(TestCaseError::fail(format!("{err}"))),
+					Poll::Pending => None,
+				};
+				prop_assert_eq!(polled, expected);
+				parked = expected.is_none();
 				let Some(op) = ops.next() else { break 'wait };
 				match op {
-					Watch::Join(track) => watchers[track].push(tracks[track].subscribe(None)),
-					Watch::Leave(track) => drop(watchers[track].pop()),
+					Watch::Join(track) => if let Some(Some(_)) = tracks.get(track) {
+						watchers[track].push(consumer.track(&format!("{track}")).unwrap().subscribe(None));
+					},
+					Watch::Leave(track) => drop(watchers.get_mut(track).and_then(Vec::pop)),
+					Watch::Close(track) => if let Some(track) = tracks.get_mut(track).and_then(Option::take) {
+						track.close();
+					},
 					Watch::Restart => continue 'wait,
 				}
 				if !parked {

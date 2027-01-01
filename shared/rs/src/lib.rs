@@ -5,5 +5,5 @@ mod lease;
 mod viewer;
 
 pub use demand::DemandGate;
-pub use lease::{ExclusiveLease, LeaseCommand};
+pub use lease::{AcceptResult, ExclusiveLease, LeaseCommand};
 pub use viewer::{Departure, Viewer, ViewerFollower, ViewerHandler};
