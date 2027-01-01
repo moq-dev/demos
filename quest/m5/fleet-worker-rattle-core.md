@@ -36,7 +36,6 @@ Verification when executing:
 
 ## Required
 
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml`, `just check-rattle`, and `rattle/demos_lease`
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - removes 30 Hz `Renewals` polling and settles `Event::Limits`/`Config` before porting
 - [Rewrite gpu-bridge protocol, capacity, and slot-lifecycle cores in native Rattle](/quest/m5/gpu-bridge-rattle-core.md) - supplies shared `rattle/gpu_bridge_core` IPC protocol types without duplicating wire definitions
 

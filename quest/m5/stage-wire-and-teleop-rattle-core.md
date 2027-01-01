@@ -37,10 +37,6 @@ Verification when executing:
 
 - moq-dev/demos: `stage/` exits its `m3` local-R&D hold (`quest/m3/README.md`: a compelling local-GPU scene is chosen or `moq-dev/moq.dev#460` resumes) OR Wave 2 Rust retirement reaches `stage/godot/rs` ([`kixel-ai/snek#930`](https://github.com/kixel-ai/snek/issues/930) and [`moq-dev/moq#15201`](https://github.com/moq-dev/moq/issues/15201) are closed, forcing a retire-or-rewrite decision). Check: `quest/m3/README.md` no longer holds Stage feature work, OR `gh issue view 930 --repo kixel-ai/snek --json state` and `gh issue view 15201 --repo moq-dev/moq --json state` both report `CLOSED`.
 
-## Required
-
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml`, `just check-rattle`, and `rattle/demos_lease`
-
 ## Related
 
 - [Rewrite Stage Godot producer as a standalone native Rattle binary](/quest/m5/stage-godot-native-rattle-bin.md) - consumes `rattle/stage_core` directly in the standalone native Rattle binary

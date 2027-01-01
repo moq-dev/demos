@@ -1,0 +1,11 @@
+[rs]
+no-interp-reason = "The typed transitions take a lease and equality witnesses. The Rust model tests replay arbitrary sequences."
+exports = [
+    "demos_lease::new",
+    "demos_lease::pilot",
+    "demos_lease::estopped",
+    "demos_lease::expire",
+    "demos_lease::release",
+    "demos_lease::left",
+    "demos_lease::accept",
+]

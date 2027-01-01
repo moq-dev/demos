@@ -173,7 +173,7 @@ let
   fleet-worker = rustPlatform.buildRustPackage {
     pname = "moq-fleet-worker";
     version = "0.1.0";
-    # Cargo reads every workspace member's manifest and targets.
+    # Include whole members, including each rattle/* crate and its generated mir2rs modules.
     src = lib.fileset.toSource {
       inherit root;
       fileset = lib.fileset.unions (

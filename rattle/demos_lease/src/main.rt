@@ -1,0 +1,291 @@
+//! A lease over opaque viewers and motion values. Only equality with the current
+//! pilot and the sender's last motion is observable. The caller owns these
+//! values and supplies the parked record keyed by the full viewer identity.
+#![total]
+#![never_panics]
+
+#[derive(Clone, Copy, Drop)]
+pub struct Time {
+    pub us: u64,
+    // Preserve the Rust clock's nanosecond precision at both deadlines.
+    pub sub_us: u16,
+}
+
+fn nanos(t: Time) -> u128
+    ensures { result ≡ specs.nanos t }
+{
+    (t.us as u128) * 1000 + t.sub_us as u128
+}
+
+fn due(now: Time, since: Time, duration: Time) -> bool
+    ensures { result ≡ leb (specs.nanos duration) (specs.nanos now - specs.nanos since) }
+{
+    nanos(now).saturating_sub(nanos(since)) >= nanos(duration)
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum LeaseCommand {
+    Motion,
+    Estop,
+    ResetEstop,
+    Respawn,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Parked {
+    pub command: LeaseCommand,
+    pub ignored: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Holder {
+    sending: Parked,
+    heartbeat: Time,
+    changed: Time,
+    replaced: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct ExclusiveLease {
+    watchdog: Time,
+    idle: Time,
+    holder: Option<Holder>,
+}
+
+pub fn new(watchdog: Time, idle: Time) -> ExclusiveLease
+    ensures { result.holder ≡ None }
+    ensures { result.watchdog ≡ watchdog }
+    ensures { result.idle ≡ idle }
+{
+    ExclusiveLease {
+        watchdog,
+        idle,
+        holder: None,
+    }
+}
+
+pub fn pilot(lease: ExclusiveLease) -> bool
+    ensures { result ≡ elim lease.holder [ None ↦ false | Some _ ↦ true ] }
+{
+    lease.holder.is_some()
+}
+
+pub fn estopped(lease: ExclusiveLease) -> bool
+    ensures { result ≡ elim lease.holder [ None ↦ false | Some h ↦ specs.stop h.sending.command ] }
+{
+    match lease.holder {
+        Some(h) => matches!(h.sending.command, LeaseCommand::Estop),
+        None => false,
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Expiry {
+    pub expired: bool,
+    pub park: Option<Parked>,
+}
+
+pub fn expire(lease: &mut ExclusiveLease, now: Time) -> Expiry
+    ensures expired { result.expired ≡ specs.lapsed lease.old now }
+    ensures park { result.park ≡ specs.park lease.old now }
+    ensures handback { lease.new ≡ specs.after_expiry lease.old now }
+{
+    if let Some(h) = lease.holder {
+        let idle = due(now, h.changed, lease.idle);
+        if idle || due(now, h.heartbeat, lease.watchdog) {
+            lease.holder = None;
+            let park = if idle && !h.replaced {
+                Some(h.sending)
+            } else {
+                None
+            };
+            return Expiry {
+                expired: true,
+                park,
+            };
+        }
+    }
+    Expiry {
+        expired: false,
+        park: None,
+    }
+}
+
+pub fn release(lease: &mut ExclusiveLease, owner: bool) -> bool
+    ensures ended { result ≡ (owner && specs.present lease.old) }
+    ensures state { lease.new ≡ specs.departure lease.old owner false }
+{
+    if owner && lease.holder.is_some() {
+        lease.holder = None;
+        return true;
+    }
+    false
+}
+
+pub fn left(lease: &mut ExclusiveLease, owner: bool, takeover: bool) -> bool
+    ensures ended { result ≡ (not takeover && owner && specs.present lease.old) }
+    ensures state { lease.new ≡ specs.departure lease.old owner takeover }
+{
+    if !takeover {
+        return release(lease, owner);
+    }
+    if owner {
+        if let Some(mut h) = lease.holder {
+            h.replaced = true;
+            lease.holder = Some(h);
+        }
+    }
+    false
+}
+
+fn repeats(previous: LeaseCommand, command: LeaseCommand, same: bool) -> bool
+    ensures { result ≡ specs.repeats previous command same }
+{
+    match previous {
+        LeaseCommand::Motion => matches!(command, LeaseCommand::Motion) && same,
+        LeaseCommand::Estop => matches!(command, LeaseCommand::Estop),
+        LeaseCommand::ResetEstop => matches!(command, LeaseCommand::ResetEstop),
+        LeaseCommand::Respawn => matches!(command, LeaseCommand::Respawn),
+    }
+}
+
+fn blocked(parked: Option<Parked>, command: LeaseCommand, same: bool) -> bool
+    ensures { result ≡ specs.blocked parked command same }
+{
+    match parked {
+        Some(p) => repeats(p.command, command, same)
+            || (matches!(command, LeaseCommand::Motion) && p.ignored && same),
+        None => false,
+    }
+}
+
+fn apply(
+    lease: &mut ExclusiveLease,
+    owner: bool,
+    parked: Option<Parked>,
+    command: LeaseCommand,
+    same: bool,
+    now: Time,
+) -> bool
+    ensures applied { result ≡ specs.applies lease.old.holder owner parked command same }
+    ensures state { lease.new ≡ record lease.old { holder = specs.next lease.old.holder owner parked command same now } }
+{
+    if let Some(mut h) = lease.holder {
+        if !owner {
+            return false;
+        }
+        h.heartbeat = now;
+        h.replaced = false;
+        if matches!(h.sending.command, LeaseCommand::Estop)
+            && matches!(command, LeaseCommand::Motion)
+        {
+            h.sending.ignored = true;
+            lease.holder = Some(h);
+            return false;
+        }
+        if !repeats(h.sending.command, command, same) {
+            h.changed = now;
+        }
+        h.sending.command = command;
+        if !matches!(command, LeaseCommand::Estop) {
+            h.sending.ignored = false;
+        }
+        lease.holder = Some(h);
+    } else {
+        if blocked(parked, command, same) {
+            return false;
+        }
+        lease.holder = Some(Holder {
+            sending: Parked {
+                command,
+                ignored: false,
+            },
+            heartbeat: now,
+            changed: now,
+            replaced: false,
+        });
+    }
+    true
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum MotionUpdate {
+    Keep,
+    Clear,
+    Store,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct AcceptResult {
+    pub motion: MotionUpdate,
+    pub expiry: Expiry,
+    pub applied: bool,
+}
+
+// The binding holds at most one opaque motion: either the active motion or
+// the latest one suppressed by a stop. No equality or hashing of Id in MIR.
+fn update(
+    holder: Option<Holder>,
+    owner: bool,
+    command: LeaseCommand,
+    same: bool,
+    applied: bool,
+) -> MotionUpdate
+    ensures { result ≡ specs.update holder owner command same applied }
+{
+    if !applied {
+        if owner && holder.is_some() && matches!(command, LeaseCommand::Motion) {
+            return MotionUpdate::Store;
+        }
+        return MotionUpdate::Keep;
+    }
+    if let Some(h) = holder {
+        if repeats(h.sending.command, command, same) {
+            return MotionUpdate::Keep;
+        }
+    }
+    if matches!(command, LeaseCommand::Motion) {
+        MotionUpdate::Store
+    } else {
+        MotionUpdate::Clear
+    }
+}
+
+pub fn accept(
+    lease: &mut ExclusiveLease,
+    owner: bool,
+    parked: Option<Parked>,
+    command: LeaseCommand,
+    same: bool,
+    now: Time,
+) -> AcceptResult
+    ensures motion { result.motion ≡ specs.update (specs.after_expiry lease.old now).holder owner command same result.applied }
+    ensures expired { result.expiry.expired ≡ specs.lapsed lease.old now }
+    ensures park { result.expiry.park ≡ specs.park lease.old now }
+    ensures applied {
+        result.applied ≡ specs.applies (specs.after_expiry lease.old now).holder owner
+        (specs.pending lease.old now owner parked) command same
+    }
+    ensures state {
+        lease.new ≡ record lease.old { holder = specs.next (specs.after_expiry lease.old now).holder owner
+        (specs.pending lease.old now owner parked) command same now }
+    }
+{
+    let expiry = expire(lease, now);
+    let pending = if owner && expiry.expired {
+        expiry.park
+    } else {
+        parked
+    };
+    let holder = lease.holder;
+    let applied = apply(lease, owner, pending, command, same, now);
+    AcceptResult {
+        expiry,
+        applied,
+        motion: update(holder, owner, command, same, applied),
+    }
+}
+
+fn main() -> u8 {
+    0
+}

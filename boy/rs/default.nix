@@ -22,6 +22,7 @@ rustPlatform.buildRustPackage {
         ./src
         ../wire.json
         ../../shared/rs/src
+        ../../rattle
         ../../shared/gpu-bridge/Cargo.toml
       ]
       ++ map (member: root + "/${member}/Cargo.toml") members

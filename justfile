@@ -25,6 +25,7 @@ check: _check-js-deps
     carla=$((JOBS >= 5 ? 2 : 1))
     js=$((JOBS - carla - 1))
     run_job invariants just check-invariants
+    run_job rattle just check-rattle
     run_job rust just check-rs
     run_job carla env JOBS="$carla" just check-carla
     run_job fleet just fleet-sim-check
@@ -141,6 +142,34 @@ check-pack-consumer *args: _check-js-deps
 # release workflow.
 release-js: _check-js-deps
     just ci release
+
+# Check every proof and MIR record, then compare the exact Rust used by offline Cargo and Nix.
+check-rattle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bun shared/invariants/published.ts
+    case "$(uname -sm)" in
+        "Linux x86_64"|"Linux aarch64"|"Darwin arm64")
+            snek fmt --check rattle
+            snek prove --check ;;
+        *) snek fetch ;;
+    esac
+    programs=$(snek list)
+    while read -r crate; do
+        snek rs emit "$crate"
+        diff -ru "rattle/$crate/generated" ".tmp/generated/$crate"
+    done <<< "$programs"
+
+# Refresh the MIR records and their checked-in Rust translations. Publish with snek upload.
+prove:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bun shared/invariants/published.ts
+    snek prove --write
+    programs=$(snek list)
+    while read -r crate; do
+        snek rs emit "$crate" --out "rattle/$crate/generated"
+    done <<< "$programs"
 
 # Rust workspace + shared GPU bridge checks.
 check-rs:

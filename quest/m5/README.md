@@ -17,7 +17,7 @@ Non-goals:
 | Crate | Path | `.rs` files / LOC | `publish` | Disposition |
 | --- | --- | ---: | --- | --- |
 | `moq-pointcloud` | `pointcloud/rs` | 14 / 1,988 | `false` | **Retires in `m2`** ([`retire-pointcloud.md`](/quest/m2/retire-pointcloud.md), now unblocked after Fleet LiDAR PR `#188`) — do not rewrite |
-| `moq-demos-common` | `shared/rs` | 8 / 1,822 | `false` | Wave 1: `rattle/demos_lease` (`bootstrap-snek-workspace.md`) + `rattle/demos_follower` (`viewer-follower-rattle-core.md`); Wave 2: `rattle/demos_runtime` (`demos-runtime-rattle-helpers.md` for `DemandGate` + CLI) + delete `shared/rs/` in `retire-rust-workspace.md` |
+| `moq-demos-common` | `shared/rs` | 8 / 1,822 | `false` | Wave 1: `rattle/demos_lease` (proved) + `rattle/demos_follower` (`viewer-follower-rattle-core.md`); Wave 2: `rattle/demos_runtime` (`demos-runtime-rattle-helpers.md` for `DemandGate` + CLI) + delete `shared/rs/` in `retire-rust-workspace.md` |
 | `gpu-bridge` | `shared/gpu-bridge` | 20 / 7,465 | `false` | `ffi/carla.rs` + `cdylib` retire in [`retire-carla.md`](/quest/m2/retire-carla.md); Wave 1: `rattle/gpu_bridge_core` (`gpu-bridge-rattle-core.md`); Wave 2: native Rattle `libgpu_bridge.a` (`gpu-bridge-native-rattle-staticlib.md`) |
 | `moq-boy` | `boy/rs` | 12 / 2,916 | `false` | Wave 1: `rattle/boy_core` (`boy-rattle-core.md`); Wave 2: native Rattle binary + permissive C/Rattle emulator cores (`boy-native-rattle-bin.md`) |
 | `moq-fleet-worker` | `fleet/worker` | 15 / 4,112 | `false` | Wave 1: `rattle/fleet_core` (`fleet-worker-rattle-core.md`); Wave 2: native Rattle binary (`fleet-worker-native-rattle-bin.md`) |

@@ -30,10 +30,6 @@ Verification when executing:
 
 - linux - proves `rattle/boy_core`, runs `just ci` + `just boy-smoke`, and builds `.#moq-boy`
 
-## Required
-
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml`, `just check-rattle`, and `mir2rs` build wiring
-
 ## Related
 
 - [Rewrite MoQ Boy as a standalone native Rattle binary with C emulator cores](/quest/m5/boy-native-rattle-bin.md) - consumes `rattle/boy_core` directly in the standalone native Rattle binary
