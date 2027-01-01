@@ -82,19 +82,16 @@ export class PovView {
 		const controls = create("div", { className: "fleet-actions" });
 		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
 		const effect = new Moq.Signals.Effect();
-		// E-Stop and Resume claim the focused agent. The others only act on a claim.
-		for (const [label, action, claimed] of [
-			["E-Stop", () => controller.estop(true), false],
-			["Resume", () => controller.estop(false), false],
-			["Respawn", () => controller.respawn(), true],
-			["Release", () => controller.release(), true],
+		for (const [label, action] of [
+			["Respawn", () => controller.respawn()],
+			["Release", () => controller.release()],
 		] as const) {
 			const button = create("button", { type: "button", textContent: label });
 			const act = () => {
 				touch.clear();
 				action();
 			};
-			// A finger beside one already holding a pad gets no click, and E-Stop must still work.
+			// A finger beside one already holding a pad gets no click, so handle touch taps on pointerup.
 			effect.event(button, "pointerup", (event) => {
 				if (event.pointerType !== "touch" || button.disabled) return;
 				const { left, right, top, bottom } = button.getBoundingClientRect();
@@ -106,7 +103,7 @@ export class PovView {
 			});
 			effect.run((inner) => {
 				const control = inner.get(controller.control);
-				button.disabled = !control || (claimed && inner.get(control.viewer) === undefined);
+				button.disabled = !control || inner.get(control.viewer) === undefined;
 			});
 			controls.append(button);
 		}
@@ -180,7 +177,6 @@ export class PovView {
 			// A compact stage shows only the start, so what stops the pilot comes first.
 			hud.textContent = [
 				agent && displayedLease(inner, controller, agent) === "spectator" && "spectator",
-				agent?.lease.estopped && "e-stopped",
 				camera === "unavailable" && "camera unavailable",
 				camera === "sd_fallback" && "SD fallback",
 				inner.get(controller.message),

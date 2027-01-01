@@ -33,7 +33,6 @@ function agent(id: string, lease: Partial<FleetAgent["lease"]> = {}, video: "ok"
 		lease: {
 			mode: lease.driver_id ? "piloted" : "autonomous",
 			driver_id: null,
-			estopped: false,
 			cmd_seq: null,
 			cmd_sent_ms: null,
 			...lease,
@@ -248,7 +247,7 @@ test("an agent already piloted cannot be claimed before the next snapshot", asyn
 	expect(live.size).toBe(0);
 });
 
-test("touch claims the agent, and losing it, switching or stopping lets go of every pad", async () => {
+test("touch claims the agent, and losing it, switching or respawning lets go of every pad", async () => {
 	const { origin, publish, find, el } = await fleet();
 	const live = claims(origin, "car-1");
 	await publish(agent("car-1"), agent("car-2"));
@@ -292,35 +291,6 @@ test("touch claims the agent, and losing it, switching or stopping lets go of ev
 	// A spectator's pads do nothing.
 	touch("pointerdown", "left", 3);
 	expect(held()).toEqual([]);
-});
-
-test("an E-Stop outlasts the idle timer, however the pilot stops touching", async () => {
-	const { origin, publish, find, press } = await fleet();
-	const live = claims(origin, "car-1");
-	await publish(agent("car-1"));
-	find(".agent").click();
-	await settle();
-	await publish(agent("car-1"));
-	const pad = (type: string) =>
-		find('[data-touch-group="pedal"][data-touch="forward"]').dispatchEvent(
-			new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch" }),
-		);
-	pad("pointerdown");
-	find(".fleet-actions button").click();
-	pad("pointerdown");
-	pad("pointerup");
-	press("keydown", "KeyW");
-	press("keyup", "KeyW");
-	find("canvas").dispatchEvent(new FocusEvent("blur"));
-	await clock.advance(Duration.secs(40));
-	await settle();
-	expect(live.size).toBe(1);
-
-	// Without one, the same lease goes idle.
-	find(".fleet-actions button:nth-child(3)").click();
-	await clock.advance(Duration.secs(40));
-	await settle();
-	expect(live.size).toBe(0);
 });
 
 test("browser shortcuts neither drive nor leave a key held", async () => {
@@ -398,15 +368,17 @@ test("actions are offered only when they can act", async () => {
 		[...(el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".fleet-actions button") ?? [])]
 			.filter((button) => !button.disabled)
 			.map((button) => button.textContent);
-	await publish(agent("car-1", { estopped: true }));
+	await publish(agent("car-1"));
 	expect(enabled()).toEqual([]);
-	expect(find(".fleet-hud").textContent).toContain("e-stopped");
 	find(".agent").click();
 	await settle();
-	expect(enabled()).toEqual(["E-Stop", "Resume"]);
+	expect(enabled()).toEqual([]);
 	press("keydown", "KeyW");
 	await settle();
-	expect(enabled()).toEqual(["E-Stop", "Resume", "Respawn", "Release"]);
+	expect(enabled()).toEqual(["Respawn", "Release"]);
+	find(".fleet-actions button:last-child").click();
+	await settle();
+	expect(enabled()).toEqual([]);
 });
 
 test("a card keeps its elements across snapshots, so a click in progress lands", async () => {

@@ -111,6 +111,18 @@ test("spectating releases held input and ignores new presses, never releases", (
 	expect(control.current()).toMatchObject({ forward: 0, lateral: -1 });
 });
 
+test("respawn clears held input and lets the pilot go idle", async () => {
+	control.setKey("KeyW", true);
+	const viewer = control.viewer.peek();
+	expect(viewer).toBeDefined();
+	control.respawn();
+	expect(control.viewer.peek()).toBe(viewer);
+	expect(control.isNeutral()).toBe(true);
+	await yieldNow();
+	await clock.advance(Duration.secs(31));
+	expect(control.viewer.peek()).toBeUndefined();
+});
+
 test("control RTT survives repeated echoes until the lease changes", async () => {
 	control.start();
 	const first = control.publisher.send();
