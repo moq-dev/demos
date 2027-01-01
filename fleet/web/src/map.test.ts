@@ -86,3 +86,15 @@ test("a sweep's world coordinates line up with yard markers despite agent rotati
 	});
 	expect(marker).toEqual(project({ x: -14, z: 10, yaw: 0 }));
 });
+
+test("a matched projection stays steady between 11-agent sweeps and clears on a stall or switch", () => {
+	const first = fixture();
+	const next = { ...first, timestamp: first.timestamp + 366_667n };
+	for (let tick = 0; tick < 11; tick++) {
+		const painted = Number(first.timestamp) + (tick * 1e6) / 30;
+		expect(nearest([first], painted, first)).toBe(first);
+	}
+	expect(nearest([first, next], Number(next.timestamp), first)).toBe(next);
+	expect(nearest([first], Number(first.timestamp) + 400_001, first)).toBeUndefined();
+	expect(nearest([], Number(first.timestamp) + 100_000, first)).toBeUndefined();
+});

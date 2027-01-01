@@ -242,6 +242,7 @@ test("only bounded, matching overlay updates reach the viewer", () => {
 	for (const frame of overlays.valid) {
 		const decode = (patch: object) => decodeOverlay(Buffer.from(JSON.stringify({ ...frame, ...patch })), frame.agent);
 		expect(decode({})).toEqual(frame as never);
+		expect(decode({ futureField: true })).toEqual(frame as never);
 		for (const [reason, patch] of Object.entries(overlays.hostile)) expect(decode(patch), reason).toBeUndefined();
 		expect(decode({ agent: "another" })).toBeUndefined();
 		expect(decode({ state: frame.state === "piloted" ? "patrol" : "piloted" })).toBeUndefined();

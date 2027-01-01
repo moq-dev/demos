@@ -129,9 +129,9 @@ export async function sensors(
 		await radar.click();
 		await until(monitor, "car-01", "started radar", (a) => a.sensors?.find((s) => s.id === "overlay")?.active === true);
 		await painted(".radar");
-		await capture("projection");
 		await expand();
 		await radar.filter({ hasText: live }).waitFor();
+		await capture("projection");
 	} else assert.equal(await radar.count(), 0);
 	await projection.click();
 	await idle("projection");

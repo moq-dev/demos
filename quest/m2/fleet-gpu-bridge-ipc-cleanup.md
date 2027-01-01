@@ -29,7 +29,7 @@ Implementation guidance:
   - Add bounded wait timeouts on teardown (`shared/gpu-bridge/src/source.rs:444`, `fleet/build/module/fleet_bridge.cpp:225`) so a GPU fault cannot hang exit indefinitely; **on timeout, leak the still-in-flight Vulkan slots/memory/semaphores or abort the process—never proceed to `vkDestroyImage`, `vkFreeMemory`, or `vkDestroySemaphore` while the GPU may still reference them**.
   - Preserve `weston.log` (dumping to stderr on failure before temp-dir cleanup) in `fleet/run/stack.py:118-124`.
   - Simplify `fleet/systemd/fleet-worker.service:10` to invoke `.#fleet` directly instead of `nix develop ... --command just ... fleet worker`, and update `shared/python/systemd/install-user-service.test.sh` with Fleet's expected `ExecStart` command.
-  - Prune dead fields in `fleet/sim/fleet_simulator.gd` (`MAX_AGENTS`, `telemetry_sequence`, write-only `simulation_seconds`).
+  - Prune dead fields in `fleet/sim/fleet_simulator.gd` (`MAX_AGENTS`, write-only `simulation_seconds`).
 - Update `shared/gpu-bridge/src/ffi/model.rs` (Miri), `fleet/worker/src/admission/model.rs`, and `fleet/worker/tests/worker.rs` to prove the updated IPC limits/notification contract and zero parked wakeups.
 
 Verification when executing:

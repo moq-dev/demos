@@ -1,5 +1,6 @@
 import { create } from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
+import { drawRadar, ring } from "./draw.ts";
 import type { FleetController } from "./fleet.ts";
 import { icon } from "./icons.ts";
 import { Yard } from "./map.ts";
@@ -192,6 +193,15 @@ export class MapView {
 				}
 			update(count, `${pilots} live pilot${pilots === 1 ? "" : "s"}`);
 			update(notice, inner.get(controller.message));
+		});
+		// The ring follows the marker into the yard's margin, even at a wall.
+		const proximity = ring("proximity");
+		effect.run((inner) => {
+			const frame = inner.get(controller.overlay);
+			const marker = frame && entries.get(frame.agent)?.marker;
+			if (!frame || !marker) return proximity.remove();
+			if (proximity.parentElement !== marker) marker.append(proximity);
+			drawRadar(proximity, frame, true);
 		});
 	}
 }

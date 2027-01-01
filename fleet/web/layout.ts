@@ -114,6 +114,49 @@ async function check(
 	return boxes.filter((box) => box.group === "pad").map((box) => [box.left, box.top + box.scroll]);
 }
 
+/** Draw a real overlay group and check the warnings against the painted UI. */
+async function radarVisible(page: Page, what: string, map = false) {
+	await page.evaluate(async () => {
+		const module = "/test/stage.ts";
+		(await import(/* @vite-ignore */ module)).sendRadar();
+	});
+	const ring = page.locator(map ? ".marker .proximity" : ".fleet-stage .radar");
+	await ring.waitFor();
+	await ring.evaluate(
+		(ring, { what, map }) => {
+			const root = ring.getRootNode() as ShadowRoot;
+			const box = ring.getBoundingClientRect();
+			const parent = root.querySelector(map ? ".fleet-map" : ".fleet-stage")?.getBoundingClientRect();
+			if (
+				!parent ||
+				box.left < parent.left ||
+				box.right > parent.right ||
+				box.top < parent.top ||
+				box.bottom > parent.bottom
+			)
+				throw new Error(`${what}: cropped radar at ${JSON.stringify(box)} within ${JSON.stringify(parent)}`);
+			const others = map
+				? ".marker[aria-pressed=true] .badge"
+				: ".fleet-tools, .hints, .spectating, .fleet-hud, .fleet-touch-pad";
+			for (const other of root.querySelectorAll(others)) {
+				const bounds = other.getBoundingClientRect();
+				if (
+					bounds.width &&
+					bounds.height &&
+					box.left < bounds.right &&
+					box.right > bounds.left &&
+					box.top < bounds.bottom &&
+					box.bottom > bounds.top
+				)
+					throw new Error(
+						`${what}: ${other.className} overlaps radar ${JSON.stringify(box)} with ${JSON.stringify(bounds)}`,
+					);
+			}
+		},
+		{ what, map },
+	);
+}
+
 /** Hold two pads at once with real touches, lift one, then the other. */
 async function drive(page: Page, what: string, names: [string, string]): Promise<void> {
 	const pads = names.map((name) => page.locator(".fleet-touch button:visible").filter({ hasText: name }).first());
@@ -377,11 +420,17 @@ try {
 					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
 					const canvas = page.locator(".fleet-stage > canvas:first-child");
 					await canvas.focus();
+					if (compact) {
+						await toggle.click();
+						await page.locator('[data-layer="overlay"]').click();
+						await radarVisible(page, what);
+					}
 					await page.keyboard.down("KeyW");
 					await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();
 					assert.deepEqual(await check(page, `${what} controlling`, touch, compact), pads, `${what}: pads moved`);
 					assert.equal(await page.locator(".hints kbd.held").textContent(), "W");
 					if (!compact) assert.equal(await page.locator(".agent--piloted .pill").textContent(), "You");
+					if (compact) await radarVisible(page, `${what} controlling`);
 					await capture("controlling");
 					await page.keyboard.up("KeyW");
 					await page.getByRole("button", { name: "Release", exact: true }).click();
@@ -395,6 +444,7 @@ try {
 						.filter({ hasText: /Spectating live driver · Pilot #[0-9a-f]{4}/ })
 						.waitFor();
 					await check(page, `${what} spectating`, touch, compact, true);
+					if (compact) await radarVisible(page, `${what} spectating`);
 					await capture("spectating");
 					if (compact) await page.locator(".map-toggle").click();
 					await page.locator(".yard .aerial").waitFor();
@@ -414,6 +464,7 @@ try {
 					});
 					assert(!cropped, `${what}: cropped markers`);
 					if (compact) {
+						await radarVisible(page, `${what} map`, true);
 						await capture("map");
 						await page.locator(".map-close").click();
 					}

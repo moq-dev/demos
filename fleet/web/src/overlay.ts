@@ -4,7 +4,8 @@ export const MAX_OVERLAY = 4096;
 const coordinate = z.number().min(-1000).max(1000);
 const xyz = z.tuple([coordinate, coordinate, coordinate]);
 const schema = z
-	.strictObject({
+	.object({
+		version: z.literal(1),
 		type: z.literal("overlay"),
 		agent: z
 			.string()

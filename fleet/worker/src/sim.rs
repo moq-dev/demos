@@ -83,6 +83,7 @@ enum State {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Overlay {
+	version: u8,
 	pub agent: String,
 	pub timestamp_us: u64,
 	origin: [f64; 3],
@@ -94,6 +95,7 @@ pub struct Overlay {
 
 impl Overlay {
 	fn validate(&self) -> Result<()> {
+		ensure!(self.version == 1, "unsupported overlay version");
 		ensure!(self.timestamp_us < 1 << 53, "unsafe overlay timestamp");
 		ensure!(
 			!matches!(self.agent.as_str(), "" | "." | "..") && self.agent.len() <= 255 && !self.agent.contains('/'),

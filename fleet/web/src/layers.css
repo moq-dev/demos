@@ -1,7 +1,7 @@
 .fleet-stage {
 	position: relative;
 }
-.fleet-stage :is(.cloud, .projection, .radar) {
+.fleet-stage :is(.cloud, .projection) {
 	position: absolute;
 	inset: 0;
 	pointer-events: none;
@@ -10,6 +10,49 @@
 }
 .fleet-stage canvas:is(.projection, .radar) {
 	background: transparent;
+}
+.fleet-stage canvas.radar {
+	position: absolute;
+	right: 3%;
+	bottom: 3%;
+	width: clamp(72px, 15%, 160px);
+	aspect-ratio: 1;
+	pointer-events: none;
+}
+:host([compact]) .fleet-stage canvas.radar {
+	/* The space between the HUD, touch pads and spectator banner is narrowest at 320×180. */
+	top: 54%;
+	left: 50%;
+	right: auto;
+	bottom: auto;
+	transform: translate(-50%, -50%);
+	width: min(23cqh, 100cqw - 264px, 140px);
+	height: auto;
+}
+@container embed (min-width: 560px) {
+	:host([compact]) .fleet-stage canvas.radar {
+		left: 82%;
+	}
+}
+:host([compact]) .fleet-pov:has(.radar:not([hidden])) .spectating {
+	flex-wrap: nowrap;
+}
+.marker .proximity {
+	position: absolute;
+	inset: -8px;
+	pointer-events: none;
+	width: calc(100% + 16px);
+	height: calc(100% + 16px);
+}
+.yard .marker:has(.proximity) {
+	z-index: 4;
+}
+.marker:has(.proximity) .badge {
+	top: calc(100% + 8px);
+}
+.marker.upper:has(.proximity) .badge {
+	top: auto;
+	bottom: calc(100% + 8px);
 }
 .yard .sweep {
 	position: absolute;

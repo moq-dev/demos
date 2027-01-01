@@ -41,11 +41,12 @@ Every agent advertises `overlay`. For each demanded agent the simulator interlea
 skipping updates under backpressure. The worker sends the same JSON object with the
 capture time shifted onto the agent's video and LiDAR timebase.
 
+- `version` is 1. Viewers ignore additional fields in v1 and reject unknown versions. The simulator and worker enforce the exact schema.
 - `type` is `"overlay"`, `agent` is the manifest ID and `timestamp_us` is an integer in [0, 2⁵³).
 - `origin` is the vehicle centre and `yaw` is its heading in radians (±π with 1e-5 float tolerance).
 - `state` is `"patrol"`, `"passing"`, `"yielding"` or `"piloted"`. The `path` is empty while piloted. Otherwise it contains ten waypoints, starting with any passing targets and continuing along the lane. The origin and waypoints are world XYZ triples in metres, bounded to ±1000 per axis.
 - `proximity` contains twelve distances in [0, 12] metres clockwise from the nose, 30° apart. Each takes the nearest of three horizontal rays from the centre, offset −10°, 0° and +10°. A clear sector reads 12.
-- The payload is at most 4,096 UTF-8 bytes. The viewer checks the agent and group start, rejects non-increasing times and expires radar after 300 ms. It matches the nearest of up to five scans within 50 ms of the painted RGB timestamp and uses that scan's camera transform, never the latest status pose.
+- The payload is at most 4,096 UTF-8 bytes. The viewer checks the agent and group start, rejects non-increasing times and expires radar after 300 ms. It matches the nearest of up to five scans within 50 ms of the painted RGB timestamp and uses that scan's camera transform, never the latest status pose. It holds a matched projection for up to 400 ms of video time between sweeps (11 vehicles take 367 ms), clearing after one second without scans.
 
 ## GPU bridge and worker
 

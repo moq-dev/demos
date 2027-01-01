@@ -513,7 +513,7 @@ func check_ipc(simulator: Node) -> void:
         check("overlay" in item.sensors, "missing overlay for " + item.id)
     send(client, {"type":"sensor_demand", "agent":"drone-01", "overlay":true})
     var frame := await pose(client, func(_o): return true, "overlay")
-    check(frame.get("agent") == "drone-01" and frame.get("timestamp_us", 0) > 0, "missing drone overlay")
+    check(frame.get("version") == 1 and frame.get("agent") == "drone-01" and frame.get("timestamp_us", 0) > 0, "missing drone overlay")
     check(frame.get("state") == "patrol" and frame.path.size() == 10 and frame.origin.size() == 3, "wrong plan")
     check(frame.get("proximity", []).size() == 12 and frame.proximity.all(func(d): return d >= 0 and d <= 12), "bad sectors")
     send(client, {"type":"sensor_demand", "agent":"drone-01", "overlay":false})

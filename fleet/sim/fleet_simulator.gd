@@ -761,7 +761,7 @@ func _send_overlay(agent: Dictionary) -> void:
                 distance = minf(distance, at.distance_to(hit.position))
         proximity.append(snappedf(distance, 0.01))
     overlay_count += 1
-    _send_json({"type": "overlay", "agent": agent.id, "timestamp_us": bridge.call("monotonic_time_us"),
+    _send_json({"type": "overlay", "version": 1, "agent": agent.id, "timestamp_us": bridge.call("monotonic_time_us"),
         "origin": _xyz(at), "yaw": yaw, "state": state, "path": path, "proximity": proximity})
 
 func _step_agent(agent: Dictionary, delta: float) -> void:

@@ -1,4 +1,3 @@
-import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import type { Effect } from "@moq/signals";
 import type { FleetController } from "./fleet.ts";
@@ -7,13 +6,28 @@ import { nearest, projector, returns, type Scan } from "./scan.ts";
 
 const colors = ["#69bcff99", "#28f5ff", "#ffcc42"];
 
-function arcs(ctx: CanvasRenderingContext2D, frame: Overlay, x: number, y: number, radius: number, yaw: number) {
+export function drawRadar(canvas: HTMLCanvasElement, frame: Overlay, map: boolean) {
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return;
+	const yaw = map ? frame.yaw : 0;
+	ctx.clearRect(0, 0, 192, 192);
+	if (!map) {
+		ctx.beginPath();
+		ctx.arc(96, 96, 92, 0, 2 * Math.PI);
+		ctx.fillStyle = "#071521cc";
+		ctx.fill();
+		ctx.fillStyle = "#fff";
+		ctx.textAlign = "center";
+		ctx.font = "bold 26px sans-serif";
+		ctx.fillText("▲", 96, 84);
+		ctx.fillText(frame.state, 96, 122);
+	}
 	const step = Math.PI / 6;
-	ctx.lineWidth = radius * 0.13;
+	ctx.lineWidth = map ? 20 : 12;
 	for (const [i, distance] of frame.proximity.entries()) {
 		const mid = i * step - Math.PI / 2 - yaw;
 		ctx.beginPath();
-		ctx.arc(x, y, radius, mid - step * 0.43, mid + step * 0.43);
+		ctx.arc(96, 96, 80, mid - step * 0.43, mid + step * 0.43);
 		ctx.strokeStyle = distance < 3 ? "#ff514d" : distance < 6 ? "#ffb531" : "#70e8ea88";
 		ctx.stroke();
 	}
@@ -43,16 +57,21 @@ export function drawYard(ctx: CanvasRenderingContext2D, scan?: Scan, frame?: Ove
 		ctx.strokeStyle = frame.state === "yielding" ? "#ffb531" : "#51ffbf";
 		ctx.stroke();
 	}
-	arcs(ctx, frame, x, z, 4.8, frame.yaw);
 }
 
-function canvas(className: string) {
-	return create("canvas", { width: 1280, height: 720, hidden: true, className, attributes: { "aria-hidden": "true" } });
+export function ring(className: string) {
+	return create("canvas", { width: 192, height: 192, className, attributes: { "aria-hidden": "true" } });
 }
 
 export function overlays(effect: Effect, controller: FleetController) {
-	const points = canvas("projection");
-	const radar = canvas("radar");
+	const points = create("canvas", {
+		width: 1280,
+		height: 720,
+		hidden: true,
+		className: "projection",
+		attributes: { "aria-hidden": "true" },
+	});
+	const radar = ring("radar");
 	effect.run((session) => {
 		if (!session.get(controller.projection) || !session.get(controller.visible)) return;
 		const ctx = points.getContext("2d");
@@ -70,10 +89,9 @@ export function overlays(effect: Effect, controller: FleetController) {
 			if (!scan) return clear();
 			scans.push(scan);
 			if (scans.length > 5) scans.shift();
-			frame.timer(clear, Duration.millis(250));
 			// A scan can arrive on either side of its RGB frame.
 			frame.run((rgb) => {
-				const scan = nearest(scans, rgb.get(controller.player.renderer.out.timestamp)?.asMicros());
+				const scan = nearest(scans, rgb.get(controller.player.renderer.out.timestamp)?.asMicros(), drawn);
 				if (scan === drawn) return;
 				drawn = scan;
 				points.hidden = !scan;
@@ -92,20 +110,7 @@ export function overlays(effect: Effect, controller: FleetController) {
 	effect.run((e) => {
 		const frame = e.get(controller.overlay);
 		radar.hidden = !frame;
-		if (!frame) return;
-		const ctx = radar.getContext("2d");
-		if (!ctx) return;
-		ctx.clearRect(0, 0, radar.width, radar.height);
-		ctx.beginPath();
-		ctx.arc(640, 606, 92, 0, 2 * Math.PI);
-		ctx.fillStyle = "#071521cc";
-		ctx.fill();
-		arcs(ctx, frame, 640, 606, 80, 0);
-		ctx.fillStyle = "#fff";
-		ctx.textAlign = "center";
-		ctx.font = "bold 24px sans-serif";
-		ctx.fillText("▲", 640, 594);
-		ctx.fillText(frame.state, 640, 632);
+		if (frame) drawRadar(radar, frame, false);
 	});
 	return [points, radar];
 }
