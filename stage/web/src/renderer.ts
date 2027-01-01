@@ -69,6 +69,9 @@ export class StageRenderer {
 	#spark?: SparkRenderer;
 	#splatAsset?: LoadedAsset;
 	#splats?: SplatMesh;
+	#sorting = false;
+	#sortedMesh?: SplatMesh;
+	readonly #sortedView = new THREE.Matrix4();
 	#controls?: OrbitControls;
 	#flightSpeed = 0;
 	#pivotClipped = false;
@@ -252,7 +255,12 @@ export class StageRenderer {
 			const { SparkRenderer, SplatMesh, SplatFileType } = await import("@sparkjsdev/spark");
 			if (signal.aborted || this.#meshOnly || this.#lost || this.#splatAsset !== loaded) return;
 			if (!this.#spark) {
-				this.#spark = new SparkRenderer({ renderer: this.#renderer, depthTest: true, depthWrite: false });
+				this.#spark = new SparkRenderer({
+					renderer: this.#renderer,
+					autoUpdate: false,
+					depthTest: true,
+					depthWrite: false,
+				});
 				this.scene.add(this.#spark);
 			}
 			const spark = this.#spark;
@@ -426,6 +434,11 @@ export class StageRenderer {
 		try {
 			this.#renderer?.render(this.scene, this.camera);
 			this.frames++;
+			// Drawing updates the camera world matrix and Spark's viewport.
+			if (this.#spark && this.#splats && !this.#sorting) {
+				if (this.#sortedMesh !== this.#splats || !this.#sortedView.equals(this.camera.matrixWorld))
+					void this.#sort(this.#spark, this.#splats);
+			}
 		} catch (error) {
 			console.warn("Stage rendering failed", error);
 			if (!this.#spark) {
@@ -437,6 +450,24 @@ export class StageRenderer {
 		}
 		this.#raf = requestAnimationFrame(this.#render);
 	};
+
+	// Spark's automatic update rethrows failed GPU reads before the browser
+	// dispatches webglcontextlost. Own the promise and serialize depth sorts
+	// so movement during a read is picked up by the next draw.
+	async #sort(spark: SparkRenderer, mesh: SplatMesh) {
+		this.#sorting = true;
+		this.#sortedMesh = mesh;
+		this.#sortedView.copy(this.camera.matrixWorld);
+		try {
+			await spark.update({ scene: this.scene, camera: this.camera });
+		} catch (error) {
+			if (spark !== this.#spark || spark.renderer.getContext().isContextLost()) return;
+			console.warn("Stage splat update failed", error);
+			this.#fallback();
+		} finally {
+			if (spark === this.#spark) this.#sorting = false;
+		}
+	}
 
 	#pause() {
 		if (this.#raf !== undefined) cancelAnimationFrame(this.#raf);
@@ -453,6 +484,8 @@ export class StageRenderer {
 	}
 
 	#clearSplats() {
+		this.#sorting = false;
+		this.#sortedMesh = undefined;
 		this.#splats?.removeFromParent();
 		this.#splats?.dispose();
 		this.#splats = undefined;
