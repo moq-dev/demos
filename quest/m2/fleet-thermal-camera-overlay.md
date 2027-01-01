@@ -11,24 +11,26 @@ Settled decisions (2026-12-31, maintainer `/quest-plan` Fleet multi-sensor revie
 - ✅ Put `thermal` on all 5 drones (`drone-01`..`drone-05`) and two cars (`car-01`, `car-02`), gated strictly by `gpu-bridge` admission (`UPDATE_DISABLED` / zero encode until a viewer toggles Thermal on) and sharing the exact chase-camera transform and FOV of `front` so RGB and Thermal align pixel-for-pixel.
 
 Implementation guidance:
-- **Lightweight Thermal IR rendering (`fleet/sim/fleet_simulator.gd`):**
+- **Lightweight Thermal IR rendering (`fleet/sim/fleet_simulator.gd`, `fleet/sim/README.md`):**
   - Register a second `SubViewport` pair (`sd` + `hd`) named `{agentId}/thermal` with `FleetBridge` on thermal-equipped agents (`drone-01`..`drone-05`, `car-01`, `car-02`), declared in their per-agent `cameras: ["front", "thermal"]` list from `/quest/m2/fleet-sensor-tracks-and-lidar.md`.
+  - Derive the default `--encoder-pairs` (`fleet/sim/fleet_simulator.gd:56-57`) from the total number of declared cameras (14 `front` + 7 `thermal` = 21) instead of `agents.size()` (16), and update `fleet/sim/README.md:28`.
   - Keep thermal viewports strictly `UPDATE_DISABLED` whenever `camera_wanted() == 0` or the world is parked.
   - Render a convincing, low-GPU ironbow / white-hot FLIR look: tag heat sources (vehicle engine hoods/exhausts, robot battery/motor decks, drone motors/chassis, yard lamp fixtures, warehouse HVAC/bay doors) using Godot visual layers / emissive heat-signature proxy meshes visible only on the thermal camera's `cull_mask` (plus a cheap post-process screen-space ironbow palette remap shader on the thermal camera, with shadows disabled on the thermal viewport so it stays far cheaper than the RGB pass).
   - Sync the thermal `Camera3D` to the exact same chase-camera transform and FOV as `front` every tick so RGB and Thermal register cleanly with zero parallax offset.
-- **Worker & GPU admission (`fleet/worker/`):**
-  - Route `{agentId}/thermal` through the existing `Camera` / `Admission` / `FLEET_ENCODER_PAIRS` machinery with zero special cases: when a viewer enables Thermal on `drone-01`, both `front` and `thermal` demand independently; under `FLEET_ENCODER_PAIRS=2` on `nixos` (while CARLA still shares the card), one viewer watching RGB + Thermal on one drone uses 2 encoder pairs cleanly, and if capacity is full, `thermal` reports `video_state: "unavailable"` in `fleet/status` without disrupting `front`.
-- **Synchronized RGB + Thermal viewer (`fleet/web/`):**
-  - Add a secondary `Watch.Player` in `FleetController` (borrowing the same `Moq.Connection`, `enabled: false` by default) that subscribes to `fleet/{agentId}/thermal.hang` **only** when the viewer enables the `Thermal` layer on a thermal-equipped agent, and unsubscribes immediately when toggled off, switching to a non-thermal agent, hiding/pausing, or closing.
+- **Worker & GPU admission priority (`fleet/worker/`):**
+  - Route `{agentId}/thermal` through `Camera` / `Admission` / `FLEET_ENCODER_PAIRS` **with explicit primary-camera priority**: because `shared/gpu-bridge/src/capacity.rs` allocates encoder permits FCFS, `fleet/worker` must withhold or drop optional `thermal` demand whenever any demanded `front` camera is downgraded (`sd_fallback`) or `unavailable` (reporting `thermal` as `unavailable` in `fleet/status` until all demanded `front` cameras are satisfied). This guarantees an optional Thermal overlay can never starve another viewer's primary `front` camera under tight `FLEET_ENCODER_PAIRS`.
+- **Synchronized RGB + Thermal compositing (`fleet/web/`):**
+  - Decode `fleet/{agentId}/thermal.hang` **only** when the viewer enables the `Thermal` layer on a thermal-equipped agent (borrowing the same `Moq.Connection`), unsubscribing immediately when toggled off, switching to a non-thermal agent, hiding/pausing, or closing.
+  - For **Blend overlay** and **Split-screen wipe**, do not paint two independent `Watch.Player` `delay: "instant"` loops (which drift by several frames on moving drones): read decoded `VideoFrame`s from `Watch.Video.Decoder` (matching the pattern in `stage/web/src/video.ts`) and pair RGB + Thermal frames by capture timestamp before compositing onto the canvas.
   - Support three modes in the Track Layer Switcher when Thermal is enabled:
     - **Blend overlay** (default ~65% alpha over the RGB canvas with a compact opacity slider).
     - **Split-screen wipe** (draggable vertical divider comparing RGB left vs Thermal right in real time).
-    - **Thermal solo** (100% Thermal view; automatically disables the `front` RGB `Watch.Player` so RGB bitrate drops to `0 kbps` and frees an encoder pair!).
+    - **Thermal solo** (100% Thermal view; automatically unsubscribes `front` RGB so RGB bitrate drops to `0 kbps` and frees an encoder pair!).
   - Display independent live `kbps`, rendition (`HD`/`SD`), and `unavailable` status for `RGB` and `Thermal` in the Track Layer Switcher. Keep the opacity/wipe control inside the `"Layers"` popover on 320–390 px compact touch layouts.
 - **Visual, GPU & mechanical verification:**
   - Add a thermal capture (`drone_thermal_pov.svg`) to `--capture-dir` and `fleet/sim/VISUAL_REVIEW.md`.
-  - Extend `fleet/sim/tests/sanity.gd`, `fleet/worker` unit tests, and `fleet/web` unit + layout tests to prove: zero thermal render/subscription while toggled off; graceful `unavailable` state under tight encoder capacity; solo Thermal unsubscribing RGB; clean teardown on agent switch/hide.
-  - Extend `fleet/web/smoke.ts` and `fleet/web/remote-smoke.ts` to toggle Thermal on `drone-01` and verify live video frames arrive alongside RGB.
+  - Extend `fleet/sim/tests/sanity.gd`, `fleet/worker` unit tests, and `fleet/web` unit + layout tests to prove: zero thermal render/subscription while toggled off; primary `front` camera arriving after `thermal` preempts/reclaims encoder capacity cleanly; timestamp-paired compositing stays aligned when one track is delayed; solo Thermal unsubscribes RGB; clean teardown on agent switch/hide.
+  - Extend `fleet/web/smoke.ts` and `fleet/web/remote-smoke.ts` to toggle Thermal on `drone-01` and verify live composited frames arrive alongside RGB.
   - Run same-host before/after `just fleet acceptance` on AMD (and on `nixos` after stopping `fleet-worker.service` and restarting it afterwards) verifying zero regression when Thermal is off and smooth 30 fps when RGB + Thermal stream together.
 
 Verification when executing:
@@ -45,4 +47,4 @@ Verification when executing:
 
 ## Related
 
-- [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - Fleet polish & cutover milestone
+- [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - follow-on enhancement; does not block CARLA cutover once core Fleet polish lands
