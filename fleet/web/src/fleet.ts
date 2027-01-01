@@ -14,8 +14,7 @@ const viewerStatus = FleetStatusSchema.refine(
 		new Set(agents.map((agent) => agent.id)).size === agents.length &&
 		agents.every(
 			({ id, kind, cameras, lease }) =>
-				id.startsWith(`${kind}-`) &&
-				/^(car|robot|drone)-[0-9]{1,2}$/.test(id) &&
+				/^(car|robot|drone)-?[0-9]{1,2}$/.exec(id)?.[1] === kind &&
 				cameras.length <= 16 &&
 				cameras.every((camera) => /^[A-Za-z0-9_-]{1,32}$/.test(camera.id)) &&
 				(lease.mode === "piloted") === (lease.driver_id !== null),
