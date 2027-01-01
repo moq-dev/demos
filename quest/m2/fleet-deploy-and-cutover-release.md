@@ -11,17 +11,17 @@ Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit):
 
 Context:
 - `nixos` has run `8bc85bc` (`#170` and `#173`) since 2027-01-01, and [#174](https://github.com/moq-dev/demos/pull/174) is merged.
-- `@moq/demo-fleet` `0.3.0` and its siblings are on npm ([#193](https://github.com/moq-dev/demos/pull/193)), and [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) tracks moq.dev's swap from `<moq-carla>` to `<moq-fleet>`.
+- `@moq/demo-fleet` `0.3.0` and its siblings are on npm ([#193](https://github.com/moq-dev/demos/pull/193)), and moq.dev's `main` and staging use it ([moq-dev/moq.dev#497](https://github.com/moq-dev/moq.dev/pull/497)). Production follows in [moq-dev/moq.dev#505](https://github.com/moq-dev/moq.dev/pull/505).
 - Update viewers before the worker. The `0.2.0` viewer cannot show the camera-free robots from [#188](https://github.com/moq-dev/demos/pull/188) and can drive them blind, so `nixos` stays on `8bc85bc` until the embeds use `0.3.0` (`fleet/README.md`).
 - The `0.3.0` viewer ignores the overlay from [#198](https://github.com/moq-dev/demos/pull/198). Embeds show it after the next release. The gallery runs `main`.
 
 Implementation guidance:
-- Once moq.dev's embed uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and, unless CARLA is already retired, compare its frame rate with the host's load before and after.
-- Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR.
+- Once production moq.dev uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and, unless CARLA is already retired, compare its frame rate with the host's load before and after.
+- Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR and **Path/Radar** works on `car-01`. The smoke skips the overlay when the worker does not advertise it.
 
 ## Waiting
 
-- Maintainer (action): Approve updating Fleet on `nixos` past `8bc85bc` for LiDAR, once the embeds use `0.3.0`.
+- Maintainer (action): Approve updating Fleet on `nixos` past `8bc85bc` for LiDAR, once production moq.dev uses `0.3.0`. Check: https://moq.dev/fleet/ returns 200.
 
 ## Related
 

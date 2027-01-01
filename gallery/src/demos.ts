@@ -91,15 +91,6 @@ export const demos: readonly Demo[] = [
 	},
 	{
 		kind: "link",
-		slug: "carla",
-		title: "CARLA",
-		summary: "Steer simulated trucks around a city. Cameras stream on demand, with controls on the same connection.",
-		source: "carla",
-		broadcast: "carla",
-		href: "https://moq.dev/carla/",
-	},
-	{
-		kind: "link",
 		slug: "hang",
 		title: "hang.live",
 		summary: "A conferencing app with no WebRTC. You'll need a friend, or at least another tab.",
