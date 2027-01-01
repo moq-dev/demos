@@ -39,7 +39,7 @@ await withBrowser(async (browser, site, relay) => {
 			await takeoverAndRelease(pilot, monitor, id);
 			if (status.agents.some((a) => a.sensors?.length)) {
 				for (const name of ["car-01", "robot-04"]) assert.equal((await now(monitor, name)).lease.mode, "autonomous");
-				await sensors(pilot, monitor);
+				await sensors(pilot, monitor, { shared: true });
 			} else assert.equal(await pilot.locator(".fleet-layers:visible").count(), 0);
 		} finally {
 			await pilot.close();

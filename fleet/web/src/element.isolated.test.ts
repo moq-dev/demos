@@ -663,6 +663,28 @@ test("previewing a LiDAR robot leaves the focused car drivable", async () => {
 	expect(find(".identity").textContent).toBe("car-1");
 });
 
+test("previewing another vehicle never lets a viewer drive an unseen LiDAR robot", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "robot-04");
+	const robot = {
+		...agent("robot-04"),
+		kind: "robot" as const,
+		cameras: [],
+		sensors: [{ id: "lidar", active: false }],
+	};
+	await publish(robot, agent("car-1"));
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".fleet-touch").hidden).toBe(true);
+	find('[data-agent="car-1"]').dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-1");
+	expect(find(".fleet-touch").hidden).toBe(true);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+});
+
 test("actions are offered only when they can act", async () => {
 	const { el, publish, find, press } = await fleet();
 	const enabled = () =>

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Publish `@moq/demo-fleet` `0.3.0` and its changed siblings to npm, unblocking [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) and [CARLA retirement](/quest/m2/retire-carla.md).
+Publish `@moq/demo-fleet` `0.3.0` and its changed siblings to npm, then update `nixos` for LiDAR, unblocking [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) and [CARLA retirement](/quest/m2/retire-carla.md).
 
 ## Plan
 
@@ -16,11 +16,13 @@ Context:
 
 Implementation guidance:
 1. Open the `main` → `release` PR and merge it with a merge commit once the maintainer approves publishing. npm versions are permanent.
-2. After `release-js.yml` publishes, comment on [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) that `nixos` is updated and the new `@moq/demo-fleet` is on npm, so `moq.dev` can swap `<moq-carla>` for `<moq-fleet>`. Delete this quest.
+2. After `release-js.yml` publishes, comment on [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) that the new `@moq/demo-fleet` is on npm, so `moq.dev` can swap `<moq-carla>` for `<moq-fleet>`. Say that `nixos` still runs `8bc85bc`, without LiDAR.
+3. Once moq.dev's embed uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and compare CARLA's frame rate with the host's load before and after. Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR.
 
 ## Waiting
 
 - Maintainer (action): Approve merging the `main` → `release` PR, which publishes the versions above. Check: `npm view @moq/demo-fleet version` reports `0.3.0`.
+- Maintainer (action): Approve updating Fleet on `nixos` past `8bc85bc` for LiDAR, once the embeds use `0.3.0`.
 
 ## Related
 
