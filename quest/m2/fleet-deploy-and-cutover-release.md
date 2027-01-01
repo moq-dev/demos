@@ -2,7 +2,7 @@
 
 ## Goal
 
-Deploy the merged Fleet simulator and worker updates ([#148](https://github.com/moq-dev/demos/pull/148) E-Stop removal, [#170](https://github.com/moq-dev/demos/pull/170) collisions/physics/chase cameras, [#173](https://github.com/moq-dev/demos/pull/173) yard visual overhaul) to `nixos` so [#174](https://github.com/moq-dev/demos/pull/174) (`fleet-minimap-and-ui-redesign.md`) can land safely, then bump and publish `@moq/demo-fleet` (and any changed sibling `@moq/demo-*` packages such as `@moq/demo-ui`) to npm (`> 0.2.0`), unblocking [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) and [CARLA retirement](/quest/m2/retire-carla.md).
+Deploy the merged Fleet simulator and worker updates ([#170](https://github.com/moq-dev/demos/pull/170) collisions/physics/chase cameras, [#173](https://github.com/moq-dev/demos/pull/173) yard visual overhaul) to `nixos` so [#174](https://github.com/moq-dev/demos/pull/174) (`fleet-minimap-and-ui-redesign.md`) can land safely, then bump and publish `@moq/demo-fleet` (and any changed sibling `@moq/demo-*` packages such as `@moq/demo-ui`) to npm (`> 0.2.0`), unblocking [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) and [CARLA retirement](/quest/m2/retire-carla.md).
 
 ## Plan
 
@@ -10,7 +10,7 @@ Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit):
 - ✅ Track the `nixos` Fleet deployment and npm embed release as an explicit `[XS]` cutover quest ahead of `retire-carla.md` rather than leaving `#174`, `moq-dev/moq.dev#455`, and `retire-carla.md` in an untracked circular wait (rejected: skipping a dedicated cutover quest and only editing `retire-carla.md`).
 
 Context:
-- `nixos` still runs commit `3497133` (before `#148`, `#170`, and `#173`). Open PR [#174](https://github.com/moq-dev/demos/pull/174) passed review (`10/10`) and is explicitly held until `nixos` runs `#170` so the new minimap matches live vehicle lanes.
+- `nixos` still runs commit `3497133` (which already includes `#148` E-Stop removal, but predates `#170` and `#173`). Open PR [#174](https://github.com/moq-dev/demos/pull/174) passed review (`10/10`) and is explicitly held until `nixos` runs `#170` so the new minimap matches live vehicle lanes.
 - `@moq/demo-fleet` `0.2.0` was already published in [#168](https://github.com/moq-dev/demos/pull/168) *before* `#174`; publishing the polished Fleet UI and any landed `m2` Fleet/HUD fixes requires bumping `@moq/demo-fleet` to `0.3.0` (and bumping `@moq/demo-ui` minor if APIs changed, per `shared/release.ts` and the `bump` skill).
 
 Implementation guidance:
@@ -20,7 +20,7 @@ Implementation guidance:
 
 ## Waiting
 
-- Maintainer (action): Update `~/work/demos-fleet` on `nixos` to `main` (`>= 8bc85bc`, carrying `#148`, `#170`, and `#173`), rebuild `.#fleet`, restart `fleet-worker.service` (`fleet/README.md#update-nixos`), and confirm `just fleet remote-smoke https://cdn.kixel.ai/demo` passes so PR `#174` can land and `@moq/demo-fleet` `0.3.0` can release. Check: `ssh nixos 'git -C ~/work/demos-fleet merge-base --is-ancestor 8bc85bc HEAD'` succeeds and `just fleet remote-smoke https://cdn.kixel.ai/demo` passes.
+- Maintainer (action): Update `~/work/demos-fleet` on `nixos` to `main` (`>= 8bc85bc`, carrying `#170` and `#173`), rebuild `.#fleet`, restart `fleet-worker.service` (`fleet/README.md#update-nixos`), and confirm `just fleet remote-smoke https://cdn.kixel.ai/demo` passes so PR `#174` can land and `@moq/demo-fleet` `0.3.0` can release. Check: `ssh nixos 'git -C ~/work/demos-fleet merge-base --is-ancestor 8bc85bc HEAD'` succeeds and `just fleet remote-smoke https://cdn.kixel.ai/demo` passes.
 
 ## Related
 
