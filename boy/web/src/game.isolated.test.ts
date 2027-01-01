@@ -116,10 +116,14 @@ test.each(["fails the schema", "rejects"] as const)("status recovers after a rea
 		await settle(30);
 		expect(game.status.peek()).toEqual(valid);
 
+		using warning = spyOn(console, "warn").mockImplementation(() => {});
+		const warned = () => warning.mock.calls.filter(([msg]) => msg === "boy: status read failed, retrying").length;
 		failing = failure === "rejects";
 		publish(failing ? { ...valid, location: "lost" } : { buttons: "a" });
 		await settle(30);
 		expect(game.status.peek()).toEqual(valid);
+
+		expect(warned()).toBe(1);
 
 		// Each failure doubles the wait: a second, then two.
 		for (const wait of [1000, 2000]) {

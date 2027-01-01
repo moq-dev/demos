@@ -43,8 +43,8 @@ pub trait ViewerHandler: Clone + Send + Sync + 'static {
 	fn read(&self, viewer: &Viewer, broadcast: broadcast::Consumer) -> impl Future<Output = anyhow::Result<()>> + Send;
 
 	/// Called exactly once for each viewer whose [`read`](Self::read) was entered, after that
-	/// read stopped and before the next one at this path starts. The viewer keeps its slot until
-	/// this returns, so waiting here delays nobody else.
+	/// read stopped and before the next one at this path starts. Waiting here
+	/// blocks neither the announcements nor other slots, but keeps this viewer's slot taken.
 	fn left(&self, viewer: Viewer, reason: Departure) -> impl Future<Output = ()> + Send;
 }
 

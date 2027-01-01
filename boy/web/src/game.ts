@@ -383,8 +383,9 @@ export class Game {
 						this.#updateStatus(status);
 						backoff = STATUS_RETRY_MS;
 					}
-				} catch {
+				} catch (error) {
 					if (effect.abort.aborted) return;
+					console.warn("boy: status read failed, retrying", error);
 				} finally {
 					// Release the subscription instead of downloading what nothing reads.
 					consumer.close();
