@@ -28,7 +28,7 @@ Implementation guidance:
   - Create a crisp inline SVG icon module (`fleet/web/src/icons.ts`) with distinct icons for `car`, `robot`, `drone`, and toolbar/status icons (`Respawn`, `Release`, `Pilot`, `Signal/HD`, `Gamepad`, `Altitude`).
   - **POV Stage Header & Telemetry:** Show the focused agent's **kind icon + ID + human-readable vehicle label** (e.g. `car-01 · Delivery Truck`, `robot-03 · Warehouse AMR`, `drone-02 · Quadcopter`) alongside clear status pills (`Controlling` vs `Click or press WASD to drive` vs `Spectating`) and structured telemetry chips (speed, drone altitude `Y`, HD/SD badge, video latency, control RTT).
   - **Kind-Specific Control Hints:** Show a clean, compact keycap bar beneath or along the bottom of the stage that adapts to the focused vehicle kind (`Car: W/S gas & reverse · A/D steer · Space brake`, `Robot: W/S drive · A/D turn`, `Drone: WASD fly · Q/E yaw · Shift/Space altitude`) and highlights active keys in real time from `control.held`. Hide keyboard hints on coarse-pointer (`pointer: coarse`) and `compact` touch stages so touch pads remain unobstructed.
-  - **Styled Action Bar & Roster:** Style `Respawn` and `Release` (no `E-Stop`/`Resume`, per `/quest/m2/fleet-remove-estop.md`) as cohesive Midnight Tide buttons with icons; upgrade the agent list into a sleek, scannable roster grouped or filterable by kind (`All` / `Cars` / `Robots` / `Drones`) with icons, status pills, speed/altitude, and camera-availability cues.
+  - **Styled Action Bar & Roster:** Style `Respawn` and `Release` (no `E-Stop`/`Resume`, removed in [#148](https://github.com/moq-dev/demos/pull/148)) as cohesive Midnight Tide buttons with icons; upgrade the agent list into a sleek, scannable roster grouped or filterable by kind (`All` / `Cars` / `Robots` / `Drones`) with icons, status pills, speed/altitude, and camera-availability cues.
   - **Compact touch ergonomics:** At 320–390 px `compact` touch widths (`just fleet-layout-smoke`), keep the stage uncluttered — single compact header/status line, `Respawn`/`Release` actions, optional on-tap minimap toggle, zero keyboard hints, and unobstructed `>= 48 px` touch pads that never shift as telemetry changes.
 - **Smoke & test alignment (`fleet/web/{smoke,remote-smoke,layout}.ts`):**
   - Update `fleet/web/smoke.ts` and `fleet/web/remote-smoke.ts` selectors (disambiguating roster buttons vs minimap markers with explicit `data-*` / `aria-label` roles, and updating HUD chip assertions for HD/SD, spectator state, and control RTT) so both local and remote live smokes stay green.
@@ -44,7 +44,6 @@ Verification when executing:
 
 ## Required
 
-- [Remove E-Stop from Fleet](/quest/m2/fleet-remove-estop.md) - removes E-Stop/Resume buttons and `estopped` status before redesigning `fleet/web`
 - [Add Fleet yard collisions, smooth physics, chase cameras, and calm routes](/quest/m2/fleet-physics-collision-and-autonomy.md) - provides the shared `yard_layout.json` coordinates for the 2D MoQ minimap
 
 ## Related
