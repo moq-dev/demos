@@ -25,4 +25,3 @@ Implementation guidance:
 ## Related
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - unblocked once `moq-dev/moq.dev#455` completes the swap to `@moq/demo-fleet`
-- [Park Boy and Fleet gamepad rAF loops when idle and fix Fleet touch tap handling](/quest/m2/gate-idle-gamepad-raf-and-fleet-touch.md) - optional to include in the same `@moq/demo-fleet` release if landed first

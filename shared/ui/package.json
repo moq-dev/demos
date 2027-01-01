@@ -27,6 +27,7 @@
 	"exports": {
 		"./stats": "./src/stats.ts",
 		"./control": "./src/control.ts",
+		"./gamepad": "./src/gamepad.ts",
 		".": "./src/index.ts",
 		"./dom": "./src/dom.ts",
 		"./embed": "./src/embed.ts",

@@ -247,23 +247,26 @@ test("the panel shows transport counters as soon as they are read", async () => 
 	expect(cell(element, "Packets lost")?.textContent).toBe("4");
 });
 
-test.each(["unmounted", "disconnected", "folded"])("transport counters that arrive once %s are dropped", async (reason) => {
-	const { button, effect, probe, stats, status, advance } = await mount();
-	probe.set(undefined);
-	const reading = Promise.withResolvers<Moq.Connection.Stats>();
-	stats.mockReturnValue(reading.promise);
-	button.click();
-	await advance();
-	if (reason === "unmounted") effect.close();
-	else if (reason === "folded") button.click();
-	else status.set("disconnected");
-	await advance();
-	const label = button.textContent;
-	reading.resolve({ rtt: Duration.millis(37) });
-	await advance();
-	expect(button.textContent).toBe(label);
-	expect(label).not.toContain("37 ms");
-});
+test.each(["unmounted", "disconnected", "folded"])(
+	"transport counters that arrive once %s are dropped",
+	async (reason) => {
+		const { button, effect, probe, stats, status, advance } = await mount();
+		probe.set(undefined);
+		const reading = Promise.withResolvers<Moq.Connection.Stats>();
+		stats.mockReturnValue(reading.promise);
+		button.click();
+		await advance();
+		if (reason === "unmounted") effect.close();
+		else if (reason === "folded") button.click();
+		else status.set("disconnected");
+		await advance();
+		const label = button.textContent;
+		reading.resolve({ rtt: Duration.millis(37) });
+		await advance();
+		expect(button.textContent).toBe(label);
+		expect(label).not.toContain("37 ms");
+	},
+);
 
 test("rows update in place and keep their order, so their text can be selected", async () => {
 	const { button, element, media, video, stats, advance } = await mount();

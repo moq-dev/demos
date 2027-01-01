@@ -20,7 +20,7 @@ const isEqual = (a: HeldControls, b: HeldControls): boolean =>
 	a.vertical === b.vertical &&
 	a.yaw === b.yaw &&
 	a.brake === b.brake;
-const keys = new Set([
+export const drivingKeys: ReadonlySet<string> = new Set([
 	"KeyW",
 	"KeyA",
 	"KeyS",
@@ -154,7 +154,7 @@ export class FleetControl {
 	setKey(code: string, pressed: boolean): boolean {
 		if (pressed && this.#spectator) return false;
 		if (this.#props.kind.peek() !== "drone" && ["KeyQ", "KeyE", "ShiftLeft", "ShiftRight"].includes(code)) return false;
-		if (!keys.has(code)) return false;
+		if (!drivingKeys.has(code)) return false;
 		const next = new Set(this.held.peek());
 		// Key repeat is not new input.
 		if (pressed === next.has(code)) return true;
@@ -166,6 +166,7 @@ export class FleetControl {
 	}
 	/** Let go of the keyboard and gamepad, as when the canvas loses focus. Touches end on their own. */
 	clear(): void {
+		if (!this.held.peek().size && !this.#pad) return;
 		this.held.set(new Set());
 		this.#pad = undefined;
 		if (this.publisher.viewer.peek()) this.publisher.send({ held: this.#active() });
