@@ -5,18 +5,17 @@
 Move every surviving Rust component in `moq-dev/demos` onto proven native Rattle via `snek` and retire the Rust/Cargo workspace completely—leaving `moq-dev/demos` with zero `.rs` files (pure Rattle + TypeScript/Web + Python/GDScript/C++ Godot module).
 
 Non-goals:
-- Rewriting retiring stacks: `pointcloud/rs` (14 `.rs` files) retires in [`/quest/m2/retire-pointcloud.md`](/quest/m2/retire-pointcloud.md) once Fleet LiDAR ships, and `shared/gpu-bridge/src/ffi/carla.rs` + `cdylib` retire in [`/quest/m2/retire-carla.md`](/quest/m2/retire-carla.md).
-- Publishing crates.io packages via `mir2rs`: all six Rust crates in `moq-dev/demos` have `publish = false` (only `@moq/demo-*` npm packages are published), so `mir2rs` is strictly a transitional bridge during Wave 1 and gets removed in the final workspace retirement quest.
+- Rewriting retiring stacks: `shared/gpu-bridge/src/ffi/carla.rs` + `cdylib` retire in [`/quest/m2/retire-carla.md`](/quest/m2/retire-carla.md).
+- Publishing crates.io packages via `mir2rs`: all five Rust crates in `moq-dev/demos` have `publish = false` (only `@moq/demo-*` npm packages are published), so `mir2rs` is strictly a transitional bridge during Wave 1 and gets removed in the final workspace retirement quest.
 - Rewriting browser TypeScript/WebGL2 renderers (`fleet/web`, `stage/web`, `hang/app`, `boy/web`, `voice`) or Godot's C++ Vulkan callback hook (`fleet/build/module/fleet_bridge.cpp`). There are 0 Rust WASM or Rust WebGPU crates in `moq-dev/demos`.
 - Prematurely rewriting on-hold Stage code: `stage-wire-and-teleop-rattle-core.md` waits on `m3`'s local-GPU scene hold (or Wave 2 activation) so zero effort is spent if `stage/` retires instead.
 
 ## Plan
 
-### Inventory of all 78 `.rs` files (6 crates, 20,867 LOC)
+### Inventory of all 64 `.rs` files (5 crates, 18,879 LOC)
 
 | Crate | Path | `.rs` files / LOC | `publish` | Disposition |
 | --- | --- | ---: | --- | --- |
-| `moq-pointcloud` | `pointcloud/rs` | 14 / 1,988 | `false` | **Retires in `m2`** ([`retire-pointcloud.md`](/quest/m2/retire-pointcloud.md), now unblocked after Fleet LiDAR PR `#188`) — do not rewrite |
 | `moq-demos-common` | `shared/rs` | 8 / 1,822 | `false` | Wave 1: `rattle/demos_lease` (`bootstrap-snek-workspace.md`) + `rattle/demos_follower` (`viewer-follower-rattle-core.md`); Wave 2: `rattle/demos_runtime` (`demos-runtime-rattle-helpers.md` for `DemandGate` + CLI) + delete `shared/rs/` in `retire-rust-workspace.md` |
 | `gpu-bridge` | `shared/gpu-bridge` | 20 / 7,465 | `false` | `ffi/carla.rs` + `cdylib` retire in [`retire-carla.md`](/quest/m2/retire-carla.md); Wave 1: `rattle/gpu_bridge_core` (`gpu-bridge-rattle-core.md`); Wave 2: native Rattle `libgpu_bridge.a` (`gpu-bridge-native-rattle-staticlib.md`) |
 | `moq-boy` | `boy/rs` | 12 / 2,916 | `false` | Wave 1: `rattle/boy_core` (`boy-rattle-core.md`); Wave 2: native Rattle binary + permissive C/Rattle emulator cores (`boy-native-rattle-bin.md`) |
@@ -45,6 +44,6 @@ Non-goals:
 ### Decisions
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` Rattle/`snek` rewrite):
-- ✅ Place the Rattle/`snek` migration in milestone `m5` split into 12 landable `[S]`/`[M]` quests across Wave 1 (proved cores via transitional `mir2rs`) and Wave 2 (shared `DemandGate`/CLI runtime helpers, native Rattle binaries/`libgpu_bridge.a`, and Rust workspace retirement), excluding retiring `pointcloud/rs` and `carla.rs`, holding `stage-wire-and-teleop-rattle-core.md` on `m3`'s local-R&D hold, sequencing `gpu-bridge`/`fleet/worker` quests after `m2`'s CARLA/IPC/LiDAR refactors, and tracking every Wave 2 upstream blocker with explicit GitHub issues (rejected: monolithic `[XL]` per-demo rewrites; rewriting retiring `pointcloud/rs`, CARLA v1 shims, or on-hold Stage code ahead of `m3`; editing `VISION.md` or `AGENTS.md` in this planning PR).
+- ✅ Place the Rattle/`snek` migration in milestone `m5` split into 12 landable `[S]`/`[M]` quests across Wave 1 (proved cores via transitional `mir2rs`) and Wave 2 (shared `DemandGate`/CLI runtime helpers, native Rattle binaries/`libgpu_bridge.a`, and Rust workspace retirement), excluding retiring `carla.rs`, holding `stage-wire-and-teleop-rattle-core.md` on `m3`'s local-R&D hold, sequencing `gpu-bridge`/`fleet/worker` quests after `m2`'s CARLA/IPC/LiDAR refactors, and tracking every Wave 2 upstream blocker with explicit GitHub issues (rejected: monolithic `[XL]` per-demo rewrites; rewriting retiring CARLA v1 shims or on-hold Stage code ahead of `m3`; editing `VISION.md` or `AGENTS.md` in this planning PR).
 - ✅ Replace `shared/gpu-bridge/include/gpu_bridge.h` + TLS `gpu_bridge_error()` + `catch_unwind` with `snek ffi --lang c`'s generated C header in `fleet/build/module/fleet_bridge.cpp` once CARLA retires (compatible with Godot's `-fno-exceptions` C++17 module; rejected: keeping hand-written `gpu_bridge.h` TLS error ABI; using `snek ffi --lang cpp` which requires C++23 exceptions).
 - ✅ Replace `boy/rs`'s Rust `boytacean` with MIT-licensed C11 `SameBoy` linked via `[foreign.hosted]` + `imports.axioms`, and leave the NES core selection open for verification of a permissively licensed (MIT/BSD/Apache-2.0/ISC) C core or lean native Rattle core matching `boy/rs/src/emulator/nes.rs`'s test suite (rejected: linking LGPL C++ `QuickNES` or GPLv2 `FCEUmm`; keeping Rust `boytacean`/`tetanes-core` behind a Cargo `staticlib`).

@@ -132,9 +132,4 @@ export const local: readonly Entry[] = [
 		summary: "A robot arm and a rover, simulated in MuJoCo and drawn on your GPU.",
 		source: "stage",
 	},
-	{
-		title: "Point Cloud",
-		summary: "A LiDAR and RGB-D warehouse, streamed as tiles for wherever you look.",
-		source: "pointcloud",
-	},
 ];

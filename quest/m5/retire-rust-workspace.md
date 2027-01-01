@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once all four surviving native components (`gpu-bridge`, `fleet/worker`, `stage/godot`, `boy`) plus shared `rattle/demos_runtime` (`DemandGate` + CLI) run on native Rattle and both retiring demos (`carla/`, `pointcloud/`) are gone, delete the remaining `shared/rs/` Rust shell, root `Cargo.toml`, `Cargo.lock`, `.rustfmt.toml`, `rust-toolchain.toml`, transitional `[rs]` `mir2rs` outputs, and every Rust/Cargo/Miri build and CI hook—leaving `moq-dev/demos` completely off Rust.
+Once all four surviving native components (`gpu-bridge`, `fleet/worker`, `stage/godot`, `boy`) plus shared `rattle/demos_runtime` (`DemandGate` + CLI) run on native Rattle and the retiring `carla/` demo is gone, delete the remaining `shared/rs/` Rust shell, root `Cargo.toml`, `Cargo.lock`, `.rustfmt.toml`, `rust-toolchain.toml`, transitional `[rs]` `mir2rs` outputs, and every Rust/Cargo/Miri build and CI hook—leaving `moq-dev/demos` completely off Rust.
 
 ## Plan
 
@@ -28,7 +28,6 @@ Verification when executing:
 ## Required
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - retires `carla/` and its Rust bridge split
-- [Retire standalone pointcloud/ demo after Fleet LiDAR ships](/quest/m2/retire-pointcloud.md) - retires `pointcloud/rs`
 - [Port shared DemandGate and CLI/env startup helpers to native Rattle](/quest/m5/demos-runtime-rattle-helpers.md) - ports `shared/rs/src/{demand,cli}.rs` before deleting `shared/rs/`
 - [Rewrite gpu-bridge as a native Rattle staticlib for Godot](/quest/m5/gpu-bridge-native-rattle-staticlib.md) - retires `shared/gpu-bridge` Rust code
 - [Rewrite Fleet worker as a standalone native Rattle binary](/quest/m5/fleet-worker-native-rattle-bin.md) - retires `fleet/worker` Rust code

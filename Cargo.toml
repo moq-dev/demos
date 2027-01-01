@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
 	"boy/rs",
-	"pointcloud/rs",
 	"shared/rs",
 	"stage/godot/rs",
 	"fleet/worker",
