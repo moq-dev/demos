@@ -434,7 +434,12 @@ export class VoiceSession {
 		call.run((effect) => {
 			const active = effect.get(broadcast.out.active);
 			if (!active) return;
-			const track = active.createTrack(RTVI_TRACK, { compression: "deflate" });
+			// The entire call log shares one stream. A microphone group waiting for stream credit
+			// could otherwise preempt it before we ever write session-ending.
+			const track = active.createTrack(RTVI_TRACK, {
+				compression: "deflate",
+				priority: Publish.Hang.Catalog.PRIORITY.catalog,
+			});
 			if (!track) throw new Error(`the track ${RTVI_TRACK} already exists`);
 			const producer = new Json.Stream.Producer<Message>({ track });
 			const at = Net.Time.Timestamp.unscaled(0n);
@@ -510,11 +515,12 @@ export class VoiceSession {
 				}
 			});
 			effect.spawn(async () => {
+				let messages: Json.Stream.Consumer<Message> | undefined;
 				try {
 					const track = await subscribeWhenReady(effect, active, RTVI_TRACK);
 					if (!track) return;
-					const messages = new Json.Stream.Consumer<Message>({ track });
-					effect.cleanup(() => messages.close());
+					messages = new Json.Stream.Consumer<Message>({ track });
+					effect.cleanup(() => messages?.close());
 					for await (const { value } of messages) {
 						if (effect.abort.aborted) return;
 						if (!value || typeof value !== "object" || typeof value.type !== "string") continue;
@@ -557,9 +563,13 @@ export class VoiceSession {
 								break;
 						}
 					}
+					// The agent ended its control stream without saying so, and nothing can follow it.
+					if (!effect.abort.aborted) hangup();
 				} catch {
 					// Continuing without barge-in or session-ending would leave a broken call live.
 					if (!effect.abort.aborted) this.#finish("dropped");
+				} finally {
+					messages?.close();
 				}
 			});
 		});

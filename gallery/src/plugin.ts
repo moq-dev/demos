@@ -20,7 +20,7 @@ export function pages(relay: string): Plugin {
 					response.end(json());
 					return;
 				}
-				// As Cloudflare serves them: `/stage` is stage.html.
+				// As Cloudflare serves them: `/fleet` is fleet.html.
 				const html = files.get(pathname === "/" ? "index.html" : `${pathname.slice(1)}.html`);
 				if (!html) return next();
 				try {

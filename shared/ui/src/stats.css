@@ -1,120 +1,124 @@
-.network-stats {
-	position: absolute;
-	top: 0.5rem;
-	right: 0.5rem;
-	z-index: 3;
-	font: 12px / 1.4 var(--_font-mono);
-	color: var(--_ink);
-	text-align: left;
-}
-.network-stats .network-pill {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	gap: 0.6rem;
-	box-sizing: border-box;
-	min-width: 2rem;
-	min-height: 2rem;
-	padding: 0.4rem 0.7rem;
-	border: 1px solid var(--_line-strong);
-	border-radius: 2rem;
-	background: var(--_surface);
-	color: var(--_ink-2);
-	font: inherit;
-	cursor: pointer;
-	white-space: nowrap;
-}
-.network-pill b {
-	color: var(--_accent);
-	font-weight: 600;
-}
-.network-pill:enabled:is(:hover, [aria-expanded="true"]) {
-	color: var(--_accent);
-	border-color: currentColor;
-}
-.network-stats :focus-visible {
-	outline: 2px solid var(--_accent);
-	outline-offset: 2px;
-}
-.network-bars {
-	width: 15px;
-	height: 14px;
-	color: var(--_accent);
-	background:
-		linear-gradient(currentColor 0 0) left bottom / 3px 35%,
-		linear-gradient(currentColor 0 0) center bottom / 3px 65%,
-		linear-gradient(currentColor 0 0) right bottom / 3px 100%;
-	background-repeat: no-repeat;
-}
-.network-pill:disabled .network-bars {
-	color: var(--_ink-3);
-}
-.network-panel {
-	position: absolute;
-	top: calc(100% + 0.25rem);
-	right: 0;
-	box-sizing: border-box;
-	width: min(20rem, 100cqw - 1rem, 100vw - 1rem);
-	max-height: min(32rem, 75dvh);
-	overflow: auto;
-	overscroll-behavior: contain;
-	padding: 0.875rem;
-	border-radius: 0.85rem;
-	border: 1px solid var(--_line-strong);
-	box-shadow: 0 8px 28px rgb(0 0 0 / 28%);
-	background: var(--_surface);
-}
-.network-panel strong {
-	font: 600 1rem var(--_font-display);
-}
-.network-panel .graph {
-	margin-top: 0.6rem;
-}
-.network-panel .graph-header {
-	display: flex;
-	justify-content: space-between;
-}
-.network-panel .graph-canvas {
-	display: block;
-	width: 100%;
-	height: 2rem;
-	aspect-ratio: auto;
-	background: var(--_surface-2);
-	border-radius: 0.25rem;
-}
-.network-panel dl {
-	display: grid;
-	grid-template-columns: auto 1fr;
-	gap: 0.25rem 0.5rem;
-	margin: 0.75rem 0 0;
-	color: var(--_ink-3);
-}
-.network-panel dd {
-	color: var(--_ink);
-	margin: 0;
-	text-align: right;
-	overflow-wrap: anywhere;
-}
-:host([compact]) .network-pill span + span {
-	display: none;
-}
-:host([compact]) .network-panel {
-	max-height: calc(100cqh - 4.25rem);
-	display: flex;
-	flex-direction: column;
-}
-/* Put the numeric breakdown in the first screenful on a short stage. */
-:host([compact]) .network-panel .graph {
-	order: 1;
-}
-@container (max-width: 36rem) {
+/* Any rule a demo writes outranks a layer, whatever its specificity. EMBED.md lists the `--_stats-*` properties. */
+@layer network-stats {
+	.network-stats {
+		position: var(--_stats-position, absolute);
+		inset: var(--_stats-inset, 0.5rem 0.5rem auto auto);
+		z-index: 3;
+		font: 12px / 1.4 var(--_font-mono);
+		color: var(--_ink);
+		text-align: left;
+	}
+	.network-pill {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.6rem;
+		box-sizing: border-box;
+		min-width: 2rem;
+		min-height: var(--_stats-pill-height, 2rem);
+		padding: 0 0.7rem;
+		border: 1px solid var(--_line-strong);
+		border-radius: var(--_stats-pill-radius, 2rem);
+		background: var(--_surface);
+		color: var(--_ink-2);
+		font: inherit;
+		cursor: pointer;
+		white-space: nowrap;
+	}
 	.network-pill span + span {
+		display: var(--_stats-label, inline);
+	}
+	.network-pill b {
+		color: var(--_accent);
+		font-weight: 600;
+	}
+	.network-pill:enabled:is(:hover, [aria-expanded="true"]) {
+		color: var(--_accent);
+		border-color: currentColor;
+	}
+	.network-stats :focus-visible {
+		outline: 2px solid var(--_accent);
+		outline-offset: 2px;
+	}
+	.network-bars {
+		width: 15px;
+		height: 14px;
+		color: var(--_accent);
+		background:
+			linear-gradient(currentColor 0 0) left bottom / 3px 35%,
+			linear-gradient(currentColor 0 0) center bottom / 3px 65%,
+			linear-gradient(currentColor 0 0) right bottom / 3px 100%;
+		background-repeat: no-repeat;
+	}
+	.network-pill:disabled .network-bars {
+		color: var(--_ink-3);
+	}
+	.network-panel {
+		position: absolute;
+		inset: var(--_stats-panel-inset, calc(100% + 0.25rem) 0 auto auto);
+		box-sizing: border-box;
+		width: min(20rem, 100cqw - 1rem, 100vw - 1rem);
+		max-height: var(--_stats-panel-height, min(32rem, 75dvh));
+		overflow: auto;
+		overscroll-behavior: contain;
+		padding: 0.875rem;
+		border-radius: 0.85rem;
+		border: 1px solid var(--_line-strong);
+		box-shadow: 0 8px 28px rgb(0 0 0 / 28%);
+		background: var(--_surface);
+	}
+	.network-panel strong {
+		font: 600 1rem var(--_font-display);
+	}
+	.network-panel .graph {
+		margin-top: 0.6rem;
+	}
+	.network-panel .graph-header {
+		display: flex;
+		justify-content: space-between;
+	}
+	.network-panel .graph-canvas {
+		display: block;
+		width: 100%;
+		height: 2rem;
+		aspect-ratio: auto;
+		background: var(--_surface-2);
+		border-radius: 0.25rem;
+	}
+	.network-panel dl {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 0.25rem 0.5rem;
+		margin: 0.75rem 0 0;
+		color: var(--_ink-3);
+	}
+	.network-panel dd {
+		color: var(--_ink);
+		margin: 0;
+		text-align: right;
+		overflow-wrap: anywhere;
+	}
+	:host([compact]) .network-pill span + span {
 		display: none;
 	}
-}
-@media (pointer: coarse) {
-	.network-stats .network-pill {
-		min-width: 44px;
-		min-height: 44px;
+	:host([compact]) .network-panel {
+		max-height: var(--_stats-panel-height, calc(100cqh - 4.25rem));
+		display: flex;
+		flex-direction: column;
+	}
+	/* Put the numeric breakdown in the first screenful on a short stage. */
+	:host([compact]) .network-panel .graph {
+		order: 1;
+	}
+	@container (max-width: 36rem) {
+		.network-pill span + span {
+			display: none;
+		}
+	}
+	@media (pointer: coarse) {
+		.network-pill {
+			min-width: 44px;
+			min-height: var(--_stats-pill-height, 44px);
+		}
 	}
 }

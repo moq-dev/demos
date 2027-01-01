@@ -1,3 +1,4 @@
+import { Duration } from "@moq/clock";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
@@ -20,7 +21,8 @@ export interface Feed {
 	frames(effect: Moq.Signals.Effect): ReadableStream<VideoFrame>;
 	/** Cumulative encoded bytes received. */
 	bytes(): number;
-	error(): Error | undefined;
+	/** Why it stopped, if it did. An effect that passes itself reruns when this may have changed. */
+	error(effect?: Moq.Signals.Effect): Error | undefined;
 	/** Clockwise degrees, then a horizontal mirror. */
 	presentation(): { rotation?: number; flip?: boolean };
 	close(): void;
@@ -39,7 +41,10 @@ export function openFeed(
 	return {
 		frames: (effect) => decoder.frames.subscribe(effect, 1),
 		bytes: () => decoder.out.stats.peek()?.bytes ?? 0,
-		error: () => broadcast.out.error.peek() ?? source.out.error.peek() ?? decoder.out.error.peek(),
+		error(effect) {
+			const errors = [broadcast.out.error, source.out.error, decoder.out.error];
+			return errors.map((error) => (effect ? effect.get(error) : error.peek())).find(Boolean);
+		},
 		presentation: () => source.out.catalog.peek() ?? {},
 		close() {
 			decoder.close();
@@ -57,11 +62,14 @@ class Stream {
 	readonly texture = new THREE.CanvasTexture(this.#canvas);
 	#painted = false;
 	#failure?: Error;
+	readonly #changed: () => void;
 
 	readonly feed: Feed;
 
-	constructor(open: () => Feed) {
+	/** Calls `changed` after each picture and on failure. */
+	constructor(open: () => Feed, changed: () => void) {
 		this.feed = open();
+		this.#changed = changed;
 		this.texture.colorSpace = THREE.SRGBColorSpace;
 		// Match glTF, whose texture coordinates start at the top left.
 		this.texture.flipY = false;
@@ -69,6 +77,9 @@ class Stream {
 		this.texture.minFilter = THREE.LinearFilter;
 		this.#effect.cleanup(() => this.feed.close());
 		this.#effect.spawn(() => this.#read());
+		this.#effect.run((effect) => {
+			if (this.feed.error(effect)) changed();
+		});
 	}
 
 	/** Width over height of the last picture, or undefined before the first. */
@@ -97,6 +108,7 @@ class Stream {
 		} catch (error) {
 			if (this.#effect.abort.aborted) return;
 			this.#failure = error instanceof Error ? error : new Error(String(error));
+			this.#changed();
 		} finally {
 			reader?.cancel().catch(() => {});
 		}
@@ -121,6 +133,7 @@ class Stream {
 		context.drawImage(frame, -displayWidth / 2, -displayHeight / 2, displayWidth, displayHeight);
 		this.#painted = true;
 		this.texture.needsUpdate = true;
+		this.#changed();
 	}
 
 	close() {
@@ -301,7 +314,10 @@ export class VideoTextures {
 	#closedBytes = 0;
 	#hidden = false;
 	#onScreen = true;
+	#alarm?: { at: number; effect: Moq.Signals.Effect };
 	warning = "";
+	/** Called when `update` has something new to show or reconcile. */
+	onChange?: () => void;
 
 	constructor(open: (entry: Entry) => Feed, canvas?: HTMLCanvasElement) {
 		this.#open = open;
@@ -313,6 +329,7 @@ export class VideoTextures {
 				() => {
 					this.#hidden = document.hidden;
 					if (this.#hidden) this.stop();
+					else this.onChange?.();
 				},
 				{ signal },
 			);
@@ -321,6 +338,7 @@ export class VideoTextures {
 			const observer = new IntersectionObserver((entries) => {
 				this.#onScreen = entries[entries.length - 1].isIntersecting;
 				if (!this.#onScreen) this.stop();
+				else this.onChange?.();
 			});
 			observer.observe(canvas);
 			signal.addEventListener("abort", () => observer.disconnect());
@@ -353,9 +371,12 @@ export class VideoTextures {
 			this.#retryAt.set(key, now + RETRY_MS);
 		}
 		let failed = false;
+		let next = Number.POSITIVE_INFINITY;
 		for (const binding of this.#bindings) {
 			const { key, entry } = binding;
-			if (now < (this.#retryAt.get(key) ?? 0)) {
+			const retryAt = this.#retryAt.get(key) ?? 0;
+			if (now < retryAt) {
+				next = Math.min(next, retryAt);
 				binding.hide();
 				failed = true;
 				continue;
@@ -364,9 +385,11 @@ export class VideoTextures {
 			const target = binding.target(renderer);
 			const streaming = this.#streams.has(key);
 			// Visibility is only known once a keyframe has applied.
+			const reloadBy = this.#boundAt + RELOAD_GRACE_MS;
+			if (target === "loading" && streaming && now < reloadBy) next = Math.min(next, reloadBy);
 			const usable =
 				target === "loading"
-					? streaming && now - this.#boundAt < RELOAD_GRACE_MS
+					? streaming && now < reloadBy
 					: target && !claimed.has(target) && (streaming || renderer.controller.ready);
 			if (!usable) {
 				binding.hide();
@@ -390,20 +413,43 @@ export class VideoTextures {
 			let stream = this.#streams.get(key);
 			if (!stream) {
 				try {
-					stream = new Stream(() => this.#open(entry));
+					stream = new Stream(
+						() => this.#open(entry),
+						() => this.onChange?.(),
+					);
 					this.#streams.set(key, stream);
 				} catch (error) {
 					console.warn("Stage video unavailable", error);
 					this.#retryAt.set(key, now + RETRY_MS);
+					next = Math.min(next, now + RETRY_MS);
 					failed = true;
 					continue;
 				}
 			}
 			for (const [binding, mesh] of surfaces) binding.show(mesh, stream, renderer);
 		}
+		this.#wake(next, now);
 		if (feeds > MAX_VIDEO_DECODERS) this.warning = `Showing ${MAX_VIDEO_DECODERS} of ${feeds} video feeds`;
 		else if (failed) this.warning = "Video unavailable";
 		else this.warning = this.#bindings.some((binding) => binding.missing) ? "Video surface missing" : "";
+	}
+
+	/** Ask for another update at a deadline, which no new frame may precede. */
+	#wake(at: number, now: number) {
+		if (this.#alarm?.at === at) return;
+		this.#alarm?.effect.close();
+		this.#alarm = undefined;
+		if (at === Number.POSITIVE_INFINITY) return;
+		const effect = new Moq.Signals.Effect();
+		this.#alarm = { at, effect };
+		effect.timer(
+			() => {
+				this.#alarm = undefined;
+				effect.close();
+				this.onChange?.();
+			},
+			Duration.millis(Math.ceil(at - now)),
+		);
 	}
 
 	#end(key: string) {
@@ -433,6 +479,7 @@ export class VideoTextures {
 	stop() {
 		for (const binding of this.#bindings) binding.hide();
 		for (const key of [...this.#streams.keys()]) this.#end(key);
+		this.#wake(Number.POSITIVE_INFINITY, 0);
 		this.warning = "";
 	}
 

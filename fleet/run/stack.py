@@ -84,6 +84,10 @@ class Stack:
         self.url = None
 
     @property
+    def sensor(self):
+        return os.environ.get("FLEET_SENSOR_SOCKET") or self.runtime / "sensor.sock"
+
+    @property
     def bridge(self):
         return self.runtime / "bridge.sock"
 
@@ -169,6 +173,8 @@ async def simulator(relay=False):
             *(
                 "--sim-socket",
                 runtime / "sim.sock",
+                "--sensor-socket",
+                fleet.sensor,
                 "--bridge-socket",
                 fleet.bridge,
                 "--bridge-backend",
@@ -227,6 +233,8 @@ async def supervise(fleet, url, bridge=None, restart=True):
                 *(
                     "--sim-socket",
                     fleet.runtime / "sim.sock",
+                    "--sensor-socket",
+                    fleet.sensor,
                     "--bridge-socket",
                     bridge or fleet.bridge,
                 ),

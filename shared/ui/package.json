@@ -2,7 +2,7 @@
 	"name": "@moq/demo-ui",
 	"private": true,
 	"type": "module",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"description": "Shared embed base, theme, controls, DOM helpers and Vite media plugin for MoQ demos",
 	"keywords": [
 		"moq",
@@ -27,6 +27,7 @@
 	"exports": {
 		"./stats": "./src/stats.ts",
 		"./control": "./src/control.ts",
+		"./gamepad": "./src/gamepad.ts",
 		".": "./src/index.ts",
 		"./dom": "./src/dom.ts",
 		"./embed": "./src/embed.ts",

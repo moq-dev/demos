@@ -3,13 +3,9 @@
 use std::io::{BufRead, Write};
 
 use anyhow::Result;
-use kio::clock::Instant;
-use moq_demos_common::{Departure, Viewer};
-use moq_stage_godot::teleop::{Agent, Event, controls};
 use moq_stage_godot::wire::{CameraPose, EntityPose, Pose, StateEncoder, StateFrame, decode_state, encode_state};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
 
 /// Position, quaternion, then uniform scale.
 type Entity = (u32, u32, [u32; 8]);
@@ -28,10 +24,6 @@ struct Frame {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Case {
-	Lease {
-		spec: Value,
-		steps: Vec<Step>,
-	},
 	Encode {
 		frame: Frame,
 	},
@@ -99,61 +91,8 @@ impl Frame {
 	}
 }
 
-#[derive(Deserialize)]
-struct Step {
-	ms: u64,
-	who: usize,
-	payload: Option<String>,
-	#[serde(default)]
-	close: bool,
-}
-
-fn lease(spec: Value, steps: Vec<Step>) -> Result<Value> {
-	let id = spec["agentId"].as_str().unwrap();
-	let controls = controls(&[json!({"controllable":spec})])?;
-	let mut agent = Agent::default();
-	let mut previous = [0; 3];
-	let mut config = moq_json::snapshot::consumer::Config::default();
-	config.max_size = Some(1024);
-	let mut decoder = moq_json::snapshot::Decoder::<Value>::new(config);
-	let mut results = Vec::new();
-	for step in steps {
-		let now = Instant::ZERO.saturating_add(Duration::from_millis(step.ms));
-		let viewer = Viewer {
-			id: format!("{id}/{}", ["alice", "alice", "bob"][step.who]),
-			identity: ["one", "two", "three"][step.who].parse()?,
-		};
-		let action = step
-			.payload
-			.filter(|raw| decoder.snapshot(raw.as_bytes()).is_ok())
-			.and_then(|_| decoder.decode().unwrap())
-			.and_then(|v| controls[id].parse(v, &mut previous[step.who]));
-		let mut released = false;
-		let mut applied = Value::Null;
-		if let Some(action) = action {
-			for message in agent.apply(id, Event::Command(viewer, action), now) {
-				if message["type"] == "release" {
-					released = true;
-				} else {
-					applied = json!([message["kind"], message["values"]]);
-				}
-			}
-		} else {
-			released = agent.expire(now);
-			if step.close {
-				released |= !agent
-					.apply(id, Event::Left(viewer, Departure::Disconnected), now)
-					.is_empty();
-			}
-		}
-		results.push(json!([released, applied, agent.status()]));
-	}
-	Ok(Value::Array(results))
-}
-
 fn run(case: Case) -> Result<Value> {
 	Ok(match case {
-		Case::Lease { spec, steps } => lease(spec, steps)?,
 		Case::Encode { frame } => {
 			let frame = frame.parse()?;
 			encode_state(&frame).map_or(Value::Null, |bytes| hex::encode(bytes).into())

@@ -66,7 +66,9 @@ impl Harness {
 					(self.sim.motion, self.sim.cmd_seq) = (Some(motion), Some(cmd_seq));
 				}
 				Command::Respawn { .. } | Command::Release { .. } => self.sim.motion = None,
-				Command::Park { .. } => prop_assert!(false, "a lease cannot park the fleet"),
+				Command::Park { .. } | Command::SensorDemand { .. } => {
+					prop_assert!(false, "a lease cannot change demand")
+				}
 			}
 		}
 		let status = self.teleop.status();

@@ -17,12 +17,15 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("open", "socket", "backend", "encoder_pairs"), &FleetBridge::open);
         ClassDB::bind_method(D_METHOD("add_camera", "viewport", "stream"), &FleetBridge::add_camera);
+        ClassDB::bind_method(D_METHOD("monotonic_time_us"), &FleetBridge::monotonic_time_us);
         ClassDB::bind_method(D_METHOD("healthy"), &FleetBridge::healthy);
         ClassDB::bind_method(D_METHOD("camera_wanted", "viewport"), &FleetBridge::camera_wanted);
         ClassDB::bind_method(D_METHOD("close"), &FleetBridge::close);
     }
 
 public:
+    uint64_t monotonic_time_us() const { return fleet_monotonic_time_us(); }
+
     /// Allow up to `encoder_pairs` HD and as many SD encoders, if the GPU sustains them.
     bool open(const String &socket, const String &backend, int encoder_pairs) {
         ERR_FAIL_COND_V(encoder_pairs < 1, false);

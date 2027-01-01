@@ -30,19 +30,27 @@ function Root(props: RouteSectionProps): JSX.Element {
 function Fallback() {
 	const path = useLocation();
 	const room = createMemo(() => roomName(path.pathname));
+	const watch = createMemo(() => {
+		const value = new URLSearchParams(path.search).get("watch");
+		return value !== null && value !== "0" && value !== "false";
+	});
+	const session = createMemo(() => {
+		const name = room();
+		return name === undefined ? undefined : { name, watch: watch() };
+	});
 	// Solid mounts a replacement before cleaning up what it replaces, so a switch shows no room in between. The next
 	// room then never shares the canvas, camera, or microphone with the one being left.
-	const [entered, setEntered] = createSignal<string | undefined>(undefined);
-	createEffect(room, (name) => {
-		setEntered(name);
+	const [entered, setEntered] = createSignal<ReturnType<typeof session>>(undefined);
+	createEffect(session, (next) => {
+		setEntered(next);
 	});
 	return (
 		<Show when={room() !== undefined} fallback={<NotFound />}>
 			<RoomCanvas>
 				{(canvas) => (
 					// Keyed, so nothing said, shared, or switched on in one room carries into the next.
-					<Show when={entered() === room() && room()} keyed>
-						{(name) => <Sup canvas={canvas} room={name} />}
+					<Show when={entered() === session() && session()} keyed>
+						{({ name, watch }) => <Sup canvas={canvas} room={name} watch={watch} />}
 					</Show>
 				)}
 			</RoomCanvas>

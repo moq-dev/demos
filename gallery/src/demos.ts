@@ -24,7 +24,7 @@ interface Live extends Entry {
 export interface Page extends Live {
 	kind: "page";
 	/** The custom element, registered by `elements.ts`. */
-	tag: "moq-boy" | "moq-fleet" | "moq-stage";
+	tag: "moq-boy" | "moq-fleet";
 	attributes?: Record<string, string>;
 	/** The published package holding the element. */
 	package: string;
@@ -46,13 +46,13 @@ export const demos: readonly Demo[] = [
 		kind: "page",
 		slug: "fleet",
 		title: "Fleet",
-		summary: "Sixteen cars, robots and drones share one yard. Pick one to see through its camera, then drive it.",
+		summary: "Sixteen cars, robots and drones share one yard. Pick one to see what it sees, then drive it.",
 		source: "fleet",
 		broadcast: "fleet/status",
 		tag: "moq-fleet",
 		package: "@moq/demo-fleet",
 		controls: [
-			"Pick a vehicle, then click its camera.",
+			"Pick a vehicle, then click its live view.",
 			"Drive with WASD, the arrow keys or a gamepad. Space brakes.",
 			"Drones climb with Shift, descend with Space and turn with Q and E.",
 		],

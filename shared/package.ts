@@ -117,6 +117,9 @@ function modules(file: string, code: string) {
 	const ast = parseSync(file, code);
 	assert(!ast.errors.length, `${file}: ${ast.errors.map((error) => error.message).join("\n")}`);
 	const imports: ESTree.StringLiteral[] = [];
+	const literal = (node?: ESTree.Node) => {
+		if (node?.type === "Literal" && typeof node.value === "string") imports.push(node as ESTree.StringLiteral);
+	};
 	const add = ({ source }: { source: ESTree.StringLiteral | null }) => {
 		if (source) imports.push(source);
 	};
@@ -138,6 +141,13 @@ function modules(file: string, code: string) {
 		ImportExpression({ source }) {
 			assert(source.type === "Literal" && typeof source.value === "string", `${file}: nonliteral import`);
 			imports.push(source);
+		},
+		// Bundlers keep a CommonJS dependency's external as require(), __require() or __require2().
+		CallExpression({ callee, arguments: args }) {
+			if (callee.type === "Identifier" && /^(?:__)?require\d*$/.test(callee.name)) literal(args[0]);
+		},
+		TSExternalModuleReference({ expression }) {
+			literal(expression);
 		},
 		VariableDeclarator({ id, init }) {
 			destructure(id, init);
@@ -188,6 +198,7 @@ function declared(pkg: ReturnType<typeof manifest>) {
 	return new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies ?? {})]);
 }
 
+const browserPackages = ["@moq/demo-ui", "@moq/publish", "@moq/watch"];
 const browser = ["window", "document", "HTMLElement"];
 const workerGlobal = "__workerGlobalObject__";
 
@@ -207,11 +218,14 @@ export function checkWorker(file: string, code: string) {
 		assert(!result.errors.length && !result.code.includes(marker), `${file}: DOM in Worker`);
 		source = result.code;
 	}
-	assert(!modules(file, source).dom, `${file}: DOM in Worker`);
-	assert(
-		!/\bnode:([\w/-]+)|@moq\/(demo-ui|publish|watch)\b/.test(code),
-		`${file}: Node or browser dependency in Worker`,
-	);
+	const { imports, dom } = modules(file, source);
+	assert(!dom, `${file}: DOM in Worker`);
+	for (const { value: id } of imports) {
+		assert(
+			!id.startsWith("node:") && !browserPackages.includes(packageName(id)),
+			`${file}: Node or browser dependency ${id} in Worker`,
+		);
+	}
 }
 
 export function validate(pkg: ReturnType<typeof manifest>, files: Map<string, string>) {

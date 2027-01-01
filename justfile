@@ -38,7 +38,6 @@ check-stage:
     PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
     PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
     PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
-    just stage-differential
 
 # Prove the Rust, Python and TypeScript Stage codecs agree on one generated corpus.
 # Its features match check-rs, so both share one build.
@@ -47,7 +46,7 @@ stage-differential:
     PYTHONPATH=stage/mujoco STAGE_WIRE_PEER="${CARGO_TARGET_DIR:-target}/debug/examples/stage_wire_peer" \
         bun stage/web/differential.ts
 
-# Run every wire property and differential suite with a larger budget than just ci.
+# Run every wire property suite with a larger budget than just ci, plus stage-differential, which just ci skips.
 fuzz-wire cases="10000" seed="2": _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
@@ -508,7 +507,7 @@ fleet-layout-smoke: _check-js-deps
 fleet-remote-smoke url:
     FLEET_URL={{ quote(url) }} just _smoke fleet/web remote-smoke.ts
 
-# Measure 16 agents and 32 cameras, with a browser watching, on a Linux GPU host.
+# Measure 14 cameras and 11 LiDAR tracks, with a browser watching, on a Linux GPU host.
 fleet-acceptance *args:
     FLEET_SCRIPT=acceptance just _fleet {{ args }} -- just _smoke fleet/web latency.ts
 

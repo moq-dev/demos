@@ -167,6 +167,7 @@
 			align-items: center;
 			justify-content: flex-start;
 			overflow-y: auto;
+			--_stats-label: none;
 		}
 
 		:host(:not([compact])) .boy__card--expanded .boy__screen {
@@ -190,10 +191,6 @@
 			order: -1;
 			min-height: 3.75rem;
 			padding: var(--spacing-4) 3.75rem var(--spacing-4) var(--spacing-8);
-		}
-
-		.boy__card .network-pill span + span {
-			display: none;
 		}
 
 		:host(:not([compact])) .boy__card--expanded .boy__inputs {
@@ -247,6 +244,10 @@
 		--edge: clamp(0.25rem, 1.5cqh, 0.5rem);
 		--gutter: calc(3 * var(--key) + 2 * var(--edge));
 		--inset: max(var(--edge), (50cqw - 50cqh * (var(--boy-aspect, 10 / 9)) - 3 * var(--key)) / 2);
+		/* Diagnostics share the gutter with the audio disclosure. */
+		--_stats-inset: var(--edge) calc(var(--edge) + 5.25rem) auto auto;
+		--_stats-label: none;
+		--_stats-panel-height: calc(100cqh - 4.25rem);
 		container: boy-stage / size;
 		position: relative;
 		display: block;
@@ -318,7 +319,7 @@
 	.boy__card .boy__panel--right {
 		padding-top: 3.5rem;
 	}
-	.boy__card .network-stats .network-pill {
+	.network-pill {
 		font-size: 11px;
 		padding-inline: 0.5rem;
 	}
@@ -331,15 +332,5 @@
 		padding-inline: 0.375rem;
 		/* Rotating from portrait must not animate the full row across the pill. */
 		transition-property: color, border-color;
-	}
-	:host(:not([compact])) .boy__card .network-stats {
-		top: var(--edge);
-		right: calc(var(--edge) + 5.25rem);
-	}
-	.boy__card .network-pill span + span {
-		display: none;
-	}
-	.boy__card .network-panel {
-		max-height: calc(100cqh - 4.25rem);
 	}
 }

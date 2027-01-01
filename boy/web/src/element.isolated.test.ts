@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
 import { Duration, type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
+import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import { focusWindow, restingPad, stubFrames, stubPads } from "../../../shared/test/gamepad.ts";
 import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
+import wire from "../../wire.json";
 
 let clock: Manual;
 let installed: Installed;
@@ -277,30 +280,92 @@ test("a compact element takes only the keys aimed at it", async () => {
 });
 
 test("a gamepad plays a compact element only while it has focus", async () => {
-	const pad = { index: 0, mapping: "standard", axes: [0, 0], buttons: [{ pressed: false }, { pressed: true }] };
-	Object.defineProperty(navigator, "getGamepads", { value: () => [pad], configurable: true });
-	const frames = async () => {
-		for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-	};
-	try {
-		const { el, input, find, tuned, settled } = await compact("opossum");
-		scroll(el, true);
-		await settled();
-		input.focus();
-		await frames();
-		expect(tuned()?.localButtons.peek()).toEqual([]);
+	const frames = stubFrames();
+	const pad = restingPad();
+	stubPads(pad);
+	const { el, input, find, tuned, settled } = await compact("opossum");
+	const held = () => tuned()?.localButtons.peek();
+	scroll(el, true);
+	await settled();
+	input.focus();
+	pad.buttons[1].pressed = true;
+	frames.run();
+	expect(held()).toEqual([]);
 
-		find(".boy__grid").focus();
-		await frames();
-		expect(tuned()?.localButtons.peek()).toEqual(["a"]);
+	find(".boy__grid").focus();
+	frames.run();
+	expect(held()).toEqual(["a"]);
 
-		input.focus();
-		await frames();
-		expect(tuned()?.localButtons.peek()).toEqual([]);
-	} finally {
-		Reflect.deleteProperty(navigator, "getGamepads");
-	}
+	input.focus();
+	expect(held()).toEqual([]);
 });
+
+for (const layout of ["compact", "expanded", "hovered"]) {
+	test(`${layout === "compact" ? "a compact element" : `${layout} card`} polls only connected gamepads, and never keeps a button held`, async () => {
+		const frames = stubFrames();
+		const pads = stubPads();
+		const { el, find, settled } = await compact("opossum");
+		const game = () => el.games.peek().get("opossum");
+		if (layout === "compact") {
+			scroll(el, true);
+			await settled();
+			find(".boy__grid").focus();
+		} else {
+			el.compact = false;
+			await settled();
+			if (layout === "expanded") el.expanded.set("opossum");
+			else find(".boy__card").dispatchEvent(new MouseEvent("mouseenter"));
+		}
+		await settled();
+		// Only what the page draws once may be pending, never a loop.
+		const quiet = async () => {
+			for (let i = 0; i < 3; i++) {
+				frames.run();
+				await settled();
+			}
+			return frames.pending;
+		};
+		expect(game()?.active.peek()).toBe(true);
+		expect(await quiet()).toBe(0);
+
+		// A page without the permission hears nothing useful.
+		pads.denied = true;
+		window.dispatchEvent(new Event("gamepadconnected"));
+		expect(await quiet()).toBe(0);
+		pads.denied = false;
+
+		const pad = restingPad();
+		const leaves = [
+			() => pads.unplug(pad),
+			() => focusWindow(false),
+			() => hideTab(true),
+			() => (layout === "hovered" ? game()?.hovered.set(false) : el.remove()),
+		];
+		for (const leave of leaves) {
+			hideTab(false);
+			focusWindow(true);
+			if (layout === "compact") {
+				scroll(el, true);
+				await settled();
+				find(".boy__grid").focus();
+			}
+			await settled();
+			Object.assign(pad, restingPad());
+			pads.plug(pad);
+			expect(await quiet()).toBe(1);
+			pad.buttons[1].pressed = true;
+			pad.axes[0] = 1;
+			frames.run();
+			const playing = game();
+			expect(playing?.localButtons.peek().toSorted()).toEqual(["a", "right"]);
+			leave();
+			// Nothing runs a frame here. Only the card itself closing waits for its effect.
+			if (leave === leaves[3]) await settled();
+			expect(playing?.localButtons.peek()).toEqual([]);
+			expect(await quiet()).toBe(0);
+		}
+	});
+}
 
 test("Enter and Escape on network stats never play Start or collapse an expanded game", async () => {
 	const { el, find, tuned, settled } = await compact("opossum");
@@ -329,4 +394,40 @@ test("Enter and Escape on network stats never play Start or collapse an expanded
 	expect(el.expanded.peek()).toBe("opossum");
 	expect(tuned()?.localButtons.peek()).toEqual([]);
 	expect(tuned()?.viewerId.peek()).toBeUndefined();
+});
+
+test("the emulator's location and uptime show once in each layout", async () => {
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const { broadcast } = origin.route(Moq.Path.from("boy/game/opossum"));
+	broadcast.createTrack("catalog.json");
+	const track = broadcast.createTrack("status", { timescale: Moq.Time.Timescale.MICRO });
+	if (!track) throw new Error("the status track already exists");
+	const producer = new Json.Snapshot.Producer<typeof wire.status>({ track, deltas: false });
+	producer.update({ ...wire.status, location: "Mars" }, Moq.Time.Timestamp.fromMicros(1));
+	const el = new MoqBoy();
+	el.connection = connection;
+	document.body.append(el);
+	const settled = async () => {
+		for (let i = 0; i < 30; i++) await settle();
+	};
+	for (const compact of [false, true]) {
+		el.compact = compact;
+		scroll(el, true);
+		await settled();
+		el.expanded.set("opossum");
+		await settled();
+		const pill = el.shadowRoot?.querySelector<HTMLElement>(".network-pill");
+		if (!pill) throw new Error("missing pill");
+		scroll(pill, true);
+		await settled();
+		pill.click();
+		await settled();
+		const network = el.shadowRoot?.querySelector(".network-panel")?.textContent;
+		expect(network).toContain("Relay hop RTT");
+		expect(network?.includes("Mars")).toBe(compact);
+		expect(network?.includes("Uptime")).toBe(compact);
+		// Compact styles hide this panel.
+		expect(el.shadowRoot?.querySelector(".boy__panel--right")?.textContent).toContain("Mars");
+	}
 });

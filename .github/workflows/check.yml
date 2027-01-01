@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.paths.outputs.code }}
+      boy: ${{ steps.paths.outputs.boy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +27,12 @@ jobs:
         run: |
           code=true
           if .githooks/docs-only "$BEFORE" "$SHA"; then code=false; fi
+          # Every input of boy/rs/default.nix. An unknown base makes git fail, which builds the package.
+          boy=true
+          if git diff --quiet "$BEFORE" "$SHA" -- boy/rs boy/wire.json shared/rs Cargo.lock \
+            ':(glob)**/Cargo.toml' rust-toolchain.toml flake.nix flake.lock .github/workflows/check.yml; then boy=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "boy=$boy" >> "$GITHUB_OUTPUT"
 
   quest:
     needs: changes
@@ -85,6 +91,18 @@ jobs:
             bun install --frozen-lockfile
             just ci consumer
           '
+
+  # Nothing caches this 11-minute build, so run it only when one of its inputs changes.
+  boy-package:
+    needs: changes
+    if: needs.changes.outputs.boy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *nix
+      - name: Build and test the Linux emulator
+        run: nix build --no-link --print-build-logs .#moq-boy
 
   # Live browsers, relays and producers, kept out of `just ci` so local pushes stay offline and fast.
   smoke:

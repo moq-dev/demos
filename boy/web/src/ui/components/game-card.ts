@@ -1,5 +1,6 @@
 import * as DOM from "@moq/demo-ui/dom";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import { pollGamepads } from "@moq/demo-ui/gamepad";
 import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import { type Effect, Signal } from "@moq/signals";
 import type { Game } from "../../game.ts";
@@ -55,7 +56,8 @@ export function gameCard(parent: Effect, game: Game, connection: BorrowedConnect
 					video: game.videoDecoder.out.stats.peek(),
 					audio: game.audioDecoder.out.stats.peek(),
 					delay: game.sync.out.delay.peek(),
-					extra: { Emulator: status?.location, Uptime: status?.stats && `${status.stats.wall_secs} s` },
+					// The full layout shows these in its stats panel.
+					extra: stage && { Emulator: status?.location, Uptime: status?.stats && `${status.stats.wall_secs} s` },
 				};
 			},
 		});
@@ -148,17 +150,17 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 
 		const pads = new Gamepads();
 		let last = new Set<string>();
-		const poll = () => {
-			// Another window's game may be using the same pad, or another player on this page.
-			const focused = !scope || scope.contains((scope.getRootNode() as ShadowRoot).activeElement);
-			const aimed = document.hasFocus() && focused;
-			const next = aimed ? pads.poll() : new Set<string>();
+		const play = (next: Set<string>) => {
 			for (const button of last) if (!next.has(button)) drop(`gamepad:${button}`);
 			for (const button of next) if (!last.has(button)) hold(`gamepad:${button}`, button);
 			last = next;
-			effect.animate(poll);
 		};
-		effect.animate(poll);
+		// Another window's game may be using the same pad, or another player on this page.
+		pollGamepads(effect, {
+			within: scope,
+			onPoll: (connected) => play(pads.poll(connected)),
+			onStop: () => play(new Set()),
+		});
 	});
 }
 

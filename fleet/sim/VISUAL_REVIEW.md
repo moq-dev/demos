@@ -1,44 +1,53 @@
 # Fleet visual review
 
-The scene has four POV targets plus a robot side inspection target in `fleet_simulator.gd`. The capture command writes
-`car_pov.png`, `drone_pov.png`, `robot_pov.png`, `robot_side.png`, and `yard_overview.png` to
-`--capture-dir` after the first rendered frames. The agent camera mounts follow their bodies, and the capture path wakes
-a parked scene before taking the views.
-
-Run this on a machine with the pinned Forward+ Vulkan renderer and the Fleet bridge module.
+From the repository root, enter `nix develop .#fleet` on a Linux Vulkan host with a
+Wayland display. Put `cwebp` (libwebp) on PATH for the offline image export. On AMD
+the shell provides the packaged drivers used below. If there is no desktop session, start
+`__EGL_VENDOR_LIBRARY_FILENAMES="$FLEET_EGL" weston --backend=headless --renderer=gl --width=1600 --height=900 --idle-time=0`
+in the same shell environment and point `WAYLAND_DISPLAY` at its socket. Godot's
+own `--headless` driver has no render target.
 
 ```sh
-GODOT_BIN=/path/to/patched-godot \
-  "$GODOT_BIN" --path fleet/sim --rendering-method forward_plus -- \
-  --capture-dir "$PWD/.tmp/fleet-captures" \
-  --bridge-socket "${FLEET_BRIDGE_SOCKET:-$XDG_RUNTIME_DIR/fleet-sim/bridge.sock}"
+export VK_DRIVER_FILES="$FLEET_RADV"  # AMD only
+scene=$(nix build --no-link --print-out-paths .#fleet-sim)
+"$GODOT_BIN" --display-driver wayland --rendering-method forward_plus \
+  --rendering-driver vulkan --audio-driver Dummy --disable-vsync --path "$scene" -- \
+  --capture-dir "$PWD/.tmp/fleet-captures"
 ```
 
-The five views were rendered and inspected on the `desktop` Radeon Vulkan host with Godot
-4.4.1 Forward+. The capture set was written to `/var/tmp/fleet-captures4` and has these SHA-256
-digests.
+This offline pass needs no running worker, bridge socket or encoder sessions. It renders the
+chase transforms, the inspection angle and the overview at 1280×720 (`.png`) and 426×240
+(`_sd.png`). The SVGs below contain JPEG previews of the larger frames.
+On headless Weston I also saw intermittent stalls in Godot's Wayland shutdown after
+all files were written. Use a fresh output directory and verify a clean exit when
+refreshing these files.
 
-```text
-8f1eec2af5bbe9dab4005d61d5655da2ca69c02131bd12d34f6fb008dc2be4b8  car_pov.png
-e88013c0304e47929899a8802c7278ec718522ecbe7070ac3fe895e9949e1883  drone_pov.png
-673bc759cee3a0717f1b3e3f237d6c107c4bc988f2bd4ed8c841a7e158fc9a61  robot_pov.png
-0b11adf4aa39b413c8c4cf5a7c3457aea807d8558b7067b92cfaf3a45ab076b3  robot_side.png
-e03ce6a46f7b4971841b66a1109a7efc58dbf7fb4c9b9a82091d88eabc221ffc  yard_overview.png
-```
+## Inspection on the RX 9070
 
-The inspection found visible PBR highlights and shadows on the truck, yard markings, warehouse
-docks, robots, and rotorcraft. Against the CARLA realism bar, the Forward+ captures pass the
-required scene-level checks for lit materials, contact shadows, roadway scale, warehouse context,
-and distinct vehicle, robot, and quadrotor silhouettes. The source-only checkout does not commit
-generated capture binaries.
-The Fedora host still has no usable Vulkan display surface, so the same command falls back to the
-guarded no-render-target path there.
+Compared with main at 3a8f1a7 using Godot 4.7.2 Forward+ and Mesa 26.3.2 at both resolutions.
 
-The inspected frames are retained as text-only SVG evidence with embedded JPEG pixels so review
-tools can display them without a binary asset diff.
+- [Truck](visual-review/car_pov.svg) — the roof and rear IDs remain readable at SD.
+  The edge stripe separates asphalt from the apron, even where sunlight washes out concrete.
+- [Robot](visual-review/robot_pov.svg) — yellow dock edges and numbered shutters distinguish
+  the bays in shade. The nearest sign extends past the left of the frame.
+- [Drone](visual-review/drone_pov.svg) — the yellow hull and navigation lights stand out over
+  the road. At SD the tiny roof number is harder to read than the hull color.
+- [Robot inspection](visual-review/robot_side.svg) — the camera follows the local X axis,
+  showing both wheel stations and clearance under the chassis.
+- [Overview](visual-review/yard_overview.svg) — trees and industrial buildings replace the
+  empty perimeter. Their silhouettes are intentionally simple and repeat in the distance.
+- [Aerial](visual-review/yard_aerial.svg) — lane arrows, containers and the canopy line up
+  with the layout. Only static objects cast shadows. The roof occludes the loading bays.
 
-- [`car_pov.svg`](visual-review/car_pov.svg)
-- [`drone_pov.svg`](visual-review/drone_pov.svg)
-- [`robot_pov.svg`](visual-review/robot_pov.svg)
-- [`robot_side.svg`](visual-review/robot_side.svg)
-- [`yard_overview.svg`](visual-review/yard_overview.svg)
+## Minimap registration
+
+Copy the generated [WebP](yard_aerial.webp) and [bounds](yard_aerial.json) here together after
+changing the yard. The orthographic frame is 1008×720, 12 pixels per metre. The JSON gives
+the **outer edges** in metres. X increases rightward and Z downward. In a display area of
+width W and height H, use `u = W * (x - minX) / (maxX - minX)` and
+`v = H * (z - minZ) / (maxZ - minZ)`. Preserve the 7:5 aspect ratio. Neither the
+lossless review PNG nor the WebP contains agents, beacons or their contact patches.
+
+The headless test projects the four corners and checks every agent mesh after enabling
+pilot beacons. The offline contract test compares the WebP dimensions and JSON with
+[the layout](yard_layout.json). These tests cannot detect stale artwork inside the bounds.

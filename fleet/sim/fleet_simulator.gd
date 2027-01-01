@@ -8,12 +8,20 @@ const STEP := 1.0 / SIM_HZ
 const MAX_AGENTS := 24
 const IPC_MAX_LINE := 256 * 1024
 const DEFAULT_SOCKET := "fleet-sim/sim.sock"
-const DEFAULT_BOUNDS := AABB(Vector3(-42.0, -0.2, -30.0), Vector3(84.0, 22.0, 60.0))
-const CAR_SPEED := 6.0
-const ROBOT_SPEED := 2.8
+const Paint = preload("res://paint.gd")
+const Yard = preload("res://yard.gd")
+const Patrol = preload("res://patrol.gd")
+const CAR_SPEED := 5.5
+const MAX_STEER := 0.53
+const WHEELBASE := 1.35
+const ROBOT_SPEED := 2.5
 const DRONE_SPEED := 4.5
 
+var layout: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://yard_layout.json"))
 var socket_path := ""
+var sensor_socket := ""
+var sensor_server: UDSServer
+var lidar := preload("res://lidar.gd").new()
 var bridge_socket := ""
 var bridge_backend := "vulkan"
 var encoder_pairs := 0
@@ -25,13 +33,12 @@ var ipc_outbox := PackedByteArray()
 var parked := true
 var bridge: Object
 var agents: Array[Dictionary] = []
-var overview_camera: Camera3D
 var world_environment: WorldEnvironment
+var sun: DirectionalLight3D
 var simulation_seconds := 0.0
 var simulation_us: int = 0
 var sequence: int = 0
 var telemetry_sequence: int = 0
-var capture_done := false
 var gpu_bridge_ready := false
 var _materials: Dictionary = {}
 
@@ -42,22 +49,32 @@ func _ready() -> void:
     socket_path = _argument("--sim-socket", OS.get_environment("FLEET_SIM_SOCKET"))
     if socket_path.is_empty():
         socket_path = _default_socket_path()
+    sensor_socket = _argument("--sensor-socket", OS.get_environment("FLEET_SENSOR_SOCKET"))
+    if sensor_socket.is_empty():
+        sensor_socket = socket_path.get_base_dir().path_join("sensor.sock")
     bridge_socket = _argument("--bridge-socket", OS.get_environment("FLEET_BRIDGE_SOCKET"))
     if bridge_socket.is_empty():
         bridge_socket = socket_path.get_base_dir().path_join("bridge.sock")
     bridge_backend = _argument("--bridge-backend", "vulkan")
     capture_dir = _argument("--capture-dir", "")
-    # Nobody sees the window. Only captures render it.
-    get_viewport().disable_3d = capture_dir.is_empty()
+    # The worker and the capture pass both use off-screen targets.
+    get_viewport().disable_3d = true
     _build_environment()
-    _build_yard()
-    _build_agents()
+    var yard := Yard.new()
+    add_child(yard)
+    yard.build(layout)
+    _build_agents(yard)
+    yard.finish()
     # By default, enough to watch every camera at once.
-    encoder_pairs = int(_argument("--encoder-pairs", str(agents.size())))
-    _build_overview_camera()
+    encoder_pairs = int(_argument("--encoder-pairs", str(agents.filter(func(a): return not a.camera.is_empty()).size())))
     _sync_cameras()
     set_physics_process(false)
-    call_deferred("_start")
+    if capture_dir.is_empty():
+        call_deferred("_start")
+    else:
+        # Offline captures never listen on the worker sockets or probe the encoders.
+        set_process(false)
+        call_deferred("_capture_demo_views")
 
 func _start() -> void:
     # The directory is private to the user, so nobody else can reach the sockets in it.
@@ -92,12 +109,8 @@ func _default_socket_path() -> String:
 func _pbr(name: String, color: Color, metallic := 0.0, roughness := 0.5) -> StandardMaterial3D:
     if _materials.has(name):
         return _materials[name]
-    var material := StandardMaterial3D.new()
+    var material := Paint.solid(color, metallic, roughness)
     material.resource_name = name
-    material.albedo_color = color
-    material.metallic = metallic
-    material.roughness = roughness
-    material.cull_mode = BaseMaterial3D.CULL_BACK
     _materials[name] = material
     return material
 
@@ -109,33 +122,35 @@ func _build_environment() -> void:
     var sky := Sky.new()
     var sky_material := ProceduralSkyMaterial.new()
     sky_material.sky_top_color = Color("#132c4b")
-    sky_material.sky_horizon_color = Color("#d6b48a")
+    sky_material.sky_horizon_color = Color("#e9ceb0")
     sky_material.ground_bottom_color = Color("#111820")
-    sky_material.ground_horizon_color = Color("#77838b")
+    sky_material.ground_horizon_color = Color("#a7bfdf")
     sky_material.sun_angle_max = 12.0
     sky.sky_material = sky_material
     environment.sky = sky
     environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-    environment.ambient_light_energy = 0.72
+    environment.ambient_light_energy = 1.12
     environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-    environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-    environment.tonemap_exposure = 1.15
-    environment.volumetric_fog_enabled = true
-    environment.volumetric_fog_density = 0.004
-    environment.volumetric_fog_albedo = Color("#b7c6d3")
+    environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+    environment.tonemap_exposure = 0.80
+    environment.fog_enabled = true
+    environment.fog_light_color = Color("#adc0cf")
+    environment.fog_density = 0.006
+    environment.fog_aerial_perspective = 0.55
     world_environment.environment = environment
     add_child(world_environment)
 
-    var sun := DirectionalLight3D.new()
+    sun = DirectionalLight3D.new()
     sun.name = "Warm afternoon sun"
-    sun.rotation_degrees = Vector3(-47.0, -32.0, 0.0)
-    sun.light_color = Color("#fff0d0")
-    sun.light_energy = 2.6
+    sun.rotation_degrees = Vector3(-33.0, -51.0, 0.0)
+    sun.light_color = Color("#ffdeb1")
+    sun.light_energy = 1.7
     sun.shadow_enabled = true
-    sun.directional_shadow_max_distance = 100.0
-    sun.directional_shadow_split_1 = 0.12
-    sun.directional_shadow_split_2 = 0.35
-    sun.directional_shadow_split_3 = 0.72
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+    sun.directional_shadow_max_distance = 65.0
+    sun.directional_shadow_split_1 = 0.24
+    sun.shadow_bias = 0.045
+    sun.shadow_normal_bias = 0.85
     add_child(sun)
 
 func _mesh_instance(parent: Node3D, mesh: Mesh, at: Vector3, material: Material, name := "mesh") -> MeshInstance3D:
@@ -161,76 +176,8 @@ func _cylinder(parent: Node3D, radius: float, height: float, at: Vector3, materi
     mesh.radial_segments = 16
     return _mesh_instance(parent, mesh, at, material, name)
 
-func _build_yard() -> void:
-    var yard := Node3D.new()
-    yard.name = "UrbanWarehouseYard"
-    add_child(yard)
-    var asphalt := _pbr("asphalt", Color("#252c31"), 0.05, 0.88)
-    var concrete := _pbr("concrete", Color("#7b8587"), 0.0, 0.74)
-    var warehouse := _pbr("warehouse cladding", Color("#65727b"), 0.28, 0.42)
-    var roof := _pbr("roof steel", Color("#30383e"), 0.72, 0.31)
-    var yellow := _pbr("safety yellow", Color("#f3b523"), 0.1, 0.38)
-    var white := _pbr("lane paint", Color("#e8e2cc"), 0.0, 0.36)
-    var red := _pbr("warning red", Color("#c74231"), 0.18, 0.38)
-    var wood := _pbr("pallet wood", Color("#9e7048"), 0.0, 0.65)
-    var glass := _pbr("warehouse windows", Color("#226179"), 0.45, 0.18)
-
-    _box(yard, Vector3(76, 0.22, 54), Vector3(0, -0.11, 0), asphalt, "asphalt yard")
-    _box(yard, Vector3(76, 0.04, 10), Vector3(0, 0.015, -16), concrete, "loading apron")
-    for x in range(-36, 37, 6):
-        _box(yard, Vector3(2.8, 0.025, 0.16), Vector3(x, 0.13, -4.0), white, "road lane marking")
-        _box(yard, Vector3(2.8, 0.025, 0.16), Vector3(x, 0.13, 4.0), white, "road lane marking")
-    for z in range(-14, 15, 5):
-        _box(yard, Vector3(0.15, 0.028, 2.2), Vector3(-12.0, 0.14, z), yellow, "robot lane marking")
-        _box(yard, Vector3(0.15, 0.028, 2.2), Vector3(12.0, 0.14, z), yellow, "robot lane marking")
-
-    # Warehouse shell, loading bays and translucent windows.
-    _box(yard, Vector3(30, 8.5, 0.55), Vector3(22, 4.25, -25), warehouse, "warehouse facade")
-    _box(yard, Vector3(30.5, 0.7, 14), Vector3(22, 8.85, -18), roof, "warehouse roof")
-    _box(yard, Vector3(0.8, 2.5, 0.08), Vector3(10, 3.0, -24.68), glass, "warehouse window")
-    _box(yard, Vector3(0.8, 2.5, 0.08), Vector3(15, 3.0, -24.68), glass, "warehouse window")
-    _box(yard, Vector3(0.8, 2.5, 0.08), Vector3(20, 3.0, -24.68), glass, "warehouse window")
-    for x in [11.0, 17.0, 23.0, 29.0]:
-        _box(yard, Vector3(4.5, 4.2, 0.18), Vector3(x, 2.1, -24.64), roof, "loading bay door")
-        _box(yard, Vector3(4.1, 0.14, 0.5), Vector3(x, 0.2, -23.9), yellow, "dock bumper")
-        _box(yard, Vector3(4.8, 0.18, 3.2), Vector3(x, 0.12, -22.5), concrete, "dock platform")
-
-    # Shipping containers, pallets, barriers and safety signs give the yard scale.
-    for i in 6:
-        var x := -32.0 + float(i % 3) * 6.0
-        var z := -22.0 + float(i / 3) * 5.0
-        _box(yard, Vector3(5.4, 2.45, 2.35), Vector3(x, 1.23, z), _pbr("container%d" % (i % 3), Color.from_hsv(0.52 + i * 0.035, 0.56, 0.5), 0.34, 0.47), "shipping container")
-        for rib in range(-2, 3):
-            _box(yard, Vector3(0.035, 2.15, 2.38), Vector3(x + rib * 1.0, 1.23, z - 1.2), roof, "container rib")
-    for x in [-7.0, -2.5, 2.0, 6.5]:
-        _box(yard, Vector3(1.2, 0.16, 1.1), Vector3(x, 0.25, 17.0), wood, "pallet")
-        _box(yard, Vector3(1.05, 0.55, 0.95), Vector3(x, 0.6, 17.0), wood, "cargo crate")
-    for x in range(-34, 35, 4):
-        _cylinder(yard, 0.14, 1.1, Vector3(x, 0.55, 11.0), yellow, "bollard")
-        _cylinder(yard, 0.18, 0.2, Vector3(x, 1.12, 11.0), red, "bollard cap")
-
-    # Area lights produce readable PBR specular highlights at night and in captures.
-    for x in [-28.0, -8.0, 12.0, 32.0]:
-        var pole := _cylinder(yard, 0.12, 9.0, Vector3(x, 4.5, 8.0), roof, "yard light pole")
-        var lamp := OmniLight3D.new()
-        lamp.name = "yard sodium light"
-        lamp.position = Vector3(x, 8.7, 8.0)
-        lamp.light_color = Color("#ffd18c")
-        lamp.light_energy = 5.0
-        lamp.omni_range = 18.0
-        lamp.shadow_enabled = true
-        yard.add_child(lamp)
-
-    # Static collision keeps autonomous vehicles from driving through the apron.
-    var body := StaticBody3D.new()
-    body.name = "warehouse collision"
-    var shape := CollisionShape3D.new()
-    var box_shape := BoxShape3D.new()
-    box_shape.size = Vector3(30, 8.5, 0.55)
-    shape.shape = box_shape
-    shape.position = Vector3(22, 4.25, -25)
-    body.add_child(shape)
-    add_child(body)
+func _vector(values: Array) -> Vector3:
+    return Vector3(values[0], values[1], values[2])
 
 func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 0.0) -> Node3D:
     # GLTFDocument keeps headless/server builds independent of editor import caches.
@@ -279,76 +226,147 @@ func _fallback_visual(parent: Node3D, path: String) -> Node3D:
             wheel.rotation_degrees = Vector3(90, 0, 0)
     return fallback
 
-func _route(points: Array[Vector3]) -> Array[Vector3]:
-    return points
+# In body space +Z is aft, including after the source models' yaw corrections.
+const LIVERIES := {
+    "car": ["#ff541e", "#2796fa", "#ffb50a", "#7043f6", "#17ca8d", "#ed335a"],
+    "robot": ["#05c5cd", "#ff7620", "#a2cf15", "#ec4696", "#4367ff"],
+    "drone": ["#ffca15", "#00d59e", "#fa3535", "#ae64ff", "#0cbaff"]
+}
 
-func _build_agents() -> void:
-    var car_routes := [
-        _route([Vector3(-34, 0.55, -4), Vector3(34, 0.55, -4), Vector3(34, 0.55, 4), Vector3(-34, 0.55, 4)]),
-        _route([Vector3(-30, 0.55, 6), Vector3(30, 0.55, 6), Vector3(30, 0.55, 10), Vector3(-30, 0.55, 10)]),
-        _route([Vector3(-24, 0.55, -4), Vector3(24, 0.55, -4), Vector3(24, 0.55, 4), Vector3(-24, 0.55, 4)]),
-        _route([Vector3(16, 0.55, 4), Vector3(-16, 0.55, 4), Vector3(-16, 0.55, -4), Vector3(16, 0.55, -4)]),
-        _route([Vector3(-5, 0.55, -4), Vector3(5, 0.55, -4), Vector3(5, 0.55, 4), Vector3(-5, 0.55, 4)]),
-        _route([Vector3(29, 0.55, -4), Vector3(29, 0.55, 4), Vector3(-29, 0.55, 4), Vector3(-29, 0.55, -4)])
-    ]
-    for index in car_routes.size():
-        _spawn_agent("car-%02d" % (index + 1), "car", car_routes[index][0] + Vector3(0, 0.0, float(index) * 0.4), car_routes[index], "res://assets/vehicle_cesium_milk_truck.glb", 0.42, PI)
+var contact := Paint.contact()
+var headlight := Paint.glow(Color("#deffff"), 4.0)
+var cargo := Paint.solid(Color("#c39257"))
+var rubber := Paint.solid(Color("#142333"))
 
-    var robot_routes := [
-        _route([Vector3(-15, 0.46, -18), Vector3(-15, 0.46, 15), Vector3(-9, 0.46, 15), Vector3(-9, 0.46, -18)]),
-        _route([Vector3(-5, 0.46, -18), Vector3(-5, 0.46, 15), Vector3(3, 0.46, 15), Vector3(3, 0.46, -18)]),
-        _route([Vector3(9, 0.46, 15), Vector3(9, 0.46, -18), Vector3(15, 0.46, -18), Vector3(15, 0.46, 15)]),
-        _route([Vector3(20, 0.46, 15), Vector3(20, 0.46, -18), Vector3(28, 0.46, -18), Vector3(28, 0.46, 15)]),
-        _route([Vector3(-4, 0.46, 15), Vector3(28, 0.46, 15), Vector3(28, 0.46, 20), Vector3(-4, 0.46, 20)])
-    ]
-    for index in robot_routes.size():
-        _spawn_agent("robot-%02d" % (index + 1), "robot", robot_routes[index][0], robot_routes[index], "res://assets/robot_amr.glb", 1.0, PI / 2.0)
+func _label(parent: Node3D, at: Vector3, size: Vector2, mat: Material, top := false) -> void:
+    var quad := QuadMesh.new()
+    quad.size = size
+    var plate := _mesh_instance(parent, quad, at, mat, "ID")
+    if top: plate.rotation.x = -PI / 2
+    plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-    var drone_routes := [
-        _route([Vector3(-24, 6.0, -13), Vector3(24, 7.0, -13), Vector3(24, 8.0, 13), Vector3(-24, 7.0, 13)]),
-        _route([Vector3(-15, 9.0, 12), Vector3(15, 8.0, 12), Vector3(15, 10.0, -12), Vector3(-15, 8.0, -12)]),
-        _route([Vector3(0, 12.0, -18), Vector3(30, 10.0, 0), Vector3(0, 11.0, 18), Vector3(-30, 10.0, 0)]),
-        _route([Vector3(-30, 5.0, 0), Vector3(-18, 11.0, 18), Vector3(18, 11.0, 18), Vector3(30, 5.0, 0)]),
-        _route([Vector3(0, 7.0, 0), Vector3(0, 13.0, -20), Vector3(25, 9.0, 0), Vector3(0, 13.0, 20)])
-    ]
-    for index in drone_routes.size():
-        _spawn_agent("drone-%02d" % (index + 1), "drone", drone_routes[index][0], drone_routes[index], "res://assets/quadcopter_aerometric.glb", 3.0, PI)
+func _dress(chassis: Node3D, visual: Node3D, id: String, kind: String, height: float) -> StandardMaterial3D:
+    var number := id.get_slice("-", 1)
+    var color := Color(LIVERIES[kind][number.to_int() - 1])
+    var enamel := Paint.solid(color, 0.16, 0.34)
+    var label := Paint.placard(number, color)
+    var rear := Paint.glow(Color("#ff1808"))
+    if kind == "drone":
+        for mesh in visual.find_children("Body_*", "MeshInstance3D", true, false):
+            mesh.material_override = enamel
+        _label(chassis, Vector3(0, 0.502, 0.045), Vector2(0.235, 0.28), label, true)
+        for side in [-1, 1]:
+            _cylinder(chassis, 0.073, 0.065, Vector3(side * 0.642, 0.396, 0.47), rear, "aft navigation")
+            _cylinder(chassis, 0.073, 0.065, Vector3(side * 0.642, 0.396, -0.49), headlight, "forward navigation")
+        return rear
+    var shadow := PlaneMesh.new()
+    shadow.size = Vector2(1.72, 2.58) if kind == "car" else Vector2(1.78, 1.95)
+    # Follow the body directly to stay level as the chassis leans.
+    var patch := _mesh_instance(chassis.get_parent() as Node3D, shadow, Vector3.UP * (0.058 - height), contact, "contact")
+    patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    if kind == "car":
+        # Replace the source logo texture on the painted surface. Keep glass, wheels and trim.
+        var truck := visual.find_child("Cesium_Milk_Truck", true, false) as MeshInstance3D
+        if truck: truck.set_surface_override_material(0, enamel)
+        _label(chassis, Vector3(0, 0.15, 1.008), Vector2(0.68, 0.45), label)
+        _label(chassis, Vector3(0, 0.54, 0.215), Vector2(0.68, 0.81), label, true)
+        _box(chassis, Vector3(0.94, 0.16, 0.054), Vector3(0, -0.31, 0.994), rubber, "bumper")
+        _box(chassis, Vector3(0.32, 0.055, 0.024), Vector3(0, -0.303, 1.018), headlight, "reflector")
+        for side in [-1, 1]:
+            _box(chassis, Vector3(0.12, 0.055, 0.04), Vector3(side * 0.329, -0.26, -1.017), headlight, "headlight")
+            _box(chassis, Vector3(0.15, 0.07, 0.04), Vector3(side * 0.343, -0.314, 1.018), rear, "tail")
+            _box(chassis, Vector3(0.018, 0.104, 1.46), Vector3(side * 0.465, -0.07, 0.205), _pbr("stripe", Color.WHITE), "stripe")
+    else:
+        for mesh in visual.find_children("*", "MeshInstance3D", true, false):
+            match mesh.name:
+                "base": mesh.material_override = enamel
+                "deck": mesh.material_override = _pbr("deck", Color("#283643"))
+                "payload": mesh.material_override = cargo
+        _label(chassis, Vector3(0, 0.565, 0.405), Vector2(0.53, 0.355), label)
+        _label(chassis, Vector3(0, 0.864, 0), Vector2(0.52, 0.54), label, true)
+        _box(chassis, Vector3(1.105, 0.105, 1.507), Vector3(0, -0.295, 0), rubber, "bumper")
+        for side in [-1, 1]:
+            _box(chassis, Vector3(0.043, 0.56, 0.81), Vector3(side * 0.31, 0.588, 0), enamel, "cargo strap")
+            _box(chassis, Vector3(0.78, 0.07, 0.02), Vector3(0, 0.01, side * 0.75), rear if side > 0 else headlight, "LED")
+            _box(chassis, Vector3(0.15, 0.07, 1.32), Vector3(side * 0.485, 0.10, 0), enamel, "rail")
+    return rear
 
-func _spawn_agent(id: String, kind: String, at: Vector3, route: Array[Vector3], asset: String, visual_scale: float, yaw_correction := 0.0) -> void:
+func _build_agents(yard: Yard) -> void:
+    var marked := {}
+    for id in layout.agents:
+        var spec: Dictionary = layout.agents[id]
+        var kind: String = id.get_slice("-", 0)
+        var at := _vector(spec.home)
+        var patrol := Patrol.new(layout.lanes[spec.lane], at.y)
+        if kind != "drone" and not marked.has(spec.lane):
+            yard.mark_lane(patrol.path, kind == "car")
+            marked[spec.lane] = true
+        _spawn_agent(id, kind, at, patrol)
+
+func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void:
     var body := CharacterBody3D.new()
     body.name = id
     body.position = at
-    if route.size() > 1:
-        var initial_direction := (route[1] - at).normalized()
-        body.rotation.y = atan2(-initial_direction.x, -initial_direction.z)
-    body.collision_layer = 1
-    body.collision_mask = 1
+    var direction := patrol.ahead(at, 0.5) - at
+    body.rotation.y = atan2(-direction.x, -direction.z)
+    body.safe_margin = 0.02
+    body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
     var collision := CollisionShape3D.new()
+    var asset: String
+    var visual_scale := 1.0
+    var correction := PI
+    # Bounds in body space, including the AMR wheels and spinning rotor tips.
     if kind == "drone":
-        var sphere := SphereShape3D.new()
-        sphere.radius = 0.55
-        collision.shape = sphere
+        asset = "res://assets/quadcopter_aerometric.glb"
+        visual_scale = 3.0
+        var disk := CylinderShape3D.new()
+        disk.radius = 1.1
+        disk.height = 0.8
+        collision.shape = disk
+        collision.position.y = 0.25
     else:
-        var capsule := CapsuleShape3D.new()
-        capsule.radius = 0.52 if kind == "car" else 0.48
-        capsule.height = 1.25 if kind == "car" else 0.85
-        collision.shape = capsule
-    collision.position.y = 0.55
+        var box := BoxShape3D.new()
+        if kind == "car":
+            asset = "res://assets/vehicle_cesium_milk_truck.glb"
+            visual_scale = 0.42
+            box.size = Vector3(1.2, 1.14, 2.08)
+        else:
+            asset = "res://assets/robot_amr.glb"
+            correction = PI / 2
+            box.size = Vector3(1.36, 1.32, 1.52)
+        collision.shape = box
+        collision.position.y = box.size.y / 2 - at.y
     body.add_child(collision)
-    var visual := _load_visual(asset, body, visual_scale, yaw_correction)
+    var chassis := Node3D.new()
+    body.add_child(chassis)
+    var visual := _load_visual(asset, chassis, visual_scale, correction)
+    var rear := _dress(chassis, visual, id, kind, at.y)
+    var light := Paint.glow(Color("#00eaff"), 0.85)
+    light.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    # Keep the pilot light ahead of the number when seen from the chase arm.
+    var mount := Vector3(0, 0.73, -0.42)
+    if kind == "robot": mount = Vector3(0, 0.98, -0.34)
+    if kind == "drone": mount = Vector3(0, 0.63, -0.28)
+    var beacon := _cylinder(chassis, 0.15 if kind == "drone" else 0.19, 0.13, mount, light, "pilot")
+    beacon.visible = false
     add_child(body)
-    var camera := _make_agent_camera(body, id, kind)
+    var camera := _make_agent_camera(id) if "front" in layout.agents[id].cameras else {}
     var rotor_nodes: Array[Node] = []
     for node in visual.find_children("ROTOR_*", "Node3D", true, false):
         rotor_nodes.append(node)
+    var query := PhysicsShapeQueryParameters3D.new()
+    query.shape = collision.shape
+    query.exclude = [body.get_rid()]
     agents.append({
-        "id": id, "kind": kind, "body": body, "home": at, "home_rotation": body.rotation, "route": route, "route_index": 0,
-        "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes,
-        "teleop": false, "control": {}, "cmd_seq": null,
-        "stuck": 0.0, "last_progress": at, "last_yaw": 0.0, "respawns": 0
+        "id": id, "kind": kind, "body": body, "home": at, "patrol": patrol,
+        "lidar": false, "last_scan": -2, "phase": 0, "chase": Transform3D.IDENTITY,
+        "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes, "collision": collision,
+        "chassis": chassis, "rear": rear, "beacon": beacon, "query": query, "arm": Vector3.ZERO,
+        "teleop": false, "control": {}, "cmd_seq": null, "speed": 0.0, "steer": 0.0, "yaw_rate": 0.0,
+        "stuck": 0.0, "last_progress": at, "respawns": 0
     })
 
-func _make_agent_camera(body: Node3D, id: String, kind: String) -> Dictionary:
+func _make_agent_camera(id: String) -> Dictionary:
     var result := {}
     for rendition in ["sd", "hd"]:
         var viewport := SubViewport.new()
@@ -358,43 +376,38 @@ func _make_agent_camera(body: Node3D, id: String, kind: String) -> Dictionary:
         viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
         viewport.world_3d = get_world_3d()
         viewport.transparent_bg = false
+        viewport.positional_shadow_atlas_size = 0
         var camera := Camera3D.new()
         camera.name = "%s %s POV" % [id, rendition]
-        camera.fov = 72.0 if kind != "drone" else 78.0
+        camera.fov = 60.0
         camera.near = 0.05
         camera.far = 180.0
-        camera.position = Vector3(0, 1.25 if kind != "drone" else 0.35, -2.1 if kind != "drone" else -0.55)
-        camera.rotation_degrees = Vector3(-5.0 if kind != "drone" else -12.0, 0, 0)
         viewport.add_child(camera)
         add_child(viewport)
-        result[rendition] = {"viewport": viewport, "camera": camera, "mount": camera.transform, "active": false}
+        result[rendition] = {"viewport": viewport, "camera": camera, "active": false}
     return result
 
-func _build_overview_camera() -> void:
-    overview_camera = Camera3D.new()
-    overview_camera.name = "Yard overview camera"
-    overview_camera.fov = 58.0
-    overview_camera.near = 0.1
-    overview_camera.far = 200.0
-    add_child(overview_camera)
-    overview_camera.position = Vector3(0, 34, 42)
-    overview_camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
-    overview_camera.current = true
-
 func _listen() -> bool:
+    sensor_server = _server(sensor_socket)
+    if not sensor_server: return false
+    ipc_server = _server(socket_path)
+    return ipc_server != null
+
+func _server(path: String) -> UDSServer:
     # Listening replaces any socket at the path. That is right for a crashed simulator's, but
     # never take a live one.
-    if _is_listening(socket_path):
-        push_error("another simulator owns %s" % socket_path)
-        return false
+    if _is_listening(path):
+        push_error("another simulator owns %s" % path)
+        return null
     var server := UDSServer.new()
-    var result := server.listen(socket_path)
+    var result := server.listen(path)
     if result != OK:
-        push_error("could not listen on %s: %s" % [socket_path, error_string(result)])
-        return false
-    FileAccess.set_unix_permissions(socket_path, 0x180) # 0600
-    ipc_server = server
-    return true
+        push_error("could not listen on %s: %s" % [path, error_string(result)])
+        return null
+    if FileAccess.set_unix_permissions(path, 0x180) != OK: # 0600
+        server.stop()
+        return null
+    return server
 
 ## Asks the kernel, since connecting would make a live simulator drop its worker.
 func _is_listening(path: String) -> bool:
@@ -405,10 +418,12 @@ func _is_listening(path: String) -> bool:
     return false
 
 func _exit_tree() -> void:
-    if ipc_server != null:
-        ipc_server.stop()
+    if sensor_server: sensor_server.stop()
+    if ipc_server: ipc_server.stop()
 
 func _open_gpu_bridge() -> bool:
+    if Engine.has_singleton("FleetBridge"):
+        bridge = Engine.get_singleton("FleetBridge")
     # The headless display driver never draws a frame, so it has nothing to capture or to wait for.
     if DisplayServer.get_name() == "headless":
         return true
@@ -419,12 +434,11 @@ func _open_gpu_bridge() -> bool:
         push_error("FleetBridge is missing")
         return false
     await RenderingServer.frame_post_draw
-    bridge = Engine.get_singleton("FleetBridge")
     if not bridge.call("open", bridge_socket, bridge_backend, encoder_pairs):
         push_error("FleetBridge failed to open")
         return false
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             var camera: Dictionary = agent["camera"][rendition]
             var stream := "%s/front" % agent["id"]
             if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), stream):
@@ -438,9 +452,6 @@ func _process(_delta: float) -> void:
     if not _poll_bridge_demand():
         get_tree().quit(1)
         return
-    if not capture_dir.is_empty() and not capture_done and not Engine.is_editor_hint():
-        if Engine.get_process_frames() > 30:
-            _capture_demo_views()
 
 func _poll_bridge_demand() -> bool:
     if not gpu_bridge_ready:
@@ -448,7 +459,7 @@ func _poll_bridge_demand() -> bool:
     if not bridge.call("healthy"):
         return _bridge_failed("FleetBridge is unhealthy")
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             var camera: Dictionary = agent["camera"][rendition]
             var wanted := int(bridge.call("camera_wanted", camera["viewport"].get_viewport_rid()))
             if wanted < 0:
@@ -478,6 +489,7 @@ func _poll_ipc() -> void:
         print("Fleet IPC connected")
         ipc_peer = incoming
         _send_pose()
+    lidar.poll(sensor_server, agents)
     if ipc_peer == null:
         return
     # Everything the worker sent before leaving is moot, since leaving hands back every agent.
@@ -529,6 +541,7 @@ func _disconnect() -> void:
     ipc_peer = null
     ipc_buffer.clear()
     ipc_outbox.clear()
+    lidar.disconnect_peer(agents)
     _disconnect_safety()
 
 func _send_error(message: String) -> void:
@@ -541,6 +554,11 @@ func _handle_message(message: Dictionary) -> void:
             _park_world()
         else:
             _wake_world()
+        return
+    if message_type == "sensor_demand":
+        var agent := _find_agent(str(message.get("agent", "")))
+        if not parked and not agent.is_empty() and "lidar" in layout.agents[agent.id].sensors:
+            agent.lidar = message.get("lidar") is bool and message.lidar
         return
     if message_type == "release":
         _release_agent(str(message.get("agent", "")))
@@ -578,6 +596,7 @@ func _control_agent(message: Dictionary) -> void:
     else:
         _send_error("unsupported agent kind")
         return
+    agent.beacon.visible = true
     agent["teleop"] = true
     agent["control"] = values
     agent["cmd_seq"] = int(message.get("cmd_seq", 0))
@@ -585,30 +604,52 @@ func _control_agent(message: Dictionary) -> void:
 func _release_agent(id: String) -> void:
     var agent := _find_agent(id)
     if agent.is_empty(): return
+    agent.beacon.visible = false
+    agent.patrol.reset()
     agent["teleop"] = false
     agent["control"] = {}
     agent["cmd_seq"] = null
 
+func _clear(agent: Dictionary, pose: Transform3D) -> bool:
+    var query: PhysicsShapeQueryParameters3D = agent.query
+    query.transform = pose * agent.collision.transform
+    return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
 func _respawn_agent(id: String) -> void:
     var agent := _find_agent(id)
     if agent.is_empty(): return
-    var body: CharacterBody3D = agent["body"]
-    body.position = agent["home"]
-    body.velocity = Vector3.ZERO
-    body.rotation = agent["home_rotation"]
-    agent["route_index"] = 0
-    agent["stuck"] = 0.0
-    agent["last_progress"] = body.position
-    # A pilot keeps the agent, which waits for their next command.
-    agent["control"] = {}
-    agent["respawns"] += 1
+    var body: CharacterBody3D = agent.body
+    var patrol: Patrol = agent.patrol
+    # Search on the same one-way lane. Never force placement when every candidate is occupied.
+    for index in 17:
+        var distance := ceili(index / 2.0) * 3.0 * (-1 if index % 2 else 1)
+        var at := patrol.ahead(agent.home, distance)
+        var direction := patrol.ahead(at, 0.5) - at
+        var pose := Transform3D(Basis.looking_at(direction), at)
+        if not _clear(agent, pose):
+            continue
+        body.transform = pose
+        body.velocity = Vector3.ZERO
+        patrol.reset()
+        agent.speed = 0.0
+        agent.yaw_rate = 0.0
+        agent.steer = 0.0
+        agent.arm = Vector3.ZERO
+        agent.chassis.rotation = Vector3.ZERO
+        agent.stuck = 0.0
+        agent.last_progress = at
+        # A pilot keeps the agent, which waits for their next command.
+        agent.control = {}
+        agent.respawns += 1
+        return
 
 func _park_world() -> void:
+    lidar.reset(agents)
     if parked: return
     parked = true
     set_physics_process(false)
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             (agent["camera"][rendition]["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
     _send_pose()
     print("Fleet parked")
@@ -617,7 +658,7 @@ func _wake_world() -> void:
     if not parked: return
     parked = false
     for agent in agents:
-        for rendition in ["sd", "hd"]:
+        for rendition in agent.camera:
             var camera: Dictionary = agent["camera"][rendition]
             if camera["active"]:
                 (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -627,114 +668,165 @@ func _wake_world() -> void:
 
 func _disconnect_safety() -> void:
     for agent in agents:
-        agent["teleop"] = false
-        agent["control"] = {}
-        agent["cmd_seq"] = null
+        _release_agent(agent.id)
     _park_world()
 
 func _sync_cameras() -> void:
+    var space := get_world_3d().direct_space_state
     for agent in agents:
-        var body: Node3D = agent["body"]
-        for rendition in ["sd", "hd"]:
-            var camera: Dictionary = agent["camera"][rendition]
-            var target: Camera3D = camera["camera"]
-            target.global_transform = body.global_transform * camera["mount"]
+        var body: CharacterBody3D = agent.body
+        if agent.camera.is_empty() and not agent.lidar: continue
+        var drone: bool = agent.kind == "drone"
+        var pivot := body.position + Vector3.UP * 0.4
+        var desired := body.basis * (Vector3(0, 3.0, 3.8) if drone else Vector3(1.35, 2.8, 4.2))
+        var arm: Vector3 = agent.arm
+        arm = desired if arm.is_zero_approx() else arm.lerp(desired, 0.23)
+        # Snap inward before a cut, then ease out. Lift the boom over the roof when backed up.
+        var ray := PhysicsRayQueryParameters3D.create(pivot, pivot + arm, 1, [body.get_rid()])
+        var hit := space.intersect_ray(ray)
+        # Under an overhang, first flatten the arm so a low ceiling cannot push the
+        # eye inside the rotor disk. Still check the new line against walls and peers.
+        if drone and not hit.is_empty() and hit.normal.y < -0.5:
+            arm.y = hit.position.y - pivot.y - 0.22
+            ray.to = pivot + arm
+            hit = space.intersect_ray(ray)
+        if not hit.is_empty():
+            var safe := maxf(0, pivot.distance_to(hit.position) - 0.22)
+            arm = arm.limit_length(safe)
+            if safe < 3.0:
+                ray.to = pivot + arm + Vector3.UP * (3.0 - safe)
+                hit = space.intersect_ray(ray)
+                arm = ray.to - pivot
+                if not hit.is_empty():
+                    arm = arm.limit_length(maxf(0, pivot.distance_to(hit.position) - 0.22))
+        agent.arm = arm
+        var pose := Transform3D(Basis.IDENTITY, pivot + arm)
+        var lead := (1.2 if drone else 1.7) * smoothstep(1.0, 4.0, arm.dot(body.basis.z))
+        pose = pose.looking_at(pivot - body.basis.z * maxf(0.12, lead))
+        agent.chase = pose
+        for camera in agent.camera.values():
+            camera.camera.global_transform = pose
 
-func _physics_process(delta: float) -> void:
-    # Engine.physics_ticks_per_second is fixed above. Do not use wall-clock delta for autonomy.
+func _physics_process(_delta: float) -> void:
     simulation_seconds += STEP
     simulation_us += 33333
-    for index in agents.size():
-        _step_agent(agents[index], STEP, index)
+    for agent in agents:
+        _step_agent(agent, STEP)
     _sync_cameras()
+    lidar.tick(agents, sequence, get_world_3d().direct_space_state, bridge)
     sequence += 1
     _send_pose()
 
-func _step_agent(agent: Dictionary, delta: float, index: int) -> void:
-    var body: CharacterBody3D = agent["body"]
-    var kind: String = agent["kind"]
-    var control: Dictionary = agent["control"]
-    if agent["teleop"]:
-        if control.is_empty():
-            body.velocity = Vector3.ZERO
-            return
-        if kind == "car":
-            var forward_speed := float(control["throttle"]) * CAR_SPEED * (1.0 - float(control["brake"]))
-            body.rotation.y += float(control["steer"]) * 1.5 * delta * sign(forward_speed)
-            var drive := -body.global_transform.basis.z * forward_speed
-            body.velocity = Vector3(drive.x, 0, drive.z)
-        elif kind == "robot":
-            body.rotation.y += float(control["angular"]) * 2.4 * delta
-            var drive_robot := -body.global_transform.basis.z * float(control["linear"]) * ROBOT_SPEED
-            body.velocity = Vector3(drive_robot.x, 0, drive_robot.z)
+func _step_agent(agent: Dictionary, delta: float) -> void:
+    var body: CharacterBody3D = agent.body
+    var control: Dictionary = agent.control
+    var patrol: Patrol = agent.patrol
+    var car: bool = agent.kind == "car"
+    var drone: bool = agent.kind == "drone"
+    var previous := body.velocity
+    var drive := Vector3.ZERO
+    var turn := 0.0
+    var speed := 0.0
+    if agent.teleop:
+        if drone:
+            drive = body.basis * Vector3(control.get("vx", 0), control.get("vy", 0), control.get("vz", 0)).limit_length(1) * DRONE_SPEED
+            turn = control.get("yaw_rate", 0) * 1.8
+        elif car:
+            speed = control.get("throttle", 0) * CAR_SPEED * (1.0 - control.get("brake", 0))
+            turn = control.get("steer", 0) * MAX_STEER
         else:
-            body.rotation.y += float(control["yaw_rate"]) * 1.8 * delta
-            var local_velocity := Vector3(float(control["vx"]), float(control["vy"]), float(control["vz"])) * DRONE_SPEED
-            body.velocity = body.global_transform.basis * local_velocity
-        _animate_rotors(agent, delta)
-        if kind == "drone":
-            body.position += body.velocity * delta
-        else:
-            body.move_and_slide()
-        _clamp_to_bounds(agent)
-        return
+            speed = control.get("linear", 0) * ROBOT_SPEED
+            turn = control.get("angular", 0) * 2.4
+    else:
+        drive = patrol.desired(body, agent.kind, agents, delta)
+        speed = drive.length()
+        if speed > 0.001:
+            var angle := angle_difference(body.rotation.y, atan2(-drive.x, -drive.z))
+            if car:
+                # Pure pursuit: the arc through a lookahead point has curvature 2 sin(a) / L.
+                turn = clampf(atan(2 * WHEELBASE * sin(clampf(angle, -PI / 2, PI / 2)) / 3.5), -MAX_STEER, MAX_STEER)
+                speed *= 1 - 0.45 * minf(absf(angle), 1)
+            else:
+                turn = clampf(angle * 2.8, -1.8, 1.8)
+                speed *= maxf(0, cos(angle))
 
-    var route: Array[Vector3] = agent["route"]
-    var route_index: int = agent["route_index"]
-    var target: Vector3 = route[route_index]
-    if body.position.distance_to(target) < (1.2 if kind == "drone" else 1.0):
-        route_index = (route_index + 1) % route.size()
-        agent["route_index"] = route_index
-        target = route[route_index]
-    var desired := target - body.position
-    if kind != "drone": desired.y = 0
-    var direction := desired.normalized()
-    var avoidance := Vector3.ZERO
-    for other in agents:
-        if other["id"] == agent["id"]: continue
-        var offset: Vector3 = body.position - other["body"].position
-        if kind != "drone": offset.y = 0
-        var distance := offset.length()
-        var clearance := 2.4 if kind == "car" else 1.5
-        if distance > 0.01 and distance < clearance:
-            avoidance += offset.normalized() * ((clearance - distance) / clearance)
-    direction = (direction + avoidance * 1.8).normalized()
-    var speed := CAR_SPEED if kind == "car" else (ROBOT_SPEED if kind == "robot" else DRONE_SPEED)
-    var desired_velocity := direction * speed
-    if kind == "drone":
-        body.velocity = body.velocity.lerp(desired_velocity, minf(1.0, delta * 2.5))
-        body.position += body.velocity * delta
+    if car:
+        var brake: float = control.get("brake", 0)
+        var slowing: bool = not agent.teleop and speed < agent.speed - 0.05
+        var energy := 8.0 if slowing else 2.0 + 6.0 * brake
+        if agent.rear.emission_energy_multiplier != energy:
+            agent.rear.emission_energy_multiplier = energy
+        var acceleration := 3.2 if not is_zero_approx(speed) else 2.5
+        agent.speed = move_toward(agent.speed, speed, (acceleration + 4.0 * brake) * delta)
+        agent.steer = move_toward(agent.steer, turn, 1.7 * delta)
+        agent.yaw_rate = agent.speed * tan(agent.steer) / WHEELBASE
     else:
-        body.velocity = Vector3(desired_velocity.x, 0, desired_velocity.z)
-        body.move_and_slide()
-    if direction.length() > 0.01:
-        var desired_yaw := atan2(-direction.x, -direction.z)
-        body.rotation.y = lerp_angle(body.rotation.y, desired_yaw, minf(1.0, delta * 4.0))
+        agent.yaw_rate = move_toward(agent.yaw_rate, turn, (4.5 if drone else 6.0) * delta)
+        if not drone:
+            agent.speed = move_toward(agent.speed, speed, 2.6 * delta)
+
+    # move_and_slide sweeps translations only. Test rotations first to keep corners out of walls.
+    var pose := body.transform
+    pose.basis = pose.basis.rotated(Vector3.UP, agent.yaw_rate * delta)
+    if not drone and not is_zero_approx(agent.yaw_rate) and not _clear(agent, pose):
+        # At grazing contact, a full tick swings the rear corner through the wall.
+        # Keep as much of the turn as fits, so the next translation opens clearance.
+        var low := 0.0
+        var high := 1.0
+        for iteration in 8:
+            var fraction := (low + high) / 2
+            pose.basis = body.basis.rotated(Vector3.UP, agent.yaw_rate * delta * fraction)
+            if _clear(agent, pose):
+                low = fraction
+            else:
+                high = fraction
+        agent.yaw_rate *= low
+        pose.basis = body.basis.rotated(Vector3.UP, agent.yaw_rate * delta)
+    body.transform = pose
+    if drone:
+        body.velocity = previous.move_toward(drive, (4.0 if drive.is_zero_approx() else 5.0) * delta)
+        body.velocity.y = clampf(body.velocity.y, (1.5 - body.position.y) / delta, (layout.bounds.ceiling - body.position.y) / delta)
+    else:
+        body.velocity = -body.basis.z * agent.speed
+    var start := body.position
+    body.move_and_slide()
+    # Floating bodies can retain full commanded velocity even after a dead-on stop.
+    for index in body.get_slide_collision_count():
+        var normal := body.get_slide_collision(index).get_normal()
+        if body.velocity.dot(normal) < 0:
+            body.velocity = body.velocity.slide(normal)
+        if body.velocity.length() < 0.05:
+            body.velocity = Vector3.ZERO
+    if not drone:
+        body.position.y = agent.home.y
+        if body.get_slide_collision_count() > 0:
+            agent.speed = body.velocity.dot(-body.basis.z)
+            body.velocity = -body.basis.z * agent.speed
+
+    # A cylinder sweep can end millimetres inside a thin face. Discard that
+    # translation rather than relying on next tick's depenetration (visible jitter).
+    if body.get_slide_collision_count() and not _clear(agent, body.transform):
+        body.position = start
+        body.velocity = Vector3.ZERO
+        agent.speed = 0.0
+
+    var local_accel := body.basis.inverse() * (body.velocity - previous) / delta
+    var lean := 0.04 if drone else (0.009 if car else 0.0)
+    var bank := Vector3(local_accel.z, 0, -local_accel.x).limit_length(5.0) * lean
+    agent.chassis.rotation = agent.chassis.rotation.lerp(bank, 0.18)
     _animate_rotors(agent, delta)
-    _clamp_to_bounds(agent)
-    if body.position.distance_to(agent["last_progress"]) < 0.025:
-        agent["stuck"] += delta
+    if agent.teleop or patrol.yielding or body.position.distance_to(agent.last_progress) > 0.15:
+        agent.stuck = 0.0
+        agent.last_progress = body.position
     else:
-        agent["stuck"] = 0.0
-        agent["last_progress"] = body.position
-    if agent["stuck"] > 2.5:
-        _respawn_agent(agent["id"])
+        agent.stuck += delta
+        if agent.stuck > 7:
+            _respawn_agent(agent.id)
 
 func _animate_rotors(agent: Dictionary, delta: float) -> void:
     for rotor in agent["rotors"]:
         if is_instance_valid(rotor):
             rotor.rotate_y(18.0 * delta)
-
-func _clamp_to_bounds(agent: Dictionary) -> void:
-    var body: CharacterBody3D = agent["body"]
-    var pos := body.position
-    pos.x = clampf(pos.x, DEFAULT_BOUNDS.position.x + 1.0, DEFAULT_BOUNDS.end.x - 1.0)
-    pos.z = clampf(pos.z, DEFAULT_BOUNDS.position.z + 1.0, DEFAULT_BOUNDS.end.z - 1.0)
-    if agent["kind"] == "drone":
-        pos.y = clampf(pos.y, 2.0, DEFAULT_BOUNDS.end.y - 1.0)
-    else:
-        pos.y = 0.55 if agent["kind"] == "car" else 0.46
-    body.position = pos
 
 func _send_pose() -> void:
     if ipc_peer == null:
@@ -744,52 +836,90 @@ func _send_pose() -> void:
         var body: CharacterBody3D = agent["body"]
         var rotation := body.rotation
         var horizontal_speed := Vector2(body.velocity.x, body.velocity.z).length()
-        output_agents.append({"id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "cmd_seq": agent["cmd_seq"]})
+        output_agents.append({"cameras": layout.agents[agent.id].cameras, "sensors": layout.agents[agent.id].sensors, "id": agent["id"], "kind": agent["kind"], "x": body.position.x, "y": body.position.y, "z": body.position.z, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": body.velocity.length() if agent["kind"] == "drone" else horizontal_speed, "cmd_seq": agent["cmd_seq"]})
     _send_json({"type": "pose", "seq": sequence, "timestamp_us": simulation_us, "parked": parked, "agents": output_agents})
 
 func _capture_demo_views() -> void:
-    capture_done = true
-    if parked:
-        _wake_world()
+    if DisplayServer.get_name() == "headless":
+        push_error("Fleet captures need a rendering device")
+        get_tree().quit(1)
+        return
+    # Wait for physics to register every solid before evaluating the chase arms.
+    await get_tree().physics_frame
     _sync_cameras()
-    var directory := capture_dir
-    DirAccess.make_dir_recursive_absolute(directory)
-    var chosen := {"car": "car-01", "drone": "drone-01", "robot": "robot-01"}
-    for kind in chosen:
-        var agent := _find_agent(chosen[kind])
-        if agent.is_empty(): continue
-        var body: Node3D = agent["body"]
-        var camera: Camera3D = agent["camera"]["hd"]["camera"]
-        overview_camera.global_transform = camera.global_transform
-        overview_camera.current = true
-        await get_tree().process_frame
-        _save_capture(directory.path_join("%s_pov.png" % kind))
-    var robot_agent := _find_agent("robot-01")
-    if not robot_agent.is_empty():
-        var robot_body: Node3D = robot_agent["body"]
-        overview_camera.position = robot_body.global_position + Vector3(5.0, 2.3, 0.0)
-        overview_camera.look_at(robot_body.global_position + Vector3(0, 0.45, 0), Vector3.UP)
-        await get_tree().process_frame
-        _save_capture(directory.path_join("robot_side.png"))
-    overview_camera.position = Vector3(0, 34, 42)
-    overview_camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
+    DirAccess.make_dir_recursive_absolute(capture_dir)
+    var view := SubViewport.new()
+    view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    add_child(view)
+    var camera := Camera3D.new()
+    view.add_child(camera)
+    camera.fov = 60
+    camera.far = 180
+    for kind in ["car", "robot", "drone"]:
+        camera.transform = _find_agent(kind + "-01").camera.hd.camera.transform
+        if not await _capture_pair(view, kind + "_pov"): return
+    var robot: Node3D = _find_agent("robot-01").body
+    camera.position = robot.position + robot.basis.x * 4.2 + Vector3.UP * 1.6
+    camera.look_at(robot.position + Vector3.UP * 0.45)
+    if not await _capture_pair(view, "robot_side"): return
+    camera.position = Vector3(0, 34, 42)
+    camera.look_at(Vector3(0, 1.5, 0))
+    if not await _capture_pair(view, "yard_overview"): return
+    _prepare_aerial(camera, view)
+    var image := await _pixels(view)
+    # Leave the render callback before running the external image encoder.
     await get_tree().process_frame
-    _save_capture(directory.path_join("yard_overview.png"))
-    print("Fleet screenshots written to %s" % directory)
+    if image == null or not _save_aerial(image):
+        get_tree().quit(1)
+        return
+    print("Fleet screenshots written to %s" % capture_dir)
     get_tree().quit()
 
-func _save_capture(path: String) -> void:
-    var texture := get_viewport().get_texture()
-    if texture == null:
-        push_warning("Screenshot unavailable because the active display driver has no render target")
-        return
-    var image := texture.get_image()
-    if image == null or image.is_empty():
-        push_warning("Screenshot unavailable because the render target returned no pixels")
-        return
-    var result := image.save_png(path)
-    if result != OK:
-        push_warning("Could not save screenshot %s" % path)
+func _capture_pair(view: SubViewport, stem: String) -> bool:
+    for sd in [false, true]:
+        view.size = Vector2i(426, 240) if sd else Vector2i(1280, 720)
+        var image := await _pixels(view)
+        var path := capture_dir.path_join(stem + ("_sd.png" if sd else ".png"))
+        if image == null or image.save_png(path) != OK:
+            push_error("Could not save " + path)
+            get_tree().quit(1)
+            return false
+    return true
+
+func _pixels(view: SubViewport) -> Image:
+    await RenderingServer.frame_post_draw
+    var texture := view.get_texture()
+    if texture == null: return null
+    return texture.get_image()
+
+func _prepare_aerial(camera: Camera3D, view: SubViewport) -> void:
+    # Every visual (including the beacon and ground shadow) descends from its body.
+    for agent in agents:
+        agent.body.hide()
+    var b: Dictionary = layout.bounds
+    var span := Vector2(b.maxX - b.minX, b.maxZ - b.minZ)
+    view.size = Vector2i(span * 12)
+    camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+    camera.size = span.y
+    camera.far = b.ceiling + 30
+    camera.position = Vector3(b.minX + span.x / 2, b.ceiling + 20, b.minZ + span.y / 2)
+    camera.rotation = Vector3(-PI / 2, 0, 0)
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+    sun.directional_shadow_max_distance = 100.0
+    world_environment.environment.fog_enabled = false
+
+func _save_aerial(image: Image) -> bool:
+    var png := capture_dir.path_join("yard_aerial.png")
+    var webp := capture_dir.path_join("yard_aerial.webp")
+    # The minimal release template has no WebP module. cwebp is only needed for captures.
+    if image.save_png(png) != OK or OS.execute("cwebp", ["-quiet", "-q", "84", png, "-o", webp]) != 0:
+        push_error("Aerial export failed. Check the output directory and cwebp on PATH.")
+        return false
+    var file := FileAccess.open(capture_dir.path_join("yard_aerial.json"), FileAccess.WRITE)
+    if not file: return false
+    var b: Dictionary = layout.bounds
+    file.store_line(JSON.stringify({"minX": b.minX, "maxX": b.maxX, "minZ": b.minZ, "maxZ": b.maxZ}, "\t"))
+    return file.get_error() == OK
 
 func run_sanity_checks() -> Dictionary:
     var result := {"agents": agents.size(), "cars": 0, "robots": 0, "drones": 0, "physics_hz": Engine.physics_ticks_per_second, "passed": true}

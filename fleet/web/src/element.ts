@@ -3,8 +3,9 @@
 import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
 import { FleetController } from "./fleet.ts";
+import { MapView } from "./roster.ts";
 import css from "./style.css?inline";
-import { CompactSwitcher, MapView, PovView } from "./views.ts";
+import { PovView } from "./views.ts";
 
 const attributes = { status: Attr.path("fleet/status"), "viewer-prefix": Attr.path("viewer/fleet") };
 export default class MoqFleet extends EmbedElement<typeof attributes> {
@@ -16,7 +17,7 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 			attributes,
 			layout: "full-default",
 			connect: (enabled) => new Moq.Connection({ enabled }),
-			play: ({ root, connection }) => {
+			play: ({ root, connection, compact }) => {
 				const board = document.createElement("div");
 				board.className = "board";
 				root.append(board);
@@ -25,28 +26,14 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 					status: this.values.status,
 					viewerPrefix: this.values["viewer-prefix"],
 				});
-				const pov = new PovView(controller, connection);
-				board.append(pov.element);
-				const map = new MapView(controller, (id) => {
-					controller.setFocused(id);
-					controller.focusCanvas();
-				});
-				board.prepend(map.element);
-				const switcher = new CompactSwitcher(controller);
-				board.append(switcher.element);
-				const notice = document.createElement("p");
-				notice.className = "notice";
-				root.append(notice);
 				const effect = new Moq.Signals.Effect();
-				effect.run((inner) => {
-					notice.textContent = inner.get(controller.message);
-				});
+				const map = new MapView(effect, controller, compact);
+				const pov = new PovView(effect, controller, connection, map.toggle, compact);
+				board.append(pov.element, map.element);
+				if (!compact) board.append(map.roster);
 				effect.cleanup(() => {
-					(map.element as HTMLElement & { dispose?: () => void }).dispose?.();
-					(pov.element as HTMLElement & { dispose?: () => void }).dispose?.();
 					controller.close();
 					board.remove();
-					notice.remove();
 				});
 				return () => effect.close();
 			},

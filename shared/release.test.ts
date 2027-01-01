@@ -1,8 +1,12 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import { manifest, workspace } from "./package.ts";
-import { baseline, checkDependencies, preflight, publishAllowed, publishUI } from "./release.ts";
+import { baseline, checkDependencies, ordered, preflight, publishAll, publishAllowed, unpack } from "./release.ts";
 
 const candidate = {
 	manifest: manifest(workspace("shared/ui")),
@@ -28,48 +32,184 @@ test("preflight refuses downgrades and changed integrity", () => {
 	expect(() => preflight([candidate], new Map(), () => "sha512-other")).toThrow("integrity");
 });
 
-test("preflight skips an unchanged version whose packed sibling range moved", () => {
-	const voice = { ...candidate, name: "@moq/demo-voice", manifest: manifest(workspace("voice")) };
-	const previous = new Map([
-		[voice.name, voice.version],
-		[candidate.name, candidate.version],
-	]);
-	expect(() => preflight([candidate], previous, () => "sha512-other")).toThrow("bump");
-	const log = spyOn(console, "log").mockImplementation(() => {});
-	try {
-		expect(preflight([voice], previous, () => "sha512-other")).toEqual({});
-		expect(log.mock.calls.join()).toContain("::warning::Skipping @moq/demo-voice@1.0.0");
-		const dependent = {
-			...voice,
-			name: "@moq/demo-new",
-			manifest: { ...voice.manifest, dependencies: { [voice.name]: "^1" } },
-		};
-		expect(() =>
-			preflight([dependent, voice], previous, (spec) => (spec.startsWith(voice.name) ? "other" : undefined)),
-		).toThrow("changed dependency");
-	} finally {
-		log.mockRestore();
+const scratch = mkdtempSync(join(tmpdir(), "release-test-"));
+const log = spyOn(console, "log").mockImplementation(() => {});
+afterAll(() => {
+	log.mockRestore();
+	rmSync(scratch, { recursive: true });
+});
+let packed = 0;
+
+type Contents = Record<string, string>;
+function tarball(files: Contents, mode = 0o644) {
+	const directory = join(scratch, `${packed++}`);
+	for (const [file, text] of Object.entries(files)) {
+		const path = join(directory, "package", file);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, text);
+		chmodSync(path, mode);
 	}
+	execFileSync("tar", ["-czf", `${directory}.tgz`, "-C", directory, "package"]);
+	return `${directory}.tgz`;
+}
+
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+const voice = { ...candidate, name: "@moq/demo-voice", manifest: manifest(workspace("voice")) };
+const unbumped = new Map([[voice.name, voice.version]]);
+// The UI went from 0.9.0 to 1.0.0, so packing Voice rewrites its range.
+const ranges = (ui: string) => ({ "@moq/demo-ui": ui, "@moq/net": "^0.22.3" });
+const contents = (ui: string, extra = {}): Contents => ({
+	"package.json": json({ name: voice.name, version: voice.version, dependencies: ranges(ui), ...extra }),
+	"src/element.js": "export const old = 1;",
+});
+const registry = (spec: string) => (spec.startsWith(candidate.name) ? candidate.integrity : "sha512-published");
+
+/** Preflight an unbumped Voice whose npm tarball holds `before` and whose new one holds `after`. */
+function release(before: string, after: string) {
+	return preflight([candidate, { ...voice, integrity: "sha512-packed", tarball: after }], unbumped, registry, () =>
+		unpack(before),
+	);
+}
+
+test("preflight skips an unbumped package only when its sibling ranges alone moved", () => {
+	const before = tarball(contents("^0.9.0"));
+	log.mockClear();
+	expect(release(before, tarball(contents("^1.0.0")))).toEqual({});
+	expect(log.mock.calls.join()).toContain("::warning::Skipping @moq/demo-voice@1.0.0");
+
+	const moved = contents("^1.0.0");
+	const refused: [why: string, file: string, after: string][] = [
+		["a hidden source change", "src/element.js", tarball({ ...moved, "src/element.js": "export const now = 2;" })],
+		["a source change alone", "src/element.js", tarball({ ...contents("^0.9.0"), "src/element.js": "1;" })],
+		["a new file", "src/new.js", tarball({ ...moved, "src/new.js": "" })],
+		["a removed file", "src/element.js", tarball({ "package.json": moved["package.json"] })],
+		["new modes", "src/element.js", tarball(moved, 0o755)],
+		["another field", "package.json", tarball(contents("^1.0.0", { sideEffects: false }))],
+		[
+			"another range",
+			"package.json",
+			tarball(contents("^1.0.0", { dependencies: { ...ranges("^1.0.0"), "@moq/net": "^0.23.0" } })),
+		],
+		[
+			"a new sibling",
+			"package.json",
+			tarball(contents("^1.0.0", { dependencies: { ...ranges("^1.0.0"), "@moq/demo-boy": "^1.0.0" } })),
+		],
+		["a dropped sibling", "package.json", tarball(contents("^1.0.0", { dependencies: { "@moq/net": "^0.22.3" } }))],
+		["a handwritten sibling range", "package.json", tarball(contents(">=0.9.0"))],
+		["a range for no sibling version", "package.json", tarball(contents("^2.0.0"))],
+		["nothing but the archive", "tarball metadata", tarball(contents("^0.9.0"))],
+	];
+	for (const [why, file, after] of refused) {
+		expect(() => release(before, after), why).toThrow("Bump the version");
+		expect(() => release(before, after), why).toThrow(file);
+	}
+	// Parsing would hide a change of formatting.
+	const compact = JSON.stringify(JSON.parse(contents("^0.9.0")["package.json"]));
+	expect(() => release(tarball({ ...moved, "package.json": compact }), tarball(moved))).toThrow("package.json");
+	// The published range was handwritten, so becoming `workspace:` was a source change.
+	expect(() => release(tarball(contents(">=0.9.0")), tarball(moved))).toThrow("package.json");
 });
 
-test("wait for UI propagation only after publishing it", async () => {
-	const calls: string[] = [];
-	const send = (file: string) => calls.push(file);
-	const wait = async (spec: string) => {
-		calls.push(spec);
+test("preflight names every package that needs a bump", () => {
+	const before = tarball({ "src/index.js": "1;" });
+	const after = tarball({ "src/index.js": "2;" });
+	const stale = [candidate, voice].map((pkg) => ({ ...pkg, tarball: after }));
+	const previous = new Map(stale.map(({ name, version }) => [name, version]));
+	const run = () =>
+		preflight(
+			stale,
+			previous,
+			() => "sha512-published",
+			() => unpack(before),
+		);
+	expect(run).toThrow("@moq/demo-ui@1.0.0 changed since it was published: package/src/index.js");
+	expect(run).toThrow("@moq/demo-voice@1.0.0 changed since it was published: package/src/index.js");
+});
+
+test("preflight refuses a new package that depends on a skipped one", () => {
+	const skipped = { ...voice, integrity: "sha512-packed", tarball: tarball(contents("^1.0.0")) };
+	const dependent = {
+		...voice,
+		name: "@moq/demo-new",
+		manifest: { ...voice.manifest, dependencies: { [voice.name]: "^1.0.0" } },
 	};
-	await publishUI(candidate, {}, send, wait);
-	expect(calls).toEqual([]);
-	await publishUI(candidate, { "@moq/demo-ui@1.0.0": "ui.tgz" }, send, wait);
-	expect(calls).toEqual(["ui.tgz", "@moq/demo-ui@1.0.0"]);
+	const before = tarball(contents("^0.9.0"));
+	expect(() =>
+		preflight(
+			[dependent, skipped, candidate],
+			unbumped,
+			(spec) => (spec.startsWith(dependent.name) ? undefined : registry(spec)),
+			() => unpack(before),
+		),
+	).toThrow("changed dependency");
 });
 
-test("baseline skips a package added since the last release but refuses an unreadable base", () => {
+/** A package whose siblings are named by `peers` and `deps`. */
+const node = (name: string, deps: string[] = [], peers: string[] = []) => {
+	const pin = (names: string[]) => Object.fromEntries(names.map((name) => [`@moq/demo-${name}`, "^1.0.0"]));
+	return {
+		name: `@moq/demo-${name}`,
+		version: "1.0.0",
+		manifest: { ...voice.manifest, dependencies: pin(deps), peerDependencies: pin(peers) },
+	};
+};
+const permutations = <T>(items: T[]): T[][] =>
+	items.length < 2
+		? [items]
+		: items.flatMap((item, i) => permutations(items.toSpliced(i, 1)).map((rest) => [item, ...rest]));
+
+test("siblings publish before their dependents, whatever the workspace order", async () => {
+	const graph = [node("a"), node("b", ["a"]), node("c", [], ["b"]), node("d", ["a", "c"]), node("e")];
+	const publish = Object.fromEntries(graph.map(({ name }) => [`${name}@1.0.0`, name]));
+	for (const shuffled of permutations(graph)) {
+		const sent: string[] = [];
+		// npm serves a range only once that package was sent, so a wrong order fails to resolve.
+		await publishAll(
+			shuffled,
+			publish,
+			false,
+			(file) => sent.push(file),
+			(spec) => sent.includes(spec.slice(0, spec.lastIndexOf("@"))),
+			[],
+		);
+		expect(sent.toSorted()).toEqual(graph.map(({ name }) => name));
+	}
+	expect(() => ordered([node("a", ["b"]), node("b", ["a"])])).toThrow("Circular");
+});
+
+test("a dry run checks every range but publishes nothing", async () => {
+	const sent: string[] = [];
+	const run = (found: boolean, deps: string[]) =>
+		publishAll(
+			[node("b", deps), node("a")],
+			{ "@moq/demo-a@1.0.0": "a", "@moq/demo-b@1.0.0": "b" },
+			true,
+			(file) => sent.push(file),
+			() => found,
+		);
+	await run(false, ["a"]);
+	await expect(run(false, ["missing"])).rejects.toThrow("unresolved");
+	expect(sent).toEqual([]);
+});
+
+test("baseline skips a package added since the last release but refuses an unreadable base", async () => {
 	const packages = [{ path: "shared/ui" }, { path: "not/a/package" }];
-	expect([...baseline("HEAD", packages, false).keys()]).toEqual(["@moq/demo-ui"]);
-	expect(baseline("0".repeat(40), packages, false).size).toBe(0);
-	expect(() => baseline("f".repeat(40), packages, false)).toThrow("baseline");
-	expect(baseline("f".repeat(40), packages, true).size).toBe(0);
+	expect([...(await baseline("HEAD", packages, false)).keys()]).toEqual(["@moq/demo-ui"]);
+	expect((await baseline("0".repeat(40), packages, false)).size).toBe(0);
+	await expect(baseline("f".repeat(40), packages, false)).rejects.toThrow("baseline");
+	expect((await baseline("f".repeat(40), packages, true)).size).toBe(0);
+});
+
+test("baseline reads this repository inside a hook, which exports its own", async () => {
+	const outer = process.env.GIT_DIR;
+	process.env.GIT_DIR = join(scratch, "missing.git");
+	try {
+		expect((await baseline("HEAD", [{ path: "shared/ui" }], false)).size).toBe(1);
+	} finally {
+		if (outer === undefined) delete process.env.GIT_DIR;
+		else process.env.GIT_DIR = outer;
+	}
 });
 
 test("dependency propagation waits on the Manual clock before the second wave", async () => {

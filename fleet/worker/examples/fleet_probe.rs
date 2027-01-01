@@ -36,6 +36,7 @@ mod probe {
 	use tokio::task::JoinSet;
 
 	const RENDITIONS: [&str; 2] = ["sd", "hd"];
+	const LIDAR: u8 = 2;
 	/// Encoders, subscriptions and exposure settle before a stage counts.
 	const WARMUP: Duration = Duration::from_secs(4);
 
@@ -135,7 +136,11 @@ mod probe {
 		captures: Captures,
 		received: Arc<Mutex<Vec<(String, Received)>>>,
 	) -> Result<()> {
-		let name = RENDITIONS[usize::from(rendition)];
+		let name = if rendition == LIDAR {
+			"lidar"
+		} else {
+			RENDITIONS[usize::from(rendition)]
+		};
 		let mut track = broadcast.track(name)?.subscribe(None).await?;
 		while let Some(mut group) = kio::wait(|waiter| track.poll_recv_group(waiter)).await? {
 			loop {
@@ -146,8 +151,17 @@ mod probe {
 					Err(err) => return Err(err.into()),
 				};
 				let arrived_us = now();
-				let key = (agent.clone(), rendition, digest(&frame.payload));
-				let captured = captures.0.lock().unwrap().remove(&key);
+				let captured = if rendition == LIDAR {
+					let micros = moq_fleet_worker::lidar::validate(&frame.payload)?;
+					ensure!(
+						frame.payload.len() > 84 && frame.timestamp == moq_net::Timestamp::from_micros(micros)?,
+						"empty or mistimed sweep"
+					);
+					None
+				} else {
+					let key = (agent.clone(), rendition, digest(&frame.payload));
+					captures.0.lock().unwrap().remove(&key)
+				};
 				let picture = Received {
 					rendition,
 					bytes: frame.payload.len(),
@@ -194,6 +208,7 @@ mod probe {
 		let rate = |pictures: &Vec<&Received>| pictures.len() as f64 / seconds;
 		json!({
 			"streams": streams.len(),
+			"kbps": streams.iter().map(|(id,pictures)|(*id,pictures.iter().map(|p| p.bytes).sum::<usize>() as f64 * 0.008 / seconds)).collect::<BTreeMap<_,_>>(),
 			"agents": streams.keys().collect::<Vec<_>>(),
 			"fps_min": streams.values().map(rate).reduce(f64::min),
 			"fps_mean": (!streams.is_empty()).then(|| pictures.len() as f64 / seconds / streams.len() as f64),
@@ -227,16 +242,28 @@ mod probe {
 		let status = follow(fleet, "fleet/status").await?.track("status")?;
 		let mut status = moq_json::snapshot::Consumer::<Value>::new(status, Default::default());
 		let first = status.next().await?.context("no status")?.value;
-		let ids: Vec<String> = first["agents"]
-			.as_array()
-			.context("no agents")?
-			.iter()
-			.filter_map(|agent| Some(agent["id"].as_str()?.to_owned()))
-			.collect();
-		ensure!(ids.len() >= agents, "the fleet has only {} agents", ids.len());
+		let roster = first["agents"].as_array().context("no agents")?;
+		ensure!(roster.len() == 16, "unexpected roster");
 		let received = Arc::new(Mutex::new(Vec::new()));
 		let mut tasks = JoinSet::new();
-		for id in ids.into_iter().take(agents) {
+		let mut cameras = 0;
+		let mut sensors = 0;
+		for agent in roster.iter().take(agents) {
+			let id = agent["id"].as_str().context("no id")?.to_owned();
+			let only = matches!(id.as_str(), "robot-04" | "robot-05");
+			let lidar = agent["sensors"][0]["id"] == "lidar";
+			ensure!(lidar == !id.starts_with("drone-"), "bad sensor manifest for {id}");
+			if lidar && (name == "lidar" || (name == "single" && id == "robot-04")) {
+				let broadcast = follow(fleet, &format!("fleet/{id}/sensors")).await?;
+				tasks.spawn(watch(broadcast, id.clone(), LIDAR, captures.clone(), received.clone()));
+				sensors += 1;
+			}
+			if only {
+				ensure!(agent["cameras"] == json!([]), "unexpected camera on {id}");
+				continue;
+			}
+			ensure!(agent["cameras"][0]["id"] == "front", "missing front camera on {id}");
+			cameras += 1;
 			let broadcast = follow(fleet, &format!("fleet/{id}/front.hang")).await?;
 			for rendition in 0..RENDITIONS.len() as u8 {
 				tasks.spawn(watch(
@@ -279,6 +306,9 @@ mod probe {
 
 		let mut states = BTreeMap::<&str, usize>::new();
 		for agent in last["agents"].as_array().context("no status")?.iter().take(agents) {
+			if agent["cameras"] == json!([]) {
+				continue;
+			}
 			let state = agent["cameras"][0]["video_state"].as_str().context("no video_state")?;
 			*states.entry(state).or_default() += 1;
 		}
@@ -295,7 +325,10 @@ mod probe {
 			"event": "end",
 			"stage": name,
 			"agents": agents,
-			"demanded": agents * RENDITIONS.len(),
+			"demanded": cameras * RENDITIONS.len(),
+			"sensors": sensors,
+			"lidar": summarize(LIDAR,&received,seconds),
+			"active_sensors":last["agents"].as_array().unwrap().iter().filter(|a|a["sensors"][0]["active"]==true).count(),
 			"seconds": seconds,
 			"steps_per_second": steps.len() as f64 / seconds,
 			"step_ms": percentiles(gaps(steps)),

@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
+import { afterEach, beforeEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
-import { lend, scroll } from "../../../shared/test/test-dom.ts";
+import { focusWindow, restingPad, stubFrames, stubPads } from "../../../shared/test/gamepad.ts";
+import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
+import scans from "../../fixtures/lidar.json";
+import { FleetControl } from "./controls.ts";
 import { FleetController } from "./fleet.ts";
 import type { ControlInput, FleetAgent, FleetStatus } from "./schemas.ts";
 
@@ -131,7 +134,7 @@ test("the map stays a named region of agent buttons in every status state", asyn
 		expect(map.localName).toBe("section");
 		expect(map.getAttribute("aria-label")).toBe("Fleet agents");
 		expect(map.getAttribute("role")).toBeNull();
-		const cards = [...map.children];
+		const cards = [...find(".agent-list").children];
 		expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(labels);
 		for (const card of cards) {
 			expect(card.localName).toBe("button");
@@ -153,7 +156,8 @@ test("the map stays a named region of agent buttons in every status state", asyn
 	await publish(agent("car-1"));
 	await publishRaw({ version: "invalid" });
 	expect(find(".notice").textContent).toBe("Invalid fleet status");
-	expectMap("car car-1");
+	expectMap();
+	expect(find(".status").textContent).toBe("Invalid fleet status");
 });
 
 test("the element plays a lent connection and leaves it open", async () => {
@@ -195,7 +199,6 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	await clock.advance(Duration.millis(20));
 	await publish(agent("car-1", lease));
 	expect(find(".agent").className).toContain("agent--piloted");
-	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
 	const pill = find(".network-pill");
 	scroll(pill, true);
 	await settle();
@@ -205,11 +208,11 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	expect(find(".network-panel").textContent).toContain("Control RTT20 ms");
 	// Status repeats the echo until a newer command reaches it.
 	await publish(agent("car-1", lease));
-	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+	await clock.advance(Duration.millis(250));
+	expect(pill.textContent).toContain("Control 20 ms");
 
 	find(".fleet-actions button:last-child").click();
 	await settle();
-	expect(find(".fleet-hud").textContent).toContain("control RTT —");
 	// Release is also an outside click, so the next reading is at the collapsed cadence.
 	expect(pill.getAttribute("aria-expanded")).toBe("false");
 	await clock.advance(Duration.secs(1));
@@ -223,8 +226,7 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 
 	await publish(agent("car-1", { driver_id: "rival" }));
 	expect(live.size).toBe(0);
-	expect(find(".fleet-hud").textContent).toContain("control RTT —");
-	expect(find(".fleet-hud").textContent).toContain("spectator");
+	expect(find(".fleet-hud").textContent).toContain("Spectating");
 	press("keydown", "KeyW");
 	await settle();
 	expect(live.size).toBe(0);
@@ -253,15 +255,28 @@ test("the focused card and HUD ignore a delayed echo after release", async () =>
 	find(".fleet-actions button:last-child").click();
 	await settle();
 	expect(find(".agent").className).toContain("agent--autonomous");
-	expect(find(".fleet-hud").textContent).not.toContain("spectator");
+	expect(find(".fleet-hud").textContent).not.toContain("Spectating");
 	await publish(mine, agent("car-2", { driver_id: viewer }));
 	expect(live.size).toBe(0);
 	expect(find(".agent").className).toContain("agent--autonomous");
-	expect(find(".fleet-hud").textContent).not.toContain("spectator");
+	expect(find(".fleet-hud").textContent).not.toContain("Spectating");
 	expect(el.shadowRoot?.querySelectorAll(".agent")[1].className).toContain("agent--spectator");
 	press("keydown", "KeyW");
 	await settle();
 	expect(live.size).toBe(1);
+});
+
+test("clicking the stage while the fleet is away keeps the selected agent", async () => {
+	const { publish, find, el } = await fleet();
+	await publish(agent("car-1"), agent("car-2"));
+	el.shadowRoot?.querySelectorAll<HTMLElement>(".agent")[1].click();
+	await settle();
+	expect(find(".identity").textContent).toBe("car-2");
+	await publish();
+	find("canvas").click();
+	await settle();
+	await publish(agent("car-1"), agent("car-2"));
+	expect(find(".identity").textContent).toBe("car-2");
 });
 
 test("an agent already piloted cannot be claimed before the next snapshot", async () => {
@@ -338,33 +353,262 @@ test("browser shortcuts neither drive nor leave a key held", async () => {
 	expect(live.size).toBe(1);
 });
 
-test("a gamepad drives only while the window and the stage have focus", async () => {
-	let forward = 0;
-	let focused = true;
-	const { hasFocus } = document;
-	document.hasFocus = () => focused;
-	const pads = () => [null, { index: 1, axes: [0, -forward], buttons: [] }];
-	Object.defineProperty(navigator, "getGamepads", { value: pads, configurable: true });
-	onTestFinished(() => {
-		document.hasFocus = hasFocus;
-		Reflect.deleteProperty(navigator, "getGamepads");
-	});
-	const frames = async () => {
-		for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
-		await settle();
-	};
-	const { origin, publish, find } = await fleet();
+/** A focused car, and the commands this viewer publishes for it. */
+async function pilot(video: "ok" | "unavailable" = "ok") {
+	const opened = await fleet();
+	const { origin, publish, find } = opened;
 	const live = claims(origin, "car-1");
-	await publish(agent("car-1"));
+	await publish(agent("car-1", {}, video));
 	find(".agent").click();
-	await frames();
-	focused = false;
-	forward = 1;
-	await frames();
+	await settle();
+	/** What the worker would read now. */
+	const command = async () => {
+		await settle();
+		const [viewer] = live;
+		if (!viewer) return undefined;
+		const broadcast = await origin.request(Moq.Path.from("viewer/fleet/car-1", viewer)).broadcast();
+		const commands = new Json.Snapshot.Consumer<ControlInput>({ track: broadcast.track("control") });
+		try {
+			return (await commands.next())?.value;
+		} finally {
+			commands.close();
+		}
+	};
+	return { ...opened, live, command };
+}
+
+test("a focused stage schedules no frame until a gamepad connects, nor after the last one leaves", async () => {
+	const frames = stubFrames();
+	const pads = stubPads();
+	const { el } = await pilot();
+	expect(frames.pending).toBe(0);
+	const pad = restingPad();
+	const other = restingPad(1);
+	pads.plug(pad);
+	pads.plug(other);
+	await settle();
+	for (let i = 0; i < 3; i++) expect(frames.run()).toBe(1);
+	pads.unplug(other);
+	expect(frames.run()).toBe(1);
+	pads.unplug(pad);
+	await settle();
+	expect(frames.pending).toBe(0);
+
+	// Nor does anything poll for a stage that has gone.
+	pads.plug(restingPad());
+	await settle();
+	expect(frames.pending).toBe(1);
+	el.remove();
+	await settle();
+	expect(frames.pending).toBe(0);
+	pads.plug(restingPad());
+	expect(frames.pending).toBe(0);
+});
+
+test("a gamepad connected before the stage mounted, or while the tab was hidden, still drives", async () => {
+	onTestFinished(() => hideTab(false));
+	const frames = stubFrames();
+	const first = restingPad();
+	const pads = stubPads(first);
+	const { command } = await pilot();
+	expect(frames.run()).toBe(1);
+	first.axes[1] = -1;
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 1 });
+
+	pads.unplug(first);
+	expect(await command()).toMatchObject({ throttle: 0 });
+	hideTab(true);
+	const second = restingPad();
+	pads.plug(second, false);
+	expect(frames.pending).toBe(0);
+	hideTab(false);
+	await settle();
+	expect(frames.run()).toBe(1);
+	second.axes[1] = -0.5;
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 0.5 });
+});
+
+test("a frame that may not read gamepads never polls", async () => {
+	const frames = stubFrames();
+	stubPads(restingPad()).denied = true;
+	await pilot();
+	window.dispatchEvent(new Event("gamepadconnected"));
+	await settle();
+	expect(frames.pending).toBe(0);
+});
+
+for (const [why, leave] of [
+	["a disconnect", (pads, pad) => pads.unplug(pad)],
+	["losing the window", () => focusWindow(false)],
+	["hiding the tab", () => hideTab(true)],
+	["leaving the stage", (_pads, _pad, canvas) => canvas.blur()],
+] as [string, (pads: ReturnType<typeof stubPads>, pad: ReturnType<typeof restingPad>, canvas: HTMLElement) => void][]) {
+	test(`${why} lets go of a deflected stick at once and stops polling`, async () => {
+		onTestFinished(() => hideTab(false));
+		const frames = stubFrames();
+		const pad = restingPad();
+		const pads = stubPads(pad);
+		const { command, find } = await pilot();
+		frames.run();
+		pad.axes[1] = -1;
+		frames.run();
+		expect(await command()).toMatchObject({ throttle: 1 });
+		leave(pads, pad, find("canvas"));
+		// No frame has run since.
+		expect(await command()).toMatchObject({ throttle: 0 });
+		expect(frames.pending).toBe(0);
+	});
+}
+
+test("a gamepad drives only while the window and the stage have focus", async () => {
+	const frames = stubFrames();
+	const pad = restingPad(1);
+	stubPads(pad);
+	const { live, find } = await pilot();
+	frames.run();
+	focusWindow(false);
+	pad.axes[1] = -1;
+	await settle();
+	expect(frames.run()).toBe(0);
 	expect(live.size).toBe(0);
-	focused = true;
-	await frames();
+	find("canvas").blur();
+	focusWindow(true);
+	await settle();
+	expect(frames.run()).toBe(0);
+	find("canvas").focus();
+	frames.run();
+	await settle();
 	expect(live.size).toBe(1);
+});
+
+test("without video, neither touch, keys nor a gamepad drive", async () => {
+	const frames = stubFrames();
+	const pad = restingPad();
+	stubPads(pad);
+	const { live, command, press, publish, find } = await pilot("unavailable");
+	const drive = async () => {
+		const held = { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch" };
+		find('[data-touch-group="pedal"][data-touch="forward"]').dispatchEvent(new PointerEvent("pointerdown", held));
+		await settle();
+		const touched = live.size;
+		// Not left to scroll the page.
+		expect(press("keydown", "KeyW")).toBe(false);
+		await settle();
+		const keyed = live.size;
+		press("keyup", "KeyW");
+		frames.run();
+		pad.axes[1] = -1;
+		frames.run();
+		await settle();
+		pad.axes[1] = 0;
+		frames.run();
+		return { touched, keyed, steered: live.size };
+	};
+	expect(await drive()).toEqual({ touched: 0, keyed: 0, steered: 0 });
+	expect(find(".status").textContent).toBe("Waiting for video");
+	expect(find(".hints").textContent).toBe("");
+
+	// Losing the picture lets go of what is held.
+	await publish(agent("car-1"));
+	press("keydown", "KeyW");
+	expect(await command()).toMatchObject({ throttle: 1 });
+	await publish(agent("car-1", {}, "unavailable"));
+	expect(await command()).toMatchObject({ throttle: 0 });
+	press("keyup", "KeyW");
+	await publish(agent("car-1"));
+	frames.run();
+	pad.axes[1] = -1;
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 1 });
+	await publish(agent("car-1", {}, "unavailable"));
+	expect(await command()).toMatchObject({ throttle: 0 });
+	frames.run();
+	expect(await command()).toMatchObject({ throttle: 0 });
+
+	// Statuses without video are not input, so the idle lease still ends.
+	expect(live.size).toBe(1);
+	await clock.advance(Duration.secs(20));
+	await publish(agent("car-1", {}, "unavailable"));
+	await clock.advance(Duration.secs(11));
+	await settle();
+	expect(live.size).toBe(0);
+});
+
+test("a touch tap acts once, and only when the same finger pressed the button", async () => {
+	const acted = {
+		Respawn: spyOn(FleetControl.prototype, "respawn"),
+		Release: spyOn(FleetControl.prototype, "release"),
+	};
+	onTestFinished(() => {
+		for (const spy of Object.values(acted)) spy.mockRestore();
+	});
+	const { find, press } = await pilot();
+	for (const name of ["Respawn", "Release"] as const) {
+		press("keydown", "KeyW");
+		press("keyup", "KeyW");
+		await settle();
+		const button = find<HTMLButtonElement>(`[aria-label="${name}"]`);
+		const spy = acted[name];
+		button.getBoundingClientRect = () => new DOMRect(0, 0, 40, 40);
+		const touch = (type: string, pointerId: number, clientX = 20, target: Element = button) =>
+			target.dispatchEvent(
+				new PointerEvent(type, {
+					bubbles: true,
+					composed: true,
+					pointerId,
+					pointerType: "touch",
+					clientX,
+					clientY: 20,
+				}),
+			);
+		// Safari's click is a plain MouseEvent, without a pointerType.
+		const safari = () => button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+
+		touch("pointerdown", 1, 200, find("canvas"));
+		touch("pointerup", 1);
+		expect(spy).toHaveBeenCalledTimes(0);
+		// Another finger's press is not this one's.
+		touch("pointerdown", 2);
+		touch("pointerup", 1);
+		expect(spy).toHaveBeenCalledTimes(0);
+		// Sliding off, or scrolling, takes it back.
+		touch("pointerup", 2, 200);
+		touch("pointerdown", 3);
+		touch("pointercancel", 3);
+		touch("pointerup", 3);
+		expect(spy).toHaveBeenCalledTimes(0);
+
+		touch("pointerdown", 4);
+		touch("pointerup", 4);
+		// Before effects can disable the button.
+		safari();
+		expect(spy).toHaveBeenCalledTimes(1);
+		await settle();
+
+		// A finger beside one on a pad gets no click, which must not cost the next mouse or key press.
+		for (const click of [
+			() => {
+				button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, pointerType: "mouse" }));
+				button.dispatchEvent(new PointerEvent("click", { bubbles: true, pointerType: "mouse", detail: 1 }));
+			},
+			() => button.click(),
+		]) {
+			press("keydown", "KeyW");
+			press("keyup", "KeyW");
+			await settle();
+			touch("pointerdown", 5);
+			touch("pointerup", 5);
+			press("keydown", "KeyW");
+			press("keyup", "KeyW");
+			await settle();
+			spy.mockClear();
+			click();
+			expect(spy).toHaveBeenCalledTimes(1);
+			await settle();
+		}
+	}
 });
 
 test("hovering previews another agent, but never while piloting", async () => {
@@ -375,19 +619,70 @@ test("hovering previews another agent, but never while piloting", async () => {
 	await settle();
 	const second = el.shadowRoot?.querySelectorAll(".agent")[1];
 	const hud = find(".fleet-hud");
-	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	second?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+	await settle();
+	expect(hud.textContent).toContain("HD");
+	second?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 	await settle();
 	expect(hud.textContent).toContain("SD");
-	expect(hud.textContent).toContain("camera unavailable");
-	second?.dispatchEvent(new MouseEvent("mouseleave"));
+	expect(hud.textContent).toContain("No video");
+	second?.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
 	await settle();
 	expect(hud.textContent).toContain("HD");
 
 	press("keydown", "KeyW");
-	second?.dispatchEvent(new MouseEvent("mouseenter"));
+	second?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 	await settle();
 	expect(hud.textContent).toContain("HD");
-	expect(hud.textContent).not.toContain("camera unavailable");
+	expect(hud.textContent).not.toContain("No video");
+});
+
+test("previewing a LiDAR robot leaves the focused car drivable", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	const car = agent("car-1");
+	const robot = {
+		...agent("robot-04"),
+		kind: "robot" as const,
+		cameras: [],
+		sensors: [{ id: "lidar", active: false }],
+	};
+	await publish(car, robot);
+	find(".agent").click();
+	await settle();
+	find('[data-agent="robot-04"]').dispatchEvent(
+		new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }),
+	);
+	await settle();
+	expect(find(".rendition").textContent).toBe("LiDAR");
+	expect(find(".fleet-touch").hidden).toBe(false);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	await publish(car, robot);
+	expect(find(".identity").textContent).toBe("car-1");
+});
+
+test("previewing another vehicle never lets a viewer drive an unseen LiDAR robot", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "robot-04");
+	const robot = {
+		...agent("robot-04"),
+		kind: "robot" as const,
+		cameras: [],
+		sensors: [{ id: "lidar", active: false }],
+	};
+	await publish(robot, agent("car-1"));
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".fleet-touch").hidden).toBe(true);
+	find('[data-agent="car-1"]').dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-1");
+	expect(find(".fleet-touch").hidden).toBe(true);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
 });
 
 test("actions are offered only when they can act", async () => {
@@ -413,10 +708,11 @@ test("a card keeps its elements across snapshots, so a click in progress lands",
 	const { publish, find } = await fleet();
 	await publish(agent("car-1"));
 	const state = find(".agent small");
-	expect(state.textContent).toBe("autonomous · 3.0 m/s");
+	expect(state.textContent).toBe("Auto");
 	await publish(agent("car-1", { driver_id: "rival" }));
 	expect(find(".agent small")).toBe(state);
-	expect(find(".agent").textContent).toBe("car car-1spectator · 3.0 m/s");
+	expect(state.textContent).toBe("Live pilot");
+	expect(find(".agent .metric").textContent).toBe("3.0 m/s");
 	state.click();
 	await settle();
 	expect(find(".fleet-hud").textContent).toContain("HD");
@@ -428,14 +724,14 @@ test("a compact stage explains the agent it shows by default", async () => {
 	await settle();
 	await publish(agent("car-1", { driver_id: "rival" }, "unavailable"), agent("car-2"));
 	const hud = find(".fleet-hud");
-	expect(hud.textContent).toContain("camera unavailable");
-	expect(hud.textContent).toContain("spectator");
+	expect(hud.textContent).toContain("No video");
+	expect(hud.textContent).toContain("Spectating");
 	expect(hud.textContent).toContain("video latency —");
 
 	find(".fleet-switcher button:last-child").click();
 	await settle();
-	expect(hud.textContent).not.toContain("camera unavailable");
-	expect(hud.textContent).not.toContain("spectator");
+	expect(hud.textContent).not.toContain("No video");
+	expect(hud.textContent).not.toContain("Spectating");
 });
 
 test("video latency is how far the painted frame trails the newest received one", async () => {
@@ -455,6 +751,30 @@ test("video latency is how far the painted frame trails the newest received one"
 	// It grows while nothing arrives.
 	await clock.advance(Duration.millis(10));
 	expect(controller.videoLatency()).toBe(50);
+});
+
+test("the stage shows video latency while the network pill is off screen", async () => {
+	const videoLatency = spyOn(FleetController.prototype, "videoLatency").mockReturnValue(40);
+	onTestFinished(() => videoLatency.mockRestore());
+	const { publish, find } = await fleet();
+	await publish(agent("car-1"));
+	scroll(find(".network-pill"), false);
+	await clock.advance(Duration.secs(1));
+	expect(find(".latency").textContent).toBe("video latency 40 ms");
+	videoLatency.mockReturnValue(55);
+	await clock.advance(Duration.secs(1));
+	expect(find(".latency").textContent).toBe("video latency 55 ms");
+	// A hidden tab stops reading, and catches up at once when it shows again.
+	onTestFinished(() => hideTab(false));
+	hideTab(true);
+	await settle();
+	videoLatency.mockClear();
+	videoLatency.mockReturnValue(70);
+	await clock.advance(Duration.secs(3));
+	expect(videoLatency).not.toHaveBeenCalled();
+	hideTab(false);
+	await settle();
+	expect(find(".latency").textContent).toBe("video latency 70 ms");
 });
 
 test("video waits for status, keeps demand during failure and drops the HD hold on switch or teardown", async () => {
@@ -483,12 +803,12 @@ test("video waits for status, keeps demand during failure and drops the HD hold 
 	expect(find(".fleet-hud").textContent).toContain("SD fallback");
 	expect(first.hd.peek()).toBe(true);
 	const other = el.shadowRoot?.querySelectorAll(".agent")[1];
-	other?.dispatchEvent(new MouseEvent("mouseenter"));
+	other?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 	await settle();
 	expect(first.hd.peek()).toBe(false);
 	expect(second.catalog.peek()).toBe(true);
 	expect(second.hd.peek()).toBe(false);
-	// Disconnect removes the hovered card without a mouseleave. Resume the focused camera.
+	// Disconnect removes the hovered card without a pointerleave. Resume the focused camera.
 	el.status = "fleet/other-status";
 	await settle();
 	expect(second.catalog.peek()).toBe(false);
@@ -504,4 +824,363 @@ test("video waits for status, keeps demand during failure and drops the HD hold 
 	await settle();
 	expect(first.hd.peek()).toBe(false);
 	expect(first.catalog.peek()).toBe(false);
+});
+
+test("spectating exposes only a safe pilot tag and jumps to a free camera of the same kind", async () => {
+	const { el, publish, find } = await fleet();
+	const raw = `secret-visitor-<svg onload=alert(1)>\u202e${"z".repeat(4096)}`;
+	const occupied = agent("car-1", { driver_id: raw });
+	const robot = { ...agent("robot-1"), kind: "robot" as const };
+	const blind = agent("car-2", {}, "unavailable");
+	await publish(occupied, robot, blind);
+	find(".marker").click();
+	await settle();
+	const jump = find<HTMLButtonElement>(".jump");
+	expect(jump.disabled).toBe(true);
+	await publish(occupied, robot, blind, agent("car-3", { driver_id: "busy" }), agent("car-4", {}, "sd_fallback"));
+	expect(find(".count").textContent).toBe("2 live pilots");
+	expect(find(".spectating strong").textContent).toMatch(/^Spectating live driver · Pilot #[0-9a-f]{4}$/);
+	expect(el.shadowRoot?.innerHTML).not.toContain("secret-visitor");
+	expect(find(".marker .badge").textContent).toBe("Live pilot");
+	expect(find(".agent .pill").textContent).toBe("Live pilot");
+	expect(find(".marker.no-video").getAttribute("aria-label")).toContain("No video");
+	expect(jump.disabled).toBe(false);
+	jump.click();
+	await settle();
+	expect(find(".identity").textContent).toBe("car-4");
+	expect(find(".warning").textContent).toBe("SD fallback");
+	expect(find(".spectating").hidden).toBe(true);
+	expect(el.shadowRoot?.activeElement).toBe(find("canvas"));
+});
+
+test("unsupported IDs, malformed kinds, duplicated agents and unsafe camera names cannot allocate viewer routes or markers", async () => {
+	const good = agent("car-1");
+	for (const agents of [
+		[good, good],
+		[agent("../car-1")],
+		[agent("x".repeat(256))],
+		[{ ...good, kind: "<svg>" }],
+		[{ ...good, sensors: [{ id: "..", active: false }] }],
+		[{ ...good, sensors: [{ id: "/lidar", active: false }] }],
+		[
+			{
+				...good,
+				sensors: [
+					{ id: "lidar", active: false },
+					{ id: "lidar", active: true },
+				],
+			},
+		],
+		[{ ...good, cameras: [{ id: "../other", video_state: "ok" }] }],
+	]) {
+		const { el, publishRaw, find } = await fleet();
+		await publishRaw({
+			version: 1,
+			seq: 1,
+			timestamp_us: 1,
+			parked: false,
+			capacity: { hd_active: 0, hd_max: null, sd_active: 0, sd_max: null, degraded: false },
+			agents,
+		});
+		expect(find(".notice").textContent).toBe("Invalid fleet status");
+		expect(el.shadowRoot?.querySelector(".marker,.agent")).toBeNull();
+		el.remove();
+	}
+});
+
+test("map focus, filter and keycaps follow the vehicle kind", async () => {
+	const { el, find, publish, press } = await fleet();
+	await publish(agent("car-1"), { ...agent("robot-1"), kind: "robot" }, { ...agent("drone-1"), kind: "drone" });
+	for (const [kind, hint] of [
+		["car", "Brake"],
+		["robot", "Turn"],
+		["drone", "Altitude"],
+	]) {
+		const marker = find(`[data-marker="${kind}-1"]`);
+		const previous = find(".identity").textContent;
+		marker.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+		await settle();
+		expect(find(".identity").textContent).toBe(previous);
+		marker.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+		await settle();
+		expect(find(".identity .icon").dataset.icon).toBe(kind);
+		expect(find(".hints").textContent).toContain(hint);
+		marker.click();
+		await settle();
+		expect(marker.getAttribute("aria-pressed")).toBe("true");
+	}
+	press("keydown", "ShiftRight");
+	await settle();
+	expect(find("kbd.held").textContent).toBe("Shift");
+	press("keyup", "ShiftRight");
+	find(".filters button:last-child").click();
+	await settle();
+	expect(el.shadowRoot?.querySelector("kbd.held")).toBeNull();
+	expect(el.shadowRoot?.querySelectorAll(".agent:not([hidden])")).toHaveLength(1);
+	expect(el.shadowRoot?.querySelectorAll(".marker")).toHaveLength(3);
+});
+
+test("the map coalesces frames and parks when unchanged, hidden, offscreen or paused", async () => {
+	const { el, find, publish } = await fleet();
+	const request = globalThis.requestAnimationFrame;
+	const cancel = globalThis.cancelAnimationFrame;
+	const pending = new Map<number, FrameRequestCallback>();
+	let id = 0;
+	globalThis.requestAnimationFrame = (callback) => {
+		pending.set(++id, callback);
+		return id;
+	};
+	globalThis.cancelAnimationFrame = (key) => {
+		pending.delete(key);
+	};
+	onTestFinished(() => {
+		globalThis.requestAnimationFrame = request;
+		globalThis.cancelAnimationFrame = cancel;
+		hideTab(false);
+	});
+	const move = async (x: number) => {
+		const car = agent("car-1");
+		car.pose.x = x;
+		await publish(car);
+	};
+	scroll(find(".yard"), true);
+	await move(1);
+	await move(2);
+	await move(3);
+	expect(pending.size).toBe(1);
+	await clock.advance(Duration.millis(34));
+	for (const [key, callback] of [...pending]) {
+		pending.delete(key);
+		callback(0);
+	}
+	await move(3);
+	expect(pending.size).toBe(0);
+	await move(4);
+	expect(pending.size).toBe(1);
+	hideTab(true);
+	await move(5);
+	expect(pending.size).toBe(0);
+	hideTab(false);
+	await move(6);
+	expect(pending.size).toBe(1);
+	scroll(find(".yard"), false);
+	await move(7);
+	expect(pending.size).toBe(0);
+	scroll(find(".yard"), true);
+	await move(8);
+	expect(pending.size).toBe(1);
+	el.paused = true;
+	await settle();
+	expect(pending.size).toBe(0);
+});
+
+test("worker names are independent of kind and only the DOM has a roster budget", async () => {
+	const { el, connection, publish, find } = await fleet();
+	const headless = new FleetController({ connection });
+	onTestFinished(() => headless.close());
+	const agents = [
+		agent("car1"),
+		{ ...agent("bot1"), kind: "robot" as const },
+		{ ...agent("fly1"), kind: "drone" as const },
+		...Array.from({ length: 62 }, (_, i) => agent(`custom ${i}`)),
+		agent("last", { driver_id: "visitor" }),
+	];
+	await publish(...agents);
+	expect(headless.status.peek()?.agents).toEqual(agents);
+	expect(find(".count").textContent).toBe("1 live pilot");
+	expect(el.shadowRoot?.querySelectorAll(".marker")).toHaveLength(64);
+	find('[data-agent="bot1"]').click();
+	await settle();
+	expect(find(".identity .icon").dataset.icon).toBe("robot");
+	await publish(agent("bot1"));
+	expect(find(".identity .icon").dataset.icon).toBe("car");
+	expect(find(".marker .icon").dataset.icon).toBe("car");
+});
+
+test("compact map hover leaves camera demand alone, clicking selects, and malformed status clears stale controls", async () => {
+	const { el, publish, publishRaw, find, press, origin } = await fleet("compact");
+	scroll(el, true);
+	await settle();
+	await publish(agent("car1"), agent("car2"));
+	find("canvas").click();
+	await settle();
+	find(".map-toggle").click();
+	const marker = find('[data-marker="car2"]');
+	marker.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+	marker.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+	await settle();
+	expect(marker.title).toContain("3.0 m/s");
+	expect(find(".identity").textContent).toBe("car1");
+	expect(find(".rendition").textContent).toBe("HD");
+	marker.click();
+	await settle();
+	expect(find(".fleet-map").hidden).toBe(true);
+	expect(find(".identity").textContent).toBe("car2");
+	const live = claims(origin, "car2");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	await publishRaw({ version: "invalid" });
+	expect(live.size).toBe(0);
+	expect(find(".status").textContent).toBe("Invalid fleet status");
+});
+
+test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", async () => {
+	const { origin, find, publish, press, el } = await fleet();
+	const route = (id: string, name: string) => origin.route(Moq.Path.from("fleet", id, name)).broadcast;
+	const camera = route("car-1", "front.hang");
+	const rgb = camera.createTrack("catalog.json")?.demand().wanted;
+	const hd = camera.createTrack("hd")?.demand().wanted;
+	const lidar = route("car-1", "sensors").createTrack("lidar")?.demand().wanted;
+	const track = route("robot-04", "sensors").createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
+	const robot = track?.demand().wanted;
+	// Drive the real MoQ decoder. Shader compilation and rendering run in the GPU smoke.
+	Object.assign(find(".cloud"), {
+		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
+	});
+	const live = claims(origin, "robot-04");
+	const car = agent("car-1", {}, "sd_fallback");
+	await publish(car);
+	expect(find(".fleet-layers").hidden).toBe(true);
+	const sensors = [{ id: "lidar", active: false }];
+	await publish({ ...car, sensors }, { ...agent("robot-04"), kind: "robot", cameras: [], sensors });
+	find(".agent").click();
+	await settle();
+	const wanted = () => [rgb, hd, lidar, robot].map((x) => x?.peek());
+	expect(wanted()).toEqual([true, true, false, false]);
+	find('[data-layer="lidar"]').click();
+	await settle();
+	expect(wanted()).toEqual([false, false, true, false]);
+	find('[data-layer="rgb"]').click();
+	await settle();
+	expect(wanted()).toEqual([true, true, false, false]);
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(wanted()).toEqual([false, false, false, true]);
+	hideTab(true);
+	await settle();
+	expect(wanted()).toEqual([false, false, false, false]);
+	expect(find(".cloud").dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
+	hideTab(false);
+	await settle();
+	expect(wanted()).toEqual([false, false, false, true]);
+	expect(find(".rendition").textContent).toBe("LiDAR");
+	expect(find('[data-layer="rgb"]').hidden).toBe(true);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+	track?.writeFrame({
+		timestamp: Moq.Time.Timestamp.fromMicros(33999),
+		payload: Buffer.from(scans.valid, "hex").subarray(6),
+	});
+	await settle();
+	expect(find(".fleet-touch").hidden).toBe(false);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	await clock.advance(Duration.secs(2));
+	await settle();
+	expect(find(".fleet-touch").hidden).toBe(true);
+	el.remove();
+	await settle();
+	expect(wanted()).toEqual([false, false, false, false]);
+});
+
+test("dragging the LiDAR view orbits by pointer position, without movementX or movementY", async () => {
+	const { Cloud } = await import("./lidar.ts");
+	const scope = new Moq.Signals.Effect();
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	const drawn: Record<string, number> = {};
+	const gl = new Proxy(
+		{},
+		{
+			get: (_, name) => {
+				if (name === "isContextLost") return () => false;
+				if (name === "getUniformLocation") return (_program: unknown, uniform: string) => uniform;
+				if (name === "uniform1f") {
+					return (uniform: string, value: number) => {
+						drawn[uniform] = value;
+					};
+				}
+				return () => true;
+			},
+		},
+	);
+	Object.assign(canvas, { getContext: () => gl });
+	Object.defineProperty(input, "clientHeight", { value: 300 });
+	Object.assign(input, { setPointerCapture: () => {} });
+	const send = (type: string, pointerId: number, clientX: number, clientY: number, isPrimary = true) => {
+		const event = new PointerEvent(type, { button: 0, clientX, clientY, isPrimary, pointerId, pointerType: "touch" });
+		Object.defineProperties(event, { movementX: { value: undefined }, movementY: { value: undefined } });
+		input.dispatchEvent(event);
+	};
+	const cloud = new Cloud(scope, canvas, input, false, () => {});
+	cloud.push({
+		timestamp: 0n,
+		origin: [0, 0, 0],
+		min: [0, 0, 0],
+		max: [1, 1, 1],
+		yaw: 0,
+		count: 0,
+		vertices: new Uint8Array(),
+	} as unknown as Parameters<typeof cloud.push>[0]);
+	expect(drawn).toMatchObject({ orbit: 0, tilt: 0.45 });
+	// The first finger here is not the primary one while another holds a driving control.
+	send("pointerdown", 2, 100, 100, false);
+	send("pointermove", 2, 130, 110, false);
+	send("pointerdown", 3, 500, 500, false);
+	send("pointermove", 3, 900, 900, false);
+	send("pointerup", 3, 900, 900, false);
+	send("pointermove", 2, 150, 120, false);
+	expect(drawn.orbit).toBeCloseTo(0.5);
+	expect(drawn.tilt).toBeCloseTo(0.65);
+	for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+		send(end, 2, 150, 120, false);
+		send("pointermove", 2, 300, 300, false);
+		expect(drawn.orbit).toBeCloseTo(0.5);
+		send("pointerdown", 2, 10, 10, false);
+	}
+	send("pointermove", 2, 20, 10, false);
+	expect(drawn.orbit).toBeCloseTo(0.6);
+	expect(drawn.tilt).toBeCloseTo(0.65);
+	scope.close();
+});
+
+test("the LiDAR stage yields compact scrolling until focused, ignores zero height and retries lost WebGL", async () => {
+	const { Cloud } = await import("./lidar.ts");
+	const scope = new Moq.Signals.Effect();
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	input.tabIndex = 0;
+	document.body.append(input);
+	let attempts = 0;
+	Object.assign(canvas, {
+		getContext: () => {
+			attempts++;
+			return null;
+		},
+	});
+	let message = "";
+	new Cloud(scope, canvas, input, true, (text) => {
+		message = text;
+	});
+	const wheel = () => input.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 10 }));
+	let height = 200;
+	Object.defineProperty(input, "clientHeight", { get: () => height });
+	expect(wheel()).toBe(true);
+	input.focus();
+	expect(wheel()).toBe(false);
+	height = 0;
+	expect(wheel()).toBe(true);
+	Object.assign(input, { setPointerCapture: () => {} });
+	input.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1 }));
+	input.dispatchEvent(new PointerEvent("pointermove", { clientX: 3, pointerId: 1 }));
+	canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+	expect(message).toContain("Restoring");
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(attempts).toBe(2);
+	scope.close();
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(attempts).toBe(2);
 });

@@ -12,6 +12,7 @@
 :host([compact]) .boy__card {
 	/* What centers three keys in a gutter: half the width the screen leaves, minus the keys. */
 	--inset: max(1px, (50cqw - 50cqh * (var(--boy-aspect, 10 / 9)) - 3 * var(--key)) / 2);
+	--_stats-inset: var(--edge) var(--edge) auto auto;
 }
 
 :host([compact]) .boy__grid {
@@ -167,19 +168,10 @@
 
 /* Keep the picture clear. When Next game is visible the two controls
    share the right gutter above A, even on a 320 × 180 stage. */
-:host([compact]) .boy__card .network-stats {
-	top: var(--edge);
-	right: var(--edge);
-}
-:host([compact]) .boy__grid:has(.boy__next:not([hidden])) .network-stats {
-	top: calc(2 * var(--edge) + 1.5rem);
-}
-:host([compact]) .boy__grid:has(.boy__next:not([hidden])) .network-pill {
-	min-height: clamp(1.5rem, 15cqh, 2.75rem);
-	padding-block: 0;
-}
-:host([compact]) .boy__grid:has(.boy__next:not([hidden])) .network-panel {
-	max-height: calc(100cqh - 6.5rem);
+:host([compact]) .boy__grid:has(.boy__next:not([hidden])) .boy__card {
+	--_stats-inset: calc(2 * var(--edge) + 1.5rem) var(--edge) auto auto;
+	--_stats-pill-height: clamp(1.5rem, 15cqh, 2.75rem);
+	--_stats-panel-height: calc(100cqh - 6.5rem);
 }
 
 /* The name and who else is playing, in the corner the D-pad leaves. */

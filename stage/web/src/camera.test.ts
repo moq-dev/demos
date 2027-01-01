@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
+import * as fc from "fast-check";
 import manifest from "../../fixtures/manifest.json" with { type: "json" };
 import { CameraController } from "./camera.ts";
-import { decodeState, manifestSchema } from "./wire.ts";
+import { decodeState, manifestSchema, type StateCamera, type StateEntity } from "./wire.ts";
 
 const keyframe = () => decodeState(readFileSync(new URL("../../fixtures/state-keyframe.bin", import.meta.url)));
 const delta = () => decodeState(readFileSync(new URL("../../fixtures/state-delta.bin", import.meta.url)));
@@ -127,4 +128,123 @@ test("poses interpolate on the installed clock", async () => {
 	} finally {
 		installed.close();
 	}
+});
+
+test("a viewer that draws only on changes always shows the current scene, and repeated state draws nothing", () => {
+	const scene = manifestSchema.parse(manifest);
+	const streamed = scene.entities.filter(({ kind }) => kind === "dynamic" || kind === "robot").map(({ id }) => id);
+	const pose = fc.record({
+		pos: fc.constantFrom<[number, number, number][]>([0, 0, 0], [1, 0, 0], [0, 2, -1]),
+		quat: fc.constantFrom<[number, number, number, number][]>([0, 0, 0, 1], [0, 1, 0, 0]),
+		quatI16: fc.constant<[number, number, number, number]>([0, 0, 0, 0]),
+		flags: fc.nat(1),
+	});
+	const entity = (entityId: number) =>
+		fc
+			.record({ pose, uniformScale: fc.constantFrom(1, 2) })
+			.map(({ pose, uniformScale }): StateEntity => ({ entityId, ...pose, uniformScale }));
+	const camera = (cameraIndex: number) =>
+		fc
+			.record({ pose, fovDeg: fc.constantFrom(60, 90), near: fc.constantFrom(0.125, 0.25) })
+			.map(({ pose, fovDeg, near }): StateCamera => ({ cameraIndex, ...pose, fovDeg, near, far: 100 }));
+	const cameras = fc
+		.tuple(fc.option(camera(0)), fc.option(camera(1)))
+		.map((all) => all.filter((item) => item !== null))
+		.map((all) => all.map((item, i) => (i ? { ...item, flags: 0 } : item)));
+	const state = (key: boolean) =>
+		fc.record({
+			flags: fc.constant(Number(key)),
+			entities: key
+				? fc.tuple(...streamed.map(entity))
+				: fc.subarray(streamed).chain((ids) => fc.tuple(...ids.map(entity))),
+			cameras,
+		});
+	/** Repeat the last keyframe with one field changed, which random frames rarely do. */
+	const edit = fc.record({ edit: fc.constantFrom("scale", "flags", "fov", "near", "director", "drop") });
+	const step = fc.record({
+		wait: fc.constantFrom(0, 10, 30, 100),
+		act: fc.oneof(
+			{ weight: 4, arbitrary: fc.oneof(state(true), state(false)) },
+			{ weight: 4, arbitrary: edit },
+			{ weight: 1, arbitrary: fc.constantFrom(undefined, ...scene.cameras.map(({ id }) => id)) },
+			{ weight: 1, arbitrary: fc.boolean() },
+			{ weight: 1, arbitrary: fc.tuple(fc.constantFrom(-9, 0, 1), fc.constantFrom(0, 1)) },
+		),
+	});
+	let drawn = 0;
+	let rested = 0;
+	fc.assert(
+		fc.property(fc.array(step, { maxLength: 20 }), (steps) => {
+			const c = new CameraController(scene);
+			const look = (at: number) => {
+				const { pos, quat, fovDeg, near, far } = c.update(at);
+				const poses = scene.entities.flatMap(({ id }) => {
+					const { pos, quat, uniformScale } = c.worldTransform(id);
+					return [...pos, ...quat, uniformScale, Number(c.visibility.get(id) ?? true)];
+				});
+				return [...pos, ...quat, fovDeg, near, far, ...poses];
+			};
+			let dirty = false;
+			c.onChange = () => {
+				dirty = true;
+			};
+			let at = 0;
+			let timestampUs = 0n;
+			let shown = look(at);
+			const pass = (ms: number) => {
+				for (const end = at + ms; at <= end; at += 10) {
+					if (dirty) {
+						shown = look(at);
+						dirty = c.moving;
+						drawn++;
+					} else {
+						const current = look(at);
+						// Interpolating between equal rotations may round.
+						expect(current.every((value, i) => Math.abs(value - shown[i]) < 1e-12)).toBe(true);
+						rested++;
+					}
+				}
+			};
+			const send = (frame: { flags: number; entities: StateEntity[]; cameras: StateCamera[] }) => {
+				timestampUs++;
+				const { revision } = scene;
+				try {
+					c.apply({ ...frame, version: 1, keyframe: frame.flags === 1, manifestRevision: revision, timestampUs }, at);
+				} catch {
+					// A delta for a camera its keyframe left out. The next keyframe recovers.
+				}
+			};
+			let key: Parameters<typeof send>[0] | undefined;
+			for (const { wait, act } of steps) {
+				if (Array.isArray(act)) c.moveFreeCam([act[0], 0, 0], act[1] ? [0, 1, 0, 0] : undefined);
+				else if (typeof act === "boolean") c.setFreeCam(act);
+				else if (typeof act !== "object") c.selectCamera(act);
+				else if ("edit" in act) {
+					if (!key) continue;
+					key = structuredClone(key);
+					const [entity] = key.entities;
+					const camera = key.cameras[0];
+					if (act.edit === "scale") entity.uniformScale = 3 - entity.uniformScale;
+					else if (act.edit === "flags") entity.flags = 1 - entity.flags;
+					else if (act.edit === "drop") key.cameras.shift();
+					else if (camera && act.edit === "fov") camera.fovDeg = 150 - camera.fovDeg;
+					else if (camera && act.edit === "near") camera.near = 0.375 - camera.near;
+					else if (camera) camera.flags = 1 - camera.flags;
+					send(key);
+				} else {
+					send(act);
+					key = act.flags ? act : undefined;
+				}
+				pass(wait);
+			}
+			if (!key || !c.ready) return;
+			pass(100);
+			send({ flags: 0, entities: [], cameras: [] });
+			send({ ...key, entities: structuredClone(key.entities) });
+			expect(dirty).toBe(false);
+			expect(c.moving).toBe(false);
+		}),
+		{ numRuns: Number(process.env.FUZZ_CASES || 256), seed: Number(process.env.FUZZ_SEED || 1) },
+	);
+	expect(Math.min(drawn, rested)).toBeGreaterThan(100);
 });

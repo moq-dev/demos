@@ -54,7 +54,7 @@ impl Sim {
 			.iter()
 			.map(|(id, kind)| {
 				json!({"id":id,"kind":kind,"x":1.5,"y":0,"z":-2,"yaw":0,"pitch":0,"roll":0,"speed":3,
-					"cmd_seq":null})
+					"cmd_seq":null,"cameras": if *id == "robot-04" {vec![]} else {vec!["front"]},"sensors":["lidar"]})
 			})
 			.collect();
 		Self {
@@ -174,6 +174,7 @@ impl Bridge {
 }
 
 struct Rig {
+	sensor: UnixStream,
 	sim: Sim,
 	bridge: Bridge,
 	published: origin::Consumer,
@@ -191,6 +192,7 @@ async fn start_with(agents: &[(&str, &str)], idle: Duration) -> Rig {
 	let dir = tempfile::tempdir().unwrap();
 	let listen = |name: &str| UnixListener::bind(dir.path().join(name)).unwrap();
 	let (sim_listener, bridge_listener) = (listen("sim"), listen("bridge"));
+	let sensor = listen("sensor");
 	let publish = moq_tokio::origin::spawn();
 	let viewers = moq_tokio::origin::spawn();
 	let mut entry = moq_mux::codec::h264::config(&parameter_sets(LEVEL)).unwrap();
@@ -200,7 +202,7 @@ async fn start_with(agents: &[(&str, &str)], idle: Duration) -> Rig {
 	let options = Options {
 		sim_socket: dir.path().join("sim"),
 		bridge_socket: dir.path().join("bridge"),
-		cameras: vec!["front".into()],
+		sensor_socket: dir.path().join("sensor"),
 		catalog: [entry.clone(), entry],
 		// Slack for a busy machine. The unit tests cover the real second.
 		watchdog: Duration::from_secs(3),
@@ -214,7 +216,7 @@ async fn start_with(agents: &[(&str, &str)], idle: Duration) -> Rig {
 	let mut bridge = Bridge::new(bridge_listener.accept().await.unwrap().0).await;
 	assert_eq!(sim.command().await, json!({"type":"park","active":false}));
 	sim.pose().await;
-	for (index, (agent, _)) in agents.iter().enumerate() {
+	for (index, (agent, _)) in agents.iter().filter(|(id, _)| *id != "robot-04").enumerate() {
 		let Request::Open { id, name, renditions } = bridge.request().await else {
 			panic!("expected an open");
 		};
@@ -223,6 +225,7 @@ async fn start_with(agents: &[(&str, &str)], idle: Duration) -> Rig {
 	}
 	assert_eq!(sim.command().await, json!({"type":"park","active":true}));
 	Rig {
+		sensor: sensor.accept().await.unwrap().0,
 		sim,
 		bridge,
 		published,
@@ -360,6 +363,64 @@ impl Driver {
 	}
 }
 
+async fn lidar(rig: &mut Rig, id: &str) -> track::Subscriber {
+	let sensors = rig.broadcast(&format!("fleet/{id}/sensors")).await;
+	let subscription = sensors.track("lidar").unwrap().subscribe(None).await.unwrap();
+	assert_eq!(
+		rig.sim.command().await,
+		json!({"type":"sensor_demand","agent":id,"lidar":true})
+	);
+	subscription
+}
+
+#[tokio::test]
+async fn lidar_only_wakes_and_parks_without_opening_video() {
+	let mut rig = start(&[("robot-04", "robot"), ("car1", "car")]).await;
+	let broadcast = rig.broadcast("fleet/robot-04/sensors").await;
+	let sub = broadcast.track("lidar").unwrap().subscribe(None).await.unwrap();
+	assert_eq!(rig.sim.command().await, json!({"type":"park","active":false}));
+	assert_eq!(
+		rig.sim.command().await,
+		json!({"type":"sensor_demand","agent":"robot-04","lidar":true})
+	);
+	rig.no_demand().await;
+	drop(sub);
+	assert_eq!(
+		rig.sim.command().await,
+		json!({"type":"sensor_demand","agent":"robot-04","lidar":false})
+	);
+	assert_eq!(rig.sim.command().await, json!({"type":"park","active":true}));
+}
+
+async fn paired(rig: &mut Rig, video: Timestamp) {
+	let mut sub = lidar(rig, "car1").await;
+	let fixture: Value = serde_json::from_str(include_str!("../../fixtures/lidar.json")).unwrap();
+	let mut bytes = hex::decode(fixture["valid"].as_str().unwrap()).unwrap();
+	bytes[8..16].copy_from_slice(&(rig.bridge.frame * 33333 + 666).to_le_bytes());
+	rig.sensor.write_all(&bytes).await.unwrap();
+	soon("paired scan", async {
+		loop {
+			let mut group = sub.newest_group().await.unwrap().unwrap();
+			let scan = group.read_frame().await.unwrap().unwrap();
+			if scan.timestamp <= video {
+				continue;
+			}
+			assert_eq!(scan.timestamp.as_micros().unwrap() - video.as_micros().unwrap(), 666);
+			assert_eq!(
+				u64::from_le_bytes(scan.payload[2..10].try_into().unwrap()) as u128,
+				scan.timestamp.as_micros().unwrap() as u128
+			);
+			break;
+		}
+	})
+	.await;
+	drop(sub);
+	assert_eq!(
+		rig.sim.command().await,
+		json!({"type":"sensor_demand","agent":"car1","lidar":false})
+	);
+}
+
 #[tokio::test]
 async fn video_is_advertised_before_it_exists_and_encoded_only_on_demand() {
 	let mut rig = start(&[("car1", "car")]).await;
@@ -386,6 +447,7 @@ async fn video_is_advertised_before_it_exists_and_encoded_only_on_demand() {
 	assert_eq!(frame.payload.last(), Some(&0xab));
 
 	let before = frame.timestamp;
+	paired(&mut rig, before).await;
 	drop((hd, group));
 	assert_eq!(rig.bridge.demand().await, (1, 0));
 	assert_eq!(rig.sim.command().await, json!({"type":"park","active":true}));
@@ -409,6 +471,8 @@ async fn video_is_advertised_before_it_exists_and_encoded_only_on_demand() {
 		}
 	})
 	.await;
+	assert_eq!(rig.sim.command().await, json!({"type":"park","active":false}));
+	paired(&mut rig, frame.timestamp).await;
 	let elapsed = frame.timestamp.as_micros().unwrap() - before.as_micros().unwrap();
 	assert!(elapsed >= 300_000, "resumed only {elapsed} us later");
 }
@@ -660,6 +724,7 @@ async fn parking_hands_back_a_driver_nobody_can_see() {
 #[tokio::test]
 async fn losing_either_socket_ends_the_worker_and_the_other() {
 	let Rig {
+		sensor: _sensor,
 		sim,
 		bridge,
 		worker,
@@ -674,6 +739,7 @@ async fn losing_either_socket_ends_the_worker_and_the_other() {
 	assert_eq!(end, None);
 
 	let Rig {
+		sensor: _sensor,
 		sim,
 		bridge: _bridge,
 		worker,
@@ -690,7 +756,7 @@ async fn a_missing_socket_is_named() {
 	let options = Options {
 		sim_socket: Path::new("/nonexistent/sim.sock").into(),
 		bridge_socket: Path::new("/nonexistent/bridge.sock").into(),
-		cameras: vec!["front".into()],
+		sensor_socket: Path::new("/nonexistent/sensor.sock").into(),
 		catalog: [(); 2].map(|()| moq_mux::codec::h264::config(&parameter_sets(LEVEL)).unwrap()),
 		watchdog: Duration::from_secs(1),
 		idle: Duration::from_secs(30),

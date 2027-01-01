@@ -1,11 +1,10 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, onCleanup, onSettled } from "solid-js";
-import type { Room } from "../room";
-import type { HangLocalSource } from "../room/local";
+import type { Local } from "../room/local";
 import { CHAT_MAX_LENGTH, limitChat } from "../room/metadata";
 import { chatKey } from "./keys";
 
-export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Element {
+export function Chat(props: { local: Local }): JSX.Element {
 	const [input, setInput] = createSignal<HTMLInputElement | undefined>(undefined);
 	const [message, setMessage] = createSignal("");
 
@@ -13,8 +12,8 @@ export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Ele
 	createEffect(
 		() => message().length > 0,
 		(typing) => {
-			props.room.local.core.typing.set(typing);
-			props.broadcast.chat.typing.active.set(typing);
+			props.local.core.typing.set(typing);
+			props.local.camera.chat.typing.active.set(typing);
 		},
 	);
 
@@ -41,8 +40,8 @@ export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Ele
 
 	// The draft goes with the input, so stop showing it as being typed.
 	onCleanup(() => {
-		props.room.local.core.typing.set(false);
-		props.broadcast.chat.typing.active.set(false);
+		props.local.core.typing.set(false);
+		props.local.camera.chat.typing.active.set(false);
 	});
 
 	const submit = (e: SubmitEvent) => {
@@ -52,8 +51,8 @@ export function Chat(props: { broadcast: HangLocalSource; room: Room }): JSX.Ele
 		if (!m) return;
 
 		// Force it, so sending the same message twice replays it and restarts its expiry.
-		props.broadcast.chat.message.latest.set(m, true);
-		props.room.local.core.chatting.set(true);
+		props.local.camera.chat.message.latest.set(m, true);
+		props.local.core.chatting.set(true);
 
 		setMessage("");
 	};

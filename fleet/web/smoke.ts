@@ -1,19 +1,20 @@
 // Drives a real fleet from headless Chromium: the patched Godot, its GPU encoder, the worker and a
 // relay. Run it with `just fleet-smoke`.
 import { strict as assert } from "node:assert";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
+import yard from "../sim/yard_layout.json";
 import type { FleetAgent } from "./src/schemas.ts";
 import { now, openMonitor, openPage, until, withBrowser } from "./test/browser.ts";
 
 type Pose = FleetAgent["pose"];
 
-/** Where each kind respawns, and the keys that must move it in each direction. */
+/** The keys that must move it in each direction. */
 const AGENTS = [
-	{ id: "car-01", home: [-34, -4], left: ["KeyW", "KeyA"], climbs: false },
-	{ id: "robot-01", home: [-15, -18], left: ["KeyA"], climbs: false },
-	{ id: "drone-01", home: [-24, -13], left: ["KeyQ"], climbs: true },
+	{ id: "car-01", left: ["KeyW", "KeyA"], climbs: false },
+	{ id: "robot-01", left: ["KeyA"], climbs: false },
+	{ id: "drone-01", left: ["KeyQ"], climbs: true },
 ] as const;
 
 const distance = (a: Pose, b: Pose) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -40,10 +41,15 @@ export const hud = (page: Page) => page.locator(".fleet-hud");
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 export async function select(page: Page, id: string, allowSd = false): Promise<void> {
-	await page.getByRole("button", { name: new RegExp(` ${id}$`) }).click();
+	await page
+		.locator("[data-agent]")
+		.and(page.getByRole("button", { name: `${id.split("-")[0]} ${id}`, exact: true }))
+		.click();
+	await hud(page).locator(".identity").filter({ hasText: id }).waitFor();
 	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
 	await hud(page)
-		.filter({ hasText: allowSd ? /· (HD|SD) ·/ : "· HD ·" })
+		.locator(".rendition")
+		.filter({ hasText: allowSd ? /^(HD|SD|LiDAR)$/ : /^(HD|LiDAR)$/ })
 		.waitFor();
 }
 
@@ -52,7 +58,7 @@ export async function plays(page: Page): Promise<void> {
 	await page.waitForFunction(() => {
 		const canvas = document
 			.querySelector("moq-fleet")
-			?.shadowRoot?.querySelector<HTMLCanvasElement>(".fleet-pov > canvas");
+			?.shadowRoot?.querySelector<HTMLCanvasElement>(".fleet-stage > canvas:first-child");
 		const pixels = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
 		if (!pixels) return false;
 		const colors = new Set<number>();
@@ -65,11 +71,103 @@ export async function plays(page: Page): Promise<void> {
 	});
 }
 
+/**
+ * Exercise exclusive layer demand, then take over without a video track.
+ * On a `shared` relay other visitors can keep a sensor active, so only this viewer's displayed rate is checked.
+ */
+export async function sensors(
+	page: Page,
+	monitor: Page,
+	{ shots, shared = false }: { shots?: string; shared?: boolean } = {},
+): Promise<void> {
+	const width = page.viewportSize()?.width;
+	const capture = async (name: string) => {
+		if (!shots) return;
+		await mkdir(shots, { recursive: true });
+		await page.screenshot({ path: join(shots, `${name}-${width}.png`) });
+	};
+	const layers = page.locator(".layers-toggle");
+	const expand = async () => {
+		if (await layers.isVisible()) await layers.click();
+	};
+	const rgb = button(page, "RGB");
+	const lidar = button(page, "LiDAR");
+	const live = /[1-9]\d* kbps/;
+	await select(page, "car-01", true);
+	await plays(page);
+	await expand();
+	await rgb.filter({ hasText: live }).waitFor();
+	assert.match(await lidar.innerText(), /0 kbps/);
+	await capture("switcher");
+	await lidar.click();
+	await until(monitor, "car-01", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
+	await page.locator(".cloud").waitFor();
+	await expand();
+	await lidar.filter({ hasText: live }).waitFor();
+	assert.match(await rgb.innerText(), /0 kbps/);
+	if (await layers.isVisible()) await layers.click();
+	await capture("lidar");
+	await expand();
+	await rgb.click();
+	await page
+		.locator('[data-layer="lidar"] small')
+		.filter({ hasText: /^0 kbps$/ })
+		.waitFor({ state: "attached" });
+	if (!shared) await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
+	await plays(page);
+	const cloud = page.locator(".cloud");
+	const lose = () =>
+		cloud.evaluateHandle(async (canvas) => {
+			const gl = (canvas as HTMLCanvasElement).getContext("webgl2");
+			if (!gl || gl.getError() !== gl.NO_ERROR) throw new Error("LiDAR WebGL failed");
+			const ext = gl.getExtension("WEBGL_lose_context");
+			if (!ext) throw new Error("WEBGL_lose_context unavailable");
+			const lost = new Promise<Event>((resolve) =>
+				canvas.addEventListener("webglcontextlost", resolve, { once: true }),
+			);
+			ext.loseContext();
+			if (!(await lost).defaultPrevented) throw new Error("LiDAR context cannot recover");
+			return ext;
+		});
+	// Lose the existing WebGL context while RGB is active, then switch back before restoration.
+	const hidden = await lose();
+	await select(page, "robot-04");
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
+	await hidden.evaluate((ext) => ext.restoreContext());
+	await hidden.dispose();
+	await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
+	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
+	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor({ state: "attached" });
+	assert.equal(await rgb.count(), 0);
+	const ext = await lose();
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
+	await ext.evaluate((ext) => ext.restoreContext());
+	await ext.dispose();
+	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor({ state: "hidden" });
+	await page.keyboard.down("KeyW");
+	await until(
+		monitor,
+		"robot-04",
+		"drove without a camera",
+		(a) => a.lease.mode === "piloted" && a.pose.speed > 0.5 && a.lease.cmd_seq !== null,
+	);
+	await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();
+	await capture("driving");
+	await page.keyboard.up("KeyW");
+	await button(page, "Release").click();
+	await until(monitor, "robot-04", "released", autonomous);
+	console.log(`Fleet sensors passed at ${width}px`);
+}
+
 /** Exercise the reversible control path used by the remote relay smoke. */
 export async function takeoverAndRelease(page: Page, monitor: Page, id: string): Promise<void> {
 	await page.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over", piloted);
 	await page.keyboard.up("KeyW");
+	await page
+		.locator(".network-pill")
+		.filter({ hasText: /Control \d+ ms/ })
+		.waitFor();
 	await button(page, "Release").click();
 	await until(monitor, id, "returned to autonomy", autonomous);
 }
@@ -97,18 +195,18 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	const taken = await until(monitor, id, "was taken over", piloted);
 	await pilot.keyboard.up("KeyW");
 	let from = await rest(monitor, id);
-	await hold(pilot, ["KeyW"], 700);
+	await hold(pilot, ["KeyW"], 850);
 	let to = await rest(monitor, id);
-	assert(ahead(from, to) > 0.5, `${id} went ${ahead(from, to)} m forward`);
+	assert(ahead(from, to) > 0.75, `${id} went ${ahead(from, to)} m forward`);
 	from = to;
-	await hold(pilot, agent.left, 400);
+	await hold(pilot, agent.left, 850);
 	to = await rest(monitor, id);
-	assert(turned(from, to) > 0.2, `${id} turned ${turned(from, to)} rad left`);
+	assert(turned(from, to) > 0.25, `${id} turned ${turned(from, to)} rad left`);
 	if (agent.climbs) {
 		from = to;
-		await hold(pilot, ["ShiftLeft"], 400);
+		await hold(pilot, ["ShiftLeft"], 700);
 		to = await rest(monitor, id);
-		assert(to.y - from.y > 0.5, `${id} climbed ${to.y - from.y} m`);
+		assert(to.y - from.y > 0.75, `${id} climbed ${to.y - from.y} m`);
 	}
 
 	// The echo of a command reaches its sender as a round trip.
@@ -122,7 +220,10 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	// The lease is exclusive.
 	const rival = await openViewer(browser, site, relay);
 	await select(rival, id);
-	await hud(rival).filter({ hasText: "spectator" }).waitFor();
+	await rival
+		.locator(".spectating")
+		.filter({ hasText: /Spectating live driver · Pilot #[a-f0-9]{4}/ })
+		.waitFor();
 	await hold(rival, ["KeyW"], 500);
 	const contested = await now(monitor, id);
 	assert.equal(contested.lease.driver_id, taken.lease.driver_id, `${id} was stolen`);
@@ -134,14 +235,20 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	await pilot.waitForTimeout(400);
 	const home = await now(monitor, id);
 	assert.equal(home.lease.driver_id, taken.lease.driver_id, `${id} lost its pilot on respawn`);
-	const [x, z] = agent.home;
-	assert(Math.hypot(home.pose.x - x, home.pose.z - z) < 0.5, `${id} respawned at ${JSON.stringify(home.pose)}`);
+	const [x, , z] = yard.agents[id].home;
+	// Only car-01 shares its lane. When a truck crosses home, the first clear
+	// candidates are three metres either way along this straight.
+	const offsets = id === "car-01" ? [0, -3, 3] : [0];
+	assert(
+		offsets.some((dx) => Math.hypot(home.pose.x - x - dx, home.pose.z - z) < 0.5),
+		`${id} respawned at ${JSON.stringify(home.pose)}`,
+	);
 
 	await button(pilot, "Release").click();
 	await until(monitor, id, "went back to its patrol", patrolling);
 
 	// A pilot whose page hangs sends no heartbeats, though its session stays open.
-	await pilot.locator(".fleet-pov > canvas").focus();
+	await pilot.locator(".fleet-stage > canvas:first-child").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over again", piloted);
 	await pilot.waitForTimeout(300);
@@ -160,7 +267,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 
 	// Leaving hands it back too.
 	await pilot.keyboard.up("KeyW");
-	await pilot.locator(".fleet-pov > canvas").focus();
+	await pilot.locator(".fleet-stage > canvas:first-child").focus();
 	await pilot.keyboard.down("KeyW");
 	await until(monitor, id, "was taken over a third time", piloted);
 	await pilot.close();
@@ -218,6 +325,22 @@ export async function runLocalSmoke(): Promise<void> {
 		assert.equal(kinds?.length, 16);
 		// Different agents, so the pilots do not disturb each other.
 		await Promise.all(AGENTS.map((agent) => drive(browser, site, relay, monitor, agent)));
+		for (const width of [1280, 390]) {
+			const context = await browser.newContext({
+				viewport: { width, height: width === 390 ? 844 : 800 },
+				hasTouch: width === 390,
+				isMobile: width === 390,
+			});
+			try {
+				const pilot = await context.newPage();
+				pilot.setDefaultTimeout(15000);
+				pilot.on("pageerror", (e) => console.error(e));
+				await pilot.goto(`${site}?url=${encodeURIComponent(relay)}`);
+				await sensors(pilot, monitor, { shots: process.env.FLEET_SHOTS });
+			} finally {
+				await context.close();
+			}
+		}
 		await loseWorker(browser, site, relay, monitor);
 		await park(browser, site, relay, monitor);
 		console.log("Fleet smoke passed");

@@ -1,7 +1,7 @@
 // Verify a live Fleet relay without touching its supervisor or stopping its yard.
 // This checks only read and reversible control paths on the running service.
 import { strict as assert } from "node:assert";
-import { openViewer, plays, select, takeoverAndRelease } from "./smoke.ts";
+import { openViewer, plays, select, sensors, takeoverAndRelease } from "./smoke.ts";
 import { now, openMonitor, withBrowser } from "./test/browser.ts";
 
 await withBrowser(async (browser, site, relay) => {
@@ -25,6 +25,11 @@ await withBrowser(async (browser, site, relay) => {
 		try {
 			await select(pilot, id, true);
 			await plays(pilot);
+			assert.equal(await pilot.locator("[data-marker]").count(), status.agents.length);
+			await pilot
+				.locator(".latency")
+				.filter({ hasText: /video latency \d+ ms/ })
+				.waitFor();
 			await pilot
 				.locator(".network-pill")
 				.filter({ hasText: /QUIC|QMux/ })
@@ -32,6 +37,10 @@ await withBrowser(async (browser, site, relay) => {
 			assert.equal((await now(monitor, id)).lease.mode, "autonomous");
 
 			await takeoverAndRelease(pilot, monitor, id);
+			if (status.agents.some((a) => a.sensors?.length)) {
+				for (const name of ["car-01", "robot-04"]) assert.equal((await now(monitor, name)).lease.mode, "autonomous");
+				await sensors(pilot, monitor, { shared: true });
+			} else assert.equal(await pilot.locator(".fleet-layers:visible").count(), 0);
 		} finally {
 			await pilot.close();
 		}

@@ -5,6 +5,7 @@ import type * as Moq from "@moq/net";
 import { Effect, Signal } from "@moq/signals";
 import { hideTab, lend, scroll } from "../../test/test-dom.ts";
 import { borrow } from "./connection.ts";
+import type { MediaStats } from "./stats.ts";
 
 const { NetworkStatsHud } = await import("./stats.ts");
 
@@ -37,7 +38,7 @@ async function mount() {
 	for (const key of ["transport", "sample", "liveness"] as const) expect("set" in link[key]).toBe(false);
 	const effect = new Effect();
 	const video = { frames: 0, bytes: 0, late: 2, stalls: 3, stalled: Duration.millis(120) };
-	const media = mock(() => ({ video, controlMs: undefined as number | undefined }));
+	const media = mock((): MediaStats => ({ video }));
 	const { element } = new NetworkStatsHud(effect, { connection: () => link, media });
 	document.body.append(element);
 	const button = element.querySelector("button");
@@ -166,4 +167,129 @@ test("keyboard stays inside the HUD and a click outside closes it", async () => 
 	document.body.click();
 	await advance();
 	expect(button.getAttribute("aria-expanded")).toBe("false");
+});
+
+/** The value shown beside `key` in the open panel. */
+function cell(element: Element, key: string) {
+	const dt = [...element.querySelectorAll("dt")].find((dt) => dt.textContent === key);
+	return dt?.nextElementSibling;
+}
+
+test("a measured round trip of 0 ms is a reading, from PROBE or the transport", async () => {
+	const { button, element, probe, stats, advance } = await mount();
+	probe.set({ rtt: Duration.ZERO });
+	await advance(1000);
+	expect(button.textContent).toContain("Relay 0 ms");
+	probe.set(undefined);
+	stats.mockResolvedValue({ rtt: Duration.ZERO, estimatedSendRate: 64000 });
+	button.click();
+	await advance(250);
+	expect(button.textContent).toContain("Relay 0 ms");
+	expect(cell(element, "Relay hop RTT")?.textContent).toBe("0 ms");
+});
+
+test("opening and closing the panel between samples leaves the rates alone", async () => {
+	const { button, element, video, advance } = await mount();
+	video.bytes += 250000;
+	video.frames += 30;
+	await advance(1000);
+	expect(button.textContent).toContain("2.0 Mbps");
+	// A toggle in the same instant, then others just after a burst.
+	button.click();
+	await advance();
+	expect(button.textContent).toContain("2.0 Mbps");
+	expect(element.textContent).toContain("30.0 fps");
+	for (const ms of [5, 10]) {
+		await advance(ms);
+		video.bytes += 10000;
+		video.frames += 1;
+		button.click();
+		await advance();
+		expect(button.textContent).toContain("2.0 Mbps");
+	}
+	// The burst counts over the whole time since the last sample: 20 kB in 265 ms.
+	await advance(250);
+	expect(button.getAttribute("aria-expanded")).toBe("true");
+	expect(button.textContent).toContain("604 kbps");
+	expect(element.textContent).toContain("7.5 fps");
+});
+
+test("a stream whose counter starts or resets mid-sample leaves the total unknown, not low", async () => {
+	const { button, media, video, advance } = await mount();
+	const audio = { bytes: 0, late: 0, stalls: 0, stalled: Duration.ZERO, underruns: 0 };
+	media.mockImplementation(() => ({ video, audio }));
+	await advance(1000);
+	expect(button.textContent).toContain("· — ·");
+	const play = async () => {
+		video.bytes += 250000;
+		audio.bytes += 12500;
+		await advance(1000);
+	};
+	await play();
+	expect(button.textContent).toContain("2.1 Mbps");
+	video.bytes = 1000;
+	audio.bytes += 12500;
+	await advance(1000);
+	expect(button.textContent).toContain("· — ·");
+	await play();
+	expect(button.textContent).toContain("2.1 Mbps");
+});
+
+test("the panel shows transport counters as soon as they are read", async () => {
+	const { button, element, stats, advance } = await mount();
+	stats.mockResolvedValue({ packetsLost: 3 });
+	button.click();
+	await advance();
+	expect(stats).toHaveBeenCalledTimes(1);
+	expect(cell(element, "Packets lost")?.textContent).toBe("3");
+	stats.mockResolvedValue({ packetsLost: 4 });
+	await advance(250);
+	expect(cell(element, "Packets lost")?.textContent).toBe("4");
+});
+
+test.each(["unmounted", "disconnected", "folded"])(
+	"transport counters that arrive once %s are dropped",
+	async (reason) => {
+		const { button, effect, probe, stats, status, advance } = await mount();
+		probe.set(undefined);
+		const reading = Promise.withResolvers<Moq.Connection.Stats>();
+		stats.mockReturnValue(reading.promise);
+		button.click();
+		await advance();
+		if (reason === "unmounted") effect.close();
+		else if (reason === "folded") button.click();
+		else status.set("disconnected");
+		await advance();
+		const label = button.textContent;
+		reading.resolve({ rtt: Duration.millis(37) });
+		await advance();
+		expect(button.textContent).toBe(label);
+		expect(label).not.toContain("37 ms");
+	},
+);
+
+test("rows update in place and keep their order, so their text can be selected", async () => {
+	const { button, element, media, video, stats, advance } = await mount();
+	stats.mockResolvedValue({ packetsLost: 3 });
+	button.click();
+	await advance(250);
+	const nodes = () => [...element.querySelectorAll("dl > *")].flatMap((node) => [node, node.firstChild]);
+	const before = nodes();
+	const late = cell(element, "Video late");
+	video.late = 9;
+	await advance(250);
+	expect(late?.textContent).toBe("9");
+	expect(nodes()).toEqual(before);
+	for (const [i, node] of nodes().entries()) expect(node).toBe(before[i]);
+
+	const keys = () => [...element.querySelectorAll("dt")].map((dt) => dt.textContent);
+	const order = keys();
+	media.mockImplementation(() => ({ video, controlMs: 23, extra: { Emulator: "here" } }));
+	await advance(250);
+	expect(keys()).toEqual(["Control RTT", ...order, "Emulator"]);
+	expect(cell(element, "Video late")).toBe(late);
+	media.mockImplementation(() => ({ video }));
+	await advance(250);
+	expect(keys()).toEqual(order);
+	expect(cell(element, "Video late")).toBe(late);
 });

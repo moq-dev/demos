@@ -1,10 +1,12 @@
 // Opens every page of a deployed demo.moq.dev in headless Chromium and checks that each demo starts, reaches the relay
-// and raises no error, and that every link to another site works. Run locally with `just gallery-smoke` or pass an origin.
+// and raises no error. The sites we link to are unreachable here, so an outage of theirs cannot fail a deploy. Run it
+// locally with `just gallery-smoke`, or pass an origin.
 import { strict as assert } from "node:assert";
 import { type Browser, chromium, type Page } from "playwright";
 import { chromiumOptions } from "../shared/test/chromium.ts";
 import { awaitPropagation } from "../shared/test/propagation.ts";
-import { type Demo, demos } from "./src/demos.ts";
+import { type Page as DemoPage, demos } from "./src/demos.ts";
+import { json } from "./src/render.ts";
 
 const input = process.argv[2];
 if (!input || !URL.canParse(input)) throw new Error("usage: bun smoke.ts <origin>, such as https://demo.moq.dev");
@@ -36,9 +38,9 @@ async function visit(browser: Browser, path: string, check: (page: Page) => Prom
 }
 
 /** Wait for a demo's element to register and its connection to reach the relay. */
-const connects = (page: Page, tag: string) =>
+const connects = (page: Page, tag: DemoPage["tag"]) =>
 	page.waitForFunction((tag) => {
-		const element = document.querySelector(tag as "moq-stage");
+		const element = document.querySelector(tag);
 		return element?.shadowRoot && element.connection.status.peek() === "connected";
 	}, tag);
 
@@ -55,6 +57,12 @@ async function index(page: Page): Promise<void> {
 		return images.filter((image) => !image.naturalWidth).map((image) => image.src);
 	});
 	assert.deepEqual(missing, [], "every card shows its poster");
+	const hrefs = await page.locator(".card").evaluateAll((cards) => cards.map((card) => card.getAttribute("href")));
+	assert.deepEqual(
+		hrefs,
+		demos.filter((demo) => demo !== featured).map((demo) => (demo.kind === "page" ? `/${demo.slug}` : demo.href)),
+		"every card links to its demo",
+	);
 }
 
 /** MoQ Boy is an empty page unless its prefix matches the games' announcements. */
@@ -75,30 +83,21 @@ async function served(path: string, valid: (response: Response) => Promise<boole
 	console.info(`ok: ${path}`);
 }
 
-async function links(list: readonly Demo[]): Promise<void> {
-	await Promise.all(
-		list.map(async (demo) => {
-			if (demo.kind !== "link") return;
-			const response = await fetch(demo.href, { signal: AbortSignal.timeout(TIMEOUT) });
-			assert(response.ok, `${demo.href} answered ${response.status}`);
-		}),
-	);
-	console.info("ok: every link to another site works");
-}
-
 console.info(`smoke: ${origin}`);
-const browser = await chromium.launch(chromiumOptions("--enable-unsafe-swiftshader"));
+const others = demos.flatMap((demo) => (demo.kind === "link" ? [new URL(demo.href).hostname] : []));
+const unreachable = [...new Set(others)].map((host) => `MAP ${host} ~NOTFOUND`).join(",");
+const browser = await chromium.launch(
+	chromiumOptions("--enable-unsafe-swiftshader", `--host-resolver-rules=${unreachable}`),
+);
 try {
 	await visit(browser, "/", index);
 	// One at a time, since each may draw 3D on the CPU.
 	for (const demo of demos)
 		if (demo.kind === "page")
 			await visit(browser, `/${demo.slug}`, demo.tag === "moq-boy" ? lists : (page) => connects(page, demo.tag));
-	if (deployed) {
+	await served("/demos.json", async (r) => r.ok && (await r.text()) === json());
+	if (deployed)
 		await served("/no-such-demo", async (r) => r.status === 404 && /There is no demo here/.test(await r.text()));
-		await served("/demos.json", async (r) => r.ok && ((await r.json()) as unknown[]).length === demos.length);
-		await links(demos);
-	}
 	console.info("smoke passed");
 } finally {
 	await browser.close();

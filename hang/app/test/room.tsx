@@ -226,7 +226,6 @@ if (params.has("controls")) {
 				}}
 				name="test"
 				room={room}
-				local={local}
 				canvas={canvas}
 			/>
 		),

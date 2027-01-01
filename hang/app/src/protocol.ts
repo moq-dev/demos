@@ -35,18 +35,26 @@ export interface JoinRequest {
 
 // Both builds may be live during a deploy. Check the fields we consume and ignore additions.
 export const relayUrl = z.url({ protocol: /^https?$/ });
-const participant = {
+const access = {
 	relay: relayUrl,
-	path: z.string().check(z.refine(isParticipantPath)),
 	lifetime: z.number().check(z.positive()),
 };
+const participant = { ...access, path: z.string().check(z.refine(isParticipantPath)) };
 const token = z.string().check(z.regex(/\S/));
 
 /** A token admitting its holder to `relay` as `path` for `lifetime` seconds. */
 const grant = z.object({ ...participant, token });
-export type Grant = z.infer<typeof grant>;
+// A watch response must never be mistaken for a participant grant, even during a rolling deploy.
+const watch = z.object({ ...access, token, path: z.optional(z.never()) });
+export type Grant = z.infer<typeof grant> | z.infer<typeof watch>;
 
-export function parseGrant(raw: unknown): Grant {
+export function parseWatch(raw: unknown): z.infer<typeof watch> {
+	const result = watch.safeParse(raw);
+	if (!result.success) throw new Error("Invalid watch response from the server", { cause: result.error });
+	return result.data;
+}
+
+export function parseGrant(raw: unknown): z.infer<typeof grant> {
 	const result = grant.safeParse(raw);
 	if (!result.success) throw new Error("Invalid room response from the server", { cause: result.error });
 	return result.data;

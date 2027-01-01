@@ -5,6 +5,12 @@
 #include <time.h>
 #include <unistd.h>
 
+uint64_t fleet_monotonic_time_us() {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return uint64_t(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
+}
+
 namespace {
 constexpr VkImageUsageFlags kSlotUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT |
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
@@ -156,9 +162,7 @@ void Camera::draw(RID texture) {
     if (!rd->texture_is_valid(texture) || image != reinterpret_cast<VkImage>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, texture))) {
         return fail("SubViewport changed while registered");
     }
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    capture_us = uint64_t(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
+    capture_us = fleet_monotonic_time_us();
     int acquired = gpu_bridge_source_acquire(source, &lease);
     if (acquired < 0) return fail(String::utf8(gpu_bridge_error()));
     if (!acquired) return;

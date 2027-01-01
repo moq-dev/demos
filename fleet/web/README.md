@@ -11,4 +11,8 @@ Monitor a simulated fleet and take control of an agent over [Media over QUIC](ht
 
 The element watches `fleet/status` and uses `viewer/fleet` for viewer broadcasts. Override these paths with `status` and `viewer-prefix`. For custom controls, import `FleetController`, `FleetControl`, `mapKeyboard` and `mapGamepad` from `@moq/demo-fleet/embed`.
 
+Agents with LiDAR show track buttons or a **Layers** menu. The active track shows its measured kbps. Camera-free robots open directly in the WebGL2 view. Drag to orbit, scroll to zoom, and choose **Chase** to reset. The color button cycles through depth, intensity and surface class. Driving controls stay active in either view.
+
+The yard map includes its aerial image in the element bundle. It needs no image requests or changes to the host's content security policy. The vector map works on its own while the aerial decodes or if decoding fails.
+
 See the [embed guide](https://github.com/moq-dev/demos/blob/main/shared/ui/EMBED.md) for connection sharing and styling, and [Fleet](https://github.com/moq-dev/demos/tree/main/fleet) for the simulation.
