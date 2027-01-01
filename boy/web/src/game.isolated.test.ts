@@ -3,8 +3,10 @@ import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
+import { z } from "zod/mini";
 import wire from "../../wire.json";
 import { Game, nativeDimensions } from "./game.ts";
+import { GameStatusSchema } from "./schemas.ts";
 
 const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 async function settle(times = 5): Promise<void> {
@@ -158,13 +160,19 @@ test("input publishes a command broadcast until the idle timer or deactivation c
 		expect(game.localButtons.peek()).toEqual(["a"]);
 		expect(first).toHaveLength(6);
 		const reader = await commands(origin, first as string);
-		expect((await reader.next())?.value).toEqual({ type: "buttons", buttons: ["a"], timestamps: [], seq: 1 });
+		expect((await reader.next())?.value).toEqual({
+			type: "buttons",
+			buttons: ["a"],
+			timestamps: [],
+			seq: 1,
+			sent_ms: 0,
+		});
 
 		// A later command is a delta on the same track.
 		game.heldButtons.delete("a");
 		game.sendButtons();
 		expect(game.localButtons.peek()).toEqual([]);
-		expect((await reader.next())?.value).toEqual({ type: "buttons", buttons: [], timestamps: [], seq: 2 });
+		expect((await reader.next())?.value).toEqual({ type: "buttons", buttons: [], timestamps: [], seq: 2, sent_ms: 0 });
 
 		// A minute without input withdraws the broadcast, so the emulator counts this viewer gone.
 		await clock.advance(Duration.secs(60));
@@ -316,7 +324,13 @@ test("a command sent while disconnected is dropped, not replayed on reconnect", 
 		game.sendButtons();
 		await settle();
 		const reader = await commands(origin, game.viewerId.peek() as string);
-		expect((await reader.next())?.value).toEqual({ type: "buttons", buttons: ["a"], timestamps: [], seq: 1 });
+		expect((await reader.next())?.value).toEqual({
+			type: "buttons",
+			buttons: ["a"],
+			timestamps: [],
+			seq: 1,
+			sent_ms: 0,
+		});
 	} finally {
 		game.close();
 		origin.close();
@@ -350,18 +364,74 @@ test("a command names the picked controller only where there is a choice", async
 		game.selectController(1);
 		await settle();
 		const reader = await commands(origin, game.viewerId.peek() as string);
-		expect((await reader.next())?.value).toEqual(wire.commands.multi);
+		expect((await reader.next())?.value).toEqual({ ...wire.commands.multi, sent_ms: 0 });
 
 		// The game restarts with a single controller.
 		game.status.set({ buttons: [], latency: {} });
 		await settle();
 		expect(game.controller.peek()).toBe(0);
 		game.sendButtons();
-		expect((await reader.next())?.value).toEqual(wire.commands.single);
+		expect((await reader.next())?.value).toEqual({ ...wire.commands.single, sent_ms: 0 });
 
 		game.status.set({ buttons: [], latency: {}, controllers: 1e9 });
 		await settle();
 		expect(game.controllers.peek()).toBe(4);
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
+
+test("button RTT needs our own echo and works across old and new emulator snapshots", async () => {
+	const clock = new Manual();
+	onTestFinished(clock.install().close);
+	const connection = new Moq.Connection({ enabled: false });
+	Object.defineProperty(connection, "status", { value: new Moq.Signals.Signal("connected") });
+	const origin = new Moq.Origin.Producer();
+	const { broadcast } = origin.route(Moq.Path.from("game/test"));
+	broadcast.createTrack("catalog.json");
+	const track = broadcast.createTrack("status");
+	if (!track) throw new Error("duplicate status");
+	const producer = new Json.Snapshot.Producer({ track });
+	const game = new Game({
+		sessionId: "test",
+		connection,
+		origin,
+		expanded: new Moq.Signals.Signal<string | undefined>("test"),
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+	try {
+		await clock.advance(Duration.millis(17));
+		game.hold("key", "a");
+		await settle();
+		const viewer = game.viewerId.peek();
+		if (!viewer) throw new Error("no viewer");
+		const reader = await commands(origin, viewer);
+		expect((await reader.next())?.value).toEqual(wire.stamped);
+		producer.update(wire.status, Moq.Time.Timestamp.unscaled(1n));
+		await settle(30);
+		expect(game.status.peek()).toEqual(wire.status);
+		expect(game.controlMs.peek()).toBeUndefined();
+		await clock.advance(Duration.millis(32));
+		const stamped = { ...wire.status, echoes: { [viewer]: wire.echo } };
+		// The published viewer validates only the original fields and strips additions.
+		const legacy = z.omit(GameStatusSchema, { echoes: true });
+		expect(legacy.parse(stamped)).toEqual(wire.status);
+		producer.update(stamped, Moq.Time.Timestamp.unscaled(2n));
+		await settle(30);
+		expect(game.controlMs.peek()).toBe(32);
+		await clock.advance(Duration.millis(99));
+		producer.update(
+			{ ...wire.status, location: "elsewhere", echoes: { [viewer]: wire.echo } },
+			Moq.Time.Timestamp.unscaled(3n),
+		);
+		await settle(30);
+		expect(game.controlMs.peek()).toBe(32);
+		game.expanded.set(undefined);
+		await settle();
+		expect(game.controlMs.peek()).toBeUndefined();
 	} finally {
 		game.close();
 		origin.close();

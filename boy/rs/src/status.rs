@@ -57,6 +57,9 @@ pub struct Status {
 	/// Per-viewer latency breakdown: viewer id to its ordered components. The player count is
 	/// the number of keys.
 	pub latency: BTreeMap<crate::input::ViewerId, Vec<LatencyEntry>>,
+	/// Last applied button stamp per viewer, independent of media latency.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub echoes: BTreeMap<crate::input::ViewerId, crate::input::Echo>,
 	/// Encoding and emulation performance stats.
 	pub stats: StatsReport,
 	/// Optional server location label (e.g. "Dallas, TX").
@@ -73,6 +76,7 @@ impl Status {
 			slots: emu.slots(),
 			reset: None,
 			latency: BTreeMap::new(),
+			echoes: BTreeMap::new(),
 			stats,
 			location,
 		}

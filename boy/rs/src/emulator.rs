@@ -163,6 +163,9 @@ impl Emulator {
 			.last_reset
 			.is_some_and(|at| now.saturating_duration_since(at) < VOTE_WINDOW);
 		for (id, change) in changes {
+			if change.left || change.buttons.is_some() {
+				status.echoes.remove(&id);
+			}
 			if change.left {
 				self.viewer_left(&id);
 				status.latency.remove(&id);
@@ -172,6 +175,9 @@ impl Emulator {
 					self.viewer_left(&id);
 					status.latency.remove(&id);
 					continue;
+				}
+				if let Some(echo) = input.echo {
+					status.echoes.insert(id.clone(), echo);
 				}
 				self.set_buttons(&id, input.controller, input.buttons.into_iter().collect());
 				status

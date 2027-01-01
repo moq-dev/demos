@@ -30,6 +30,15 @@ const START = Net.Time.Timestamp.unscaled(0n);
 class CallConnection {
 	static last?: CallConnection;
 	readonly relay = new Net.Origin.Producer();
+	readonly url = new Signal(new URL("https://example.org/kit?jwt=secret"));
+	readonly status = new Signal("connected");
+	readonly transport = new Signal("websocket");
+	readonly probe = new Signal({ rtt: Duration.millis(42) });
+	readonly liveness = new Signal(undefined);
+	readonly sample = new Signal(undefined);
+	readonly viewers = new Signal(undefined);
+	readonly announced = this.relay.announced.bind(this.relay);
+	readonly stats = mock(async () => ({ creditStalls: 7 }));
 	readonly origin = new Signal(this.relay);
 	readonly allocator = new Signal(undefined);
 	readonly error = new Signal<Error | undefined>(undefined);
@@ -272,6 +281,28 @@ async function element() {
 	};
 	return { el, find, button, session: owned, log, reply };
 }
+
+test("diagnostics switch from status to the call link and back on hangup", async () => {
+	const { session, find } = await element();
+	const pill = await until(() => find(".network-pill"));
+	scroll(pill, true);
+	await until(() => pill.textContent.includes("QMux"));
+	expect(pill.textContent).toContain("Relay 42 ms");
+	expect("set" in session.callConnection).toBe(false);
+	const link = session.callConnection.peek();
+	expect(Object.isFrozen(link)).toBe(true);
+	expect(link?.url.peek()?.search).toBe("");
+	pill.click();
+	await manual.advance(Duration.millis(500));
+	expect(CallConnection.last?.stats).toHaveBeenCalled();
+	expect(find(".network-panel")?.textContent).toContain("Credit stalls7");
+	expect(find(".network-panel")?.textContent).toContain("Audio jitter");
+	session.stop();
+	await until(() => pill.textContent.includes("QUIC"));
+	expect(session.callConnection.peek()).toBeUndefined();
+	expect(session.mediaStats()).toEqual({});
+	expect(pill.textContent).not.toContain("42 ms");
+});
 
 test("the freeze button shows on a live call and waits for enough buffered reply", async () => {
 	const { button, log, reply } = await element();

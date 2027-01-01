@@ -9,6 +9,7 @@ fn status() -> Status {
 		slots: BTreeMap::new(),
 		reset: None,
 		latency: BTreeMap::new(),
+		echoes: BTreeMap::new(),
 		stats: StatsReport {
 			video_secs: 0,
 			audio_secs: 0,

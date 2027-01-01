@@ -198,6 +198,7 @@ async fn run_emulator(
 				emu.park();
 				status.update_buttons(&emu);
 				status.latency.clear();
+				status.echoes.clear();
 				status.reset = None;
 				status_publisher.publish(&status);
 			}

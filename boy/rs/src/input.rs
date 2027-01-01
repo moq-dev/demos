@@ -60,6 +60,8 @@ enum RawCommand {
 		/// Ordered media timestamps at each pipeline stage.
 		#[serde(default)]
 		timestamps: Vec<RawTimestamp>,
+		seq: Option<u32>,
+		sent_ms: Option<u64>,
 	},
 	#[serde(rename = "reset")]
 	Reset {},
@@ -71,11 +73,19 @@ pub type ViewerId = String;
 const MAX_COMMAND: usize = 1024;
 const MAX_ID: usize = 64;
 
+/// An opaque local-clock stamp. The emulator never compares clocks.
+#[derive(Debug, serde::Serialize)]
+pub struct Echo {
+	pub seq: u32,
+	pub sent_ms: u64,
+}
+
 #[derive(Debug)]
 pub struct Buttons {
 	pub controller: u8,
 	pub buttons: Vec<Button>,
 	pub timestamps: Vec<TimestampEntry>,
+	pub echo: Option<Echo>,
 }
 
 /// One frame's changes for one path. A takeover releases the old publisher
@@ -117,11 +127,17 @@ impl Inputs {
 				controller,
 				buttons,
 				timestamps,
+				seq,
+				sent_ms,
 			} => {
 				change.buttons = Some(Buttons {
 					controller,
 					buttons,
 					timestamps: stages(timestamps),
+					// Never echo a number the web status reader cannot represent.
+					echo: seq
+						.zip(sent_ms.filter(|ms| *ms < (1 << 53)))
+						.map(|(seq, sent_ms)| Echo { seq, sent_ms }),
 				});
 			}
 			RawCommand::Reset {} => change.reset = true,
@@ -258,6 +274,7 @@ mod tests {
 			controller,
 			buttons,
 			timestamps,
+			..
 		}) = change.buttons
 		else {
 			panic!("the viewer's commands ended at an unknown command");
@@ -472,7 +489,30 @@ mod tests {
 			let buttons = recv(&inputs).await.1.buttons.unwrap();
 			assert_eq!(buttons.buttons, [Button::A]);
 			assert_eq!(buttons.controller, controller);
+			// Published viewers send seq alone.
+			assert!(buttons.echo.is_none());
 		}
+		viewer.send(&wire["stamped"].to_string());
+		let buttons = recv(&inputs).await.1.buttons.unwrap();
+		assert_eq!(serde_json::to_value(buttons.echo).unwrap(), wire["echo"]);
+		// A hostile viewer cannot poison every web reader with an unsafe integer.
+		viewer.send(r#"{"type":"buttons","buttons":["a"],"seq":2,"sent_ms":9007199254740992}"#);
+		let buttons = recv(&inputs).await.1.buttons.unwrap();
+		assert!(buttons.echo.is_none());
+		assert_eq!(buttons.buttons, [Button::A]);
+
+		// The deployed decoder ignores extra fields on buttons.
+		#[derive(serde::Deserialize)]
+		#[serde(tag = "type", rename_all = "lowercase")]
+		enum LegacyCommand {
+			Buttons {
+				buttons: Vec<Button>,
+				timestamps: Vec<RawTimestamp>,
+			},
+		}
+		let LegacyCommand::Buttons { buttons, timestamps } = serde_json::from_value(wire["stamped"].clone()).unwrap();
+		assert_eq!(buttons, [Button::A]);
+		assert!(timestamps.is_empty());
 		viewer.send(&wire["commands"]["reset"].to_string());
 		assert!(recv(&inputs).await.1.reset);
 	}

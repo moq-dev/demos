@@ -1,5 +1,6 @@
 import { create } from "@moq/demo-ui/dom";
 import type { Stage } from "@moq/demo-ui/embed";
+import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import { Clock } from "@moq/publish";
 import type { Effect } from "@moq/signals";
 import { mountCat } from "./cat.ts";
@@ -57,7 +58,7 @@ function summary(session: VoiceSession): string {
 }
 
 /** The same call controls and buffer meter drive both layouts. */
-export function mountStage(effects: Effect, { root, compact }: Stage, session: VoiceSession): void {
+export function mountStage(effects: Effect, { root, compact, connection }: Stage, session: VoiceSession): void {
 	const visual = create("div", { className: "voice__visual" });
 	effects.cleanup(mountCat(visual, { voice: session.voice, class: "voice__cat" }));
 	const value = create("span", { className: "buffer-lead__value" });
@@ -103,6 +104,12 @@ export function mountStage(effects: Effect, { root, compact }: Stage, session: V
 		),
 		create("p", { className: "voice__privacy" }, PRIVACY),
 	);
+	const hud = new NetworkStatsHud(effects, {
+		connection: (effect) => effect.get(session.callConnection) ?? connection,
+		media: () => session.mediaStats(),
+		audioOnly: true,
+	});
+	stage.append(hud.element);
 	root.append(stage);
 	effects.cleanup(() => stage.remove());
 

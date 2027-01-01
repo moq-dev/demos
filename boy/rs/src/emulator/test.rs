@@ -73,6 +73,7 @@ fn buttons(controller: u8, held: impl IntoIterator<Item = Button>) -> Change {
 			controller,
 			buttons: held.into_iter().collect(),
 			timestamps: vec![],
+			echo: Some(crate::input::Echo { seq: 1, sent_ms: 17 }),
 		}),
 		..Default::default()
 	}
@@ -192,6 +193,8 @@ fn invalid_controllers_and_departures_evict_latency_and_votes() {
 		&mut status,
 		[("a", buttons(0, [A])), ("b", buttons(1, [])), ("c", buttons(255, []))],
 	);
+	let wire: serde_json::Value = serde_json::from_str(include_str!("../../../wire.json")).unwrap();
+	assert_eq!(serde_json::to_value(&status).unwrap()["echoes"]["a"], wire["echo"]);
 	assert_eq!(status.latency.keys().collect::<Vec<_>>(), ["a", "b"]);
 	assert!(!frame(&mut emu, now, &mut status, [("a", vote())]));
 	assert!(status.reset.is_some());
@@ -202,6 +205,7 @@ fn invalid_controllers_and_departures_evict_latency_and_votes() {
 		[("a", buttons(2, [])), ("b", left())]
 	));
 	assert!(status.latency.is_empty());
+	assert!(status.echoes.is_empty());
 	assert!(status.buttons.is_empty());
 	assert!(status.reset.is_none());
 }

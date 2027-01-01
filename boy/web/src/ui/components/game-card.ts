@@ -1,4 +1,6 @@
 import * as DOM from "@moq/demo-ui/dom";
+import type { BorrowedConnection } from "@moq/demo-ui/embed";
+import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import { type Effect, Signal } from "@moq/signals";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
@@ -12,7 +14,7 @@ import { DETAILS_ID, statsPanel } from "./stats-panel.ts";
  *
  * On a compact `stage`, which shares its page with others' controls, it plays only the keys aimed there.
  */
-export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLElement {
+export function gameCard(parent: Effect, game: Game, connection: BorrowedConnection, stage?: HTMLElement): HTMLElement {
 	const state = cardState(parent, game);
 
 	const canvas = DOM.create("canvas", { className: "boy__video" });
@@ -44,7 +46,21 @@ export function gameCard(parent: Effect, game: Game, stage?: HTMLElement): HTMLE
 			card.classList.toggle("boy__card--details-open", nested.get(details));
 		});
 
+		const hud = new NetworkStatsHud(effect, {
+			connection: () => connection,
+			media: () => {
+				const status = game.status.peek();
+				return {
+					controlMs: game.controlMs.peek(),
+					video: game.videoDecoder.out.stats.peek(),
+					audio: game.audioDecoder.out.stats.peek(),
+					delay: game.sync.out.delay.peek(),
+					extra: { Emulator: status?.location, Uptime: status?.stats && `${status.stats.wall_secs} s` },
+				};
+			},
+		});
 		DOM.render(effect, card, [
+			hud.element,
 			DOM.create("div", { className: "boy__panel boy__panel--left" }, controls(effect, state, details)),
 			DOM.create("div", { id: DETAILS_ID, className: "boy__panel boy__panel--right" }, statsPanel(effect, state)),
 		]);

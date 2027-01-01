@@ -196,6 +196,13 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	await publish(agent("car-1", lease));
 	expect(find(".agent").className).toContain("agent--piloted");
 	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+	const pill = find(".network-pill");
+	scroll(pill, true);
+	await settle();
+	expect(pill.textContent).toContain("Control 20 ms");
+	pill.click();
+	await settle();
+	expect(find(".network-panel").textContent).toContain("Control RTT20 ms");
 	// Status repeats the echo until a newer command reaches it.
 	await publish(agent("car-1", lease));
 	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
@@ -203,6 +210,13 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	find(".fleet-actions button:last-child").click();
 	await settle();
 	expect(find(".fleet-hud").textContent).toContain("control RTT —");
+	// Release is also an outside click, so the next reading is at the collapsed cadence.
+	expect(pill.getAttribute("aria-expanded")).toBe("false");
+	await clock.advance(Duration.secs(1));
+	expect(pill.textContent).toContain("Relay");
+	pill.click();
+	await settle();
+	expect(find(".network-panel").textContent).not.toContain("Control RTT");
 	press("keydown", "KeyW");
 	await settle();
 	expect(live.size).toBe(1);
