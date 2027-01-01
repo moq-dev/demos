@@ -47,7 +47,7 @@ export class Name {
 			root.textContent = name || fallback;
 		});
 
-		this.broadcast.overlay(effect, root, (tile, canvas) => {
+		this.broadcast.overlay(effect, root, (tile, _area, canvas) => {
 			// Position name at top-left of broadcast with offset
 			const fontSize = 12;
 			const offset = 12;

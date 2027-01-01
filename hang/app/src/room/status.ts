@@ -121,10 +121,10 @@ export function badge(effect: Effect, tile: Broadcast, source: WatchBroadcast) {
 		icon.className = `shrink-0 text-base ${now?.kind === "stopped" ? "icon-[mdi--alert-circle-outline] text-red-400" : "icon-[mdi--loading] animate-spin"}`;
 	});
 
-	tile.overlay(effect, root, (rect, canvas) => {
+	tile.overlay(effect, root, (rect, area) => {
 		const inset = 8;
 		root.style.left = `${Math.round(rect.x + rect.width / 2)}px`;
-		root.style.top = `${Math.round(Math.min(rect.bottom, canvas.bottom) - inset - VOLUME_SIZE)}px`;
+		root.style.top = `${Math.round(Math.min(rect.bottom, area.bottom) - inset - VOLUME_SIZE)}px`;
 		root.style.maxWidth = `${Math.max(0, Math.round(rect.width) - 2 * inset)}px`;
 	});
 

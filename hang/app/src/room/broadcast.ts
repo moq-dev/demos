@@ -209,16 +209,18 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 	/**
 	 * Keep `root`, an element floating over the canvas, stacked with this tile and placed by `place` from the
-	 * tile's and the canvas's page rectangles whenever the tile moves, the canvas resizes, or the page scrolls.
+	 * tile, usable area and full canvas page rectangles whenever they change or the page scrolls.
 	 * Returns a function that places it again now, for when its own size changes.
 	 */
-	overlay(effect: Effect, root: HTMLElement, place: (tile: DOMRect, canvas: DOMRect) => void): () => void {
+	overlay(
+		effect: Effect,
+		root: HTMLElement,
+		place: (tile: DOMRect, area: DOMRect, canvas: DOMRect) => void,
+	): () => void {
 		const update = () => {
 			const area = this.#area.peek();
-			place(
-				this.canvas.page(this.bounds.peek()),
-				area ? this.canvas.page(area) : this.canvas.element.getBoundingClientRect(),
-			);
+			const canvas = this.canvas.element.getBoundingClientRect();
+			place(this.canvas.page(this.bounds.peek(), canvas), area ? this.canvas.page(area, canvas) : canvas, canvas);
 		};
 
 		effect.run((effect) => {

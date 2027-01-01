@@ -1,3 +1,4 @@
+import { meterLevel } from "../audio";
 import type { Broadcast } from "../broadcast";
 import audioFragSource from "./audio.frag";
 import type { Camera } from "./camera";
@@ -29,13 +30,13 @@ export class AudioRenderer {
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, now: DOMHighResTimeStamp) {
 		const border = broadcast.border;
-		const volume = broadcast.audio.volume;
+		const volume = meterLevel(broadcast.audio.volume);
 
 		// Expand bounds by 1.5x border to leave room for the ripple, behind all videos.
 		this.#tile.begin(broadcast, camera, maxZ, {
 			expand: border * 1.5,
 			depthOffset: -0.02,
-			opacity: Math.min(40 * volume, 1) * broadcast.opacity,
+			opacity: Math.min(10 * volume, 1) * broadcast.opacity,
 		});
 
 		const gl = this.#tile.program.gl;

@@ -115,6 +115,12 @@ test("the default backing store initializes the projection, and a DPR-only resiz
 		toolbar.getBoundingClientRect = () => new DOMRect(10, 120, 300, 50);
 		callbacks.get(toolbar)?.([], {} as ResizeObserver);
 		expect(space.area.peek()?.size.y).toBe(40);
+		stage.getBoundingClientRect = () => new DOMRect(10, 145, 300, 0);
+		callbacks.get(stage)?.([], {} as ResizeObserver);
+		const collapsed = space.area.peek();
+		if (!collapsed) throw new Error("lost toolbar clearance");
+		expect(canvas.page(collapsed).bottom).toBe(120);
+		expect(collapsed.size.y).toBe(0);
 		rect = new DOMRect(10, 20, 0, 0);
 		expect(canvas.relative(45, 60)).toEqual(new Vector(0, 0));
 		expect(canvas.page(bounds).height).toBe(0);

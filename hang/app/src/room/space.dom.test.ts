@@ -720,12 +720,12 @@ test("all live layers write depth before departures blend, and even a failed dra
 		await settle();
 		const live = room.space.ordered.peek()[0];
 		live.audio.volume = 1;
-		tile.audio.volume = 0;
+		tile.audio.volume = 0.125;
 		const frame = () => canvas.scene.peek()?.(150);
 		frame();
 		const layers = (z: number) => [-0.04, -0.02, 0].map((offset) => canvas.camera.zToDepth(z, tile.z.peek()) + offset);
 		expect(calls).toEqual([...layers(live.z.peek()), false, ...layers(tile.z.peek()), true]);
-		expect(alpha).toEqual([0.7, 0.3]);
+		expect(alpha).toEqual([0.7, 0.5]);
 		expect(colors).toHaveLength(2);
 		for (const channel of colors.flat()) {
 			expect(channel).toBeGreaterThanOrEqual(0);

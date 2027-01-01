@@ -99,8 +99,10 @@ export class Space {
 			const rect = stage.getBoundingClientRect();
 			const top = this.canvas.relative(rect.left, rect.top);
 			const bottom = this.canvas.relative(rect.right, toolbar.getBoundingClientRect().top);
+			// Even when the header consumes the stage, overlays still need the toolbar edge.
+			top.y = Math.min(top.y, bottom.y);
 			const size = bottom.sub(top);
-			this.area.set(size.x > 0 && size.y > 0 ? new Bounds(top, size) : undefined);
+			this.area.set(size.x > 0 ? new Bounds(top, size) : undefined);
 		};
 		const observer = new ResizeObserver(update);
 		observer.observe(stage);

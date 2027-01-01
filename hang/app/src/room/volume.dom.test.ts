@@ -225,8 +225,10 @@ test("the control stays in the window and above the toolbars, wherever its tile 
 	// Even a tile underneath the toolbar leaves the control within reach.
 	canvas.width = 600;
 	expect(await at(new DOMRect(100, 500, 200, 80))).toEqual([260, 448, "left"]);
+	expect(shown()).toEqual([true, true]);
 	canvas.width = 639;
 	expect(await at(large)).toEqual([599, 448, "left"]);
+	expect(shown()).toEqual([false, false]);
 	canvas.width = 640;
 	expect(await at(large)).toEqual([600, 448, "left"]);
 	canvas.height = 560;

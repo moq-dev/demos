@@ -241,8 +241,7 @@ export class Canvas {
 	}
 
 	/** Where `bounds`, in canvas coordinates, sits on the page. */
-	page(bounds: Bounds): DOMRect {
-		const rect = this.#canvas.getBoundingClientRect();
+	page(bounds: Bounds, rect = this.#canvas.getBoundingClientRect()): DOMRect {
 		const viewport = this.viewport.peek();
 		if (!viewport.area() || !rect.width || !rect.height) return new DOMRect(rect.left, rect.top, 0, 0);
 		const scaleX = rect.width / viewport.x;
