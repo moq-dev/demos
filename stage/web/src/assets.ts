@@ -182,22 +182,30 @@ export class AssetLoader {
 					const key = cacheKey(kind, lods.coarse);
 					if (!finalKeys.has(key)) this.#cache.delete(key);
 				}
+				return true;
 			} catch (error) {
-				if (!this.#closed) failed(id, error);
+				if (this.#closed) return;
+				const { kind, lods } = this.manifest.assets[id];
+				if (level === "fine") this.#cache.delete(cacheKey(kind, lods.fine));
+				failed(id, error);
+				return false;
 			}
 		};
 		let fine = Promise.resolve();
-		const upgrade = (id: string) => {
-			fine = fine.then(() => present(id, "fine"));
-		};
+
 		const coarse = ids.map(async (id) => {
 			const { kind, lods } = this.manifest.assets[id];
-			// A cached final model needs no proxy transfer on the next revision.
-			if (lods.coarse && !this.#cache.has(cacheKey(kind, lods.fine))) {
+			// A cached final model may still be undecodable (or the previous
+			// revision may have ended before decode). Keep the coarse fallback.
+			const cached = this.#cache.has(cacheKey(kind, lods.fine));
+			if (lods.coarse && !cached) {
 				await present(id, "coarse");
 				if (lods.coarse.sha256 === lods.fine.sha256) return;
 			}
-			upgrade(id);
+			fine = fine.then(async () => {
+				const shown = await present(id, "fine");
+				if (!shown && cached && lods.coarse && lods.coarse.sha256 !== lods.fine.sha256) await present(id, "coarse");
+			});
 		});
 		await Promise.all(coarse);
 		await fine;

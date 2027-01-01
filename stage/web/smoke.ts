@@ -108,6 +108,28 @@ try {
 		await page.keyboard.down("w");
 		await page.waitForFunction(() => (document.querySelector("moq-stage")?.stage?.camera?.view.pos[2] ?? 0) < 0);
 		await page.keyboard.up("w");
+		// Fly obliquely into the back wall for several simulated seconds.
+		// A bounded pivot stays on the viewing ray and reverse still works.
+		await page.evaluate(() => {
+			const renderer = document.querySelector("moq-stage")?.stage?.renderer;
+			if (!renderer?.canvas) throw new Error("missing free camera");
+			const { canvas, camera, controller } = renderer;
+			const key = (type: string, code: string) => canvas.dispatchEvent(new KeyboardEvent(type, { code }));
+			controller.moveFreeCam([0, 0, 0], [0, Math.sin(0.1), 0, Math.cos(0.1)]);
+			renderer.update(0);
+			const heading = camera.quaternion.clone();
+			key("keydown", "KeyW");
+			for (let i = 1; i <= 100; i++) renderer.update(i * 100);
+			key("keyup", "KeyW");
+			if (camera.position.z > -4.99) throw new Error("failed to reach wall");
+			canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 1 }));
+			if (heading.angleTo(camera.quaternion) > 0.001) throw new Error("orbit snapped at wall");
+			const wall = camera.position.z;
+			key("keydown", "KeyS");
+			renderer.update(10100);
+			key("keyup", "KeyS");
+			if (camera.position.z - wall < 0.05) throw new Error("stuck at wall");
+		});
 		await page.waitForFunction(() => document.querySelector("moq-stage")?.stage?.status);
 		type Sent = { type: string; linear?: number; x?: number; y?: number };
 		const sent = () => page.evaluate(() => (window as unknown as { fixtureCommands: Sent[] }).fixtureCommands);

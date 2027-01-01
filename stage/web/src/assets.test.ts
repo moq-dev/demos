@@ -44,14 +44,7 @@ function publish(broadcast: Moq.Broadcast.Producer, name: string, frames: Uint8A
 	track.finish();
 }
 
-test("chunked tracks upgrade a proxy through both GLBs and preserve attachments", async () => {
-	const scene = manifestSchema.parse(manifest);
-	const panel = scene.entities.find((e) => e.assetId === "panel");
-	if (!panel) throw new Error("Missing panel");
-	panel.proxyBox = scene.bounds;
-	delete scene.environment.splatAssetId;
-	delete scene.assets.bay;
-	const broadcast = new Moq.Broadcast.Producer();
+function publishModels(broadcast: Moq.Broadcast.Producer) {
 	for (const level of ["coarse", "fine"] as const) {
 		const bytes = readFileSync(new URL(`../../fixtures/${level}.glb`, import.meta.url));
 		let offset = 0;
@@ -62,6 +55,17 @@ test("chunked tracks upgrade a proxy through both GLBs and preserve attachments"
 		});
 		publish(broadcast, manifest.assets.panel.lods[level].track, frames);
 	}
+}
+
+test("chunked tracks upgrade a proxy through both GLBs and preserve attachments", async () => {
+	const scene = manifestSchema.parse(manifest);
+	const panel = scene.entities.find((e) => e.assetId === "panel");
+	if (!panel) throw new Error("Missing panel");
+	panel.proxyBox = scene.bounds;
+	delete scene.environment.splatAssetId;
+	delete scene.assets.bay;
+	const broadcast = new Moq.Broadcast.Producer();
+	publishModels(broadcast);
 	const shared = new Map<string, Uint8Array>();
 	const loader = new AssetLoader(broadcast, scene, () => {}, shared);
 	const renderer = new StageRenderer(new CameraController(scene));
@@ -194,4 +198,39 @@ test("malformed GLB resource tables and JSON roots fail with validation errors",
 		}),
 		{ seed: 1, numRuns: 256 },
 	);
+});
+
+test("an undecodable fine model cannot suppress the working coarse model on the next revision", async () => {
+	const scene = manifestSchema.parse(manifest);
+	delete scene.environment.splatAssetId;
+	delete scene.assets.bay;
+	const shared = new Map<string, Uint8Array>();
+	const broadcast = new Moq.Broadcast.Producer();
+	try {
+		const { lods } = manifest.assets.panel;
+		publishModels(broadcast);
+		for (const revision of [1, 2, 3]) {
+			const loader = new AssetLoader(broadcast, { ...scene, revision }, () => {}, shared);
+			try {
+				// Also exercise bytes cached by an interrupted load, before presentation.
+				if (revision === 3) await loader.load("panel", "fine");
+				const shown: string[] = [];
+				const failures: unknown[] = [];
+				await loader.stream(
+					async (_, asset) => {
+						if (asset.level === "fine") throw new Error("unsupported codec");
+						shown.push(asset.level);
+					},
+					(_, error) => failures.push(error),
+				);
+				expect(shown).toEqual(["coarse"]);
+				expect(failures).toHaveLength(1);
+				expect([...shared.keys()]).toEqual([cacheKey("glb", lods.coarse)]);
+			} finally {
+				loader.close();
+			}
+		}
+	} finally {
+		broadcast.close();
+	}
 });

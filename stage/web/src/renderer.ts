@@ -70,6 +70,7 @@ export class StageRenderer {
 	#splatAsset?: LoadedAsset;
 	#splats?: SplatMesh;
 	#controls?: OrbitControls;
+	#flightSpeed = 0;
 	#orbitEnabled = true;
 	#last = nowMs();
 	#raf?: number;
@@ -327,9 +328,32 @@ export class StageRenderer {
 		this.#renderer?.setSize(width, height, false);
 	}
 
-	#clampTarget(orbit: OrbitControls) {
+	/** Clip along the viewing ray. Clamping target coordinates independently
+	 * would change the viewing direction on the next pointer movement. */
+	#aim(orbit: OrbitControls, radius: number) {
+		const eye = this.camera.position;
+		const forward = this.camera.getWorldDirection(new THREE.Vector3());
 		const bounds = this.controller.manifest.cameraPolicy.freeCamBounds;
-		if (bounds) orbit.target.clamp(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max));
+		if (bounds) {
+			for (let i = 0; i < 3; i++) {
+				const d = forward.getComponent(i);
+				if (!d) continue;
+				const face = d > 0 ? bounds.max[i] : bounds.min[i];
+				radius = Math.min(radius, (face - eye.getComponent(i)) / d);
+			}
+		}
+		// At a wall leave a millimetre between the eye and pivot so the
+		// controls can still orbit. Shift both together to keep the heading.
+		orbit.target.copy(eye).addScaledVector(forward, Math.max(0.001, radius));
+		if (bounds && radius < 0.001) {
+			const shift = orbit.target
+				.clone()
+				.clamp(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max))
+				.sub(orbit.target);
+			this.controller.moveFreeCam(shift.toArray());
+			eye.set(...this.controller.view.pos);
+			orbit.target.add(shift);
+		}
 	}
 
 	update(now = nowMs()) {
@@ -346,23 +370,23 @@ export class StageRenderer {
 		}
 		if (this.canvas && this.controller.freeCam) {
 			if (!this.#controls) {
-				const forward = camera.getWorldDirection(new THREE.Vector3());
 				const bounds = this.controller.manifest.bounds;
 				const center = new THREE.Vector3(...bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
 				const orbit = new OrbitControls(camera);
 				orbit.enabled = this.#orbitEnabled;
 				camera.position.set(...view.pos);
-				orbit.target
-					.copy(camera.position)
-					.addScaledVector(forward, Math.max(camera.near, camera.position.distanceTo(center)));
-				this.#clampTarget(orbit);
+				camera.quaternion.set(...view.quat);
+				// Keep the original scale for flight even as the orbit radius is clipped.
+				this.#flightSpeed = Math.max(camera.near, camera.position.distanceTo(center));
+				this.#aim(orbit, this.#flightSpeed);
 				orbit.addEventListener("change", () => {
-					this.#clampTarget(orbit);
+					const radius = camera.position.distanceTo(orbit.target);
 					const current = this.controller.view;
 
 					const delta = camera.position.clone().sub(new THREE.Vector3(...current.pos));
 					this.controller.moveFreeCam(delta.toArray(), camera.quaternion.toArray());
 					camera.position.set(...this.controller.view.pos);
+					this.#aim(orbit, radius);
 				});
 				orbit.update();
 				orbit.connect(this.canvas);
@@ -374,14 +398,10 @@ export class StageRenderer {
 				const movement = new THREE.Vector3(down("D") - down("A"), 0, down("S") - down("W"))
 					.normalize()
 					.applyQuaternion(camera.quaternion);
-				// Fly at one orbit radius per second.
-				movement.multiplyScalar(
-					(camera.position.distanceTo(this.#controls.target) * THREE.MathUtils.clamp(now - this.#last, 0, 100)) / 1000,
-				);
+				movement.multiplyScalar((this.#flightSpeed * THREE.MathUtils.clamp(now - this.#last, 0, 100)) / 1000);
 				this.controller.moveFreeCam(movement.toArray());
-				this.#controls.target.add(new THREE.Vector3(...view.pos).sub(camera.position));
-				this.#clampTarget(this.#controls);
 				camera.position.set(...view.pos);
+				this.#aim(this.#controls, this.#flightSpeed);
 			}
 		} else if (this.#controls) {
 			this.#controls.dispose();
