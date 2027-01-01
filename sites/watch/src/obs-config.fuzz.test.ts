@@ -7,7 +7,7 @@ import { ObsConfigError, parse, relay } from "./obs-config";
 fc.configureGlobal({ seed: Number(process.env.FUZZ_SEED ?? 1), numRuns: Number(process.env.FUZZ_CASES ?? 1000) });
 
 const CANARY = "canary-token-never-echo";
-const FALLBACK = "https://relay.example";
+const FALLBACK = "https://relay.example/prefix";
 
 const text = fc.oneof(
 	fc.stringMatching(/^[a-z0-9-]{1,12}$/),
@@ -50,10 +50,27 @@ test("a token comes only from the fragment and reaches neither an error nor the 
 				return;
 			}
 			seen.accepted++;
+			if (!params.has("relay") && !params.has("cloudflare")) expect(connect.pathname.startsWith("/prefix/")).toBe(true);
 			expect(connect.href).not.toContain(CANARY);
 			expect([connect.username, connect.password, connect.search, connect.hash]).toEqual(["", "", "", ""]);
 			if (token && connect.protocol !== "https:") expect(["localhost", "[::1]"]).toContain(connect.hostname);
 		}),
 	);
 	for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
+});
+
+test("neither the relay prefix nor a raw broadcast segment may traverse the relay", () => {
+	fc.assert(
+		fc.property(
+			fc.constantFrom(".", "..", "%2e%2e", ".%2E", "%2E.", "%2f", "%5C"),
+			fc.stringMatching(/^[a-z]{1,12}$/),
+			(bad, prefix) => {
+				const params = new URLSearchParams({ relay: `https://other.example/${prefix}/${bad}/suffix` });
+				expect(() => parse({ pathname: "/demo/name", search: params.toString(), hash: "" })).toThrow(ObsConfigError);
+				expect(() => parse({ pathname: `/${bad}/name`, search: "", hash: "" })).toThrow(ObsConfigError);
+				const config = parse({ pathname: `/${prefix}/name`, search: "", hash: "" });
+				expect(relay(config, FALLBACK).pathname).toBe(`/prefix/${prefix}`);
+			},
+		),
+	);
 });

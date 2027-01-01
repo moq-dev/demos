@@ -1,7 +1,7 @@
 import { create } from "@moq/demo-ui/dom";
 import type { Stage } from "@moq/demo-ui/embed";
 import { Clock } from "@moq/publish";
-import { Effect } from "@moq/signals";
+import type { Effect } from "@moq/signals";
 import { mountCat } from "./cat.ts";
 import { freezeEnabled } from "./freeze.ts";
 import { BUFFER_LEAD_WINDOW_SECS, type Outcome, type VoiceSession } from "./session.ts";
@@ -57,8 +57,7 @@ function summary(session: VoiceSession): string {
 }
 
 /** The same call controls and buffer meter drive both layouts. */
-export function mountStage({ root, compact }: Stage, session: VoiceSession): () => void {
-	const effects = new Effect();
+export function mountStage(effects: Effect, { root, compact }: Stage, session: VoiceSession): void {
 	const visual = create("div", { className: "voice__visual" });
 	effects.cleanup(mountCat(visual, { voice: session.voice, class: "voice__cat" }));
 	const value = create("span", { className: "buffer-lead__value" });
@@ -189,5 +188,4 @@ export function mountStage({ root, compact }: Stage, session: VoiceSession): () 
 		draw();
 		if (state === "dialing" || state === "live") effect.interval(draw, Clock.Duration.millis(100));
 	});
-	return () => effects.close();
 }

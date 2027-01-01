@@ -13,10 +13,8 @@
 		"directory": "./dist",
 		"binding": "ASSETS",
 
-		// `/` matches index.html, so without this the asset server answers it and the
-		// Worker never gets to redirect the old `?name=` links. Every other path
-		// misses the assets and falls through to the Worker on its own.
-		"run_worker_first": ["/"]
+		// Handle legacy links and response policy before Cloudflare serves or redirects HTML.
+		"run_worker_first": ["/", "/index.html"]
 	},
 
 	"observability": {
@@ -31,7 +29,7 @@
 	"env": {
 		"staging": {
 			"name": "moq-pub-staging",
-			// Keeps staging out of search indexes (src/lib/robots.ts).
+			// Keeps staging out of search indexes (sites/lib/robots.ts).
 			"vars": { "NOINDEX": true },
 			"route": {
 				"pattern": "new.moq.pub",

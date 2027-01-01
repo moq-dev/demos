@@ -3,8 +3,8 @@ import jsQR from "jsqr";
 import * as Share from "./share";
 
 const site = "https://moq.watch";
-const broadcast = { project: "try", name: "abc123/camera.hang" };
-const watch = "https://moq.watch/try/abc123/camera.hang";
+const broadcast = { project: "try", name: "0123456789.hang" };
+const watch = "https://moq.watch/try/0123456789.hang";
 
 /** Rasterize the SVG's one-unit-per-module path and read it like a phone would. */
 function scan(svg: string): string | undefined {
@@ -39,4 +39,16 @@ describe("share", () => {
 		expect(Share.url(broadcast, new URLSearchParams({ relay: "https://relay.example.com" }), site)).toBeUndefined();
 		expect(Share.url(broadcast, new URLSearchParams({ cloudflare: "draft-16" }), site)).toBeUndefined();
 	});
+});
+
+test("only names accepted by the try API can be shared", () => {
+	for (const name of [
+		"abc123/camera.hang",
+		"012345678i.hang",
+		"0123456789",
+		"0123456789.hang/child",
+		"012345678.hang",
+	]) {
+		expect(Share.url({ project: "try", name }, new URLSearchParams(), site)).toBeUndefined();
+	}
 });

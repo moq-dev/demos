@@ -254,3 +254,63 @@ test("the transcript redraws delivery without re-aligning unchanged words and cl
 		scope.close();
 	}
 });
+
+test("a blocked or cancelled Turnstile load can be retried, even when widget removal throws", async () => {
+	const { el, find } = open();
+	scroll(el, true);
+	const script = () => document.head.querySelector<HTMLScriptElement>('script[src*="turnstile"]');
+	// Drive the browser's load events ourselves, without contacting Cloudflare.
+	using append = spyOn(document.head, "append").mockImplementation((node) => {
+		if (!(node instanceof HTMLScriptElement)) throw new Error("expected a script");
+		node.type = "application/octet-stream";
+		document.head.appendChild(node);
+	});
+	const start = async () => {
+		getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
+		(await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"))).click();
+		return until(script);
+	};
+	const remove = mock(() => {
+		throw new Error("widget gone");
+	});
+	try {
+		const blocked = await start();
+		blocked.dispatchEvent(new Event("load"));
+		await until(() => find(".voice__failed"));
+		expect(blocked.isConnected).toBe(false);
+		const cancelled = await start();
+		find<HTMLButtonElement>(".voice__stop")?.click();
+		await until(() => !cancelled.isConnected);
+		const loaded = await start();
+		expect(append).toHaveBeenCalledTimes(3);
+		const rendered = Promise.withResolvers<void>();
+		window.turnstile = {
+			render: () => {
+				rendered.resolve();
+				return "widget";
+			},
+			remove,
+		};
+		loaded.dispatchEvent(new Event("load"));
+		await rendered.promise;
+		el.paused = true;
+		expect(remove).toHaveBeenCalledWith("widget");
+		expect(dialed).toEqual([]);
+	} finally {
+		script()?.remove();
+		window.turnstile = undefined;
+	}
+});
+
+test("a failed stage mount closes the session and removes its challenge slot", async () => {
+	const { VoiceSession } = await import("./session");
+	const { el, track } = open();
+	using close = spyOn(VoiceSession.prototype, "close");
+	using _ = spyOn(await import("./stage"), "mountStage").mockImplementationOnce(() => {
+		throw new Error("cannot mount SVG");
+	});
+	expect(() => scroll(el, true)).toThrow("cannot mount SVG");
+	expect(close).toHaveBeenCalledTimes(1);
+	expect(el.children).toHaveLength(0);
+	expect(track.demand().wanted.peek()).toBe(false);
+});
