@@ -153,6 +153,8 @@ let
           ../sim/fleet_simulator.gd
           ../sim/yard_layout.json
           ../sim/patrol.gd
+          ../sim/yard.gd
+          ../sim/paint.gd
           ../sim/main.tscn
           ../sim/project.godot
           ../sim/tests/sanity.gd

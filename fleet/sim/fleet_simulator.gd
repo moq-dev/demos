@@ -8,6 +8,8 @@ const STEP := 1.0 / SIM_HZ
 const MAX_AGENTS := 24
 const IPC_MAX_LINE := 256 * 1024
 const DEFAULT_SOCKET := "fleet-sim/sim.sock"
+const Paint = preload("res://paint.gd")
+const Yard = preload("res://yard.gd")
 const Patrol = preload("res://patrol.gd")
 const CAR_SPEED := 5.5
 const MAX_STEER := 0.53
@@ -28,13 +30,12 @@ var ipc_outbox := PackedByteArray()
 var parked := true
 var bridge: Object
 var agents: Array[Dictionary] = []
-var overview_camera: Camera3D
 var world_environment: WorldEnvironment
+var sun: DirectionalLight3D
 var simulation_seconds := 0.0
 var simulation_us: int = 0
 var sequence: int = 0
 var telemetry_sequence: int = 0
-var capture_done := false
 var gpu_bridge_ready := false
 var _materials: Dictionary = {}
 
@@ -50,17 +51,24 @@ func _ready() -> void:
         bridge_socket = socket_path.get_base_dir().path_join("bridge.sock")
     bridge_backend = _argument("--bridge-backend", "vulkan")
     capture_dir = _argument("--capture-dir", "")
-    # Nobody sees the window. Only captures render it.
-    get_viewport().disable_3d = capture_dir.is_empty()
+    # The worker and the capture pass both use off-screen targets.
+    get_viewport().disable_3d = true
     _build_environment()
-    _build_yard()
-    _build_agents()
+    var yard := Yard.new()
+    add_child(yard)
+    yard.build(layout)
+    _build_agents(yard)
+    yard.finish()
     # By default, enough to watch every camera at once.
     encoder_pairs = int(_argument("--encoder-pairs", str(agents.size())))
-    _build_overview_camera()
     _sync_cameras()
     set_physics_process(false)
-    call_deferred("_start")
+    if capture_dir.is_empty():
+        call_deferred("_start")
+    else:
+        # Offline captures never listen on the worker sockets or probe the encoders.
+        set_process(false)
+        call_deferred("_capture_demo_views")
 
 func _start() -> void:
     # The directory is private to the user, so nobody else can reach the sockets in it.
@@ -95,12 +103,8 @@ func _default_socket_path() -> String:
 func _pbr(name: String, color: Color, metallic := 0.0, roughness := 0.5) -> StandardMaterial3D:
     if _materials.has(name):
         return _materials[name]
-    var material := StandardMaterial3D.new()
+    var material := Paint.solid(color, metallic, roughness)
     material.resource_name = name
-    material.albedo_color = color
-    material.metallic = metallic
-    material.roughness = roughness
-    material.cull_mode = BaseMaterial3D.CULL_BACK
     _materials[name] = material
     return material
 
@@ -112,33 +116,35 @@ func _build_environment() -> void:
     var sky := Sky.new()
     var sky_material := ProceduralSkyMaterial.new()
     sky_material.sky_top_color = Color("#132c4b")
-    sky_material.sky_horizon_color = Color("#d6b48a")
+    sky_material.sky_horizon_color = Color("#e9ceb0")
     sky_material.ground_bottom_color = Color("#111820")
-    sky_material.ground_horizon_color = Color("#77838b")
+    sky_material.ground_horizon_color = Color("#a7bfdf")
     sky_material.sun_angle_max = 12.0
     sky.sky_material = sky_material
     environment.sky = sky
     environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-    environment.ambient_light_energy = 0.72
+    environment.ambient_light_energy = 1.12
     environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-    environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-    environment.tonemap_exposure = 1.15
-    environment.volumetric_fog_enabled = true
-    environment.volumetric_fog_density = 0.004
-    environment.volumetric_fog_albedo = Color("#b7c6d3")
+    environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+    environment.tonemap_exposure = 0.80
+    environment.fog_enabled = true
+    environment.fog_light_color = Color("#adc0cf")
+    environment.fog_density = 0.006
+    environment.fog_aerial_perspective = 0.55
     world_environment.environment = environment
     add_child(world_environment)
 
-    var sun := DirectionalLight3D.new()
+    sun = DirectionalLight3D.new()
     sun.name = "Warm afternoon sun"
-    sun.rotation_degrees = Vector3(-47.0, -32.0, 0.0)
-    sun.light_color = Color("#fff0d0")
-    sun.light_energy = 2.6
+    sun.rotation_degrees = Vector3(-33.0, -51.0, 0.0)
+    sun.light_color = Color("#ffdeb1")
+    sun.light_energy = 1.7
     sun.shadow_enabled = true
-    sun.directional_shadow_max_distance = 100.0
-    sun.directional_shadow_split_1 = 0.12
-    sun.directional_shadow_split_2 = 0.35
-    sun.directional_shadow_split_3 = 0.72
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+    sun.directional_shadow_max_distance = 65.0
+    sun.directional_shadow_split_1 = 0.24
+    sun.shadow_bias = 0.045
+    sun.shadow_normal_bias = 0.85
     add_child(sun)
 
 func _mesh_instance(parent: Node3D, mesh: Mesh, at: Vector3, material: Material, name := "mesh") -> MeshInstance3D:
@@ -166,96 +172,6 @@ func _cylinder(parent: Node3D, radius: float, height: float, at: Vector3, materi
 
 func _vector(values: Array) -> Vector3:
     return Vector3(values[0], values[1], values[2])
-
-func _solid(parent: Node3D, mesh: MeshInstance3D, shape: Shape3D) -> void:
-    var body := StaticBody3D.new()
-    body.name = mesh.name + " collision"
-    var collision := CollisionShape3D.new()
-    collision.shape = shape
-    body.position = mesh.position
-    body.add_child(collision)
-    parent.add_child(body)
-
-func _solid_box(yard: Node3D, size: Vector3, at: Vector3, material: Material, kind: String) -> void:
-    var shape := BoxShape3D.new()
-    shape.size = size
-    _solid(yard, _box(yard, size, at, material, kind), shape)
-
-func _build_yard() -> void:
-    var yard := Node3D.new()
-    yard.name = "UrbanWarehouseYard"
-    add_child(yard)
-    var concrete := _pbr("concrete", Color("#7b8587"), 0.0, 0.74)
-    var steel := _pbr("roof steel", Color("#30383e"), 0.72, 0.31)
-    var yellow := _pbr("safety yellow", Color("#f3b523"), 0.1, 0.38)
-    var wood := _pbr("pallet wood", Color("#9e7048"), 0.0, 0.65)
-    var materials := {
-        "warehouse": _pbr("warehouse cladding", Color("#65727b"), 0.28, 0.42),
-        "roof": steel, "door": steel, "bumper": yellow, "dock": concrete, "pallet": wood, "crate": wood
-    }
-    var b: Dictionary = layout.bounds
-    var width: float = b.maxX - b.minX
-    var depth: float = b.maxZ - b.minZ
-    var center := Vector3(b.minX + width / 2, b.floor, b.minZ + depth / 2)
-    _box(yard, Vector3(width, 0.22, depth), center - Vector3.UP * 0.11, _pbr("asphalt", Color("#252c31"), 0.05, 0.88), "asphalt yard")
-    _box(yard, _vector(layout.apron.size), _vector(layout.apron.center), concrete, "loading apron")
-    # The airspace boundary continues vertically above the visible concrete barrier.
-    var t: float = layout.wall.thickness
-    var h: float = layout.wall.height
-    for axis in [Vector3.RIGHT, Vector3.BACK]:
-        var size := Vector3(t, h, depth) if axis == Vector3.RIGHT else Vector3(width, h, t)
-        for signum in [-1, 1]:
-            var distance := (width if axis == Vector3.RIGHT else depth) / 2 + t / 2
-            var at: Vector3 = center + axis * distance * signum
-            var wall := _box(yard, size, at + Vector3.UP * h / 2, concrete, "perimeter")
-            var shape := BoxShape3D.new()
-            shape.size = Vector3(size.x, 2 * b.ceiling, size.z)
-            _solid(yard, wall, shape)
-
-    for group in layout.boxes:
-        var size := _vector(group.size)
-        for point in group.centers:
-            var at := _vector(point)
-            if group.kind == "container":
-                var i := int(at.x / 6) % 3
-                var paint := _pbr("container%d" % i, Color.from_hsv(0.52 - i * 0.035, 0.56, 0.5), 0.34, 0.47)
-                _solid_box(yard, size, at, paint, group.kind)
-                for rib in range(-2, 3):
-                    _box(yard, Vector3(0.035, size.y * 0.9, size.z + 0.01), at + Vector3.RIGHT * rib, steel, "container rib")
-            else:
-                _solid_box(yard, size, at, materials[group.kind], group.kind)
-    for post in layout.posts:
-        for x in post.xs:
-            var at := Vector3(x, post.height / 2, post.z)
-            var shape := CylinderShape3D.new()
-            shape.height = post.height
-            shape.radius = post.radius
-            var pole: bool = post.kind == "pole"
-            _solid(yard, _cylinder(yard, post.radius, post.height, at, steel if pole else yellow, post.kind), shape)
-            if not pole:
-                _cylinder(yard, post.radius + 0.001, 0.2, Vector3(x, post.height - 0.1, post.z), _pbr("red", Color("#c74231")), "bollard cap")
-                continue
-            var lamp := OmniLight3D.new()
-            lamp.name = "yard sodium light"
-            lamp.position = Vector3(x, post.height - 0.3, post.z)
-            lamp.light_color = Color("#ffd18c")
-            lamp.light_energy = 5.0
-            lamp.omni_range = 18.0
-            # The sun supplies contact shadows. Avoid four extra shadow passes per moving view.
-            lamp.shadow_enabled = false
-            yard.add_child(lamp)
-
-func _mark_lane(path: Curve3D, car: bool) -> void:
-    var paint: Material = _pbr("lane paint", Color("#e8e2cc")) if car else _materials["safety yellow"]
-    var spacing := 6 if car else 4
-    for offset in range(0, int(path.get_baked_length()) - 2, spacing):
-        var start := path.sample_baked(offset)
-        var end := path.sample_baked(offset + spacing * 0.45)
-        var center := (start + end) / 2
-        center.y = 0.045
-        var dash := _box(self, Vector3(0.12, 0.01, start.distance_to(end)), center, paint, "lane")
-        dash.rotation.y = atan2(end.x - start.x, end.z - start.z)
-        dash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _load_visual(path: String, parent: Node3D, scale: float, yaw_correction := 0.0) -> Node3D:
     # GLTFDocument keeps headless/server builds independent of editor import caches.
@@ -304,7 +220,72 @@ func _fallback_visual(parent: Node3D, path: String) -> Node3D:
             wheel.rotation_degrees = Vector3(90, 0, 0)
     return fallback
 
-func _build_agents() -> void:
+# In body space +Z is aft, including after the source models' yaw corrections.
+const LIVERIES := {
+    "car": ["#ff541e", "#2796fa", "#ffb50a", "#7043f6", "#17ca8d", "#ed335a"],
+    "robot": ["#05c5cd", "#ff7620", "#a2cf15", "#ec4696", "#4367ff"],
+    "drone": ["#ffca15", "#00d59e", "#fa3535", "#ae64ff", "#0cbaff"]
+}
+
+var contact := Paint.contact()
+var headlight := Paint.glow(Color("#deffff"), 4.0)
+var cargo := Paint.solid(Color("#c39257"))
+var rubber := Paint.solid(Color("#142333"))
+
+func _label(parent: Node3D, at: Vector3, size: Vector2, mat: Material, top := false) -> void:
+    var quad := QuadMesh.new()
+    quad.size = size
+    var plate := _mesh_instance(parent, quad, at, mat, "ID")
+    if top: plate.rotation.x = -PI / 2
+    plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func _dress(chassis: Node3D, visual: Node3D, id: String, kind: String, height: float) -> StandardMaterial3D:
+    var number := id.get_slice("-", 1)
+    var color := Color(LIVERIES[kind][number.to_int() - 1])
+    var enamel := Paint.solid(color, 0.16, 0.34)
+    var label := Paint.placard(number, color)
+    var rear := Paint.glow(Color("#ff1808"))
+    if kind == "drone":
+        for mesh in visual.find_children("Body_*", "MeshInstance3D", true, false):
+            mesh.material_override = enamel
+        _label(chassis, Vector3(0, 0.502, 0.045), Vector2(0.235, 0.28), label, true)
+        for side in [-1, 1]:
+            _cylinder(chassis, 0.073, 0.065, Vector3(side * 0.642, 0.396, 0.47), rear, "aft navigation")
+            _cylinder(chassis, 0.073, 0.065, Vector3(side * 0.642, 0.396, -0.49), headlight, "forward navigation")
+        return rear
+    var shadow := PlaneMesh.new()
+    shadow.size = Vector2(1.72, 2.58) if kind == "car" else Vector2(1.78, 1.95)
+    # Follow the body directly to stay level as the chassis leans.
+    var patch := _mesh_instance(chassis.get_parent() as Node3D, shadow, Vector3.UP * (0.058 - height), contact, "contact")
+    patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    if kind == "car":
+        # Replace the source logo texture on the painted surface. Keep glass, wheels and trim.
+        var truck := visual.find_child("Cesium_Milk_Truck", true, false) as MeshInstance3D
+        if truck: truck.set_surface_override_material(0, enamel)
+        _label(chassis, Vector3(0, 0.15, 1.008), Vector2(0.68, 0.45), label)
+        _label(chassis, Vector3(0, 0.54, 0.215), Vector2(0.68, 0.81), label, true)
+        _box(chassis, Vector3(0.94, 0.16, 0.054), Vector3(0, -0.31, 0.994), rubber, "bumper")
+        _box(chassis, Vector3(0.32, 0.055, 0.024), Vector3(0, -0.303, 1.018), headlight, "reflector")
+        for side in [-1, 1]:
+            _box(chassis, Vector3(0.12, 0.055, 0.04), Vector3(side * 0.329, -0.26, -1.017), headlight, "headlight")
+            _box(chassis, Vector3(0.15, 0.07, 0.04), Vector3(side * 0.343, -0.314, 1.018), rear, "tail")
+            _box(chassis, Vector3(0.018, 0.104, 1.46), Vector3(side * 0.465, -0.07, 0.205), _pbr("stripe", Color.WHITE), "stripe")
+    else:
+        for mesh in visual.find_children("*", "MeshInstance3D", true, false):
+            match mesh.name:
+                "base": mesh.material_override = enamel
+                "deck": mesh.material_override = _pbr("deck", Color("#283643"))
+                "payload": mesh.material_override = cargo
+        _label(chassis, Vector3(0, 0.565, 0.405), Vector2(0.53, 0.355), label)
+        _label(chassis, Vector3(0, 0.864, 0), Vector2(0.52, 0.54), label, true)
+        _box(chassis, Vector3(1.105, 0.105, 1.507), Vector3(0, -0.295, 0), rubber, "bumper")
+        for side in [-1, 1]:
+            _box(chassis, Vector3(0.043, 0.56, 0.81), Vector3(side * 0.31, 0.588, 0), enamel, "cargo strap")
+            _box(chassis, Vector3(0.78, 0.07, 0.02), Vector3(0, 0.01, side * 0.75), rear if side > 0 else headlight, "LED")
+            _box(chassis, Vector3(0.15, 0.07, 1.32), Vector3(side * 0.485, 0.10, 0), enamel, "rail")
+    return rear
+
+func _build_agents(yard: Yard) -> void:
     var marked := {}
     for id in layout.agents:
         var spec: Dictionary = layout.agents[id]
@@ -312,7 +293,7 @@ func _build_agents() -> void:
         var at := _vector(spec.home)
         var patrol := Patrol.new(layout.lanes[spec.lane], at.y)
         if kind != "drone" and not marked.has(spec.lane):
-            _mark_lane(patrol.path, kind == "car")
+            yard.mark_lane(patrol.path, kind == "car")
             marked[spec.lane] = true
         _spawn_agent(id, kind, at, patrol)
 
@@ -353,11 +334,14 @@ func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void
     var chassis := Node3D.new()
     body.add_child(chassis)
     var visual := _load_visual(asset, chassis, visual_scale, correction)
-    var light := _pbr("pilot", Color.CYAN)
-    light.emission_enabled = true
-    light.emission = Color.CYAN
-    light.emission_energy_multiplier = 5
-    var beacon := _cylinder(chassis, 0.23, 0.13, Vector3.UP * (0.98 if kind == "robot" else 0.73), light, "pilot")
+    var rear := _dress(chassis, visual, id, kind, at.y)
+    var light := Paint.glow(Color("#00eaff"), 0.85)
+    light.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    # Keep the pilot light ahead of the number when seen from the chase arm.
+    var mount := Vector3(0, 0.73, -0.42)
+    if kind == "robot": mount = Vector3(0, 0.98, -0.34)
+    if kind == "drone": mount = Vector3(0, 0.63, -0.28)
+    var beacon := _cylinder(chassis, 0.15 if kind == "drone" else 0.19, 0.13, mount, light, "pilot")
     beacon.visible = false
     add_child(body)
     var camera := _make_agent_camera(id)
@@ -370,7 +354,7 @@ func _spawn_agent(id: String, kind: String, at: Vector3, patrol: Patrol) -> void
     agents.append({
         "id": id, "kind": kind, "body": body, "home": at, "patrol": patrol,
         "asset": asset, "visual": visual, "camera": camera, "rotors": rotor_nodes, "collision": collision,
-        "chassis": chassis, "beacon": beacon, "query": query, "arm": Vector3.ZERO,
+        "chassis": chassis, "rear": rear, "beacon": beacon, "query": query, "arm": Vector3.ZERO,
         "teleop": false, "control": {}, "cmd_seq": null, "speed": 0.0, "steer": 0.0, "yaw_rate": 0.0,
         "stuck": 0.0, "last_progress": at, "respawns": 0
     })
@@ -385,6 +369,7 @@ func _make_agent_camera(id: String) -> Dictionary:
         viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
         viewport.world_3d = get_world_3d()
         viewport.transparent_bg = false
+        viewport.positional_shadow_atlas_size = 0
         var camera := Camera3D.new()
         camera.name = "%s %s POV" % [id, rendition]
         camera.fov = 60.0
@@ -394,17 +379,6 @@ func _make_agent_camera(id: String) -> Dictionary:
         add_child(viewport)
         result[rendition] = {"viewport": viewport, "camera": camera, "active": false}
     return result
-
-func _build_overview_camera() -> void:
-    overview_camera = Camera3D.new()
-    overview_camera.name = "Yard overview camera"
-    overview_camera.fov = 58.0
-    overview_camera.near = 0.1
-    overview_camera.far = 200.0
-    add_child(overview_camera)
-    overview_camera.position = Vector3(0, 34, 42)
-    overview_camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
-    overview_camera.current = true
 
 func _listen() -> bool:
     # Listening replaces any socket at the path. That is right for a crashed simulator's, but
@@ -463,9 +437,6 @@ func _process(_delta: float) -> void:
     if not _poll_bridge_demand():
         get_tree().quit(1)
         return
-    if not capture_dir.is_empty() and not capture_done and not Engine.is_editor_hint():
-        if Engine.get_process_frames() > 30:
-            _capture_demo_views()
 
 func _poll_bridge_demand() -> bool:
     if not gpu_bridge_ready:
@@ -755,6 +726,10 @@ func _step_agent(agent: Dictionary, delta: float) -> void:
 
     if car:
         var brake: float = control.get("brake", 0)
+        var slowing: bool = not agent.teleop and speed < agent.speed - 0.05
+        var energy := 8.0 if slowing else 2.0 + 6.0 * brake
+        if agent.rear.emission_energy_multiplier != energy:
+            agent.rear.emission_energy_multiplier = energy
         var acceleration := 3.2 if not is_zero_approx(speed) else 2.5
         agent.speed = move_toward(agent.speed, speed, (acceleration + 4.0 * brake) * delta)
         agent.steer = move_toward(agent.steer, turn, 1.7 * delta)
@@ -839,49 +814,86 @@ func _send_pose() -> void:
     _send_json({"type": "pose", "seq": sequence, "timestamp_us": simulation_us, "parked": parked, "agents": output_agents})
 
 func _capture_demo_views() -> void:
-    capture_done = true
-    if parked:
-        _wake_world()
+    if DisplayServer.get_name() == "headless":
+        push_error("Fleet captures need a rendering device")
+        get_tree().quit(1)
+        return
+    # Wait for physics to register every solid before evaluating the chase arms.
+    await get_tree().physics_frame
     _sync_cameras()
-    var directory := capture_dir
-    DirAccess.make_dir_recursive_absolute(directory)
-    var chosen := {"car": "car-01", "drone": "drone-01", "robot": "robot-01"}
-    for kind in chosen:
-        var agent := _find_agent(chosen[kind])
-        if agent.is_empty(): continue
-        var body: Node3D = agent["body"]
-        var camera: Camera3D = agent["camera"]["hd"]["camera"]
-        overview_camera.global_transform = camera.global_transform
-        overview_camera.fov = camera.fov
-        overview_camera.current = true
-        await get_tree().process_frame
-        _save_capture(directory.path_join("%s_pov.png" % kind))
-    var robot_agent := _find_agent("robot-01")
-    if not robot_agent.is_empty():
-        var robot_body: Node3D = robot_agent["body"]
-        overview_camera.position = robot_body.global_position + Vector3(5.0, 2.3, 0.0)
-        overview_camera.look_at(robot_body.global_position + Vector3(0, 0.45, 0), Vector3.UP)
-        await get_tree().process_frame
-        _save_capture(directory.path_join("robot_side.png"))
-    overview_camera.position = Vector3(0, 34, 42)
-    overview_camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
+    DirAccess.make_dir_recursive_absolute(capture_dir)
+    var view := SubViewport.new()
+    view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    add_child(view)
+    var camera := Camera3D.new()
+    view.add_child(camera)
+    camera.fov = 60
+    camera.far = 180
+    for kind in ["car", "robot", "drone"]:
+        camera.transform = _find_agent(kind + "-01").camera.hd.camera.transform
+        if not await _capture_pair(view, kind + "_pov"): return
+    var robot: Node3D = _find_agent("robot-01").body
+    camera.position = robot.position + robot.basis.x * 4.2 + Vector3.UP * 1.6
+    camera.look_at(robot.position + Vector3.UP * 0.45)
+    if not await _capture_pair(view, "robot_side"): return
+    camera.position = Vector3(0, 34, 42)
+    camera.look_at(Vector3(0, 1.5, 0))
+    if not await _capture_pair(view, "yard_overview"): return
+    _prepare_aerial(camera, view)
+    var image := await _pixels(view)
+    # Leave the render callback before running the external image encoder.
     await get_tree().process_frame
-    _save_capture(directory.path_join("yard_overview.png"))
-    print("Fleet screenshots written to %s" % directory)
+    if image == null or not _save_aerial(image):
+        get_tree().quit(1)
+        return
+    print("Fleet screenshots written to %s" % capture_dir)
     get_tree().quit()
 
-func _save_capture(path: String) -> void:
-    var texture := get_viewport().get_texture()
-    if texture == null:
-        push_warning("Screenshot unavailable because the active display driver has no render target")
-        return
-    var image := texture.get_image()
-    if image == null or image.is_empty():
-        push_warning("Screenshot unavailable because the render target returned no pixels")
-        return
-    var result := image.save_png(path)
-    if result != OK:
-        push_warning("Could not save screenshot %s" % path)
+func _capture_pair(view: SubViewport, stem: String) -> bool:
+    for sd in [false, true]:
+        view.size = Vector2i(426, 240) if sd else Vector2i(1280, 720)
+        var image := await _pixels(view)
+        var path := capture_dir.path_join(stem + ("_sd.png" if sd else ".png"))
+        if image == null or image.save_png(path) != OK:
+            push_error("Could not save " + path)
+            get_tree().quit(1)
+            return false
+    return true
+
+func _pixels(view: SubViewport) -> Image:
+    await RenderingServer.frame_post_draw
+    var texture := view.get_texture()
+    if texture == null: return null
+    return texture.get_image()
+
+func _prepare_aerial(camera: Camera3D, view: SubViewport) -> void:
+    # Every visual (including the beacon and ground shadow) descends from its body.
+    for agent in agents:
+        agent.body.hide()
+    var b: Dictionary = layout.bounds
+    var span := Vector2(b.maxX - b.minX, b.maxZ - b.minZ)
+    view.size = Vector2i(span * 12)
+    camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+    camera.size = span.y
+    camera.far = b.ceiling + 30
+    camera.position = Vector3(b.minX + span.x / 2, b.ceiling + 20, b.minZ + span.y / 2)
+    camera.rotation = Vector3(-PI / 2, 0, 0)
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+    sun.directional_shadow_max_distance = 100.0
+    world_environment.environment.fog_enabled = false
+
+func _save_aerial(image: Image) -> bool:
+    var png := capture_dir.path_join("yard_aerial.png")
+    var webp := capture_dir.path_join("yard_aerial.webp")
+    # The minimal release template has no WebP module. cwebp is only needed for captures.
+    if image.save_png(png) != OK or OS.execute("cwebp", ["-quiet", "-q", "84", png, "-o", webp]) != 0:
+        push_error("Aerial export failed. Check the output directory and cwebp on PATH.")
+        return false
+    var file := FileAccess.open(capture_dir.path_join("yard_aerial.json"), FileAccess.WRITE)
+    if not file: return false
+    var b: Dictionary = layout.bounds
+    file.store_line(JSON.stringify({"minX": b.minX, "maxX": b.maxX, "minZ": b.minZ, "maxZ": b.maxZ}, "\t"))
+    return file.get_error() == OK
 
 func run_sanity_checks() -> Dictionary:
     var result := {"agents": agents.size(), "cars": 0, "robots": 0, "drones": 0, "physics_hz": Engine.physics_ticks_per_second, "passed": true}
