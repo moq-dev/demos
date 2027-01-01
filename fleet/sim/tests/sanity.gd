@@ -81,10 +81,41 @@ func _init() -> void:
     check(simulator.parked and not simulator.is_physics_processing(), "park did not stop physics")
     check_commands(simulator)
     await check_ipc(simulator)
+    check_visuals(simulator)
     check_camera_failure(simulator)
     if failures == 0:
         print("Fleet headless sanity passed: %s" % report)
     quit(mini(failures, 1))
+
+func check_visuals(sim: Node) -> void:
+    var colors := {}
+    for agent in sim.agents:
+        var color: String = sim.LIVERIES[agent.kind][agent.id.get_slice("-", 1).to_int() - 1]
+        check(not colors.has(color), "duplicate livery on " + agent.id)
+        colors[color] = true
+        check(agent.body.find_child("ID", true, false) != null, agent.id + " missing number")
+        var patch: Node = agent.body.find_child("contact", true, false)
+        check((patch != null) == (agent.kind != "drone"), "wrong contact patch on " + agent.id)
+        agent.beacon.show()
+        for camera in agent.camera.values():
+            check(camera.viewport.positional_shadow_atlas_size == 0, "unused shadow atlas")
+    var lamps := sim.find_children("*", "OmniLight3D", true, false)
+    check(lamps.size() == 4 and lamps.all(func(light): return not light.shadow_enabled), "yard fill lights")
+    check(not sim.world_environment.environment.volumetric_fog_enabled, "volumetric fog on")
+    var view := SubViewport.new()
+    sim.add_child(view)
+    var camera := Camera3D.new()
+    view.add_child(camera)
+    sim._prepare_aerial(camera, view)
+    for agent in sim.agents:
+        for mesh in agent.body.find_children("*", "GeometryInstance3D", true, false):
+            check(not mesh.is_visible_in_tree(), agent.id + " leaked into the map")
+    var b: Dictionary = sim.layout.bounds
+    for x in [b.minX, b.maxX]:
+        for z in [b.minZ, b.maxZ]:
+            var corner := Vector2(x - b.minX, z - b.minZ) * 12
+            var pixel := camera.unproject_position(Vector3(x, b.floor, z))
+            check(pixel.distance_to(corner) < 0.01, "world corner %s projected to %s" % [corner, pixel])
 
 ## Run each tick in a fresh physics frame so Godot updates its collision broad phase.
 ## The packaged sanity command uses --fixed-fps 30, independent of the host's load.
@@ -94,6 +125,7 @@ func check_patrol(sim: Node, blocked: bool) -> void:
         sim._control_agent({"agent": parked_car.id, "brake": 1})
     var previous := {}
     var passed := {}
+    var saw_braking := false
     var waited := {}
     var travelled := {}
     var velocities := {}
@@ -122,6 +154,8 @@ func check_patrol(sim: Node, blocked: bool) -> void:
             velocities[a.id] = velocity
             previous[a.id] = body.transform
             travelled[a.id] += velocity.length() * STEP
+            if a.kind == "car" and not a.teleop and a.rear.emission_energy_multiplier > 2:
+                saw_braking = true
             if a.patrol.waiting >= 3.0:
                 waited[a.id] = true
             if waited.has(a.id) and at.x > parked_car.home.x + 5 and absf(at.z - parked_car.home.z) < 0.75:
@@ -130,6 +164,7 @@ func check_patrol(sim: Node, blocked: bool) -> void:
         if not a.teleop:
             check(travelled[a.id] > 75, "%s failed to patrol (%f m)" % [a.id, travelled[a.id]])
     if blocked:
+        check(saw_braking, "no patrol brake lights behind the blocker")
         check(parked_car.body.position.is_equal_approx(parked_car.home), "the blocker moved")
         for id in ["car-02", "car-03", "car-04"]:
             check(passed.has(id), id + " did not wait, pass the pilot and rejoin")

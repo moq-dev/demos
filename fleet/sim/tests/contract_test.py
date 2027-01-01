@@ -26,7 +26,10 @@ def check_assets() -> None:
         assert COMMIT.search(evidence), f"{name} licence evidence is not pinned to a commit"
         assert author and license_ in COMPATIBLE, f"{name} has no compatible licence: {license_!r}"
         assert digest == f"`{asset['sha256']}`", f"{name} checksum differs"
-    loaded = set(re.findall(r'res://assets/([^"]+)', (ROOT / "fleet_simulator.gd").read_text()))
+    loaded = {
+        name for script in ROOT.glob("*.gd")
+        for name in re.findall(r"""res://assets/([^"']+)""", script.read_text())
+    }
     assert loaded == assets.keys(), f"the scene loads {sorted(loaded)}"
 
 def check_layout() -> None:
@@ -35,6 +38,13 @@ def check_layout() -> None:
     assert source.read_bytes() == (ROOT.parent / "web/src/yard_layout.json").read_bytes()
     yard = json.loads(source.read_text())
     bounds = yard["bounds"]
+    aerial = json.loads((ROOT / "yard_aerial.json").read_text())
+    assert aerial == {key: bounds[key] for key in ("minX", "maxX", "minZ", "maxZ")}
+    # cwebp's opaque lossy VP8 frame carries its little-endian dimensions at byte 26.
+    image = (ROOT / "yard_aerial.webp").read_bytes()
+    assert image[:4] == b"RIFF" and image[8:16] == b"WEBPVP8 " and image[23:26] == b"\x9d\x01\x2a"
+    assert int.from_bytes(image[26:28], "little") == 12 * (aerial["maxX"] - aerial["minX"])
+    assert int.from_bytes(image[28:30], "little") == 12 * (aerial["maxZ"] - aerial["minZ"])
     assert set(yard["agents"]) == {
         f"{kind}-{index:02}" for kind, count in (("car", 6), ("robot", 5), ("drone", 5))
         for index in range(1, count + 1)

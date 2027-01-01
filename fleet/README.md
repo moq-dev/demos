@@ -144,7 +144,9 @@ before increasing `FLEET_ENCODER_PAIRS` for production.
 `just fleet acceptance` runs the same stages everywhere: no viewers, then a ramp to every agent.
 Each watched agent demands its `sd` and `hd` cameras, so 16 agents demand 32. An agent watched
 at both sizes renders once at 1280×720 and the GPU scales the smaller picture, so 32 cameras are
-16 rendered views and 32 encoders. Measured 2026-12-29.
+16 rendered views and 32 encoders. The tables below were measured on 2026-12-29 before
+the chase cameras and yard overhaul. See [the yard comparison](https://github.com/moq-dev/demos/pull/173)
+for the newer AMD baseline.
 
 Triples are p50 / p95 / p99. *Encoded* is when the worker receives the H.264, and *subscriber* is
 when a client of the local relay does. Both start at the capture timestamp in Godot. CPU is
