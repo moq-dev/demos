@@ -663,6 +663,28 @@ test("previewing a LiDAR robot leaves the focused car drivable", async () => {
 	expect(find(".identity").textContent).toBe("car-1");
 });
 
+test("previewing another vehicle never lets a viewer drive an unseen LiDAR robot", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "robot-04");
+	const robot = {
+		...agent("robot-04"),
+		kind: "robot" as const,
+		cameras: [],
+		sensors: [{ id: "lidar", active: false }],
+	};
+	await publish(robot, agent("car-1"));
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".fleet-touch").hidden).toBe(true);
+	find('[data-agent="car-1"]').dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-1");
+	expect(find(".fleet-touch").hidden).toBe(true);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+});
+
 test("actions are offered only when they can act", async () => {
 	const { el, publish, find, press } = await fleet();
 	const enabled = () =>
@@ -1064,6 +1086,67 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	expect(wanted()).toEqual([false, false, false, false]);
 });
 
+test("dragging the LiDAR view orbits by pointer position, without movementX or movementY", async () => {
+	const { Cloud } = await import("./lidar.ts");
+	const scope = new Moq.Signals.Effect();
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	const drawn: Record<string, number> = {};
+	const gl = new Proxy(
+		{},
+		{
+			get: (_, name) => {
+				if (name === "isContextLost") return () => false;
+				if (name === "getUniformLocation") return (_program: unknown, uniform: string) => uniform;
+				if (name === "uniform1f") {
+					return (uniform: string, value: number) => {
+						drawn[uniform] = value;
+					};
+				}
+				return () => true;
+			},
+		},
+	);
+	Object.assign(canvas, { getContext: () => gl });
+	Object.defineProperty(input, "clientHeight", { value: 300 });
+	Object.assign(input, { setPointerCapture: () => {} });
+	const send = (type: string, pointerId: number, clientX: number, clientY: number, isPrimary = true) => {
+		const event = new PointerEvent(type, { button: 0, clientX, clientY, isPrimary, pointerId, pointerType: "touch" });
+		Object.defineProperties(event, { movementX: { value: undefined }, movementY: { value: undefined } });
+		input.dispatchEvent(event);
+	};
+	const cloud = new Cloud(scope, canvas, input, false, () => {});
+	cloud.push({
+		timestamp: 0n,
+		origin: [0, 0, 0],
+		min: [0, 0, 0],
+		max: [1, 1, 1],
+		yaw: 0,
+		count: 0,
+		vertices: new Uint8Array(),
+	} as unknown as Parameters<typeof cloud.push>[0]);
+	expect(drawn).toMatchObject({ orbit: 0, tilt: 0.45 });
+	// The first finger here is not the primary one while another holds a driving control.
+	send("pointerdown", 2, 100, 100, false);
+	send("pointermove", 2, 130, 110, false);
+	send("pointerdown", 3, 500, 500, false);
+	send("pointermove", 3, 900, 900, false);
+	send("pointerup", 3, 900, 900, false);
+	send("pointermove", 2, 150, 120, false);
+	expect(drawn.orbit).toBeCloseTo(0.5);
+	expect(drawn.tilt).toBeCloseTo(0.65);
+	for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+		send(end, 2, 150, 120, false);
+		send("pointermove", 2, 300, 300, false);
+		expect(drawn.orbit).toBeCloseTo(0.5);
+		send("pointerdown", 2, 10, 10, false);
+	}
+	send("pointermove", 2, 20, 10, false);
+	expect(drawn.orbit).toBeCloseTo(0.6);
+	expect(drawn.tilt).toBeCloseTo(0.65);
+	scope.close();
+});
+
 test("the LiDAR stage yields compact scrolling until focused, ignores zero height and retries lost WebGL", async () => {
 	const { Cloud } = await import("./lidar.ts");
 	const scope = new Moq.Signals.Effect();
@@ -1090,8 +1173,9 @@ test("the LiDAR stage yields compact scrolling until focused, ignores zero heigh
 	expect(wheel()).toBe(false);
 	height = 0;
 	expect(wheel()).toBe(true);
-	Object.assign(input, { hasPointerCapture: () => true });
-	input.dispatchEvent(new PointerEvent("pointermove", { movementX: 3, movementY: 0 }));
+	Object.assign(input, { setPointerCapture: () => {} });
+	input.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1 }));
+	input.dispatchEvent(new PointerEvent("pointermove", { clientX: 3, pointerId: 1 }));
 	canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
 	expect(message).toContain("Restoring");
 	canvas.dispatchEvent(new Event("webglcontextrestored"));

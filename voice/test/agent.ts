@@ -15,6 +15,8 @@ export interface Call {
 	messages: string[];
 	/** The caller's broadcast was withdrawn. */
 	gone: boolean;
+	/** The caller's RTVI reader reached a clean end of stream. */
+	ended: boolean;
 	error?: string;
 }
 
@@ -91,8 +93,10 @@ async function answer(origin: Net.Origin.Table, path: Net.Path.Valid, call: Call
 	});
 	rendition.config.set(config);
 	const reply = await present(broadcast.out.active);
-	const rtvi = reply.createTrack(Voice.RTVI_TRACK, { compression: "deflate" });
-	const timeline = reply.createTrack(Voice.TIMELINE_TRACK);
+	// The burst of reply audio must not preempt either control stream.
+	const priority = Hang.Catalog.PRIORITY.catalog;
+	const rtvi = reply.createTrack(Voice.RTVI_TRACK, { compression: "deflate", priority });
+	const timeline = reply.createTrack(Voice.TIMELINE_TRACK, { priority });
 	if (!rtvi || !timeline) throw new Error("duplicate reply tracks");
 	const transcript = new Json.Stream.Producer({ track: rtvi });
 	const records = new Json.Window.Producer<AgentRecord>({ track: timeline });
@@ -121,6 +125,7 @@ async function answer(origin: Net.Origin.Table, path: Net.Path.Valid, call: Call
 	});
 
 	for await (const { value } of messages) call.messages.push(value.type);
+	call.ended = true;
 	transcript.finish();
 	records.finish();
 	audio.finish();
@@ -139,7 +144,7 @@ for await (const entry of origin.announced(Net.Path.from("viewer/voice"))) {
 	const id = /^viewer\/voice\/([a-z0-9]{16})\.hang$/.exec(entry.prefix)?.[1];
 	if (!id) continue;
 	if (entry.kind === "present") {
-		const call: Call = { id, messages: [], gone: false };
+		const call: Call = { id, messages: [], gone: false, ended: false };
 		calls.push(call);
 		answer(origin, entry.prefix, call).catch((error) => {
 			call.error = String(error);

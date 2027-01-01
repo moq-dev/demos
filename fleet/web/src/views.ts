@@ -10,7 +10,7 @@ import { Hints } from "./hints.ts";
 import { icon } from "./icons.ts";
 import { layers } from "./layers.ts";
 import { displayedLease, measurement, pilotTag, update, video } from "./presence.ts";
-import { type AgentKind, leaseState } from "./schemas.ts";
+import { type AgentKind, type FleetAgent, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
 
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
@@ -76,15 +76,15 @@ export class PovView {
 			controller.setFocused(free.id);
 			controller.focusCanvas();
 		};
+		/** A camera-free vehicle is visible only through its own live scan, even while another is previewed. */
+		const unseen = (agent: FleetAgent, lidar?: string, ready?: string) =>
+			lidar === agent.id || !agent.cameras.length ? ready !== agent.id : video(agent) === "unavailable";
 		/** Nobody drives blind, or over another pilot, whatever they hold. */
 		const canDrive = () => {
 			const control = controller.control.peek();
 			const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
 			return Boolean(
-				control &&
-					!control.isSpectator() &&
-					agent &&
-					(controller.lidar.peek() === agent.id ? track.ready.peek() === agent.id : video(agent) !== "unavailable"),
+				control && !control.isSpectator() && agent && !unseen(agent, controller.lidar.peek(), track.ready.peek()),
 			);
 		};
 		const controls = create("div", { className: "fleet-actions" });
@@ -235,11 +235,7 @@ export class PovView {
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
 			if (touchHost.dataset.kind !== (agent?.kind ?? "none")) touchHost.dataset.kind = agent?.kind ?? "none";
-			const unavailable =
-				!agent ||
-				(inner.get(controller.lidar) === agent.id
-					? inner.get(track.ready) !== agent.id
-					: video(agent) === "unavailable");
+			const unavailable = !agent || unseen(agent, inner.get(controller.lidar), inner.get(track.ready));
 			touchHost.hidden = unavailable || control?.isSpectator() === true;
 			if (control !== touchControl || control?.isSpectator() || unavailable) {
 				touch.clear();

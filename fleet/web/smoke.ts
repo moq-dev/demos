@@ -71,8 +71,15 @@ export async function plays(page: Page): Promise<void> {
 	});
 }
 
-/** Exercise exclusive layer demand, then take over without a video track. */
-export async function sensors(page: Page, monitor: Page, shots?: string): Promise<void> {
+/**
+ * Exercise exclusive layer demand, then take over without a video track.
+ * On a `shared` relay other visitors can keep a sensor active, so only this viewer's displayed rate is checked.
+ */
+export async function sensors(
+	page: Page,
+	monitor: Page,
+	{ shots, shared = false }: { shots?: string; shared?: boolean } = {},
+): Promise<void> {
 	const width = page.viewportSize()?.width;
 	const capture = async (name: string) => {
 		if (!shots) return;
@@ -102,7 +109,11 @@ export async function sensors(page: Page, monitor: Page, shots?: string): Promis
 	await capture("lidar");
 	await expand();
 	await rgb.click();
-	await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
+	await page
+		.locator('[data-layer="lidar"] small')
+		.filter({ hasText: /^0 kbps$/ })
+		.waitFor({ state: "attached" });
+	if (!shared) await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
 	await plays(page);
 	const cloud = page.locator(".cloud");
 	const lose = () =>
@@ -325,7 +336,7 @@ export async function runLocalSmoke(): Promise<void> {
 				pilot.setDefaultTimeout(15000);
 				pilot.on("pageerror", (e) => console.error(e));
 				await pilot.goto(`${site}?url=${encodeURIComponent(relay)}`);
-				await sensors(pilot, monitor, process.env.FLEET_SHOTS);
+				await sensors(pilot, monitor, { shots: process.env.FLEET_SHOTS });
 			} finally {
 				await context.close();
 			}
