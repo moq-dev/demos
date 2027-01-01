@@ -26,9 +26,9 @@ Implementation guidance:
 
 ## Waiting
 
-- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule (held until [fleet-deploy-and-cutover-release.md](/quest/m2/fleet-deploy-and-cutover-release.md) publishes bumped `@moq/demo-fleet` `> 0.2.0` to npm). Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
+- moq-dev/moq.dev: [moq-dev/moq.dev#455](https://github.com/moq-dev/moq.dev/issues/455) is closed and `moq.dev` no longer mounts `@moq/demo-carla` from its `demos` submodule (`@moq/demo-fleet` `0.3.0` is on npm). Check: `gh issue view 455 --repo moq-dev/moq.dev` reports `CLOSED` and `moq.dev/package.json` has no `demos/carla/web` workspace entry.
 
 ## Related
 
-- [Release updated @moq/demo-fleet for the moq.dev cutover](/quest/m2/fleet-deploy-and-cutover-release.md) - publishes `@moq/demo-fleet` `0.3.0` to unblock `moq-dev/moq.dev#455`
+- [Update nixos to the LiDAR Fleet after the moq.dev cutover](/quest/m2/fleet-deploy-and-cutover-release.md) - also changes the live Fleet on `nixos`, so do not run both at once
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - sequenced after this quest so `gpu-bridge` cleanup needs no CARLA v1 compat framing
