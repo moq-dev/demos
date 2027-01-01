@@ -10,6 +10,7 @@ var waiting := 0.0
 var blocker: CharacterBody3D
 var passing: Array[Vector3] = []
 var yielding := false
+var wedged := false
 
 func _init(lane: Dictionary, height: float) -> void:
     var r: float = lane.radius
@@ -38,6 +39,7 @@ func reset() -> void:
     blocker = null
     passing.clear()
     yielding = false
+    wedged = false
 
 func _bay_pause(at: Vector3, delta: float) -> bool:
     if stop < 0:
@@ -80,6 +82,13 @@ func _detour(body: CharacterBody3D, forward: Vector3, car: bool) -> void:
             passing.assign([entry, exit])
             return
 
+func _in_corridor(start: Vector3, point: Vector3) -> bool:
+    for end in passing:
+        if Geometry3D.get_closest_point_to_segment(point, start, end).distance_to(point) < 2.35:
+            return true
+        start = end
+    return false
+
 ## Returns a world-space desired velocity. Steering and traction limits also apply during a pass.
 func desired(body: CharacterBody3D, kind: String, agents: Array[Dictionary], delta: float) -> Vector3:
     var car := kind == "car"
@@ -104,6 +113,10 @@ func desired(body: CharacterBody3D, kind: String, agents: Array[Dictionary], del
         var distance := offset.dot(forward)
         if distance <= 0 or distance >= nearest or absf(offset.y) > 1.5:
             continue
+        # During a pass the nose points across the neighbouring lane. Only yield to
+        # traffic in the remaining corridor, not a truck beyond the next turn.
+        if not passing.is_empty() and not _in_corridor(body.position, peer.position):
+            continue
         if (offset - forward * distance).length() < 2.35:
             obstacle = peer
             nearest = distance
@@ -112,20 +125,22 @@ func desired(body: CharacterBody3D, kind: String, agents: Array[Dictionary], del
             if ahead(body.position, offset.length()).distance_to(peer.position) < 1.5:
                 obstacle = peer
                 nearest = offset.length()
-    if passing.is_empty() and obstacle != blocker:
-        waiting = 0
-        blocker = obstacle
-    yielding = false
-    if obstacle:
-        speed *= smoothstep(gap, gap + 3.0, nearest)
-        yielding = speed < 0.25
-        if yielding and passing.is_empty() and obstacle.velocity.length() < 0.25:
-            waiting += delta
-            if waiting >= 3.25:
-                _detour(body, forward, car)
-                waiting = 0
-        else:
+    speed *= smoothstep(gap, gap + 3.0, nearest)
+    yielding = speed < 0.25
+    if yielding and obstacle and obstacle.velocity.length() < 0.25:
+        waiting += delta
+        if waiting >= 3.25:
+            # Replan even if a second pilot entered a previously clear passing lane.
+            passing.clear()
+            blocker = obstacle
+            _detour(body, forward, car)
+            wedged = passing.is_empty()
             waiting = 0
+        # When neither side fits, let the no-progress timer recover a genuine wedge.
+        yielding = not wedged
+    else:
+        waiting = 0
+        wedged = false
     if _bay_pause(body.position, delta):
         yielding = true
         return Vector3.ZERO

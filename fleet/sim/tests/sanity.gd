@@ -46,6 +46,8 @@ func _init() -> void:
     await check_patrol(simulator, true)
     await reset_world(simulator)
     await check_bends(simulator)
+    await check_blocked_pass(simulator)
+    await check_wall_steering(simulator)
     await check_flight_limits(simulator)
     await check_driving(simulator)
     await check_impacts(simulator)
@@ -194,6 +196,59 @@ func check_bends(sim: Node) -> void:
             check(passed, "%s could not pass a pilot parked at %s" % [tail.id, at])
     await reset_world(sim)
 
+func check_blocked_pass(sim: Node) -> void:
+    # Bollards force the outer truck inward. A second pilot is stopped on the adjacent lane.
+    var lead: Dictionary = sim._find_agent("car-03")
+    var side: Dictionary = sim._find_agent("car-06")
+    var tail: Dictionary = sim._find_agent("car-04")
+    lead.body.position = Vector3(0, 0.55, 14)
+    side.body.position = Vector3(0, 0.55, 8)
+    tail.body.position = Vector3(14, 0.55, 14)
+    sim._control_agent({"agent": lead.id})
+    sim._control_agent({"agent": side.id})
+    var passed := false
+    for tick in 750:
+        await physics_frame
+        sim._step_agent(tail, STEP)
+        if not sim._clear(tail, tail.body.transform) or tail.respawns:
+            break
+        if tail.body.position.x < -8:
+            passed = true
+            break
+    check(passed, "stopped inner pilot stranded passing truck at %s" % tail.body.position)
+    await reset_world(sim)
+    # Nose-to-nose after handback: if neither side has clearance, recover a genuine wedge.
+    lead.body.position = Vector3(-1.2, 0.55, 14)
+    lead.body.rotation.y = -PI / 2
+    tail.body.position = Vector3(1.2, 0.55, 14)
+    for tick in 450:
+        await physics_frame
+        sim._step_agent(tail, STEP)
+        sim._step_agent(lead, STEP)
+        if lead.respawns or tail.respawns or tail.body.position.x < -5:
+            break
+    check(lead.body.position.distance_to(tail.body.position) > 4, "head-on wedge did not clear")
+    await reset_world(sim)
+
+func check_wall_steering(sim: Node) -> void:
+    var car: Dictionary = sim._find_agent("car-01")
+    var body: CharacterBody3D = car.body
+    body.position = Vector3(41.29, 0.55, 14)
+    body.rotation.y = -0.01
+    car.speed = 5.5
+    sim._control_agent({"agent": car.id, "throttle": 1})
+    for tick in 70:
+        await physics_frame
+        sim._step_agent(car, STEP)
+    check(body.position.x > 41.2, "missed shallow contact")
+    sim._control_agent({"agent": car.id, "throttle": 1, "steer": 1})
+    for tick in 30:
+        await physics_frame
+        sim._step_agent(car, STEP)
+        check(sim._clear(car, body.transform), "steering swung the tail through the wall")
+    check(body.position.x < 40.5, "could not steer off wall at speed: %s" % body.position)
+    await reset_world(sim)
+
 func check_flight_limits(sim: Node) -> void:
     var a: Dictionary = sim._find_agent("drone-01")
     for direction in [-1, 1]:
@@ -210,6 +265,9 @@ func check_flight_limits(sim: Node) -> void:
         await physics_frame
         sim._step_agent(a, STEP)
         check(sim._clear(a, a.body.transform) and a.body.position.y < 8.5, "drone penetrated roof")
+    sim._sync_cameras()
+    var camera: Camera3D = a.camera.hd.camera
+    check(camera.position.distance_to(a.body.position) > 3 and camera.position.y < 8.5, "camera collapsed under roof")
     await reset_world(sim)
 
 func check_impacts(sim: Node) -> void:

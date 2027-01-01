@@ -136,7 +136,13 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	const home = await now(monitor, id);
 	assert.equal(home.lease.driver_id, taken.lease.driver_id, `${id} lost its pilot on respawn`);
 	const [x, , z] = yard.agents[id].home;
-	assert(Math.hypot(home.pose.x - x, home.pose.z - z) < 0.5, `${id} respawned at ${JSON.stringify(home.pose)}`);
+	// Only car-01 shares its lane. When a truck crosses home, the first clear
+	// candidates are three metres either way along this straight.
+	const offsets = id === "car-01" ? [0, -3, 3] : [0];
+	assert(
+		offsets.some((dx) => Math.hypot(home.pose.x - x - dx, home.pose.z - z) < 0.5),
+		`${id} respawned at ${JSON.stringify(home.pose)}`,
+	);
 
 	await button(pilot, "Release").click();
 	await until(monitor, id, "went back to its patrol", patrolling);

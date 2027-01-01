@@ -689,6 +689,12 @@ func _sync_cameras() -> void:
         # Snap inward before a cut, then ease out. Lift the boom over the roof when backed up.
         var ray := PhysicsRayQueryParameters3D.create(pivot, pivot + arm, 1, [body.get_rid()])
         var hit := space.intersect_ray(ray)
+        # Under an overhang, first flatten the arm so a low ceiling cannot push the
+        # eye inside the rotor disk. Still check the new line against walls and peers.
+        if drone and not hit.is_empty() and hit.normal.y < -0.5:
+            arm.y = hit.position.y - pivot.y - 0.22
+            ray.to = pivot + arm
+            hit = space.intersect_ray(ray)
         if not hit.is_empty():
             var safe := maxf(0, pivot.distance_to(hit.position) - 0.22)
             arm = arm.limit_length(safe)
@@ -761,10 +767,21 @@ func _step_agent(agent: Dictionary, delta: float) -> void:
     # move_and_slide sweeps translations only. Test rotations first to keep corners out of walls.
     var pose := body.transform
     pose.basis = pose.basis.rotated(Vector3.UP, agent.yaw_rate * delta)
-    if drone or is_zero_approx(agent.yaw_rate) or _clear(agent, pose):
-        body.transform = pose
-    else:
-        agent.yaw_rate = 0.0
+    if not drone and not is_zero_approx(agent.yaw_rate) and not _clear(agent, pose):
+        # At grazing contact, a full tick swings the rear corner through the wall.
+        # Keep as much of the turn as fits, so the next translation opens clearance.
+        var low := 0.0
+        var high := 1.0
+        for iteration in 8:
+            var fraction := (low + high) / 2
+            pose.basis = body.basis.rotated(Vector3.UP, agent.yaw_rate * delta * fraction)
+            if _clear(agent, pose):
+                low = fraction
+            else:
+                high = fraction
+        agent.yaw_rate *= low
+        pose.basis = body.basis.rotated(Vector3.UP, agent.yaw_rate * delta)
+    body.transform = pose
     if drone:
         body.velocity = previous.move_toward(drive, (4.0 if drive.is_zero_approx() else 5.0) * delta)
         body.velocity.y = clampf(body.velocity.y, (1.5 - body.position.y) / delta, (layout.bounds.ceiling - body.position.y) / delta)
@@ -785,7 +802,7 @@ func _step_agent(agent: Dictionary, delta: float) -> void:
             agent.speed = body.velocity.dot(-body.basis.z)
             body.velocity = -body.basis.z * agent.speed
 
-    # Jolt's cylinder sweep can end millimetres inside a thin face. Discard that
+    # A cylinder sweep can end millimetres inside a thin face. Discard that
     # translation rather than relying on next tick's depenetration (visible jitter).
     if body.get_slide_collision_count() and not _clear(agent, body.transform):
         body.position = start
