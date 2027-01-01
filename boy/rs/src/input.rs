@@ -4,9 +4,10 @@
 //! with a "command" track containing JSON button states and reset requests. The
 //! command track is read through [`moq_json`], so snapshots and merge-patch
 //! deltas are reconstructed into a full command before dispatch. This module
-//! discovers viewer broadcasts and relays their commands to the emulator thread
-//! via an mpsc channel.
+//! coalesces updates between frames, with no queue for a parked emulator.
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use moq_demos_common::{Departure, Viewer as Publisher, ViewerFollower, ViewerHandler};
@@ -67,94 +68,105 @@ enum RawCommand {
 /// A viewer's broadcast path under the game's viewer prefix, which keys its buttons and latency.
 pub type ViewerId = String;
 
-/// A command with viewer identity attached.
+const MAX_COMMAND: usize = 1024;
+const MAX_ID: usize = 64;
+
 #[derive(Debug)]
-pub enum Command {
-	/// Full button state for a viewer.
-	Buttons {
-		viewer: ViewerId,
-		/// The controller they are held on, not yet checked against those plugged in.
-		controller: u8,
-		buttons: Vec<Button>,
-		/// Ordered media timestamps at each pipeline stage.
-		timestamps: Vec<TimestampEntry>,
-	},
-	/// A viewer wants the game reset.
-	Reset { viewer: ViewerId },
-	/// A viewer stopped publishing, went offline, or its command track failed.
-	Left { viewer: ViewerId },
+pub struct Buttons {
+	pub controller: u8,
+	pub buttons: Vec<Button>,
+	pub timestamps: Vec<TimestampEntry>,
 }
 
-/// Read the commands of every viewer broadcast announced in `viewers`.
-pub async fn handle_viewers(
-	viewers: &moq_net::origin::Consumer,
-	cmd_tx: &tokio::sync::mpsc::Sender<Command>,
-) -> anyhow::Result<()> {
-	ViewerFollower::default().run(viewers, Commands(cmd_tx.clone())).await
+/// One frame's changes for one path. A takeover releases the old publisher
+/// before applying any input from the new one, even in the same frame.
+#[derive(Debug, Default)]
+pub struct Change {
+	pub left: bool,
+	pub buttons: Option<Buttons>,
+	pub reset: bool,
 }
 
-#[derive(Clone)]
-struct Commands(tokio::sync::mpsc::Sender<Command>);
+pub type Batch = BTreeMap<ViewerId, Change>;
 
-impl ViewerHandler for Commands {
+/// None while parked. The lock only guards a map swap or one viewer edit,
+/// never an await, JSON decoding, encoding or a tick of the console.
+#[derive(Clone, Default)]
+pub struct Inputs(Arc<Mutex<Option<Batch>>>);
+
+impl Inputs {
+	pub fn resume(&self) {
+		*self.0.lock().unwrap() = Some(Batch::new());
+	}
+
+	pub fn park(&self) {
+		let _discard = self.0.lock().unwrap().take();
+	}
+
+	pub fn take(&self) -> Batch {
+		self.0.lock().unwrap().as_mut().map(std::mem::take).unwrap_or_default()
+	}
+
+	fn record(&self, viewer: &Publisher, command: RawCommand) {
+		let Some(batch) = &mut *self.0.lock().unwrap() else {
+			return;
+		};
+		let change = batch.entry(viewer.id.clone()).or_default();
+		match command {
+			RawCommand::Buttons {
+				controller,
+				buttons,
+				timestamps,
+			} => {
+				change.buttons = Some(Buttons {
+					controller,
+					buttons,
+					timestamps: stages(timestamps),
+				});
+			}
+			RawCommand::Reset {} => change.reset = true,
+		}
+	}
+
+	pub async fn follow(&self, viewers: &moq_net::origin::Consumer) -> anyhow::Result<()> {
+		ViewerFollower::default().run(viewers, self.clone()).await
+	}
+}
+
+impl ViewerHandler for Inputs {
+	fn accepts(&self, path: &moq_net::Path) -> bool {
+		let id = path.as_str();
+		(1..=MAX_ID).contains(&id.len()) && !id.contains(['/', '\\'])
+	}
+
 	async fn left(&self, viewer: Publisher, _: Departure) {
-		let _ = self.0.send(Command::Left { viewer: viewer.id }).await;
+		if let Some(batch) = &mut *self.0.lock().unwrap() {
+			batch.insert(
+				viewer.id,
+				Change {
+					left: true,
+					..Default::default()
+				},
+			);
+		}
 	}
 
 	async fn read(&self, viewer: &Publisher, broadcast: moq_net::broadcast::Consumer) -> anyhow::Result<()> {
-		read_commands(&viewer.id, broadcast, &self.0).await
-	}
-}
-
-/// Forward the newest command of one viewer broadcast until its track ends or fails.
-///
-/// A command that decodes as JSON but isn't one the emulator knows is skipped, so a newer viewer
-/// can add commands. A frame that isn't JSON, or a merge patch that doesn't apply, skips the rest
-/// of its group: [`moq_json`] resyncs at that viewer's next snapshot, and it hurts only that viewer.
-async fn read_commands(
-	viewer: &str,
-	broadcast: moq_net::broadcast::Consumer,
-	cmd_tx: &tokio::sync::mpsc::Sender<Command>,
-) -> anyhow::Result<()> {
-	// The consumer subscribes at a zero delay budget and skips a lost group, so a command still in
-	// flight never holds up a newer one: each restates the viewer's whole button state.
-	let mut commands = moq_json::snapshot::Consumer::<serde_json::Value>::new(
-		broadcast.track("command")?,
-		moq_json::snapshot::consumer::Config::default(),
-	);
-
-	while let Some(command) = commands.latest().await? {
-		let command = match serde_json::from_value::<RawCommand>(command.value) {
-			Ok(command) => command,
-			Err(err) => {
-				tracing::warn!(%viewer, %err, "unknown command");
-				continue;
+		// Limit both individual frames and the reconstructed merge-patch document.
+		let mut config = moq_json::snapshot::consumer::Config::default();
+		config.max_size = Some(MAX_COMMAND);
+		let mut commands = moq_json::snapshot::Consumer::<serde_json::Value>::new(broadcast.track("command")?, config);
+		while let Some(command) = commands.latest().await? {
+			// Unknown commands are forward compatible. Bad frames skip their
+			// group and resynchronize at this viewer's next snapshot.
+			if let Ok(command) = serde_json::from_value(command.value) {
+				self.record(viewer, command);
 			}
-		};
-
-		let command = match command {
-			RawCommand::Buttons {
-				buttons,
-				controller,
-				timestamps,
-			} => Command::Buttons {
-				viewer: viewer.to_string(),
-				controller,
-				buttons,
-				timestamps: stages(timestamps),
-			},
-			RawCommand::Reset {} => {
-				tracing::info!(%viewer, "reset");
-				Command::Reset {
-					viewer: viewer.to_string(),
-				}
-			}
-		};
-		if cmd_tx.send(command).await.is_err() {
-			break;
+			// Give the follower a cancellation point even on a continuously ready track.
+			tokio::task::yield_now().await;
 		}
+		Ok(())
 	}
-	Ok(())
 }
 
 #[cfg(test)]
@@ -165,12 +177,14 @@ mod tests {
 	use super::*;
 
 	/// An origin whose viewer broadcasts the handler reads, as the emulator scopes it.
-	fn setup() -> (moq_net::origin::Producer, tokio::sync::mpsc::Receiver<Command>) {
+	fn setup() -> (moq_net::origin::Producer, Inputs) {
 		let (origin, driver) = moq_net::origin::Producer::new(moq_net::origin::Config::default());
 		tokio::spawn(moq_net::clock::run(driver));
-		let (tx, rx) = tokio::sync::mpsc::channel(16);
+		let rx = Inputs::default();
+		rx.resume();
+		let tx = rx.clone();
 		let consumer = origin.consume();
-		tokio::spawn(async move { handle_viewers(&consumer, &tx).await });
+		tokio::spawn(async move { tx.follow(&consumer).await });
 		(origin, rx)
 	}
 
@@ -210,18 +224,24 @@ mod tests {
 		}
 	}
 
-	async fn recv(rx: &mut tokio::sync::mpsc::Receiver<Command>) -> Command {
-		kio::clock::timeout(Duration::from_secs(5), rx.recv())
-			.await
-			.expect("recv timeout")
-			.expect("handler ended")
+	async fn recv(rx: &Inputs) -> (String, Change) {
+		kio::clock::timeout(Duration::from_secs(5), async {
+			loop {
+				if let Some(item) = rx.take().pop_first() {
+					return item;
+				}
+				kio::clock::sleep(Duration::from_millis(1)).await;
+			}
+		})
+		.await
+		.expect("recv timeout")
 	}
 
 	/// A viewer is untrusted: an unknown command, or a timestamp of an unknown stage or one no Duration
 	/// can hold, is dropped without ending that viewer's commands.
 	#[tokio::test(start_paused = true)]
 	async fn unknown_commands_are_skipped() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut viewer = Viewer::new(&origin, "alice");
 
 		// Read one at a time, so each is decoded rather than superseded by the next.
@@ -233,12 +253,12 @@ mod tests {
 			r#"{"type":"buttons","buttons":["a"],"timestamps":[{"label":"rendered","ts":3000},{"label":"evil","ts":1},{"label":"received","ts":-5},{"label":"decoded","ts":1500},{"label":"decoded","ts":9}]}"#,
 		);
 
-		let Command::Buttons {
-			viewer: from,
+		let (from, change) = recv(&rx).await;
+		let Some(Buttons {
 			controller,
 			buttons,
 			timestamps,
-		} = recv(&mut rx).await
+		}) = change.buttons
 		else {
 			panic!("the viewer's commands ended at an unknown command");
 		};
@@ -260,7 +280,7 @@ mod tests {
 	/// A command names its controller, and dropping the field returns the viewer to the first.
 	#[tokio::test(start_paused = true)]
 	async fn commands_name_their_controller() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut viewer = Viewer::new(&origin, "alice");
 		kio::clock::sleep(Duration::from_millis(100)).await;
 
@@ -270,16 +290,15 @@ mod tests {
 			(r#"{"type":"buttons","buttons":["a"]}"#, 0),
 		] {
 			viewer.send(command);
-			let Command::Buttons { controller, .. } = recv(&mut rx).await else {
+			let Some(Buttons { controller, .. }) = recv(&rx).await.1.buttons else {
 				panic!("not a button command");
 			};
 			assert_eq!(controller, expected);
 		}
 
 		viewer.send(r#"{"type":"reset"}"#);
-		let Command::Reset { viewer } = recv(&mut rx).await else {
-			panic!("not a reset");
-		};
+		let (viewer, change) = recv(&rx).await;
+		assert!(change.reset);
 		assert_eq!(viewer, "alice");
 	}
 
@@ -298,7 +317,7 @@ mod tests {
 	/// A frame that isn't JSON skips only its group: the viewer stays, and its next snapshot applies.
 	#[tokio::test(start_paused = true)]
 	async fn an_undecodable_frame_skips_only_its_group() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut viewer = Viewer::new(&origin, "mallory");
 		kio::clock::sleep(Duration::from_millis(100)).await;
 
@@ -315,10 +334,8 @@ mod tests {
 
 		viewer.at = 1;
 		viewer.send(r#"{"type":"buttons","buttons":["b"]}"#);
-		let Command::Buttons {
-			viewer: from, buttons, ..
-		} = recv(&mut rx).await
-		else {
+		let (from, change) = recv(&rx).await;
+		let Some(Buttons { buttons, .. }) = change.buttons else {
 			panic!("the undecodable frame ended the viewer");
 		};
 		assert_eq!(from, "mallory");
@@ -329,7 +346,7 @@ mod tests {
 	/// state reaches the emulator.
 	#[tokio::test(start_paused = true)]
 	async fn a_superseded_command_is_skipped() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut viewer = Viewer::new(&origin, "alice");
 		kio::clock::sleep(Duration::from_millis(100)).await;
 
@@ -345,10 +362,8 @@ mod tests {
 		viewer.at = 1;
 		viewer.send(r#"{"type":"buttons","buttons":["a"]}"#);
 
-		let Command::Buttons {
-			viewer: from, buttons, ..
-		} = recv(&mut rx).await
-		else {
+		let (from, change) = recv(&rx).await;
+		let Some(Buttons { buttons, .. }) = change.buttons else {
 			panic!("the superseded command ended the viewer");
 		};
 		assert_eq!(from, "alice");
@@ -357,13 +372,13 @@ mod tests {
 
 	#[tokio::test(start_paused = true)]
 	async fn a_seventeenth_player_also_controls_the_game() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut players = Vec::new();
 		for index in 0..17 {
 			let id = format!("player{index}");
 			let mut player = Viewer::new(&origin, &id);
 			player.send(r#"{"type":"reset"}"#);
-			assert!(matches!(recv(&mut rx).await, Command::Reset { viewer } if viewer == id));
+			assert!(matches!(recv(&rx).await, (viewer, change) if viewer == id && change.reset));
 			players.push(player);
 		}
 	}
@@ -371,50 +386,46 @@ mod tests {
 	/// Each broadcast is its own viewer, and withdrawing one leaves only that one.
 	#[tokio::test(start_paused = true)]
 	async fn each_broadcast_is_a_viewer_until_it_leaves() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut alice = Viewer::new(&origin, "alice");
 		let mut bob = Viewer::new(&origin, "bob");
 		kio::clock::sleep(Duration::from_millis(100)).await;
 
 		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
-		let Command::Buttons { viewer, .. } = recv(&mut rx).await else {
-			panic!("alice's command did not arrive");
-		};
+		let (viewer, change) = recv(&rx).await;
+		assert!(change.buttons.is_some());
 		assert_eq!(viewer, "alice");
 		bob.send(r#"{"type":"buttons","buttons":["b"]}"#);
-		let Command::Buttons { viewer, .. } = recv(&mut rx).await else {
-			panic!("bob's command did not arrive");
-		};
+		let (viewer, change) = recv(&rx).await;
+		assert!(change.buttons.is_some());
 		assert_eq!(viewer, "bob");
 
 		alice.route.withdraw();
-		let Command::Left { viewer } = recv(&mut rx).await else {
-			panic!("the withdrawn viewer did not leave");
-		};
+		let (viewer, change) = recv(&rx).await;
+		assert!(change.left);
 		assert_eq!(viewer, "alice");
 
 		bob.send(r#"{"type":"reset"}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Reset { .. }));
+		assert!(recv(&rx).await.1.reset);
 	}
 
 	/// A restarted viewer whose new broadcast takes over the path while the old one is still live
 	/// releases the old one's buttons, even if the new one never restates them.
 	#[tokio::test(start_paused = true)]
 	async fn a_replaced_broadcast_releases_its_buttons() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 		let mut old = Viewer::new(&origin, "alice");
 		kio::clock::sleep(Duration::from_millis(100)).await;
 		old.send(r#"{"type":"buttons","buttons":["a"]}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Buttons { .. }));
+		assert!(recv(&rx).await.1.buttons.is_some());
 
 		let mut new = Viewer::new(&origin, "alice");
-		let Command::Left { viewer } = recv(&mut rx).await else {
-			panic!("the replaced broadcast kept its buttons");
-		};
+		let (viewer, change) = recv(&rx).await;
+		assert!(change.left);
 		assert_eq!(viewer, "alice");
 
 		new.send(r#"{"type":"reset"}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Reset { .. }));
+		assert!(recv(&rx).await.1.reset);
 		drop(old);
 	}
 
@@ -422,7 +433,7 @@ mod tests {
 	/// publisher takes the path over, so only the follower can pick it up.
 	#[tokio::test(start_paused = true)]
 	async fn a_refused_viewer_is_read_once_a_publisher_takes_over() {
-		let (origin, mut rx) = setup();
+		let (origin, rx) = setup();
 
 		let claim = origin.claim("alice", moq_net::origin::RouteOptions::default()).unwrap();
 		kio::clock::timeout(Duration::from_secs(1), claim.requested())
@@ -435,6 +446,121 @@ mod tests {
 		let mut viewer = Viewer::new(&origin, "alice");
 		kio::clock::sleep(Duration::from_secs(1)).await;
 		viewer.send(r#"{"type":"reset"}"#);
-		assert!(matches!(recv(&mut rx).await, Command::Reset { .. }));
+		assert!(recv(&rx).await.1.reset);
+	}
+
+	#[test]
+	fn viewer_ids_are_bounded_segments() {
+		let inputs = Inputs::default();
+		for (id, allowed) in [
+			("", false),
+			("one/two", false),
+			(&"x".repeat(MAX_ID), true),
+			(&"x".repeat(MAX_ID + 1), false),
+		] {
+			assert_eq!(inputs.accepts(&moq_net::Path::new(id).unwrap()), allowed);
+		}
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn web_snapshots_and_deltas_match_the_command_decoder() {
+		let wire: serde_json::Value = serde_json::from_str(include_str!("../../wire.json")).unwrap();
+		let (origin, inputs) = setup();
+		let mut viewer = Viewer::new(&origin, "alice");
+		for (key, controller) in [("multi", 1), ("single", 0)] {
+			viewer.send(&wire["commands"][key].to_string());
+			let buttons = recv(&inputs).await.1.buttons.unwrap();
+			assert_eq!(buttons.buttons, [Button::A]);
+			assert_eq!(buttons.controller, controller);
+		}
+		viewer.send(&wire["commands"]["reset"].to_string());
+		assert!(recv(&inputs).await.1.reset);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn oversized_reset_is_skipped_until_a_new_snapshot() {
+		let (origin, inputs) = setup();
+		let mut viewer = Viewer::new(&origin, "alice");
+		let payload = serde_json::json!({"type":"reset","padding":"x".repeat(MAX_COMMAND)});
+		viewer
+			.track
+			.append_group(Frame::new(
+				moq_net::Timestamp::from_millis(1).unwrap(),
+				payload.to_string().into_bytes(),
+			))
+			.unwrap()
+			.finish()
+			.unwrap();
+		kio::clock::sleep(Duration::from_millis(100)).await;
+		assert!(inputs.take().is_empty());
+		viewer.at = 1;
+		viewer.send(r#"{"type":"buttons"}"#);
+		assert!(recv(&inputs).await.1.buttons.is_some());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn parking_drops_pending_and_incoming_commands_without_blocking_departures() {
+		let inputs = Inputs::default();
+		let viewer = Publisher {
+			id: "alice".into(),
+			identity: moq_net::Identity::random(),
+		};
+		inputs.resume();
+		for _ in 0..1000 {
+			inputs.record(&viewer, RawCommand::Reset {});
+		}
+		assert_eq!(inputs.take().len(), 1);
+		inputs.record(&viewer, RawCommand::Reset {});
+		inputs.left(viewer.clone(), Departure::Replaced).await;
+		let change = inputs.take().pop_first().unwrap().1;
+		assert!(change.left && !change.reset);
+		inputs.record(&viewer, RawCommand::Reset {});
+		inputs.park();
+		for _ in 0..1000 {
+			inputs.record(&viewer, RawCommand::Reset {});
+			inputs.left(viewer.clone(), Departure::Disconnected).await;
+		}
+		inputs.record(&viewer, RawCommand::Reset {});
+		inputs.resume();
+		assert!(inputs.take().is_empty());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn extra_routes_cannot_outvote_an_active_player() {
+		use crate::emulator::{Emulator, ResetVotes};
+		use crate::status::Status;
+		let (origin, inputs) = setup();
+		let mut emu = Emulator::for_test(2);
+		let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
+		let mut apply = |(id, change)| {
+			emu.apply(
+				Batch::from([(id, change)]),
+				kio::clock::now(),
+				Duration::ZERO,
+				Duration::ZERO,
+				&mut status,
+			)
+			.unwrap()
+		};
+		let mut alice = Viewer::new(&origin, "alice");
+		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
+		assert!(!apply(recv(&inputs).await));
+		let mut bob = Viewer::new(&origin, "bob");
+		bob.send(r#"{"type":"buttons","controller":1}"#);
+		assert!(!apply(recv(&inputs).await));
+
+		// One producer can mint as many distinct stream identities as it wants.
+		let mut aliases = Vec::new();
+		for index in 0..17 {
+			let mut alias = Viewer::new(&origin, &format!("alias{index}"));
+			alias.send(r#"{"type":"buttons"}"#);
+			assert!(!apply(recv(&inputs).await));
+			alias.send(r#"{"type":"reset"}"#);
+			assert!(!apply(recv(&inputs).await));
+			aliases.push(alias);
+		}
+		bob.send(r#"{"type":"reset"}"#);
+		assert!(!apply(recv(&inputs).await));
+		assert_eq!(status.reset, Some(ResetVotes { votes: 18, needed: 19 }));
 	}
 }
