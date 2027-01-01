@@ -276,6 +276,7 @@ mod tests {
 		Scene::parse(&scene, &catalog)?;
 		for (path, value) in [
 			("/targetHz", json!(0)),
+			("/bounds", json!([[0, 0, 0], [1, 1, 1]])),
 			("/bounds/min/0", json!(10)),
 			("/cameraPolicy/allowFreeCam", json!(0)),
 			("/cameraPolicy/freeCamBounds/max", json!([])),

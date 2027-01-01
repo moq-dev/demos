@@ -73,6 +73,11 @@ pub struct Action {
 
 impl Control {
 	pub fn parse(&self, value: Value, previous: &mut u64) -> Option<Action> {
+		// Serde also accepts positional arrays for structs. The wire requires
+		// a named stamp, even when the array happens to have the right length.
+		if !value["timestamps"][0].is_object() {
+			return None;
+		}
 		let Input {
 			sequence,
 			timestamps,
@@ -118,6 +123,7 @@ impl Control {
 
 impl Bounds {
 	pub fn parse(value: &Value) -> Result<Self> {
+		ensure!(value.is_object(), "expected bounds object");
 		let bounds: Self = Self::deserialize(value)?;
 		ensure!((0..3).all(|i| bounds.min[i] <= bounds.max[i]), "invalid bounds");
 		Ok(bounds)

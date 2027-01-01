@@ -59,6 +59,7 @@ export const pinned: LeaseCase[] = [
 				valid.replace('"sequence":1', '"sequence":2,"sequence":1'),
 				valid.replace('"ts":1', '"ts":0,"\\u0074s":1'),
 				valid.replace('"sent"', '"received"'),
+				raw({ ...stop, timestamps: [["sent", 1]] }, 1),
 				valid.replace('"ts":1', '"ts":0.5'),
 				valid.replace('"linear":1', '"linear":1e400'),
 				valid.padEnd(1025),
