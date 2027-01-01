@@ -47,6 +47,23 @@ fn both_halves_of_the_lease_key_must_match() {
 }
 
 #[test]
+fn a_takeover_at_the_watchdog_deadline_leaves_nothing_to_the_old_pilot() {
+	let (old, new) = (pilot("alice", "a"), pilot("bob", "b"));
+	let mut lease = ExclusiveLease::default();
+	assert!(lease.accept(&old, Motion(1), at(0)).applied);
+	let taken = lease.accept(&new, Motion(2), at(1000));
+	assert!(taken.expired && taken.applied);
+	assert_eq!(lease.pilot(), Some(&new));
+	for command in [Motion(3), Estop] {
+		assert_eq!(lease.accept(&old, command, at(1100)), REFUSED);
+	}
+	assert!(!lease.left(&old, Departure::Disconnected));
+	assert_eq!(lease.pilot(), Some(&new));
+	assert!(lease.left(&new, Departure::Disconnected));
+	assert_eq!(lease.pilot(), None);
+}
+
+#[test]
 fn stop_is_latched_until_reset_respawn_or_release() {
 	let owner = pilot("alice", "owner");
 	let mut lease = ExclusiveLease::default();

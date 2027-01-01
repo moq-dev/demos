@@ -7,7 +7,7 @@ Once `stage/` exits its `m3` local-R&D hold (or when Wave 2 Rust retirement reac
 ## Plan
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` Rattle/`snek` rewrite review):
-- ✅ Hold this quest on `m3`'s local-R&D scene decision (rather than running immediately after `bootstrap-snek-workspace.md`) so agents do not invest in porting 2,564 LOC of on-hold Stage code if `stage/` retires before a local-GPU scene is chosen (rejected: starting the Stage rewrite while `quest/m3/README.md` defers Stage work).
+- ✅ Hold this quest on `m3`'s local-R&D scene decision (rather than running immediately after the snek bootstrap) so agents do not invest in porting 2,564 LOC of on-hold Stage code if `stage/` retires before a local-GPU scene is chosen (rejected: starting the Stage rewrite while `quest/m3/README.md` defers Stage work).
 
 Implementation guidance:
 - **Native Rattle `rattle/stage_core` (`rattle/stage_core/`, depending on `rattle/demos_lease`):**

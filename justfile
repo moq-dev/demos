@@ -119,10 +119,10 @@ ci mode="offline":
 
 # Auto-fix formatting and lint issues.
 fix:
-    snek fmt rattle
     bunx biome check --write .
     cargo fmt
     cd shared/gpu-bridge && cargo fmt
+    snek fmt rattle
 
 # Build all web apps and components.
 build: _check-js-deps
