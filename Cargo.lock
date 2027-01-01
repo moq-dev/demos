@@ -2019,24 +2019,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moq-pointcloud"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "kio",
- "moq-demos-common",
- "moq-json",
- "moq-net",
- "moq-tokio",
- "proptest",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "usage-rs",
-]
-
-[[package]]
 name = "moq-stage-godot"
 version = "0.1.0"
 dependencies = [

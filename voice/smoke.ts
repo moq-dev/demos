@@ -155,9 +155,18 @@ await smoke(async (t) => {
 			const value = document.querySelector("moq-voice")?.shadowRoot?.querySelector(".buffer-lead__value");
 			return Number.parseFloat(value?.textContent ?? "") === 0;
 		});
-		await agent.waitForFunction((index) => window.voiceCalls[index].gone, index);
-		const { error, messages } = (await calls())[index];
+		// Withdrawal and the final group travel on different streams. Observe both outcomes.
+		await agent.waitForFunction(
+			(index) => {
+				const call = window.voiceCalls[index];
+				return call.gone && (call.ended || call.error !== undefined);
+			},
+			index,
+			{ timeout: 5_000 },
+		);
+		const { error, messages, ended } = (await calls())[index];
 		assert.equal(error, undefined);
+		assert.equal(ended, true);
 		assert.deepEqual(messages, ["client-ready", "session-ending"]);
 	};
 

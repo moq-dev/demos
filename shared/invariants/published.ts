@@ -98,7 +98,6 @@ export function npm(file: string, text: string): string[] {
 // Match both the name and the directory so a vendored crate cannot claim an exemption.
 const localCrates = new Map([
 	["moq-boy", "boy/rs"],
-	["moq-pointcloud", "pointcloud/rs"],
 	["moq-stage-godot", "stage/godot/rs"],
 	["moq-fleet-worker", "fleet/worker"],
 	["moq-demos-common", "shared/rs"],

@@ -6,7 +6,7 @@ import * as Json from "@moq/json";
 import * as Publish from "@moq/publish";
 import { Signal } from "@moq/signals";
 import { lend, scroll } from "../../shared/test/test-dom.ts";
-import { agent, parseSessionId, RTVI_TRACK, STATUS, TIMELINE_TRACK } from "./lib";
+import { agent, caller, parseSessionId, RTVI_TRACK, STATUS, TIMELINE_TRACK } from "./lib";
 import type { VoiceSession as Session, VoiceSessionProps } from "./session";
 
 const { Net } = Publish;
@@ -163,6 +163,26 @@ async function live(props: Partial<VoiceSessionProps> = {}) {
 	void session.start();
 	return { session, ...(await pickup(session)) };
 }
+
+test("caller control outranks the microphone and drains after hangup, even for a stalled reader", async () => {
+	catalogReady = true;
+	const { session, call } = await live();
+	const request = call.relay.request(Net.Path.from(caller(ID)));
+	const broadcast = await request.broadcast();
+	const track = broadcast.track(RTVI_TRACK).subscribe();
+	const reader = new Json.Stream.Consumer<{ type: string }>({ track });
+	expect((await reader.next())?.value.type).toBe("client-ready");
+	expect((await track.info()).priority).toBeGreaterThan(Publish.Hang.Catalog.PRIORITY.audio);
+
+	// Hold the next read until the entire call has been released, without advancing the clock.
+	session.stop();
+	expect(call.closed).toBe(true);
+	expect(request.closed.peek()).toBeDefined();
+	expect((await reader.next())?.value.type).toBe("session-ending");
+	expect(await reader.next()).toBeUndefined();
+	reader.close();
+	request.close();
+});
 
 test("a default session freezes its reply, counts down, and can freeze again", async () => {
 	const { session } = await live();
