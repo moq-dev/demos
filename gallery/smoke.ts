@@ -55,6 +55,24 @@ async function index(page: Page): Promise<void> {
 	assert.deepEqual(missing, [], "every card shows its poster");
 }
 
+/** MoQ Boy is an empty page unless its prefix matches the games' announcements. */
+async function lists(page: Page): Promise<void> {
+	await connects(page, "moq-boy");
+	await page.locator("moq-boy .boy__name").first().waitFor();
+}
+
+/** Fetch `path` until `valid` accepts the answer, since some Cloudflare machines lack a just-uploaded version. */
+async function served(path: string, valid: (response: Response) => Promise<boolean>): Promise<void> {
+	const deadline = performance.now() + TIMEOUT;
+	for (;;) {
+		const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(TIMEOUT) });
+		if (await valid(response)) break;
+		assert(performance.now() < deadline, `${path} still answers ${response.status} with the wrong content`);
+		await Bun.sleep(500);
+	}
+	console.info(`ok: ${path}`);
+}
+
 async function links(list: readonly Demo[]): Promise<void> {
 	await Promise.all(
 		list.map(async (demo) => {
@@ -72,13 +90,11 @@ try {
 	await visit(browser, "/", index);
 	// One at a time, since each may draw 3D on the CPU.
 	for (const demo of demos)
-		if (demo.kind === "page") await visit(browser, `/${demo.slug}`, (page) => connects(page, demo.tag));
+		if (demo.kind === "page")
+			await visit(browser, `/${demo.slug}`, demo.tag === "moq-boy" ? lists : (page) => connects(page, demo.tag));
 	if (deployed) {
-		const missing = await fetch(new URL("/no-such-demo", origin));
-		assert.equal(missing.status, 404);
-		assert.match(await missing.text(), /There is no demo here/);
-		const list = await fetch(new URL("/demos.json", origin));
-		assert.equal(((await list.json()) as unknown[]).length, demos.length);
+		await served("/no-such-demo", async (r) => r.status === 404 && /There is no demo here/.test(await r.text()));
+		await served("/demos.json", async (r) => r.ok && ((await r.json()) as unknown[]).length === demos.length);
 		await links(demos);
 	}
 	console.info("smoke passed");

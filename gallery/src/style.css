@@ -275,6 +275,8 @@ h1 {
 /* A demo's own page: the demo gets the whole width, and its notes follow. */
 
 .stage {
+	/* Keeps a demo's own layers under the sticky bar. */
+	isolation: isolate;
 	min-height: 60svh;
 	border-bottom: 1px solid var(--color-line);
 }
