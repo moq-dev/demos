@@ -2,7 +2,7 @@ import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import * as Moq from "@moq/net";
 import type { FleetController } from "./fleet.ts";
-import { leaseState } from "./schemas.ts";
+import { type FleetAgent, leaseState } from "./schemas.ts";
 import { type TouchControl, TouchControls } from "./touch.ts";
 
 function gamepads(): readonly (Gamepad | null)[] {
@@ -17,13 +17,21 @@ function gamepads(): readonly (Gamepad | null)[] {
 const POLL = Duration.millis(250);
 const millis = (value: number | undefined) => (value === undefined ? "—" : `${value.toFixed(0)} ms`);
 
+/** A delayed echo of a local release belongs only to the focused agent. */
+function displayedLease(effect: Moq.Signals.Effect, controller: FleetController, agent: FleetAgent) {
+	const publisher = agent.id === effect.get(controller.focused) ? effect.get(controller.control)?.publisher : undefined;
+	const state = leaseState(agent, publisher && effect.get(publisher.viewer));
+	if (state === "spectator" && publisher && !publisher.isSpectator(agent.lease.driver_id ?? undefined))
+		return "autonomous";
+	return state;
+}
+
 export class MapView {
 	readonly element: HTMLElement;
 	readonly #cards = new Map<string, { button: HTMLButtonElement; state: HTMLElement }>();
 	constructor(controller: FleetController, onSelect: (id: string) => void) {
 		this.element = create("section", {
 			className: "fleet-map",
-			role: "list",
 			attributes: { "aria-label": "Fleet agents" },
 		});
 		const effect = new Moq.Signals.Effect();
@@ -45,7 +53,7 @@ export class MapView {
 					this.#cards.set(agent.id, card);
 					this.element.append(button);
 				}
-				const state = leaseState(agent, controller.control.peek()?.viewer.peek());
+				const state = displayedLease(inner, controller, agent);
 				card.button.className = `agent agent--${agent.kind} agent--${state}`;
 				card.state.textContent = `${state} · ${agent.pose.speed.toFixed(1)} m/s`;
 			}
@@ -74,19 +82,16 @@ export class PovView {
 		const controls = create("div", { className: "fleet-actions" });
 		const touchHost = create("div", { className: "fleet-touch", attributes: { "aria-label": "Touch controls" } });
 		const effect = new Moq.Signals.Effect();
-		// E-Stop and Resume claim the focused agent. The others only act on a claim.
-		for (const [label, action, claimed] of [
-			["E-Stop", () => controller.estop(true), false],
-			["Resume", () => controller.estop(false), false],
-			["Respawn", () => controller.respawn(), true],
-			["Release", () => controller.release(), true],
+		for (const [label, action] of [
+			["Respawn", () => controller.respawn()],
+			["Release", () => controller.release()],
 		] as const) {
 			const button = create("button", { type: "button", textContent: label });
 			const act = () => {
 				touch.clear();
 				action();
 			};
-			// A finger beside one already holding a pad gets no click, and E-Stop must still work.
+			// A finger beside one already holding a pad gets no click, so handle touch taps on pointerup.
 			effect.event(button, "pointerup", (event) => {
 				if (event.pointerType !== "touch" || button.disabled) return;
 				const { left, right, top, bottom } = button.getBoundingClientRect();
@@ -98,7 +103,7 @@ export class PovView {
 			});
 			effect.run((inner) => {
 				const control = inner.get(controller.control);
-				button.disabled = !control || (claimed && inner.get(control.viewer) === undefined);
+				button.disabled = !control || inner.get(control.viewer) === undefined;
 			});
 			controls.append(button);
 		}
@@ -171,8 +176,7 @@ export class PovView {
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
 			// A compact stage shows only the start, so what stops the pilot comes first.
 			hud.textContent = [
-				agent && leaseState(agent, viewer) === "spectator" && "spectator",
-				agent?.lease.estopped && "e-stopped",
+				agent && displayedLease(inner, controller, agent) === "spectator" && "spectator",
 				camera === "unavailable" && "camera unavailable",
 				camera === "sd_fallback" && "SD fallback",
 				inner.get(controller.message),
@@ -211,7 +215,10 @@ export class PovView {
 export class CompactSwitcher {
 	readonly element: HTMLElement;
 	constructor(controller: FleetController) {
-		this.element = create("nav", { className: "fleet-switcher", attributes: { "aria-label": "Switch agent" } });
+		this.element = create("div", {
+			className: "fleet-switcher",
+			attributes: { role: "group", "aria-label": "Switch agent" },
+		});
 		const previous = create("button", { type: "button", textContent: "‹" });
 		const next = create("button", { type: "button", textContent: "›" });
 		previous.onclick = () => {

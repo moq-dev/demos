@@ -39,5 +39,4 @@ Verification when executing:
 
 ## Related
 
-- [Harden EmbedElement, ControlPublisher, and shared/ui helpers](/quest/m2/harden-embed-and-control-ui.md) - sibling `@moq/demo-ui` package fixes
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - separately moves `shared/python/*.sh` checks out of `carla-sim-check`

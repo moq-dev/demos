@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Duration, timeoutSignal } from "@moq/clock";
 import * as Moq from "@moq/net";
 import type { EmbedProps } from "../ui/src/embed.ts";
 import { type EmbedContract, embedChecks } from "./test-dom.ts";
@@ -36,7 +37,7 @@ function demo(broken: Partial<EmbedProps> = {}): EmbedContract {
 }
 
 const play: EmbedProps["play"] = ({ root, connection }) => {
-	root.append(document.createElement("main"));
+	root.append(document.createElement("div"));
 	const announced = connection.announced();
 	const input = new AbortController();
 	window.addEventListener("keydown", () => {}, { signal: input.signal });
@@ -73,7 +74,38 @@ test("an embed entry that needs a DOM or registers an element is refused", async
 	await expect(headless({ ...contract, embed: defines })).rejects.toThrow();
 });
 
+test("a compact-only demo keeps its visibility gate through a full layout request", async () => {
+	const contract = demo({ layout: "compact-only" });
+	await expect(own(contract)).rejects.toThrow();
+	await own({ ...contract, compactOnly: true });
+	await lent({ ...contract, compactOnly: true });
+});
+
+test("a page landmark in either layout is refused", async () => {
+	for (const compact of [true, false]) {
+		const contract = demo({
+			play: (stage) => {
+				if (stage.compact === compact) stage.root.append(document.createElement("main"));
+				return play(stage);
+			},
+		});
+		await expect(own(contract)).rejects.toThrow();
+	}
+});
+
 const leaks: Record<string, EmbedProps["play"]> = {
+	"a clock timer": (stage) => {
+		timeoutSignal(Duration.secs(30));
+		return play(stage);
+	},
+	"a resize observer": (stage) => {
+		new ResizeObserver(() => {}).observe(stage.root.host);
+		return play(stage);
+	},
+	"an intersection observer": (stage) => {
+		new IntersectionObserver(() => {}).observe(stage.root.host);
+		return play(stage);
+	},
 	"a window key listener": (stage) => {
 		window.addEventListener("keydown", () => {});
 		return play(stage);

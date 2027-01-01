@@ -37,7 +37,7 @@ def check_scene_contract() -> None:
     assert scene.count('_spawn_agent("car-') >= 1
     assert scene.count('_spawn_agent("robot-') >= 1
     assert scene.count('_spawn_agent("drone-') >= 1
-    for token in ("pose", "timestamp_us", "cmd_seq", "estopped", "park", "respawn", "release", "FleetBridge", "UPDATE_DISABLED"):
+    for token in ("pose", "timestamp_us", "cmd_seq", "park", "respawn", "release", "FleetBridge", "UPDATE_DISABLED"):
         assert token in scene, f"missing contract feature {token}"
     assert '"%s/front" % agent["id"]' in scene, "bridge streams must use the worker's {agent}/front names"
     assert scene.count("_spawn_agent(") >= 4, "agent families are not explicitly constructed"

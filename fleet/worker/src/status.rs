@@ -60,7 +60,6 @@ pub enum Mode {
 pub struct Lease<'a> {
 	pub mode: Mode,
 	pub driver_id: Option<&'a str>,
-	pub estopped: bool,
 	pub cmd_seq: Option<u64>,
 	pub cmd_sent_ms: Option<u64>,
 }
@@ -83,7 +82,6 @@ mod tests {
 	const FREE: Lease = Lease {
 		mode: Mode::Autonomous,
 		driver_id: None,
-		estopped: false,
 		cmd_seq: None,
 		cmd_sent_ms: None,
 	};
@@ -135,7 +133,6 @@ mod tests {
 					Lease {
 						mode: Mode::Piloted,
 						driver_id: Some("ann"),
-						estopped: true,
 						cmd_seq: Some((1 << 53) - 1),
 						cmd_sent_ms: Some(1000),
 					},
