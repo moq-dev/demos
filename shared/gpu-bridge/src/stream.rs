@@ -77,7 +77,7 @@ impl Drop for Stream {
 			let mut streams = owner.streams.lock();
 			if streams
 				.get(self.name())
-				.is_some_and(|entry| std::ptr::eq(entry.as_ptr(), self))
+				.is_some_and(|entry| std::ptr::eq(entry.stream.as_ptr(), self) && entry.failed.lock().is_none())
 			{
 				streams.remove(self.name());
 			}
@@ -111,7 +111,7 @@ struct State {
 	/// Why a camera's producer failed, until another camera attaches. Every
 	/// session opened meanwhile fails with it rather than wait on video that
 	/// may never come.
-	failed: Option<String>,
+	failed: Arc<Mutex<Option<String>>>,
 	/// The camera currently rendering.
 	target: Option<u64>,
 	/// Bumped whenever the target changes, so pictures submitted before a
@@ -157,10 +157,15 @@ struct Planned {
 impl Stream {
 	#[cfg(test)]
 	pub fn spawn(name: String, output: Arc<Output>) -> Result<Arc<Self>> {
-		Self::start(name, output, Weak::new())
+		Self::start(name, output, Weak::new(), Arc::default())
 	}
 
-	pub fn start(name: String, output: Arc<Output>, owner: Weak<crate::Shared>) -> Result<Arc<Self>> {
+	pub fn start(
+		name: String,
+		output: Arc<Output>,
+		owner: Weak<crate::Shared>,
+		failed: Arc<Mutex<Option<String>>>,
+	) -> Result<Arc<Self>> {
 		// No C producer can register one, and naming the thread after it would panic.
 		if name.contains('\0') {
 			bail!("stream name {name:?} contains NUL");
@@ -177,7 +182,7 @@ impl Stream {
 				resync: 0,
 				sources: Vec::new(),
 				device: None,
-				failed: None,
+				failed,
 				target: None,
 				generation: 0,
 				latest: Vec::new(),
@@ -237,7 +242,7 @@ impl Channel {
 				self.send(Work::Attached);
 			}
 		}
-		state.failed = None;
+		*state.failed.lock() = None;
 		state.sources.push(Attached { id, size, wanted });
 		if state.limited() && state.requested != 0 {
 			// A previous detach may still be draining its encoders.
@@ -269,8 +274,8 @@ impl Channel {
 		self.detach(id);
 		let message = format!("camera failed: {message}");
 		let key = {
-			let mut state = self.state.lock();
-			state.failed = Some(message.clone());
+			let state = self.state.lock();
+			*state.failed.lock() = Some(message.clone());
 			state.session.as_ref().map(|session| session.key)
 		};
 		if let Some(key) = key {
@@ -287,7 +292,7 @@ impl Channel {
 		state.demand = 0;
 		state.resync = 0;
 		state.retarget();
-		if let Some(message) = &state.failed {
+		if let Some(message) = &*state.failed.lock() {
 			self.send(Work::Fail(session.key, message.clone()));
 		} else {
 			self.send(Work::Open(session));

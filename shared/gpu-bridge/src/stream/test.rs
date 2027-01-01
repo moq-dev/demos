@@ -37,7 +37,7 @@ fn state() -> (State, Arc<AtomicBool>, Arc<AtomicBool>) {
 		resync: 0,
 		sources: Vec::new(),
 		device: None,
-		failed: None,
+		failed: Arc::default(),
 		target: None,
 		generation: 0,
 		latest: vec![None; 2],

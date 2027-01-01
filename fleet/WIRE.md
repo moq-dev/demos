@@ -20,7 +20,7 @@ The bridge listens on `FLEET_BRIDGE_SOCKET`, by default `${XDG_RUNTIME_DIR:-/tmp
 It registers each camera as stream `{agentId}/{camera}` and carries demand one way and H.264 the
 other. [`shared/gpu-bridge/src/protocol.rs`](../shared/gpu-bridge/src/protocol.rs) defines it.
 
-A worker may open up to 32 streams, including before a camera registers. A limited bridge
+A worker may open a stream before a camera registers. A limited bridge
 answers each valid `Demand` with a status (`0x85`). It sends a separate change (`0x86`, same
 body) when a camera change affects admission or the last camera detaches. Both report the
 current SD and HD grants. Only replies settle outstanding demand. A track needs a camera

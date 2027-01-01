@@ -292,6 +292,7 @@ fn step(camera: &mut Camera, worker: &mut Worker, latency: &mut Latency, number:
 
 fn expect_failed_open(bridge: &Bridge) {
 	let mut worker = Worker::connect(bridge.path());
+	worker.socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
 	worker.request_open(9);
 	let Event::Error { id: 9, message } = worker.next() else {
 		panic!("expected the producer error before any config");
@@ -310,6 +311,10 @@ fn failed_open_needs_no_gpu() {
 	};
 	let source = bridge.source(STREAM, device, SD, gpu_bridge::Format::Bgra8, 1).unwrap();
 	source.fail("the copy could not be submitted");
+	drop(source);
+	// Neither a camera nor a worker kept the failed stream alive. Even
+	// after reaping its thread, every Open must still receive the error.
+	expect_failed_open(&bridge);
 	expect_failed_open(&bridge);
 }
 

@@ -289,9 +289,6 @@ impl Connection<'_> {
 				if id == 0 {
 					bail!("stream id 0 is reserved for the connection");
 				}
-				if self.streams.len() >= FLEET_CAMERAS {
-					bail!("too many open streams");
-				}
 				validate(&name, &renditions)?;
 				self.shared.admission.validate(&renditions)?;
 				if self.streams.contains_key(&id) {
