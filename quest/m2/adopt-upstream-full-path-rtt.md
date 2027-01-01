@@ -10,17 +10,17 @@ Settled decisions (2026-12-31, maintainer `/quest-plan` network stats review):
 - ✅ Consume generic broadcast-scoped aggregated `PROBE(path)` from published `@moq/net` / `@moq/watch` once [moq-dev/moq#15136](https://github.com/moq-dev/moq/issues/15136) lands rather than maintaining per-demo ping tracks or clock-skewed timestamp hacks (rejected: per-demo viewer→publisher ping broadcasts, which fail for read-only `moq.watch` viewers and create O(N) fan-in on publishers).
 
 Implementation guidance:
-- Bump `@moq/net`, `@moq/watch`, `@moq/publish`, and matching Rust `moq-*` crates across the workspace to the published release exposing broadcast-scoped `PROBE(path)` cumulative RTT / hop count / aggregate viewer stats.
+- Bump only the `@moq/net` / `@moq/watch` (and matching `moq-net` / `moq-tokio` if publisher-side changes are needed) packages required to expose broadcast-scoped `PROBE(path)` cumulative RTT / hop count / aggregate viewer stats (leaving unrelated breaking `0.23` migrations to their dedicated quests).
 - Update `@moq/demo-ui/stats` (`shared/ui/src/stats.ts`) to subscribe to the active broadcast's upstream path RTT while active (showing **Publisher RTT** in the compact pill by default, with `Publisher RTT (N hops)` + `Relay hop RTT` + `Control/App RTT` breakdown and global viewer count / bottleneck clarity inside the expanded popover, falling back gracefully to `Relay RTT` when talking to an older relay or single-hop local relay).
 - Update Hang's `Inspect MoQ` (`hang/app/src/room/debug.ts`) so each remote participant tile's `#delivery` panel displays real full-path `Me ↔ Relay(s) ↔ Peer` RTT (and hop count) instead of approximating end-to-end latency from local `connection.probe.rtt` (`debug.ts:465`).
 - Add unit tests covering full-path RTT display, hop breakdown, and graceful fallback when upstream path RTT is absent, plus a local browser smoke verifying the path RTT readout renders end-to-end.
 
 Verification when executing:
-- Run `just ci`, `just check-pack-consumer`, and `just smoke-fast`.
+- Run `just ci`, `just check-pack-consumer`, and `just smoke` (which includes `just hang-test-media` for Hang).
 
 ## Required
 
-- [Add shared @moq/demo-ui network stats pill and popover across flagship demos](/quest/m2/shared-network-stats-hud.md) - provides the shared `@moq/demo-ui/stats` HUD that surfaces full-path RTT across embeds and Sites
+- [Add shared @moq/demo-ui network stats pill and popover across flagship demos](/quest/m2/shared-network-stats-hud.md) - provides the shared `@moq/demo-ui/stats` HUD that surfaces full-path RTT across embeds
 
 ## Waiting
 
@@ -29,3 +29,5 @@ Verification when executing:
 ## Related
 
 - [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - sibling Hang `Inspect MoQ` upstream upgrade
+- [Drop Hang @moq/room, @moq/watch, and @moq/net workaround shims](/quest/m2/hang/drop-room-watch-shims.md) - dedicated Hang `0.23` migration quest
+- [Bump shared/gpu-bridge to moq-video 0.23 and audit unsafe Vulkan slots](/quest/m2/bump-moq-video-023.md) - dedicated `moq-video` `0.23` bump quest
