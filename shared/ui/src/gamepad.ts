@@ -18,7 +18,7 @@ export function connectedGamepads(): Gamepad[] {
 
 /** Options for {@link pollGamepads}. */
 export interface GamepadOptions {
-	/** Poll only while this element contains its root's focus. Unset, the window's focus is enough. */
+	/** Poll only while this element contains its root's focus. Unset, anywhere on the page outside a child frame counts. */
 	within?: HTMLElement;
 	/** Takes the connected pads every frame, and an empty list once the last one disconnects. */
 	onPoll: (pads: readonly Gamepad[]) => void;
@@ -38,6 +38,8 @@ export function pollGamepads(effect: Effect, { within, onPoll, onStop }: Gamepad
 	const aimed = () =>
 		!document.hidden &&
 		document.hasFocus() &&
+		// A child frame takes the keys, and may be playing the same pad.
+		document.activeElement?.tagName !== "IFRAME" &&
 		(!within || within.contains((within.getRootNode() as Document | ShadowRoot).activeElement));
 	const stop = () => {
 		if (frame === undefined) return;
@@ -57,12 +59,7 @@ export function pollGamepads(effect: Effect, { within, onPoll, onStop }: Gamepad
 	effect.event(window, "gamepadconnected", poll);
 	effect.event(window, "gamepaddisconnected", poll);
 	effect.event(window, "focus", poll);
-	effect.event(window, "blur", () => {
-		stop();
-		// Focus moving into a child frame blurs this window too, yet the page keeps it. Look again next
-		// frame rather than now, so nothing is held if no frame ever comes.
-		if (aimed() && connectedGamepads().length) frame = requestAnimationFrame(poll);
-	});
+	effect.event(window, "blur", stop);
 	effect.event(document, "visibilitychange", poll);
 	if (within) {
 		effect.event(within, "focusin", poll);

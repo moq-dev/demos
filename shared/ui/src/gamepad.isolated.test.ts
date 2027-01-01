@@ -68,22 +68,22 @@ test("focus moving within the player keeps what is held, and leaving it lets go"
 	expect(frames.pending).toBe(0);
 });
 
-test("focus moving to a child frame lets go until the next frame", () => {
+test("a child frame taking the focus takes the pads too, until the page has it back", () => {
 	const frames = stubFrames();
-	stubPads(pressed());
+	const pads = stubPads(pressed());
 	const { held } = player();
 	expect(held.size).toBe(1);
-	// The page still has focus, though its window has lost it.
+	// The page still counts as focused, though its window does not.
+	let active = document.createElement("iframe") as Element;
+	Object.defineProperty(document, "activeElement", { get: () => active, configurable: true });
+	onTestFinished(() => void Reflect.deleteProperty(document, "activeElement"));
 	window.dispatchEvent(new Event("blur"));
 	expect(held.size).toBe(0);
-	expect(frames.run()).toBe(1);
-	expect(held.size).toBe(1);
-	// Then the whole window loses it, which only the child frame hears.
-	document.hasFocus = () => false;
-	onTestFinished(() => void Reflect.deleteProperty(document, "hasFocus"));
-	expect(frames.run()).toBe(1);
-	expect(held.size).toBe(0);
-	expect(frames.pending).toBe(0);
+	pads.plug(pressed(1));
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 0, held: 0 });
+	active = document.body;
+	window.dispatchEvent(new Event("focus"));
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 1, held: 2 });
 });
 
 // Any order of events, against a model: nothing is held or scheduled unless a pad could be read here.

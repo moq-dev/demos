@@ -3,6 +3,7 @@ import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import { pollGamepads } from "@moq/demo-ui/gamepad";
 import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import * as Moq from "@moq/net";
+import { drivingKeys } from "./controls.ts";
 import type { FleetController } from "./fleet.ts";
 import { Hints } from "./hints.ts";
 import { icon } from "./icons.ts";
@@ -256,7 +257,9 @@ export class PovView {
 							: viewer
 								? "Claiming…"
 								: focused
-									? "Ready to drive"
+									? camera === "unavailable"
+										? "Waiting for video"
+										: "Ready to drive"
 									: "Select camera",
 			);
 			if (header.dataset.state !== state) header.dataset.state = state ?? "";
@@ -266,7 +269,7 @@ export class PovView {
 				update(tag, `Spectating live driver · ${pilotTag(agent?.lease.driver_id ?? "")}`);
 				jump.disabled = !freeAgent();
 			}
-			hints.update(watching ? undefined : kind, control && inner.get(control.held));
+			hints.update(watching || camera === "unavailable" ? undefined : kind, control && inner.get(control.held));
 			telemetry.hidden = !agent;
 			update(quality, rendition === "hd" ? "HD" : "SD");
 			update(speed, agent ? measurement(agent.pose.speed, "m/s") : "");
@@ -288,7 +291,10 @@ export class PovView {
 			// Leave the browser its shortcuts. macOS sends no keyup while Cmd is down, so let go of everything.
 			if (event.metaKey) controller.control.peek()?.clear();
 			if (event.ctrlKey || event.metaKey || event.altKey) return;
-			if (canDrive() && controller.control.peek()?.setKey(event.code, true)) event.preventDefault();
+			const control = controller.control.peek();
+			// Without video a driving key does nothing, yet must not scroll the page either.
+			const blind = control && !control.isSpectator() && !canDrive();
+			if (blind ? drivingKeys.has(event.code) : control?.setKey(event.code, true)) event.preventDefault();
 		});
 		effect.event(canvas, "keyup", (event) => {
 			controller.control.peek()?.setKey(event.code, false);

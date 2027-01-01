@@ -494,7 +494,8 @@ test("without video, neither touch, keys nor a gamepad drive", async () => {
 		find('[data-touch-group="pedal"][data-touch="forward"]').dispatchEvent(new PointerEvent("pointerdown", held));
 		await settle();
 		const touched = live.size;
-		press("keydown", "KeyW");
+		// Not left to scroll the page.
+		expect(press("keydown", "KeyW")).toBe(false);
 		await settle();
 		const keyed = live.size;
 		press("keyup", "KeyW");
@@ -507,6 +508,8 @@ test("without video, neither touch, keys nor a gamepad drive", async () => {
 		return { touched, keyed, steered: live.size };
 	};
 	expect(await drive()).toEqual({ touched: 0, keyed: 0, steered: 0 });
+	expect(find(".status").textContent).toBe("Waiting for video");
+	expect(find(".hints").textContent).toBe("");
 
 	// Losing the picture lets go of what is held.
 	await publish(agent("car-1"));
