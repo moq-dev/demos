@@ -14,6 +14,10 @@ export interface TryToken extends TryWatch {
 
 const BROADCAST = /^[0123456789abcdefghjkmnpqrstvwxyz]{10}\.hang$/;
 
+export function isBroadcast({ project, name }: Broadcast): boolean {
+	return project === "try" && BROADCAST.test(name);
+}
+
 /** A temporary failure from the try service that is safe to retry. */
 export class Unavailable extends Error {}
 
@@ -66,7 +70,7 @@ export async function publish(api: string): Promise<TryToken> {
 
 /** Return the expiry as well as the credential for long-lived players. */
 export async function watchToken(api: string, broadcast: Broadcast, signal?: AbortSignal): Promise<TryWatch> {
-	if (broadcast.project !== "try" || !BROADCAST.test(broadcast.name)) throw new Error("Invalid try broadcast.");
+	if (!isBroadcast(broadcast)) throw new Error("Invalid try broadcast.");
 	return request(api, "watch", broadcast.name, signal);
 }
 

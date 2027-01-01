@@ -84,11 +84,12 @@ async function mint(
 	view: Window,
 	api: string,
 	broadcast: Broadcast.Broadcast,
-	signal: AbortSignal | undefined,
+	signal: AbortSignal,
 	watchToken: typeof Try.watchToken,
 ): Promise<Try.TryWatch> {
 	let delay = 200;
 	for (;;) {
+		signal.throwIfAborted();
 		try {
 			return await watchToken(api, broadcast, signal);
 		} catch (error) {
@@ -141,12 +142,24 @@ export async function mount(
 	const connectionFactory = supplied.connection ?? ((props) => new Watch.Net.Connection(props));
 	const playerFactory = supplied.player ?? ((props) => new Watch.Player(props));
 	const watchToken = supplied.watchToken ?? Try.watchToken;
-	let relayUrl = relay(config, deps.relay, Boolean(config.jwt || config.needsTryToken));
+	const relayUrl = relay(config, deps.relay, Boolean(config.jwt || config.needsTryToken));
+	const lifetime = new AbortController();
+	const { signal } = lifetime;
 	if (config.needsTryToken) {
-		const minted = await mint(view, deps.api, config.broadcast, undefined, watchToken);
-		relayUrl = relay(config, deps.relay, true);
-		tokens.set([minted.watchToken]);
-		expiry.set(minted.expiresAt);
+		const cancel = () => lifetime.abort();
+		view.addEventListener("pagehide", cancel, { once: true });
+		try {
+			const minted = await mint(view, deps.api, config.broadcast, signal, watchToken);
+			signal.throwIfAborted();
+			tokens.set([minted.watchToken]);
+			expiry.set(minted.expiresAt);
+		} catch (error) {
+			if (!signal.aborted) throw error;
+			show("OBS startup cancelled. Reload the source to try again.");
+			return () => {};
+		} finally {
+			view.removeEventListener("pagehide", cancel);
+		}
 	} else if (config.jwt) tokens.set([config.jwt]);
 	const connection = connectionFactory({
 		url: relayUrl,
@@ -166,52 +179,63 @@ export async function mount(
 	let lastError: unknown;
 	let lastFailure: unknown;
 	let lastAudioError: unknown;
-	let renewing = false;
-	let renewalRetries = 0;
-	let renewAbort: AbortController | undefined;
+	let renewing: { restart: boolean; reactive: boolean } | undefined;
 	const renew = async (restart = false, reactive = false) => {
-		if (closed || renewing || !config.needsTryToken) return;
-		renewing = true;
-		const controller = new AbortController();
-		renewAbort = controller;
-		if (restart) enabled.set(false);
+		if (closed || !config.needsTryToken || terminalError.peek()) return;
+		if (restart) {
+			retryCancel?.();
+			enabled.set(false);
+		}
+		// An expired session can race a proactive mint. Upgrade that same
+		// request so the new token is installed before reconnecting.
+		if (renewing) {
+			renewing.restart ||= restart;
+			renewing.reactive ||= reactive;
+			return;
+		}
+		const pending = { restart, reactive };
+		renewing = pending;
 		try {
 			if (restart) {
 				operatorError.set("Connection unavailable. Retrying soon.");
-				await waitOnline(view, connectionRetryDelay(startupRetries++), controller.signal);
+				await waitOnline(view, connectionRetryDelay(startupRetries++), signal);
 			}
-			const minted = await mint(view, deps.api, config.broadcast, controller.signal, watchToken);
-			if (closed) return;
-			tokens.set([minted.watchToken]);
-			expiry.set(minted.expiresAt);
-			renewalRetries = 0;
-			if (restart) enabled.set(true);
-			operatorError.set(undefined);
+			for (let attempt = 0; !closed; attempt++) {
+				try {
+					const minted = await mint(view, deps.api, config.broadcast, signal, watchToken);
+					if (closed || terminalError.peek()) return;
+					tokens.set([minted.watchToken]);
+					expiry.set(minted.expiresAt);
+					if (pending.restart) enabled.set(true);
+					operatorError.set(undefined);
+					return;
+				} catch (error) {
+					if (closed) return;
+					// mint handles transient outages. Retry a refusal only while
+					// the current credential is still usable.
+					if (pending.restart || pending.reactive || !expiry.peek()?.gt(wall())) {
+						terminalError.set("The try relay refused its watch credentials.");
+						enabled.set(false);
+						return;
+					}
+					log(error);
+					const delay = connectionRetryDelay(attempt);
+					await Watch.Clock.sleep(Watch.Clock.Duration.millis(delay), { signal });
+					if (!expiry.peek()?.gt(wall())) {
+						pending.restart = true;
+						retryCancel?.();
+						enabled.set(false);
+					}
+				}
+			}
 		} catch (error) {
-			if (closed) return;
-			const at = expiry.peek();
-			const expired = at === undefined || at.le(wall());
-			if (!isRetryable(error) && (restart || reactive || expired)) {
-				terminalError.set("The try relay refused its watch credentials.");
-				enabled.set(false);
-			} else if (!isRetryable(error)) {
-				log(error);
-				const delay = connectionRetryDelay(renewalRetries++);
-				void Watch.Clock.sleep(Watch.Clock.Duration.millis(delay)).then(
-					() => {
-						const at = expiry.peek();
-						if (!closed && at !== undefined && at.gt(wall())) void renew();
-					},
-					() => {},
-				);
-			} else log(error);
+			if (!signal.aborted) log(error);
 		} finally {
-			if (renewAbort === controller) renewAbort = undefined;
-			renewing = false;
+			renewing = undefined;
 		}
 	};
 	const retry = (error: unknown) => {
-		if (closed || retryCancel !== undefined) return;
+		if (closed || retryCancel !== undefined || renewing?.restart || terminalError.peek()) return;
 		operatorError.set(`Connection unavailable. Retrying soon. (${sanitize(error)})`);
 		enabled.set(false);
 		const delay = connectionRetryDelay(startupRetries++);
@@ -358,7 +382,7 @@ export async function mount(
 	const teardown = () => {
 		if (closed) return;
 		closed = true;
-		renewAbort?.abort();
+		lifetime.abort();
 		retryCancel?.();
 		rendererRecoveryCancel?.();
 		decoderRecoveryCancel?.();
@@ -373,6 +397,7 @@ export async function mount(
 		effect.timer(() => void renew(), renewalDelay(at));
 	});
 	const pagehide = () => {
+		view.removeEventListener("pagehide", pagehide);
 		expiryEffect.close();
 		teardown();
 	};
