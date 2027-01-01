@@ -345,6 +345,21 @@ try {
 						assert.equal(await page.locator(".identity").textContent(), await edge.getAttribute("data-marker"));
 					}
 				}
+		if (!touch) {
+			await page.locator("moq-fleet").evaluate((element) => element.setAttribute("paused", ""));
+			const play = page.locator(".embed__play");
+			const colors = () =>
+				play.evaluate((element) => {
+					const { color, backgroundColor } = getComputedStyle(element);
+					return { color, backgroundColor };
+				});
+			const { color } = await colors();
+			await play.hover();
+			assert.equal((await colors()).color, color, "hovering hides the play icon");
+			await page.mouse.move(0, 0);
+			await play.focus();
+			assert.equal((await colors()).color, color, "focusing hides the play icon");
+		}
 		await context.close();
 	}
 	console.log("fleet layout passed");

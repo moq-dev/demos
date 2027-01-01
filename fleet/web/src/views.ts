@@ -269,7 +269,9 @@ export class PovView {
 			update(rtt, `control RTT ${millis(controlMs)}`);
 		});
 		effect.event(canvas, "click", () => {
-			controller.setFocused(controller.displayed.peek());
+			// Nothing is displayed while the fleet is away. Keep the selection for when it returns.
+			const displayed = controller.displayed.peek();
+			if (displayed !== undefined) controller.setFocused(displayed);
 			canvas.focus();
 		});
 		effect.event(canvas, "keydown", (event) => {

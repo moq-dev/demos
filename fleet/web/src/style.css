@@ -47,8 +47,9 @@ button:disabled {
 	cursor: default;
 	background: var(--_surface);
 }
-button:where(:enabled):hover,
-button:focus-visible {
+/* The shared play button keeps its own colors. */
+button:where(:enabled:not(.embed__play)):hover,
+button:where(:not(.embed__play)):focus-visible {
 	border-color: var(--_accent);
 	color: var(--_accent-ink);
 }

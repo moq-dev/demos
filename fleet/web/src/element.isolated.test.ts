@@ -265,6 +265,19 @@ test("the focused card and HUD ignore a delayed echo after release", async () =>
 	expect(live.size).toBe(1);
 });
 
+test("clicking the stage while the fleet is away keeps the selected agent", async () => {
+	const { publish, find, el } = await fleet();
+	await publish(agent("car-1"), agent("car-2"));
+	el.shadowRoot?.querySelectorAll<HTMLElement>(".agent")[1].click();
+	await settle();
+	expect(find(".identity").textContent).toBe("car-2");
+	await publish();
+	find("canvas").click();
+	await settle();
+	await publish(agent("car-1"), agent("car-2"));
+	expect(find(".identity").textContent).toBe("car-2");
+});
+
 test("an agent already piloted cannot be claimed before the next snapshot", async () => {
 	const { origin, publish, find, press } = await fleet();
 	const live = claims(origin, "car-1");
