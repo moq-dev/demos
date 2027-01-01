@@ -1,5 +1,5 @@
 {
-  description = "Media over QUIC demos: CARLA teleop, MoQ Boy, MoQ World, hang.live, moq.pub, moq.watch, and Voice AI";
+  description = "Media over QUIC demos: CARLA teleop, MoQ Boy, hang.live, moq.pub, moq.watch, and Voice AI";
 
   nixConfig = {
     extra-substituters = [

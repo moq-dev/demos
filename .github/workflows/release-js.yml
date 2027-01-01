@@ -17,6 +17,7 @@ on:
       - 'shared/package.ts'
       - 'shared/pack-smoke.ts'
       - 'shared/release.ts'
+      - 'shared/invariants/published.ts'
       - 'boy/web/**'
       - 'fleet/web/**'
       - 'stage/web/**'
