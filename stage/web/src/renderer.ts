@@ -71,6 +71,7 @@ export class StageRenderer {
 	#splats?: SplatMesh;
 	#controls?: OrbitControls;
 	#flightSpeed = 0;
+	#pivotClipped = false;
 	#orbitEnabled = true;
 	#last = nowMs();
 	#raf?: number;
@@ -330,7 +331,8 @@ export class StageRenderer {
 
 	/** Clip along the viewing ray. Clamping target coordinates independently
 	 * would change the viewing direction on the next pointer movement. */
-	#aim(orbit: OrbitControls, radius: number) {
+	#aim(orbit: OrbitControls, requested: number) {
+		let radius = requested;
 		const eye = this.camera.position;
 		const forward = this.camera.getWorldDirection(new THREE.Vector3());
 		const bounds = this.controller.manifest.cameraPolicy.freeCamBounds;
@@ -342,6 +344,7 @@ export class StageRenderer {
 				radius = Math.min(radius, (face - eye.getComponent(i)) / d);
 			}
 		}
+		this.#pivotClipped = radius < requested;
 		// At a wall leave a millimetre between the eye and pivot so the
 		// controls can still orbit. Shift both together to keep the heading.
 		orbit.target.copy(eye).addScaledVector(forward, Math.max(0.001, radius));
@@ -386,7 +389,8 @@ export class StageRenderer {
 					const delta = camera.position.clone().sub(new THREE.Vector3(...current.pos));
 					this.controller.moveFreeCam(delta.toArray(), camera.quaternion.toArray());
 					camera.position.set(...this.controller.view.pos);
-					this.#aim(orbit, radius);
+					// Regain normal pan and wheel sensitivity when turning away from a wall.
+					this.#aim(orbit, this.#pivotClipped ? this.#flightSpeed : radius);
 				});
 				orbit.update();
 				orbit.connect(this.canvas);
