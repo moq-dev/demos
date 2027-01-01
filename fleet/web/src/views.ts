@@ -151,7 +151,7 @@ export class PovView {
 		effect.run((inner) => {
 			const focused = inner.get(controller.focused);
 			const control = inner.get(controller.control);
-			const viewer = control?.viewer.peek();
+			const viewer = control && inner.get(control.viewer);
 			if (viewer === undefined && lastViewer !== undefined) touch.clear();
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
@@ -167,10 +167,11 @@ export class PovView {
 			const status = inner.get(controller.status);
 			const displayed = inner.get(controller.displayed);
 			const agent = status?.agents.find((item) => item.id === displayed);
-			const viewer = controller.control.peek()?.viewer.peek();
+			const control = inner.get(controller.control);
+			const viewer = control && inner.get(control.viewer);
 			const rtt =
 				agent?.lease.driver_id === viewer && agent?.lease.cmd_seq != null && agent.lease.cmd_sent_ms != null
-					? controller.control.peek()?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
+					? control?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
 			const camera = agent?.cameras[0]?.video_state;
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);

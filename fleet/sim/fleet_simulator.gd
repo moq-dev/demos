@@ -65,7 +65,9 @@ func _start() -> void:
     if not DirAccess.dir_exists_absolute(directory):
         DirAccess.make_dir_recursive_absolute(directory)
         FileAccess.set_unix_permissions(directory, 0x1C0) # 0700
-    await _open_gpu_bridge()
+    if not await _open_gpu_bridge():
+        get_tree().quit(1)
+        return
     # A worker probes the encoder too, which must not overlap the bridge measuring its budget.
     if not _listen():
         get_tree().quit(1)
@@ -406,42 +408,64 @@ func _exit_tree() -> void:
     if ipc_server != null:
         ipc_server.stop()
 
-func _open_gpu_bridge() -> void:
+func _open_gpu_bridge() -> bool:
     # The headless display driver never draws a frame, so it has nothing to capture or to wait for.
-    if DisplayServer.get_name() == "headless" or bridge_socket.is_empty() or not Engine.has_singleton("FleetBridge"):
-        return
+    if DisplayServer.get_name() == "headless":
+        return true
+    if not Engine.has_singleton("FleetBridge"):
+        # Stock Godot can preview the scene, but a supervised stack requires capture.
+        if _argument("--bridge-socket", OS.get_environment("FLEET_BRIDGE_SOCKET")).is_empty():
+            return true
+        push_error("FleetBridge is missing")
+        return false
     await RenderingServer.frame_post_draw
     bridge = Engine.get_singleton("FleetBridge")
     if not bridge.call("open", bridge_socket, bridge_backend, encoder_pairs):
-        push_error("FleetBridge failed to open, continuing without video capture")
-        bridge = null
-        return
+        push_error("FleetBridge failed to open")
+        return false
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
             var stream := "%s/front" % agent["id"]
             if not bridge.call("add_camera", camera["viewport"].get_viewport_rid(), stream):
-                push_error("FleetBridge rejected camera %s" % stream)
+                push_error("FleetBridge rejected camera %s/%s" % [stream, rendition])
+                return false
     gpu_bridge_ready = true
+    return _poll_bridge_demand()
 
 func _process(_delta: float) -> void:
     _poll_ipc()
-    _poll_bridge_demand()
+    if not _poll_bridge_demand():
+        get_tree().quit(1)
+        return
     if not capture_dir.is_empty() and not capture_done and not Engine.is_editor_hint():
         if Engine.get_process_frames() > 30:
             _capture_demo_views()
 
-func _poll_bridge_demand() -> void:
-    if not gpu_bridge_ready or bridge == null:
-        return
+func _poll_bridge_demand() -> bool:
+    if not gpu_bridge_ready:
+        return true
+    if not bridge.call("healthy"):
+        return _bridge_failed("FleetBridge is unhealthy")
     for agent in agents:
         for rendition in ["sd", "hd"]:
             var camera: Dictionary = agent["camera"][rendition]
             var wanted := int(bridge.call("camera_wanted", camera["viewport"].get_viewport_rid()))
             if wanted < 0:
-                continue
+                return _bridge_failed("FleetBridge lost %s/front/%s" % [agent["id"], rendition])
             camera["active"] = wanted > 0
             (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS if wanted > 0 and not parked else SubViewport.UPDATE_DISABLED
+
+    return true
+
+# quit() takes effect at the end of the frame. Stop even viewports enabled earlier this frame.
+func _bridge_failed(message: String) -> bool:
+    push_error(message)
+    for agent in agents:
+        for camera in agent["camera"].values():
+            camera["active"] = false
+            (camera["viewport"] as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+    return false
 
 func _poll_ipc() -> void:
     if ipc_server == null:

@@ -106,6 +106,16 @@
 	],
 	"hostile": [
 		{
+			"reason": "fractional cmd_sent_ms",
+			"path": ["agents", 0, "lease", "cmd_sent_ms"],
+			"value": 1.5
+		},
+		{
+			"reason": "fractional timestamp_us",
+			"path": ["timestamp_us"],
+			"value": 1.5
+		},
+		{
 			"reason": "another version",
 			"path": ["version"],
 			"value": 2

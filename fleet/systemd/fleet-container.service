@@ -15,6 +15,7 @@ EnvironmentFile=@ENV_FILE@
 ExecStartPre=-/usr/bin/env podman rm --force moq-fleet
 ExecStart=/usr/bin/env podman run --name moq-fleet --rm --network host --device /dev/dri --group-add keep-groups --env-file @ENV_FILE@ localhost/moq-fleet:latest
 ExecStop=/usr/bin/env podman stop --time 45 moq-fleet
+SuccessExitStatus=130 143
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=60s
