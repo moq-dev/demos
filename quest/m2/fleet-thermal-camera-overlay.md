@@ -42,7 +42,6 @@ Verification when executing:
 
 ## Required
 
-- [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - establishes the upgraded yard/vehicle geometry and GPU baseline before adding thermal viewports
 - [Add per-agent MoQ LiDAR point-cloud and path/proximity overlay tracks to Fleet](/quest/m2/fleet-sensor-tracks-and-lidar.md) - introduces per-agent camera manifests and the Track Layer Switcher UI
 
 ## Related

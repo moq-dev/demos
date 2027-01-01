@@ -44,5 +44,4 @@ Verification when executing:
 
 ## Related
 
-- [Upgrade Fleet yard visuals, materials, and agent liveries within the GPU budget](/quest/m2/fleet-visual-overhaul.md) - supplies the calibrated orthographic yard map image (minimap works with its vector layer before or alongside it)
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - waits on Fleet polish and `moq-dev/moq.dev#455`
