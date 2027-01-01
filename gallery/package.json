@@ -9,7 +9,7 @@
 		"dev": "vite --open",
 		"build": "vite build",
 		"check": "tsc --noEmit",
-		"test": "bun test --only-failures",
+		"test": "bun test --only-failures --isolate",
 		"smoke": "bun smoke.ts",
 		"smoke:local": "bun local-smoke.ts"
 	},

@@ -69,7 +69,8 @@ export async function hygiene(root: string) {
 		}
 		if (
 			/\.test\.tsx?$/.test(file) &&
-			!/\.(isolated|dom)\.test\.tsx?$/.test(file) &&
+			!/\.isolated\.test\.tsx?$/.test(file) &&
+			!/^hang\/app\/.*\.dom\.test\.tsx?$/.test(file) &&
 			inspectTest(file, read(file)).isolated
 		) {
 			found.push(

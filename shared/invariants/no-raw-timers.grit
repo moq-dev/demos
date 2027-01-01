@@ -14,6 +14,17 @@ or {
 		register_diagnostic(span=$scope, message="Use @moq/clock so tests can drive this with Manual.")
 	},
 	or {
+		or {
+			JsImport(),
+			JsExport()
+		} as $statement where {
+			$statement <: contains JsModuleSource() as $source where { $source <: r"[\"']bun[\"']" },
+			$statement <: contains or {
+				JsNamedImportSpecifier(),
+				JsShorthandNamedImportSpecifier(),
+				JsExportNamedFromSpecifier()
+			} as $specifier where { $specifier <: r"(?:sleep|sleepSync|nanoseconds)\b[\s\S]*" }
+		},
 		`AbortSignal.timeout`,
 		`$global.AbortSignal.timeout` where { $global <: r"window|globalThis|self|global" },
 		or {

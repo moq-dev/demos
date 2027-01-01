@@ -16,7 +16,7 @@ test("propagation only retries same-origin asset GETs and HEADs", async () => {
 		origin,
 	);
 	if (!intercept) throw new Error("missing route");
-	for (const [method, type, retry] of [
+	for (const [method, type, retry, path = "/api"] of [
 		["GET", "script", true],
 		["HEAD", "document", true],
 		["POST", "document", false],
@@ -24,10 +24,13 @@ test("propagation only retries same-origin asset GETs and HEADs", async () => {
 		["DELETE", "document", false],
 		["GET", "xhr", false],
 		["GET", "fetch", false],
+		["GET", "other", true, "/assets/capture-worker.js"],
+		["GET", "fetch", true, "/assets/code.wasm"],
+		["POST", "fetch", false, "/assets/script.js"],
 	] as const) {
 		const calls: string[] = [];
 		await intercept({
-			request: () => ({ method: () => method, resourceType: () => type }),
+			request: () => ({ method: () => method, resourceType: () => type, url: () => origin + path }),
 			async continue() {
 				calls.push("continue");
 			},

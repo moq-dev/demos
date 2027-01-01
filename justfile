@@ -95,15 +95,16 @@ ci mode="offline":
     rm -f "$stamp"
     start_head=$(git rev-parse HEAD)
     status=$(git status --porcelain --untracked-files=all)
-    just check
-    just build
     # Consumer and release both inspect their own exact tarballs before use.
     case {{ quote(mode) }} in
-        offline) just check-pack ;;
-        consumer) just check-pack-consumer ;;
-        release) bun shared/release.ts ;;
+        offline) pack=(just check-pack) ;;
+        consumer) pack=(just check-pack-consumer) ;;
+        release) pack=(bun shared/release.ts) ;;
         *) echo "Unknown CI mode" >&2; exit 2 ;;
     esac
+    just check
+    just build
+    "${pack[@]}"
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
@@ -150,7 +151,7 @@ check-invariants: _check-js-deps
     bun shared/invariants/published.ts
     bun shared/invariants/hygiene.ts
     bunx tsc -p shared/invariants/tsconfig.json
-    bun test --only-failures shared/invariants
+    bun test --only-failures --isolate shared/invariants
 
 # JS/TS typecheck, tests, and formatting/lint.
 check-js: _check-js-deps

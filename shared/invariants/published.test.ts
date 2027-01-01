@@ -159,7 +159,7 @@ net = { package = "moq-net", git = "https://example.com/fork" }`,
 			),
 		).toHaveLength(1);
 	expect(cargo(".cargo/config.toml", 'paths = ["vendor"]')).toHaveLength(1);
-	for (const name of ["moq-net", "hang", "moq-boy"])
+	for (const name of ["moq-net", "libmoq", "hang", "moq-boy"])
 		expect(
 			cargo(
 				"vendor/crate/Cargo.toml",
@@ -191,6 +191,8 @@ dependencies = ["moq-rs @ git+https://example.org/fork"]`,
 web = ["MOQ_rs[x]@file:///tmp/wheel"]`,
 		`[dependency-groups]
 test = ["moq @ https://example.org/moq"]`,
+		`[tool.uv.sources]
+moq-ffi = {path = "../moq"}`,
 		`[tool.uv.sources]
 moq-rs = { path = "../moq" }`,
 		`[tool.poetry.dependencies]

@@ -101,7 +101,8 @@ const localCrates = new Map([
 	["moq-fleet-worker", "fleet/worker"],
 	["moq-demos-common", "shared/rs"],
 ]);
-const vendored = (name: string, path: string) => /^(?:moq(?:-|$)|hang$)/.test(name) && localCrates.get(name) !== path;
+const vendored = (name: string, path: string) =>
+	/^(?:moq(?:-|$)|libmoq$|hang$)/.test(name) && localCrates.get(name) !== path;
 
 /** Local moq dependencies of a `Cargo.toml` or Cargo config. */
 export function cargo(file: string, text: string): string[] {
@@ -148,7 +149,7 @@ export function cargo(file: string, text: string): string[] {
 export function python(file: string, text: string): string[] {
 	const manifest = table(Bun.TOML.parse(text));
 	const found: string[] = [];
-	const moq = /^moq(?:[-_.]+rs)?(?=\s|\[|@|[<>=!~;]|$)/i;
+	const moq = /^moq(?:[-_.]+(?:rs|ffi))?(?=\s|\[|@|[<>=!~;]|$)/i;
 	const inspect = (value: unknown) => {
 		if (typeof value === "string") {
 			const requirement = value.split(";")[0].trim();

@@ -9,7 +9,7 @@
 		"check": "tsc --noEmit",
 		"test": "bun run test:worker && bun run test:dev && bun run test:unit && bun run test:isolated && bun run test:app .dom.test.",
 		"test:worker": "bun test --isolate worker",
-		"test:dev": "bun test dev",
+		"test:dev": "bun test --isolate dev",
 		"test:unit": "bun test --conditions=browser --path-ignore-patterns='**/*.{dom,isolated}.test.*' src",
 		"test:isolated": "bun test --isolate --conditions=browser .isolated.test.",
 		"test:app": "bun test --isolate --conditions=browser --preload ./test/setup.ts",

@@ -1,6 +1,6 @@
 // Just the parts of Playwright used here, which only the packages under test install.
 export interface Route {
-	request(): { method(): string; resourceType(): string };
+	request(): { method(): string; resourceType(): string; url(): string };
 	continue(): Promise<void>;
 	fetch(): Promise<{ status(): number }>;
 	// biome-ignore lint/suspicious/noExplicitAny: Playwright's own response type, passed straight back.
@@ -31,7 +31,11 @@ export async function retryPropagation<T>(
 const assets = new Set(["document", "script", "stylesheet", "image", "font", "media", "manifest"]);
 export function retryable(route: Route) {
 	const request = route.request();
-	return ["GET", "HEAD"].includes(request.method()) && assets.has(request.resourceType());
+	// Chromium can classify worker scripts as "other" and WASM as "fetch".
+	return (
+		["GET", "HEAD"].includes(request.method()) &&
+		(assets.has(request.resourceType()) || new URL(request.url()).pathname.startsWith("/assets/"))
+	);
 }
 
 /**

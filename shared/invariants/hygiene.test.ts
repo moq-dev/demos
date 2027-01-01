@@ -31,12 +31,14 @@ test("new files need scoped guide imports, isolated global tests, and real embed
 			'customElements.define("x",ctor);',
 			'window.customElements.define("x",ctor);',
 		];
-		write("ok.dom.test.tsx", leaks.join("\n"));
+		mkdirSync(join(root, "hang/app"), { recursive: true });
+		write("hang/app/ok.dom.test.tsx", leaks.join("\n"));
 		write("ok.isolated.test.ts", leaks.join("\n"));
 		expect(await hygiene(root)).toEqual([]);
 		for (const [i, code] of leaks.entries()) write(`bad${i}.test.${i % 2 ? "ts" : "tsx"}`, code);
+		write("web/src/leak.dom.test.ts", leaks[0]);
 		const failed = await hygiene(root);
-		expect(failed).toHaveLength(leaks.length);
+		expect(failed).toHaveLength(leaks.length + 1);
 		for (const error of failed) expect(error).toContain(".isolated.test.ts");
 	} finally {
 		rmSync(root, { recursive: true });

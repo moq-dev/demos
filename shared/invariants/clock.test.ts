@@ -25,7 +25,14 @@ const raw = [
 	'export * from "node:timers/promises";',
 	'await import("node:perf_hooks");',
 	'require("node:timers");',
+	'import { sleep as delay } from "bun";',
+	'import { sleepSync } from "bun";',
+	'import { file, nanoseconds as ns } from "bun";',
+	'export { sleep as pause } from "bun";',
+	'export { sleepSync } from "bun";',
+	'export { nanoseconds as nanos } from "bun";',
 ];
+const allowed = ['import { file as read } from "bun";', 'import { sleep } from "@moq/clock";'];
 const locked = [
 	"new/directory/file.ts",
 	"new/example.tsx",
@@ -60,7 +67,7 @@ test("Biome refuses every raw timer in timed code, and leaves carla and tests al
 		}
 		for (const file of [...locked, ...open]) {
 			mkdirSync(dirname(join(dir, file)), { recursive: true });
-			writeFileSync(join(dir, file), `${raw.join("\n")}\n`);
+			writeFileSync(join(dir, file), `${[...raw, ...allowed].join("\n")}\n`);
 		}
 		const biome = join(root, "node_modules/.bin/biome");
 		// The config reads ignore files through git, which this copy does not have.
@@ -77,11 +84,13 @@ test("Biome refuses every raw timer in timed code, and leaves carla and tests al
 			lines.set(path, (lines.get(path) ?? new Set()).add(Number(line)));
 		}
 		expect([...lines.keys()].sort()).toEqual([...locked].sort());
-		for (const [path, refused] of lines)
+		for (const [path, refused] of lines) {
+			expect(refused.size, path).toBe(raw.length);
 			expect(
 				raw.filter((_, i) => !refused.has(i + 1)),
 				path,
 			).toEqual([]);
+		}
 	} finally {
 		rmSync(dir, { recursive: true });
 	}
