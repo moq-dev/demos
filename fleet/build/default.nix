@@ -151,6 +151,7 @@ let
         root = ../sim;
         fileset = lib.fileset.unions [
           ../sim/fleet_simulator.gd
+          ../sim/lidar.gd
           ../sim/yard_layout.json
           ../sim/patrol.gd
           ../sim/yard.gd

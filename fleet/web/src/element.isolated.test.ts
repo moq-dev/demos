@@ -558,6 +558,17 @@ test("unsupported IDs, malformed kinds, duplicated agents and unsafe camera name
 		[agent("../car-1")],
 		[agent("x".repeat(256))],
 		[{ ...good, kind: "<svg>" }],
+		[{ ...good, sensors: [{ id: "..", active: false }] }],
+		[{ ...good, sensors: [{ id: "/lidar", active: false }] }],
+		[
+			{
+				...good,
+				sensors: [
+					{ id: "lidar", active: false },
+					{ id: "lidar", active: true },
+				],
+			},
+		],
 		[{ ...good, cameras: [{ id: "../other", video_state: "ok" }] }],
 	]) {
 		const { el, publishRaw, find } = await fleet();
@@ -710,4 +721,85 @@ test("compact map hover leaves camera demand alone, clicking selects, and malfor
 	await publishRaw({ version: "invalid" });
 	expect(live.size).toBe(0);
 	expect(find(".status").textContent).toBe("Invalid fleet status");
+});
+
+test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", async () => {
+	const { origin, find, publish, press, el } = await fleet();
+	const route = (id: string, name: string) => origin.route(Moq.Path.from("fleet", id, name)).broadcast;
+	const camera = route("car-1", "front.hang");
+	const rgb = camera.createTrack("catalog.json")?.demand().wanted;
+	const hd = camera.createTrack("hd")?.demand().wanted;
+	const lidar = route("car-1", "sensors").createTrack("lidar")?.demand().wanted;
+	const robot = route("robot-04", "sensors").createTrack("lidar")?.demand().wanted;
+	const live = claims(origin, "robot-04");
+	const car = agent("car-1", {}, "sd_fallback");
+	await publish(car);
+	expect(find(".fleet-layers").hidden).toBe(true);
+	const sensors = [{ id: "lidar", active: false }];
+	await publish({ ...car, sensors }, { ...agent("robot-04"), kind: "robot", cameras: [], sensors });
+	find(".agent").click();
+	await settle();
+	const wanted = () => [rgb, hd, lidar, robot].map((x) => x?.peek());
+	expect(wanted()).toEqual([true, true, false, false]);
+	find('[data-layer="lidar"]').click();
+	await settle();
+	expect(wanted()).toEqual([false, false, true, false]);
+	find('[data-layer="rgb"]').click();
+	await settle();
+	expect(wanted()).toEqual([true, true, false, false]);
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(wanted()).toEqual([false, false, false, true]);
+	hideTab(true);
+	await settle();
+	expect(wanted()).toEqual([false, false, false, false]);
+	hideTab(false);
+	await settle();
+	expect(wanted()).toEqual([false, false, false, true]);
+	expect(find(".rendition").textContent).toBe("LiDAR");
+	expect(find('[data-layer="rgb"]').hidden).toBe(true);
+	expect(find(".fleet-touch").hidden).toBe(false);
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(1);
+	el.remove();
+	await settle();
+	expect(wanted()).toEqual([false, false, false, false]);
+});
+
+test("the LiDAR stage yields compact scrolling until focused, ignores zero height and retries lost WebGL", async () => {
+	const { Cloud } = await import("./lidar.ts");
+	const scope = new Moq.Signals.Effect();
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	input.tabIndex = 0;
+	document.body.append(input);
+	let attempts = 0;
+	Object.assign(canvas, {
+		getContext: () => {
+			attempts++;
+			return null;
+		},
+	});
+	let message = "";
+	new Cloud(scope, canvas, input, true, (text) => {
+		message = text;
+	});
+	const wheel = () => input.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 10 }));
+	let height = 200;
+	Object.defineProperty(input, "clientHeight", { get: () => height });
+	expect(wheel()).toBe(true);
+	input.focus();
+	expect(wheel()).toBe(false);
+	height = 0;
+	expect(wheel()).toBe(true);
+	Object.assign(input, { hasPointerCapture: () => true });
+	input.dispatchEvent(new PointerEvent("pointermove", { movementX: 3, movementY: 0 }));
+	expect(canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
+	expect(message).toContain("Restoring");
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(attempts).toBe(2);
+	scope.close();
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(attempts).toBe(2);
 });

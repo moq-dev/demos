@@ -1,0 +1,99 @@
+.fleet-stage {
+	position: relative;
+}
+.fleet-stage .cloud {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	height: 100%;
+	object-fit: contain;
+}
+.fleet-stage:has(.cloud:not([hidden])) canvas:first-child {
+	touch-action: none;
+	cursor: grab;
+}
+.cloud-message:not(:empty) {
+	position: absolute;
+	inset: 45% auto auto 50%;
+	transform: translateX(-50%);
+	background: var(--_scrim);
+	color: var(--_ink);
+	padding: 6px;
+}
+:host([compact]) .fleet-stage {
+	height: 100%;
+}
+.layers-toggle {
+	display: none;
+}
+.layers-panel {
+	display: flex;
+	gap: 4px;
+}
+.layers-panel button {
+	flex-direction: column;
+	gap: 0;
+	min-width: 72px;
+	padding: 3px 7px;
+}
+.layers-panel small {
+	font: 10px var(--_font-mono);
+}
+.layers-panel [aria-pressed="true"] {
+	background: var(--_accent-soft);
+	border-color: var(--_accent);
+	color: var(--_accent-ink);
+}
+:host([compact]) .layers-toggle {
+	display: inline-flex;
+}
+:host([compact])
+	.fleet-tools:has(.fleet-layers:not([hidden]) .layers-toggle[aria-expanded="true"])
+	> :not(.fleet-layers) {
+	display: none;
+}
+:host([compact]) .fleet-layers:not([hidden]) {
+	display: flex;
+}
+:host([compact]) .layers-panel {
+	flex-wrap: wrap;
+}
+:host([compact]) .layers-panel button {
+	min-width: 44px;
+	padding-inline: 4px;
+}
+:host([compact]) .layers-toggle[aria-expanded="false"] + .layers-panel {
+	display: none;
+}
+@container embed (max-width: 1170px) {
+	.layers-toggle {
+		display: inline-flex;
+	}
+	.layers-toggle[aria-expanded="false"] + .layers-panel {
+		display: none;
+	}
+	:host(:not([compact])) .fleet-tools {
+		position: relative;
+	}
+	:host(:not([compact])) .layers-panel {
+		position: absolute;
+		bottom: 100%;
+		left: 4px;
+		background: var(--_surface);
+		padding: 6px;
+		border-radius: 10px;
+		flex-wrap: wrap;
+		z-index: 3;
+	}
+}
+@container embed (max-width: 389px) {
+	:host([compact]) .fleet-tools:has(.fleet-layers:not([hidden])) .fleet-switcher button:first-child {
+		display: none;
+	}
+}
+/* Reserve the same row for previews with or without sensor controls. */
+@container embed (min-width: 577px) {
+	.fleet-tools:has(.fleet-layers:not([hidden])) .network-pill span + span {
+		display: none;
+	}
+}

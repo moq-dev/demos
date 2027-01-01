@@ -30,8 +30,16 @@ pub struct Agent<'a> {
 	pub id: &'a str,
 	pub kind: AgentKind,
 	pub cameras: Vec<Camera<'a>>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub sensors: Vec<Sensor>,
 	pub pose: Position,
 	pub lease: Lease<'a>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Sensor {
+	pub id: &'static str,
+	pub active: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -111,6 +119,14 @@ mod tests {
 			kind,
 			cameras,
 			pose: POSE,
+			sensors: if kind == AgentKind::Car {
+				vec![Sensor {
+					id: "lidar",
+					active: true,
+				}]
+			} else {
+				vec![]
+			},
 			lease,
 		};
 		let fleet = Snapshot {

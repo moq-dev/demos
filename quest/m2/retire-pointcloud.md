@@ -2,7 +2,7 @@
 
 ## Goal
 
-Once Fleet ships live on-demand LiDAR point-cloud tracks (`/quest/m2/fleet-sensor-tracks-and-lidar.md`), delete the superseded standalone `pointcloud/` demo (`pointcloud/rs`, `pointcloud/web`) and prune all workspace, CI, smoke, formatting, and doc references so MoQ point-cloud streaming lives in one flagship multi-sensor Fleet showcase.
+Once Fleet ships live on-demand LiDAR point-cloud tracks, delete the superseded standalone `pointcloud/` demo (`pointcloud/rs`, `pointcloud/web`) and prune all workspace, CI, smoke, formatting, and doc references so MoQ point-cloud streaming lives in one flagship multi-sensor Fleet showcase.
 
 ## Plan
 
@@ -23,7 +23,3 @@ Implementation guidance:
 
 Verification when executing:
 - Run `just ci` and `just smoke-fast`.
-
-## Required
-
-- [Add per-agent Fleet sensor manifests, on-demand LiDAR track, and LiDAR-only robots](/quest/m2/fleet-sensor-tracks-and-lidar.md) - supersedes standalone `pointcloud/` by bringing WebGL2 LiDAR point-cloud streaming into Fleet

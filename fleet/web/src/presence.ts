@@ -1,6 +1,6 @@
 import type { Effect } from "@moq/signals";
 import type { FleetController } from "./fleet.ts";
-import { type FleetAgent, leaseState } from "./schemas.ts";
+import { type FleetAgent, hasLidar, leaseState } from "./schemas.ts";
 
 export const pilotLabel = { autonomous: "Auto", piloted: "You", spectator: "Live pilot" };
 
@@ -21,7 +21,7 @@ export function displayedLease(effect: Effect, controller: FleetController, agen
 }
 
 export function video(agent: FleetAgent) {
-	return agent.cameras[0]?.video_state ?? "unavailable";
+	return agent.cameras.length ? agent.cameras[0].video_state : hasLidar(agent) ? "lidar" : "unavailable";
 }
 export function measurement(value: number, unit: string) {
 	return `${Math.abs(value) < 1000 ? value.toFixed(1) : "—"} ${unit}`;

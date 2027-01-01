@@ -1,4 +1,4 @@
-"""Measure 16 agents and 32 on-demand cameras through a private relay, then print the results.
+"""Measure 16 agents and 28 video renditions and 11 LiDAR tracks through a private relay, then print the results.
 
 The same stages run on every host: idle, a ramp until every camera is demanded, and the full
 load. With a command, run it during the full load as the browser. It prints one JSON object
@@ -24,6 +24,8 @@ STAGES = [
     ("ramp", 4, 5),
     ("ramp", 8, 5),
     (FULL, 16, 30),
+    ("single", 16, 12),
+    ("lidar", 16, 30),
 ]
 TICKS = os.sysconf("SC_CLK_TCK")
 
@@ -116,6 +118,18 @@ def check(stage):
         return problems
     if stage["steps_per_second"] < 29:
         problems.append(f"the simulation ran at {stage['steps_per_second']:.1f} Hz")
+    expected = {"single": 1, "lidar": 11}.get(stage["stage"], 0)
+    if stage["agents"] == 16 and stage["demanded"] != 28:
+        problems.append("expected 14 front cameras")
+    if not (
+        stage["sensors"]
+        == stage["active_sensors"]
+        == stage["lidar"]["streams"]
+        == expected
+    ):
+        problems.append(f"expected {expected} active LiDAR tracks")
+    if expected and (stage["lidar"]["fps_min"] or 0) < min(15, 30 / expected) * 0.9:
+        problems.append("LiDAR sweeps fell behind the round-robin budget")
     for name in ("sd", "hd"):
         granted, video = stage["capacity"][f"{name}_active"], stage[name]
         if video["streams"] != granted:
@@ -146,10 +160,10 @@ def table(stages):
 
     lines = [
         (
-            "| Agents | Cameras | Encoding HD + SD | HD fps | HD interval ms | Capture to encoded ms, HD "
+            "| Agents | LiDAR | Video tracks | Encoding HD + SD | HD fps | HD interval ms | Capture to encoded ms, HD "
             "| Capture to subscriber ms, HD | CPU sim / worker / relay | GPU | VRAM | Power |"
         ),
-        "| ---: | ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: | ---: |",
+        "| ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: | ---: |",
     ]
     for stage in stages:
         host = stage["host"]
@@ -162,7 +176,7 @@ def table(stages):
         )
         fps = f"{video['fps_mean']:.1f}" if video.get("fps_mean") else "—"
         lines.append(
-            f"| {stage['agents']} | {stage.get('demanded', 0)} | {capacity['hd_active']} + {capacity['sd_active']} "
+            f"| {stage['agents']} | {stage.get('sensors', 0)} | {stage.get('demanded', 0)} | {capacity['hd_active']} + {capacity['sd_active']} "
             f"| {fps} | {span(video.get('interval_ms'))} | {span(video.get('encoded_ms'))} "
             f"| {span(video.get('subscriber_ms'))} | {used} "
             f"| {host['gpu']:.0f}% | {host['vram_max']:.0f} MiB | {host['watts']:.0f} W |"
@@ -259,7 +273,7 @@ async def measure(fleet, gpu, probe, browser):
         assert begun == {"event": "begin", "stage": name}, begun
         ended = asyncio.create_task(event())
         watching = None
-        if browser and name == FULL:
+        if browser and name in (FULL, "lidar"):
             env = {
                 **os.environ,
                 "FLEET_URL": fleet.url,

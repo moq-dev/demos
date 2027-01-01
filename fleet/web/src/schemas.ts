@@ -21,6 +21,7 @@ export const FleetStatusSchema = z.object({
 		z.object({
 			id: z.string().min(1),
 			kind: AgentKindSchema,
+			sensors: z.array(z.object({ id: z.string().min(1), active: z.boolean() })).optional(),
 			cameras: z.array(z.object({ id: z.string().min(1), video_state: CameraStateSchema })),
 			pose: z.object({ x: finite, y: finite, z: finite, yaw: finite, pitch: finite, roll: finite, speed: finite }),
 			lease: z.object({
@@ -56,4 +57,8 @@ export function parseFleetStatus(value: unknown): FleetStatus {
 export function leaseState(agent: FleetAgent, viewer?: string): "autonomous" | "piloted" | "spectator" {
 	if (agent.lease.mode === "autonomous" || agent.lease.driver_id == null) return "autonomous";
 	return agent.lease.driver_id === viewer ? "piloted" : "spectator";
+}
+
+export function hasLidar(agent?: FleetAgent) {
+	return agent?.sensors?.some((sensor) => sensor.id === "lidar") ?? false;
 }

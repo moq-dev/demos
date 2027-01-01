@@ -28,7 +28,7 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 				});
 				const effect = new Moq.Signals.Effect();
 				const map = new MapView(effect, controller, compact);
-				const pov = new PovView(effect, controller, connection, map.toggle);
+				const pov = new PovView(effect, controller, connection, map.toggle, compact);
 				board.append(pov.element, map.element);
 				if (!compact) board.append(map.roster);
 				effect.cleanup(() => {

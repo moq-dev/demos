@@ -199,3 +199,38 @@ test("no keys or gamepad can leave the worker's axis ranges", async () => {
 		}),
 	);
 });
+
+import scans from "../../fixtures/lidar.json";
+import { decodeScan, MAX_SCAN } from "./scan.ts";
+
+test("sensor envelopes contain one bounded scan", () => {
+	const unpack = (hex: string) => {
+		const bytes = Buffer.from(hex, "hex");
+		if (bytes.readUInt16LE() >= 24 || bytes.readUInt32LE(2) !== bytes.length - 6) return;
+		return decodeScan(bytes.subarray(6));
+	};
+	expect(unpack(scans.valid)).toMatchObject({
+		timestamp: 33999n,
+		count: 1,
+		origin: [1, 2, 3],
+		yaw: 0.5,
+		quaternion: [0, 0, 0, 1],
+		fov: 60,
+	});
+	for (const [reason, hex] of Object.entries(scans.hostile)) expect(unpack(hex), reason).toBeUndefined();
+	expect(decodeScan(new Uint8Array(MAX_SCAN + 1))).toBeUndefined();
+});
+test("mutated sweeps cannot expose out-of-range vertices", () => {
+	fc.assert(
+		fc.property(fc.array(fc.tuple(fc.nat(93), fc.nat(255)), { maxLength: 8 }), (edits) => {
+			const bytes = Buffer.from(scans.valid, "hex").subarray(6);
+			for (const [i, v] of edits) bytes[i] = v;
+			const scan = decodeScan(bytes);
+			if (scan) {
+				expect(scan.count).toBe(1);
+				expect(scan.vertices.byteLength).toBe(10);
+				expect(scan.origin.every(Number.isFinite)).toBe(true);
+			}
+		}),
+	);
+});

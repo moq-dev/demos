@@ -6,13 +6,33 @@
 
 - **Transport & socket path:** Local Unix stream socket (`AF_UNIX`, `SOCK_STREAM`) carrying UTF-8 newline-delimited JSON objects (`\n`). Configured via `FLEET_SIM_SOCKET` / `--sim-socket`, defaulting to `${XDG_RUNTIME_DIR:-/tmp}/fleet-sim/sim.sock` (parent directory mode `0700`).
 - **Coordinates & units:** Godot right-handed **Y-up** world metres (`+X` right, `+Y` up, `-Z` forward); orientation (`yaw`, `pitch`, `roll`) in **radians**; `speed` in **m/s**. Commands share these axes: drone `vy` climbs and `vz` is negative forward, and positive `steer`, `angular`, and `yaw_rate` turn left (counter-clockwise from above).
-- **`fleet/sim` → `fleet/worker` (30 Hz):** `{"type":"pose","seq":u64,"timestamp_us":u64,"parked":bool,"agents":[{"id":str,"kind":"car"|"robot"|"drone","x":f64,"y":f64,"z":f64,"yaw":f64,"pitch":f64,"roll":f64,"speed":f64,"cmd_seq":u64|null}]}` where `"cmd_seq"` is `null` while autonomous and echoes the latest accepted command's `cmd_seq` while under teleop so `fleet/worker` can compute control RTT.
+- **`fleet/sim` → `fleet/worker` (30 Hz):** `{"type":"pose","seq":u64,"timestamp_us":u64,"parked":bool,"agents":[{"id":str,"kind":"car"|"robot"|"drone","cameras":[str],"sensors":[str],"x":f64,"y":f64,"z":f64,"yaw":f64,"pitch":f64,"roll":f64,"speed":f64,"cmd_seq":u64|null}]}` where `"cmd_seq"` is `null` while autonomous and echoes the latest accepted command's `cmd_seq` while under teleop so `fleet/worker` can compute control RTT.
+  - The first pose fixes the order of up to 24 agents and their camera and sensor lists. Each agent declares at least one source. Names must be unique single path segments within the manifest. An empty camera list allocates no bridge stream.
 - **`fleet/worker` → `fleet/sim`:**
   - `{"type":"control","agent":str,"cmd_seq":u64,"kind":"car","throttle":f32,"steer":f32,"brake":f32}` (clamped `[-1, 1]` / `[0, 1]`)
   - `{"type":"control","agent":str,"cmd_seq":u64,"kind":"robot","linear":f32,"angular":f32}` (clamped `[-1, 1]`)
   - `{"type":"control","agent":str,"cmd_seq":u64,"kind":"drone","vx":f32,"vy":f32,"vz":f32,"yaw_rate":f32}` (clamped `[-1, 1]`)
+  - `{"type":"sensor_demand","agent":str,"lidar":bool}` enables scans only while the named track has demand. Parking or disconnecting clears demand for all agents.
   - `{"type":"release","agent":str}` (return agent to autonomous patrol), `{"type":"respawn","agent":str}`, and `{"type":"park","active":bool}` (park/wake 30 Hz simulation when zero viewers watch).
 - **Disconnect safety:** When the worker's IPC connection closes or drops unexpectedly, `fleet/sim` must immediately zero pending teleop inputs and release every externally controlled agent back to autonomous patrol so a worker crash/restart never leaves a vehicle or drone stuck holding its last command. It then parks until a worker returns. The newest connection wins.
+
+## LiDAR frames
+
+The simulator listens on a separate Unix stream socket (`FLEET_SENSOR_SOCKET` / `--sensor-socket`, default `sensor.sock` next to `sim.sock`, mode `0600`). Each little-endian envelope contains a zero-based `u16` agent index in pose order, a `u32` payload length in bytes and one payload. A slow reader can hold up to one pending sweep in the simulator. The simulator skips new sweeps until that write completes.
+
+The v1 payload is little-endian, with an 84-byte header and at most 1,536 ten-byte points (15,444 bytes total). See [the binary fixtures](fixtures/lidar.json).
+
+| Byte offset | Type | Meaning |
+| ---: | --- | --- |
+| 0 | u8, u8 | Version 1, flags 0 |
+| 2 | u64 | Capture time in microseconds, below 2⁵³ |
+| 10 | 4 f32 | Sensor origin XYZ and chassis yaw |
+| 26 | 8 f32 | Chase camera world XYZ, unit quaternion XYZW and vertical FOV in degrees |
+| 58 | 6 f32 | World bounds, minimum XYZ then maximum XYZ |
+| 82 | u16 | Point count |
+| 84 onward | 3 u16, 4 u8 per point | XYZ normalized to the bounds (0–65535), height in 1/32 m, range scaled to 255 at 55 m, surface (0 asphalt, 1 yard, 2 vehicle), intensity |
+
+LiDAR and video sample the same absolute `CLOCK_MONOTONIC` clock in FleetBridge. The worker shifts both through one timebase per agent and replaces the payload time with the MoQ group start. Parking resets the shared timebase while each track retains its last timestamp to reject regressions. Pose time is a separate simulation clock.
 
 ## GPU bridge and worker
 
@@ -30,8 +50,10 @@ uses the same `Hello(1)` and sends neither status event.
 ## MoQ broadcasts
 
 - `fleet/{agentId}/{camera}.hang` — H.264 renditions `sd` (426×240, map previews) and `hd` (1280×720, focused POV), encoded strictly on demand (0 frames rendered/encoded while unwatched).
+- `fleet/{agentId}/sensors` — one `lidar` track with one scan per group, `max_age` 250 ms. Only the payload travels over MoQ. Demand wakes the world independently of status or video.
 - `fleet/status` — broadcast carrying one `status` track (`moq-json` snapshot, `with_deltas(false)`, deflate; when parked, emit one `parked: true` snapshot and publish no further snapshots until demand resumes so `seq`/`timestamp_us` do not churn while idle):
   - `{"version":1,"seq":u64,"timestamp_us":u64,"parked":bool,"capacity":{"hd_active":u32,"hd_max":u32|null,"sd_active":u32,"sd_max":u32|null,"degraded":bool},"agents":[{"id":str,"kind":"car"|"robot"|"drone","cameras":[{"id":str,"video_state":"ok"|"sd_fallback"|"unavailable"}],"pose":{"x":f64,"y":f64,"z":f64,"yaw":f64,"pitch":f64,"roll":f64,"speed":f64},"lease":{"mode":"autonomous"|"piloted","driver_id":str|null,"cmd_seq":u64|null,"cmd_sent_ms":u64|null}}]}`
+  - Each agent can additionally include `"sensors":[{"id":"lidar","active":true}]`. Active means any subscriber wants that track. Missing sensors indicate a camera-only agent. A LiDAR-only robot advertises `"cameras":[]`.
   - The worker requires distinct single-segment agent IDs and single-segment camera names. Names are independent of kind. The browser controller checks these route segments, limits each to 255 UTF-16 code units and requires a non-null `driver_id` exactly while piloted. Invalid status clears playback and controls. The element draws up to 64 roster entries and markers. The headless controller keeps the entire fleet.
   - Never expose spoofable lease secrets or raw publisher identities in `fleet/status`.
 - `viewer/fleet/{agentId}/{driverId}` — anonymous viewer control broadcast (`control` JSON track, one command per MoQ group, `maxAge: 250 ms`, 250 ms heartbeat) claiming an exclusive lease keyed by `(driverId, publisher identity)` while active and releasing automatically on a 1 s missing-heartbeat watchdog, a 30 s unchanged-command idle timeout, explicit `release`, or disconnect:

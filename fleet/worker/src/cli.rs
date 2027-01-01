@@ -17,9 +17,9 @@ struct Config {
 	/// The GPU bridge's socket. Defaults to fleet-sim/bridge.sock in $XDG_RUNTIME_DIR or /tmp.
 	#[usage(long, env = "FLEET_BRIDGE_SOCKET")]
 	bridge_socket: Option<PathBuf>,
-	/// Comma-separated cameras on every agent, each a bridge stream named {agent}/{camera}.
-	#[usage(long, default = "front")]
-	cameras: String,
+	/// Binary scans. Defaults to sensor.sock beside the simulator socket.
+	#[usage(long, env = "FLEET_SENSOR_SOCKET")]
+	sensor_socket: Option<PathBuf>,
 	/// The bridge's encoder: nvenc or vulkan.
 	#[usage(long, env = "FLEET_ENCODER", default = "nvenc")]
 	encoder: String,
@@ -73,10 +73,13 @@ async fn run(config: Config) -> Result<()> {
 		.with_subscriber(incoming)
 		.connect(url)
 		.await?;
+	let sim_socket = socket(config.sim_socket, "sim.sock");
 	let options = worker::Options {
-		sim_socket: socket(config.sim_socket, "sim.sock"),
+		sensor_socket: config
+			.sensor_socket
+			.unwrap_or_else(|| sim_socket.with_file_name("sensor.sock")),
+		sim_socket,
 		bridge_socket: socket(config.bridge_socket, "bridge.sock"),
-		cameras: config.cameras.split(',').map(str::to_owned).collect(),
 		catalog,
 		watchdog: Duration::from_secs(1),
 		idle: Duration::from_secs(30),
