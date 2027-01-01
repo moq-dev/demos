@@ -75,7 +75,7 @@ export interface Ticket {
 }
 
 /** Why the Worker refused a ticket. */
-export type Refusal = "unconfigured" | "rate_limited" | "challenge";
+export type Refusal = "unavailable" | "unconfigured" | "rate_limited" | "challenge";
 
 /** Only accept a ticket for the project whose status the caller checked. */
 export function parseTicket(raw: unknown, expectedProject: string): Ticket {
@@ -103,8 +103,12 @@ export function callRelayUrl(relay: URL, ticket: Ticket): URL {
 
 export function parseRefusal(raw: unknown): Refusal | undefined {
 	const error = (raw as { error?: unknown } | null)?.error;
-	return error === "challenge" || error === "rate_limited" || error === "unconfigured" ? error : undefined;
+	return error === "challenge" || error === "rate_limited" || error === "unconfigured" || error === "unavailable"
+		? error
+		: undefined;
 }
+
+const DEFAULT_MAX_DURATION_SECS = 300;
 
 // Snapshot published on the status broadcast.
 export type AgentStatus = {
@@ -132,6 +136,9 @@ export function parseAgentStatus(raw: unknown): AgentStatus | undefined {
 		max: obj.max,
 		busy: obj.busy,
 		budget_exhausted: obj.budget_exhausted,
-		max_duration_secs: obj.max_duration_secs,
+		max_duration_secs:
+			Number.isFinite(obj.max_duration_secs) && obj.max_duration_secs > 0
+				? obj.max_duration_secs
+				: DEFAULT_MAX_DURATION_SECS,
 	};
 }
