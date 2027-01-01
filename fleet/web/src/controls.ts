@@ -166,6 +166,7 @@ export class FleetControl {
 	}
 	/** Let go of the keyboard and gamepad, as when the canvas loses focus. Touches end on their own. */
 	clear(): void {
+		if (!this.held.peek().size && !this.#pad) return;
 		this.held.set(new Set());
 		this.#pad = undefined;
 		if (this.publisher.viewer.peek()) this.publisher.send({ held: this.#active() });

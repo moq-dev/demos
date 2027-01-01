@@ -4,6 +4,7 @@ Build a custom element that shares its host page's theme and Media over QUIC con
 
 - `@moq/demo-ui/embed` provides `EmbedElement`, attribute parsers and the read-only connection interface.
 - `@moq/demo-ui/control` provides `ControlPublisher` and `LeaseClient` for interactive demos.
+- `@moq/demo-ui/gamepad` provides `pollGamepads`, which schedules no frame until a gamepad is connected and the demo has focus.
 - `@moq/demo-ui/stats` provides `NetworkStatsHud` for a live RTT, bitrate and transport readout with expandable diagnostics.
 - `@moq/demo-ui` exports formatting helpers, sparklines and the DOM helpers also available from `@moq/demo-ui/dom`.
 - `@moq/demo-ui/theme.css` maps host tokens to theme defaults. `@moq/demo-ui/embed.css` includes that theme and the stage layout.
