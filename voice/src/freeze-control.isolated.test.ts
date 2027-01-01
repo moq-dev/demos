@@ -446,6 +446,32 @@ test("a failed status read backs off, doubles the wait, then recovers on the sam
 	expect(session.agent.peek()?.busy).toBe(false);
 });
 
+for (const [elapsed, outcome] of [
+	[14_999, "dropped"],
+	[15_000, "time_up"],
+] as const) {
+	test(`a control stream that ends cleanly at ${elapsed} ms of 30 seconds is ${outcome}`, async () => {
+		const { session, call, messages } = await live({ connection: relay(30) });
+		await manual.advance(Duration.millis(elapsed));
+		messages.append({ type: "bot-output", data: { text: "bye" } }, START);
+		messages.finish();
+		await until(() => session.state.peek() === "idle");
+		expect(session.outcome.peek()).toBe(outcome);
+		expect(session.transcript.peek()).toEqual([{ who: "ai", text: "bye", interim: "" }]);
+		expect(call.closed).toBe(true);
+	});
+}
+
+test("losing the agent behind the default mirror keeps the reconnect grace", async () => {
+	const { session, route } = await live();
+	route.withdraw();
+	await manual.advance(Duration.millis(4999));
+	for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(session.state.peek()).toBe("live");
+	await manual.advance(Duration.millis(1));
+	expect(session.outcome.peek()).toBe("dropped");
+});
+
 test("a live call rides out a flicker but drops after five seconds without the agent", async () => {
 	const { session, call, route, messages } = await live({ replyOrigin: (_, connection) => connection.origin });
 	call.failure.set(new Error("reconnecting"));

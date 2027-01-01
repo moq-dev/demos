@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 kio = { version = "0.7.4", features = ["runtime"] }
 moq-net = { version = "0.22.6", features = ["async"] }
 moq-tokio = "0.22.6"
