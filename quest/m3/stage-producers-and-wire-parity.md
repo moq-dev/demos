@@ -26,7 +26,3 @@ Implementation guidance:
 
 Verification when executing:
 - Run `just ci`, `just fuzz-wire`, `just stage-smoke`, and `just stage-godot`.
-
-## Related
-
-- [Harden Stage web renderer lifecycle, state sync, and teleop safety](/quest/m3/stage-web-renderer-sync-and-teleop.md) - companion `stage/web` quest
