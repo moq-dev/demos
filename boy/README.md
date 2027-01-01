@@ -7,7 +7,7 @@ Crowd-controlled Game Boy Color and NES emulators streamed over [Media over QUIC
 └── web/   # Web: <moq-boy> element (@moq/demo-boy) and rom.moq.dev R2 Worker
 ```
 
-Viewers watch the stream with sub-second latency and collectively hold buttons on shared controllers (union semantics, "anarchy mode"). Each emulator auto-pauses when nobody is watching and preserves state across pauses.
+Viewers watch the stream with sub-second latency and collectively hold buttons on shared controllers (union semantics, "anarchy mode"). Each emulator auto-pauses when nobody is watching and preserves game state across pauses. Pausing releases all buttons and clears pending votes.
 
 ## Consoles
 
@@ -18,7 +18,7 @@ The ROM's file extension selects the console:
 | `.gb`, `.gbc` | Game Boy Color | 160×144 | 1 |
 | `.nes` | NES | 256×240 | 2 by default (1–4 via `--controllers`) |
 
-With multiple controllers, viewers pick which controller to play, and resetting the game requires a majority vote (with a 30-second vote window). On a single controller, any player can reset.
+With multiple controllers, viewers pick which controller to play, and resetting the game requires a majority vote (with a 30-second vote window). Only viewers who have joined a controller vote in an active match. Each publishing identity gets one vote. With a single controller or no players, anyone can reset. After a viewer reset, the game ignores reset requests for 30 seconds, even across pauses.
 
 ## Running locally
 

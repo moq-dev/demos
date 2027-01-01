@@ -4,14 +4,15 @@
 //! [`Emulator`] adds the crowd: each viewer plays one controller, and a button is pressed on a
 //! controller as long as at least one of its viewers holds it (union semantics - "anarchy mode").
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use kio::clock::Instant;
 
-use crate::input::ViewerId;
+use crate::input::{Batch, ViewerId};
+use crate::status::{LatencyEntry, Status};
 
 mod game_boy;
 mod nes;
@@ -103,8 +104,9 @@ pub struct Emulator {
 	core: Box<dyn Core>,
 	/// Every viewer that has sent input, including those holding nothing right now.
 	viewers: BTreeMap<ViewerId, Viewer>,
-	/// When each viewer last voted to reset.
-	votes: BTreeMap<ViewerId, Instant>,
+	/// First vote per path in this window. A publisher may announce several paths.
+	votes: BTreeMap<ViewerId, (moq_net::Identity, Instant)>,
+	last_reset: Option<Instant>,
 }
 
 impl Emulator {
@@ -118,6 +120,7 @@ impl Emulator {
 			core,
 			viewers: BTreeMap::new(),
 			votes: BTreeMap::new(),
+			last_reset: None,
 		}
 	}
 
@@ -136,41 +139,83 @@ impl Emulator {
 		Ok(())
 	}
 
-	/// A viewer asked for a reset. Returns whether the game was reset.
-	///
-	/// With several controllers a stranger could wreck a match, so it takes a majority of the
-	/// players. A single shared controller has no match to wreck: anyone resets it.
-	pub fn vote_reset(&mut self, viewer: ViewerId, now: Instant) -> Result<bool> {
-		if self.core.controllers() == 1 {
-			self.reset()?;
-			return Ok(true);
-		}
-		self.votes.insert(viewer, now);
-		self.settle_votes(now)
+	/// Release all inputs and votes on pause, preserving the game and its cooldown.
+	pub fn park(&mut self) {
+		self.viewers.clear();
+		self.votes.clear();
+		self.sync_buttons();
 	}
 
-	/// Drop expired votes and reset if the rest are a majority, as when a player who had not voted
-	/// leaves. Returns whether the game was reset.
-	pub fn settle_votes(&mut self, now: Instant) -> Result<bool> {
+	/// Settle once against the whole frame's membership. In particular a reset
+	/// must not win just because its path sorts before another player's join.
+	pub fn apply(
+		&mut self,
+		changes: Batch,
+		now: Instant,
+		elapsed: Duration,
+		encode: Duration,
+		status: &mut Status,
+	) -> Result<bool> {
+		let changed = !changes.is_empty();
 		self.votes
-			.retain(|_, at| now.saturating_duration_since(*at) < VOTE_WINDOW);
-		let passed = self.reset_votes().is_some_and(|tally| tally.votes >= tally.needed);
+			.retain(|_, (_, at)| now.saturating_duration_since(*at) < VOTE_WINDOW);
+		let cooling = self
+			.last_reset
+			.is_some_and(|at| now.saturating_duration_since(at) < VOTE_WINDOW);
+		let mut requests = Vec::new();
+		for (id, change) in changes {
+			if change.left {
+				self.viewer_left(&id);
+				status.latency.remove(&id);
+			}
+			if let Some(input) = change.buttons {
+				if input.controller >= self.core.controllers() {
+					self.viewer_left(&id);
+					status.latency.remove(&id);
+					continue;
+				}
+				self.set_buttons(&id, input.controller, input.buttons.into_iter().collect());
+				status
+					.latency
+					.insert(id.clone(), LatencyEntry::breakdown(encode, elapsed, input.timestamps));
+			}
+			if !cooling && let Some(identity) = change.reset {
+				requests.push((id, identity));
+			}
+		}
+		for (id, identity) in requests {
+			// A reset-only path cannot join an existing multiplayer match by voting.
+			if self.core.controllers() == 1 || self.viewers.is_empty() || self.viewers.contains_key(&id) {
+				self.votes.entry(id).or_insert((identity, now));
+			}
+		}
+		let tally = self.reset_votes();
+		let passed = tally.is_some_and(|t| t.votes >= t.needed);
 		if passed {
 			self.reset()?;
+			self.last_reset = Some(now);
+		} else if changed {
+			self.sync_buttons();
+		}
+		status.reset = if passed { None } else { tally };
+		if changed || passed {
+			status.update_buttons(self);
 		}
 		Ok(passed)
 	}
 
-	/// The vote in progress, if any.
-	pub fn reset_votes(&self) -> Option<ResetVotes> {
+	fn reset_votes(&self) -> Option<ResetVotes> {
 		if self.votes.is_empty() {
 			return None;
 		}
-		// A viewer whose first input is the vote counts as a player too.
-		let players = self.viewers.keys().chain(self.votes.keys()).collect::<BTreeSet<_>>();
+		let identities: HashSet<_> = self.votes.values().map(|(identity, _)| identity).collect();
 		Some(ResetVotes {
-			votes: self.votes.len(),
-			needed: players.len() / 2 + 1,
+			votes: identities.len(),
+			needed: if self.core.controllers() == 1 {
+				1
+			} else {
+				self.viewers.len() / 2 + 1
+			},
 		})
 	}
 
@@ -217,24 +262,14 @@ impl Emulator {
 		slots
 	}
 
-	/// Set the full button state for a viewer, replacing any previous state and controller.
-	///
-	/// A controller that isn't plugged in holds nothing, releasing what the viewer held before.
-	pub fn set_buttons(&mut self, viewer: &str, controller: u8, buttons: BTreeSet<Button>) {
-		if controller >= self.core.controllers() {
-			tracing::warn!(%viewer, controller, "no such controller");
-			self.viewers.remove(viewer);
-		} else {
-			self.viewers.insert(viewer.to_string(), Viewer { controller, buttons });
-		}
-		self.sync_buttons();
+	/// Update membership first. Sync the controller unions once per frame.
+	fn set_buttons(&mut self, viewer: &str, controller: u8, buttons: BTreeSet<Button>) {
+		self.viewers.insert(viewer.to_string(), Viewer { controller, buttons });
 	}
 
-	/// A viewer disconnected - remove their button state and vote.
-	pub fn viewer_left(&mut self, viewer: &str) {
+	fn viewer_left(&mut self, viewer: &str) {
 		self.viewers.remove(viewer);
 		self.votes.remove(viewer);
-		self.sync_buttons();
 	}
 
 	/// Recompute the union of each controller's viewers and sync with the core.
