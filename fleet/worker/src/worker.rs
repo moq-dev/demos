@@ -17,12 +17,12 @@ use moq_demos_common::{DemandGate, ViewerFollower};
 use moq_net::{Path, Prefixes, Timescale, Timestamp, origin, track};
 use tokio::sync::mpsc;
 
-use crate::admission::{Admission, HD, Renewals, SD};
+use crate::admission::{Admission, HD, SD};
 use crate::bridge::Bridge;
 use crate::sim::{AgentPose, Command, Pose, Sim};
 use crate::status::{self, Capacity, Snapshot, VideoState};
 use crate::teleop::{self, Followers, HEARTBEAT, Teleop};
-use crate::video::{Catalog, Video};
+use crate::video::Video;
 
 /// Give a failed stream this long before opening it again.
 const REOPEN: Duration = Duration::from_secs(1);
@@ -35,7 +35,6 @@ pub struct Options {
 	pub bridge_socket: PathBuf,
 	/// Every agent's cameras. The simulator registers each as bridge stream `{agent}/{camera}`.
 	pub cameras: Vec<String>,
-	pub catalog: Catalog,
 	/// Hand back an agent whose pilot stops sending.
 	pub watchdog: Duration,
 	/// Hand back an agent whose pilot keeps sending the same command.
@@ -47,8 +46,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 	let viewers = viewers.scope("viewer/fleet", &Prefixes::all())?;
 	let mut sim = Sim::connect(&options.sim_socket).await?;
 	let bridge = Bridge::connect(&options.bridge_socket).await?;
-	// The roster comes from a pose, and a parked simulator sends none.
-	sim.send(Command::Park { active: false });
+	// Godot sends the full roster on connect, including while parked.
 	let first = sim.next().await?;
 
 	// One FIFO preserves command/Left order. Budget a command and a departure per
@@ -84,7 +82,7 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 			}
 			Some(input) = inputs.recv() => worker.input(input)?,
 			result = &mut follower => return result,
-			_ = clock::sleep_until(deadline) => {
+			_ = async { clock::sleep_until(deadline).await }, if worker.awake => {
 				deadline = clock::now().saturating_add(HEARTBEAT);
 				worker.tick()?;
 			}
@@ -133,7 +131,7 @@ struct Camera {
 enum Fault {
 	/// Open it again after this, if anyone still wants it.
 	Retry(Instant),
-	/// The encoder does not produce what the catalog promised. Only a new probe helps.
+	/// The encoder does not produce what the catalog promised. A new catalog is required.
 	Mismatch,
 }
 
@@ -150,6 +148,16 @@ impl Camera {
 		}
 	}
 
+	fn retry(&mut self, bridge: &Bridge) -> Result<()> {
+		if self.admission.take_retry() {
+			bridge.send(Request::Demand {
+				id: self.id,
+				renditions: self.admission.requested(),
+			})?;
+		}
+		Ok(())
+	}
+
 	fn degraded(&self) -> bool {
 		self.admission.missing() != 0 || (self.fault.is_some() && self.wanted() != 0)
 	}
@@ -163,7 +171,6 @@ struct Worker {
 	cameras: Vec<Camera>,
 	/// Cameras per agent.
 	per_agent: usize,
-	renewals: Renewals,
 	last_id: u32,
 	status: moq_json::snapshot::Producer<serde_json::Value>,
 	status_demand: track::Demand,
@@ -210,7 +217,7 @@ impl Worker {
 		for (index, agent) in first.agents.iter().enumerate() {
 			for name in &options.cameras {
 				let path = Path::new(&format!("fleet/{}/{name}.hang", agent.id))?;
-				let video = Video::new(publish, &path, &options.catalog)?;
+				let video = Video::new(publish, &path, &bridge.catalog)?;
 				let tracks = video.demands();
 				demands.extend(tracks.clone());
 				cameras.push(Camera {
@@ -238,12 +245,11 @@ impl Worker {
 				})
 				.collect(),
 			per_agent: options.cameras.len(),
-			renewals: Renewals::default(),
 			last_id: 0,
 			status,
 			status_demand,
 			status_route,
-			awake: true,
+			awake: !first.parked,
 			seq: 0,
 			started: clock::now(),
 			published_us: 0,
@@ -251,6 +257,9 @@ impl Worker {
 		};
 		for index in 0..worker.cameras.len() {
 			worker.open(index)?;
+		}
+		if !worker.awake {
+			worker.publish()?;
 		}
 		worker.status_route.announce()?;
 		Ok(worker)
@@ -326,22 +335,19 @@ impl Worker {
 			return Ok(());
 		}
 		self.expire()?;
-		if let Some(index) = self
-			.renewals
-			.next(self.cameras.iter_mut().map(|camera| &mut camera.admission))
-		{
-			let camera = &self.cameras[index];
-			self.bridge.send(Request::Demand {
-				id: camera.id,
-				renditions: camera.admission.requested(),
-			})?;
-		}
 		self.publish()
 	}
 
 	fn video(&mut self, event: Event) -> Result<()> {
 		let id = match &event {
-			Event::Hello { .. } => bail!("unexpected bridge hello"),
+			Event::Hello { .. } | Event::Limits { .. } => bail!("unexpected bridge startup event"),
+			Event::Available => {
+				for camera in &mut self.cameras {
+					camera.admission.available();
+					camera.retry(&self.bridge)?;
+				}
+				return Ok(());
+			}
 			Event::Error { id: 0, message } => bail!("GPU bridge: {message}"),
 			Event::Config { id, .. } | Event::Error { id, .. } | Event::Status { id, .. } => *id,
 			Event::Frame(frame) => frame.id,
@@ -357,7 +363,8 @@ impl Worker {
 			Event::Status { reply, sd, hd, .. } => {
 				let granted = (u8::from(sd) << SD) | (u8::from(hd) << HD);
 				camera.admission.status(granted, reply);
-				return camera.video.stop(granted);
+				camera.video.stop(granted)?;
+				return camera.retry(&self.bridge);
 			}
 			Event::Frame(frame) => {
 				// A previous grant may outlive demand. Drop stragglers before they can
@@ -384,7 +391,7 @@ impl Worker {
 				tracing::warn!(camera = %camera.name, "{message}");
 				Fault::Retry(clock::now().saturating_add(REOPEN))
 			}
-			Event::Hello { .. } => unreachable!("handled above"),
+			Event::Hello { .. } | Event::Limits { .. } | Event::Available => unreachable!("handled above"),
 		};
 		camera.fault = Some(fault);
 		camera.admission = Admission::default();
@@ -451,9 +458,9 @@ impl Worker {
 			parked: !self.awake,
 			capacity: Capacity {
 				hd_active: if self.awake { active(HD) } else { 0 },
-				hd_max: None,
+				hd_max: Some(self.bridge.hd_max),
 				sd_active: if self.awake { active(SD) } else { 0 },
-				sd_max: None,
+				sd_max: Some(self.bridge.sd_max),
 				degraded: self.cameras.iter().any(Camera::degraded),
 			},
 			agents: self

@@ -20,7 +20,17 @@ The bridge listens on `FLEET_BRIDGE_SOCKET`, by default `${XDG_RUNTIME_DIR:-/tmp
 It registers each camera as stream `{agentId}/{camera}` and carries demand one way and H.264 the
 other. [`shared/gpu-bridge/src/protocol.rs`](../shared/gpu-bridge/src/protocol.rs) defines it.
 
-A worker may open a stream before a camera registers. A limited bridge
+After the unchanged `Hello(1)` exchange, Fleet requests startup data with `Fleet`
+(`0x06`, empty body) before opening streams. Godot has registered its cameras by then.
+The limited bridge replies with `Limits` (`0x87`, little-endian `u32 hd_max`, `u32 sd_max`,
+then a length-prefixed JSON blob containing two Hang H.264 VideoConfigs in SD, HD order).
+It sends `Available` (`0x88`, empty body) when one or more permits return after encoding
+drains. The worker retries missing grants once per notification and coalesces releases
+that race an outstanding reply. Only connections requesting Fleet get these events.
+The worker forwards both limits in the existing version 1 status fields. Older workers
+may report `null`.
+
+A stream may open before its own camera registers. A limited bridge
 answers each valid `Demand` with a status (`0x85`). It sends a separate change (`0x86`, same
 body) when a camera change affects admission or the last camera detaches. Both report the
 current SD and HD grants. Only replies settle outstanding demand. A track needs a camera

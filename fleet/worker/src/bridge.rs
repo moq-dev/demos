@@ -15,6 +15,9 @@ const REQUESTS: usize = 256;
 
 /// One connection. Dropping it closes the socket, which stops every stream it opened.
 pub struct Bridge {
+	pub hd_max: u32,
+	pub sd_max: u32,
+	pub catalog: crate::video::Catalog,
 	events: mpsc::Receiver<Result<Event>>,
 	requests: mpsc::Sender<Request>,
 	_tasks: JoinSet<()>,
@@ -31,6 +34,23 @@ impl Bridge {
 		match read(&mut reader).await? {
 			Event::Hello { version: VERSION } => {}
 			event => bail!("expected bridge hello {VERSION}, got {event:?}"),
+		}
+		writer.write_all(&Request::Fleet.encode()?).await?;
+		let (hd_max, sd_max, catalog) = match read(&mut reader).await? {
+			Event::Limits {
+				hd_max,
+				sd_max,
+				catalog,
+			} => (hd_max, sd_max, catalog),
+			Event::Error { message, .. } => bail!("GPU bridge startup: {message}"),
+			_ => bail!("expected Fleet limits and catalog"),
+		};
+		let catalog: crate::video::Catalog = serde_json::from_slice(&catalog).context("decode Fleet catalog")?;
+		for config in &catalog {
+			ensure!(
+				config.broadcast.is_none() && matches!(config.codec, hang::catalog::VideoCodec::H264(_)),
+				"expected local H.264 rendition"
+			);
 		}
 		let (events_tx, events) = mpsc::channel(64);
 		let (requests, mut requests_rx) = mpsc::channel::<Request>(REQUESTS);
@@ -54,6 +74,9 @@ impl Bridge {
 			}
 		});
 		Ok(Self {
+			hd_max,
+			sd_max,
+			catalog,
 			events,
 			requests,
 			_tasks: tasks,

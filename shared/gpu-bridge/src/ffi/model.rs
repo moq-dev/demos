@@ -285,6 +285,15 @@ fn guard_contains_every_panic() {
 proptest! {
 	#![proptest_config(settings(256))]
 
+	#[test]
+	fn explicit_limits_survive_the_abi(hd in any::<u32>(), sd in any::<u32>()) {
+		prop_assert_eq!(v2_capacity(0, hd, sd).is_ok(), (hd, sd) == (0, 0));
+		prop_assert_eq!(v2_capacity(1, hd, sd).unwrap(), Capacity::Limited(crate::EncoderCapacity {
+			hd: hd as usize, sd: sd as usize,
+		}));
+		prop_assert!(v2_capacity(2, hd, sd).is_err());
+	}
+
 	/// Only the size word is allocated, so Miri catches any read past it.
 	#[test]
 	fn a_mismatched_config_is_never_read_past_its_size(size in any::<u32>()) {
@@ -383,8 +392,6 @@ enum Fd {
 #[derive(Clone, Debug)]
 enum Op {
 	OpenBridge(BridgeFlaw, Option<(u32, u32)>),
-	/// Measuring needs a GPU once a camera opens, so only open and close it.
-	OpenProbe(u32, u32),
 	CloseBridge,
 	OpenCamera {
 		flaw: CameraFlaw,
@@ -415,8 +422,7 @@ fn op() -> impl Strategy<Value = Op> {
 		1 => prop_oneof![
 			(Just(0), 1..=u32::MAX, any::<u32>()),
 			(Just(0), any::<u32>(), 1..=u32::MAX),
-			(Just(2), Just(0), Just(0)),
-			(3..=u32::MAX, any::<u32>(), any::<u32>()),
+			(2..=u32::MAX, any::<u32>(), any::<u32>()),
 		].prop_map(|(mode, hd, sd)| BridgeFlaw::Capacity(mode, hd, sd)),
 	];
 	let odd = || (0..1000u32).prop_map(|n| 2 * n + 1);
@@ -446,7 +452,6 @@ fn op() -> impl Strategy<Value = Op> {
 	};
 	prop_oneof![
 		4 => (bridge, any::<Option<(u32, u32)>>()).prop_map(|(flaw, capacity)| Op::OpenBridge(flaw, capacity)),
-		1 => (0..3u32, 0..3u32).prop_map(|(hd, sd)| Op::OpenProbe(hd, sd)),
 		1 => Just(Op::CloseBridge),
 		8 => (camera, 0..2usize, prop_oneof![6 => Just(1u8), 1 => Just(2u8)], prop::collection::vec((fd(), fd()), 1..5))
 			.prop_map(|(flaw, stream, device, slots)| Op::OpenCamera { flaw, stream, device, slots }),
@@ -463,19 +468,14 @@ struct Harness {
 	cameras: Cameras,
 	/// The device each stream of this bridge is bound to.
 	devices: [Option<u8>; 2],
+	limited: bool,
+	fleet_device: Option<u8>,
 }
 
 impl Harness {
 	fn step(&mut self, op: Op) -> Result<(), TestCaseError> {
 		match op {
 			Op::OpenBridge(flaw, capacity) => self.open_bridge(flaw, capacity),
-			Op::OpenProbe(hd, sd) => {
-				if self.bridge.is_null() {
-					self.open_bridge(BridgeFlaw::Capacity(2, hd, sd), None)?;
-					self.close_bridge()?;
-				}
-				Ok(())
-			}
 			Op::CloseBridge => self.close_bridge(),
 			Op::OpenCamera {
 				flaw,
@@ -559,8 +559,6 @@ impl Harness {
 			BridgeFlaw::LongSocket => cfg.socket = long.as_ptr(),
 			BridgeFlaw::Capacity(mode, hd, sd) => {
 				(cfg.capacity_mode, cfg.hd, cfg.sd) = (mode, hd, sd);
-				// A probe needs a ceiling. `OpenProbe` is what gives it one.
-				valid = mode == 2 && (hd, sd) != (0, 0);
 			}
 		}
 		let ptr = if null { std::ptr::null() } else { &raw const cfg };
@@ -572,6 +570,8 @@ impl Harness {
 		prop_assert_eq!(!bridge.is_null(), expected);
 		if expected {
 			self.bridge = bridge;
+			self.limited = capacity.is_some();
+			self.fleet_device = None;
 		}
 		self.check_socket()
 	}
@@ -649,6 +649,7 @@ impl Harness {
 			CameraFlaw::MemoryType(slot, kind) => slot.get_mut(&mut slots).memory_type = kind,
 		}
 		// The first camera binds its stream to a device.
+		valid &= !self.limited || self.fleet_device.is_none_or(|bound| bound == device);
 		valid &= self.devices[stream].is_none_or(|bound| bound == device);
 
 		let ptr = if null { std::ptr::null() } else { &raw const cfg };
@@ -660,6 +661,7 @@ impl Harness {
 			// Registered before any assertion, so a failure still closes it.
 			self.cameras.live.push(camera);
 			self.devices[stream] = Some(device);
+			self.fleet_device = Some(device);
 			for peer in &mut self.cameras.live.last_mut().unwrap().peers {
 				let open = peer
 					.read(&mut [0])
@@ -723,6 +725,8 @@ fn lifecycle_matches_its_model() {
 				bridge: std::ptr::null_mut(),
 				cameras: Cameras::default(),
 				devices: [None; 2],
+				limited: false,
+				fleet_device: None,
 			};
 			// Most sequences start live, so failures early on do not waste them.
 			harness.open_bridge(BridgeFlaw::None, None)?;
@@ -746,6 +750,8 @@ fn active_worker_shutdown() {
 		bridge: std::ptr::null_mut(),
 		cameras: Cameras::default(),
 		devices: [None; 2],
+		limited: false,
+		fleet_device: None,
 	};
 	harness.open_bridge(BridgeFlaw::None, Some((1, 1))).unwrap();
 	harness

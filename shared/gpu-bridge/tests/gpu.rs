@@ -335,6 +335,25 @@ fn limited_demand(gpu: &Gpu) {
 	.unwrap();
 	let mut sd = Camera::new(gpu, &bridge, STREAM, SD, 1);
 	let mut worker = Worker::connect(bridge.path());
+	worker.send(Request::Fleet);
+	let startup = worker.next();
+	let Event::Limits {
+		hd_max: 1,
+		sd_max: 1,
+		catalog: ref configs,
+	} = startup
+	else {
+		panic!("expected limits, got {startup:?}");
+	};
+	let entries: [serde_json::Value; 2] = serde_json::from_slice(configs).unwrap();
+	assert_eq!(entries[0], serde_json::to_value(&catalog).unwrap());
+	assert_ne!(entries[0], entries[1]);
+	// Replace a worker. Its successor must get the same catalog and receive
+	// a release once the encoder has drained, even with no more frames.
+	let mut worker = Worker::connect(bridge.path());
+	worker.socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+	worker.send(Request::Fleet);
+	assert_eq!(worker.next(), startup);
 	worker.request_open(1);
 	worker.send(Request::Demand {
 		id: 1,
@@ -372,8 +391,35 @@ fn limited_demand(gpu: &Gpu) {
 			..
 		})
 	));
-	// The HD permit was free all along, but only SD was attached. Recheck
-	// the subscription on source changes, without consuming another Demand.
+	worker.send(Request::Demand { id: 1, renditions: 0 });
+	let replies = [worker.next(), worker.next()];
+	assert!(replies.contains(&Event::Available));
+	assert!(replies.iter().any(|event| matches!(
+		event,
+		Event::Status {
+			id: 1,
+			reply: true,
+			sd: false,
+			hd: false,
+			..
+		}
+	)));
+
+	// The original status-only protocol still works without Fleet notifications.
+	let mut worker = Worker::connect(bridge.path());
+	worker.request_open(1);
+	worker.send(Request::Demand { id: 1, renditions: 2 });
+	assert!(matches!(
+		worker.next(),
+		Event::Status {
+			id: 1,
+			reply: true,
+			sd: true,
+			hd: false,
+			..
+		}
+	));
+	// HD was free all along. Recheck the subscription on source changes.
 	let mut hd = Camera::new(gpu, &bridge, STREAM, HD, 1);
 	assert!(matches!(
 		worker.next(),

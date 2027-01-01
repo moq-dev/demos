@@ -209,7 +209,7 @@ gpu-bridge-check:
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-miri:
     MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" CARGO_TARGET_DIR=target/miri \
-        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
+        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features --features runtime -- \
         protocol:: capacity:: ffi::model:: --skip ffi::model::lifecycle_matches_its_model
 
 [working-directory("shared/gpu-bridge")]
@@ -460,6 +460,7 @@ fleet-bridge-check:
 
 fleet-sim-check:
     python3 fleet/sim/tests/contract_test.py
+    python3 -m unittest discover -s fleet/run
     ruff check fleet/run
     ruff format --check fleet/run
     shellcheck -x fleet/systemd/*.sh

@@ -204,9 +204,7 @@ let
     postInstall = ''
       install -D "$(find target -path '*release/examples/fleet_probe' | head -n1)" $out/bin/fleet_probe
     '';
-    # The Vulkan encoder opens the loader at runtime.
     postFixup = ''
-      patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.vulkan-loader ]} $out/bin/moq-fleet-worker
       ${forgetRust} $out/bin/*
     '';
     disallowedReferences = [ rustToolchain ];

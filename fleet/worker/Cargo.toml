@@ -9,11 +9,6 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
-[features]
-default = ["nvidia", "vulkan-video"]
-nvidia = ["gpu-bridge/nvidia"]
-vulkan-video = ["gpu-bridge/vulkan-video"]
-
 [[bin]]
 name = "moq-fleet-worker"
 path = "src/main.rs"
@@ -26,7 +21,6 @@ anyhow = { version = "1", features = ["backtrace"] }
 bytes = "1"
 gpu-bridge = { path = "../../shared/gpu-bridge", default-features = false }
 hang = "0.22.7"
-hex = "0.4"
 kio = { version = "0.7.4", features = ["runtime"] }
 moq-demos-common = { path = "../../shared/rs" }
 moq-json = { version = "0.22.6", features = ["async"] }

@@ -1,4 +1,4 @@
-//! Interleave subscription changes, bridge answers, unsolicited grants and poses.
+//! Interleave subscription changes, bridge answers, unsolicited grants and releases.
 //! Camera changes can arrive even between two replies and must not consume either one.
 use super::*;
 use proptest::prelude::*;
@@ -8,22 +8,24 @@ struct Model {
 	wanted: u8,
 	granted: u8,
 	waiting: usize,
+	released: bool,
 }
 
 proptest! {
 	#![proptest_config(crate::proptest_config())]
 	#[test]
-	fn grants_and_renewals(events in prop::collection::vec((0..3usize, 0..4u8, 0..4u8), 1..128)) {
+	fn grants_and_releases(events in prop::collection::vec((0..3usize, 0..4u8, 0..4u8), 1..128)) {
 		let mut cameras: [Admission; 3] = Default::default();
 		let mut model: [Model; 3] = Default::default();
-		let mut renewals = Renewals::default();
-		let mut cursor = 0;
 		for (index, action, mask) in events {
 			let expected = &mut model[index];
 			match action {
 				0 => {
 					let changed = mask != expected.wanted;
 					prop_assert_eq!(cameras[index].request(mask), changed);
+					if changed {
+						expected.released = false;
+					}
 					expected.wanted = mask;
 					expected.waiting += usize::from(changed);
 				}
@@ -34,16 +36,19 @@ proptest! {
 					expected.waiting -= usize::from(reply);
 				}
 				_ => {
-					let next = (0..3).map(|offset| (cursor + offset) % 3).find(|&i| {
-						let c = &model[i];
-						c.waiting == 0 && c.wanted & !c.granted != 0
-					});
-					prop_assert_eq!(renewals.next(cameras.iter_mut()), next);
-					if let Some(i) = next {
-						model[i].waiting += 1;
-						cursor = (i + 1) % 3;
+					for (camera, grant) in cameras.iter_mut().zip(&mut model) {
+						camera.available();
+						grant.released = true;
 					}
 				}
+			}
+			for (camera, grant) in cameras.iter_mut().zip(&mut model) {
+				let retry = grant.released && grant.waiting == 0 && grant.wanted & !grant.granted != 0;
+				if grant.waiting == 0 {
+					grant.released = false;
+				}
+				grant.waiting += usize::from(retry);
+				prop_assert_eq!(camera.take_retry(), retry);
 			}
 			for (camera, expected) in cameras.iter().zip(&model) {
 				prop_assert_eq!(camera.requested(), expected.wanted);

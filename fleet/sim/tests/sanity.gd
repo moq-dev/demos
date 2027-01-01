@@ -83,6 +83,10 @@ func _init() -> void:
     await check_ipc(simulator)
     check_visuals(simulator)
     check_camera_failure(simulator)
+    var bridge = simulator.bridge
+    root.remove_child(simulator)
+    check(bridge.closed, "exiting the tree must close the GPU bridge")
+    simulator.free()
     if failures == 0:
         print("Fleet headless sanity passed: %s" % report)
     quit(mini(failures, 1))
@@ -423,6 +427,11 @@ func check_commands(simulator: Node) -> void:
     simulator._disconnect_safety()
 
 class BrokenBridge:
+    var closed := false
+
+    func close() -> void:
+        closed = true
+
     var failed := false
     var demand := 1
 

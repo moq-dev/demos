@@ -23,17 +23,14 @@ typedef struct GpuBridgeSource GpuBridgeSource;
 #define GPU_BRIDGE_BACKEND_VULKAN 2u
 #define GPU_BRIDGE_CAPACITY_UNLIMITED 0u
 #define GPU_BRIDGE_CAPACITY_EXPLICIT 1u
-#define GPU_BRIDGE_CAPACITY_PROBE 2u
 
 typedef struct GpuBridgeConfig {
 	uint32_t struct_size;
 	uint32_t backend;
 	const char *socket;
 	/* 0 requires both counts zero and means unlimited. 1 enables Status
-	 * events and exact concurrent encoder limits, including zero. 2 also
-	 * enables Status, and opens real hardware sessions at the first source
-	 * registration to learn how many of these counts fit at once. They must not
-	 * both be zero. Keep them low on a GPU that others use. */
+	 * events and exact concurrent encoder limits, including zero. All
+	 * limited sources share one device for the Fleet catalog. */
 	uint32_t capacity_mode;
 	uint32_t hd;
 	uint32_t sd;

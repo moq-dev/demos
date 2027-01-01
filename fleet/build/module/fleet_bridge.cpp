@@ -1,4 +1,5 @@
 #include "godot_gpu_bridge_module.h"
+#include "release_slots.h"
 #include "servers/rendering/rendering_device.h"
 
 #include <algorithm>
@@ -219,17 +220,15 @@ void Camera::submitted(void *userdata, bool success) {
 
 Camera::~Camera() {
     gpu_bridge_source_close(source);
-    for (auto &slot : slots) {
-        // A skipped slot can still have outstanding producer work.
-        if (slot.last_signal) {
-            VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
-            info.semaphoreCount = 1;
-            info.pSemaphores = &slot.timeline;
-            info.pValues = &slot.last_signal;
-            ok(vkWaitSemaphoresKHR(device, &info, UINT64_MAX), "wait for final copy");
-        }
+    release_slots(slots, [&](const Slot &slot, uint64_t timeout) {
+        VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        info.semaphoreCount = 1;
+        info.pSemaphores = &slot.timeline;
+        info.pValues = &slot.last_signal;
+        return ok(vkWaitSemaphoresKHR(device, &info, timeout), "wait for final copy");
+    }, [&](const Slot &slot) {
         if (slot.timeline) vkDestroySemaphore(device, slot.timeline, nullptr);
         if (slot.image) vkDestroyImage(device, slot.image, nullptr);
         if (slot.memory) vkFreeMemory(device, slot.memory, nullptr);
-    }
+    });
 }

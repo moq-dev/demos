@@ -2,8 +2,8 @@
 //! packets.
 
 use anyhow::{Context, Result, ensure};
+use gpu_bridge::fleet_profiles;
 use gpu_bridge::protocol::Frame;
-use gpu_bridge::{Device, Hardware, fleet_profiles};
 use hang::catalog::VideoConfig;
 use moq_mux::catalog::{self, Timebase};
 use moq_net::{Path, Timestamp, origin, track};
@@ -11,17 +11,6 @@ use moq_video::encode::{Encoded, Publisher};
 
 /// The catalog entry of each [`fleet_profiles`] rendition.
 pub type Catalog = [VideoConfig; 2];
-
-/// Ask the encoder what it will emit, by opening the exact sessions the bridge opens.
-/// Viewers discover tracks from the catalog, and the bridge encodes nothing until one
-/// subscribes, so its own Config arrives too late.
-pub async fn probe(hardware: Hardware, device: Device) -> Result<Catalog> {
-	let [sd, hd] = fleet_profiles();
-	// One at a time, so a probe never holds two of the device's sessions.
-	let sd = hardware.config(&sd, device)?.probe().await.context("probe sd")?;
-	let hd = hardware.config(&hd, device)?.probe().await.context("probe hd")?;
-	Ok([sd, hd])
-}
 
 struct Rendition {
 	expected: VideoConfig,
@@ -93,7 +82,7 @@ impl Video {
 	pub fn configure(&mut self, rendition: u8, init: &[u8]) -> Result<()> {
 		let rendition = self.rendition(rendition)?;
 		let mut actual = moq_mux::codec::h264::config(init).context("parse the bridge's parameter sets")?;
-		// The probe fills these from the encoder's settings, not from the bitstream.
+		// The bridge fills these from the encoder's settings, not from the bitstream.
 		actual.bitrate = rendition.expected.bitrate;
 		actual.framerate = rendition.expected.framerate;
 		actual.reorder = rendition.expected.reorder;

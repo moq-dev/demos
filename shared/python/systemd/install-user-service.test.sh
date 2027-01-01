@@ -96,10 +96,11 @@ if [[ "$name" == carla ]]; then
     if grep -E '^ExecStartPost=[^-]' "$sim"; then
         exit 1
     fi
+    grep -Fxq "ExecStart=$command worker" "$worker"
 else
     worker="$tmp/units/${name}-worker.service"
+    grep -Fxq "ExecStart=$nix_bin run --accept-flake-config $root#fleet" "$worker"
 fi
-grep -Fxq "ExecStart=$command worker" "$worker"
 grep -Fxq "EnvironmentFile=$env_file" "$worker"
 
 if command -v systemd-analyze >/dev/null; then

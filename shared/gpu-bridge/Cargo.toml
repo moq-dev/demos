@@ -18,8 +18,13 @@ rust-version = "1.96"
 
 [features]
 default = ["nvidia", "vulkan-video"]
-nvidia = ["moq-video/nvidia"]
-vulkan-video = ["moq-video/vulkan-video"]
+nvidia = ["runtime", "moq-video/nvidia"]
+vulkan-video = ["runtime", "moq-video/vulkan-video"]
+
+runtime = [
+    "dep:anyhow", "dep:libc", "dep:moq-mux", "dep:moq-net", "dep:moq-video",
+    "dep:parking_lot", "dep:pollster", "dep:serde_json", "dep:tracing", "dep:tracing-subscriber",
+]
 
 [lib]
 # cdylib: what the CARLA plugin loads through carla/include/carla_bridge.h.
@@ -29,19 +34,19 @@ crate-type = ["cdylib", "rlib", "staticlib"]
 
 # Linux only: elsewhere the crate is empty, so it still builds on a Mac.
 [target.'cfg(target_os = "linux")'.dependencies]
-anyhow = "1"
+anyhow = { optional = true, version = "1" }
 bytes = "1"
-libc = "0.2"
-moq-mux = "0.22.11"
-moq-net = "0.22.6"
-moq-video = { version = "0.22.11", default-features = false }
-parking_lot = "0.13"
-# Blocking on a slot's GPU completion when a source closes, which is the one
-# place the bridge waits on the GPU.
-pollster = "1.0"
-tracing = "0.1"
+libc = { optional = true, version = "0.2" }
+moq-mux = { optional = true, version = "0.22.11" }
+moq-net = { optional = true, version = "0.22.6" }
+moq-video = { optional = true, version = "0.22.11", default-features = false }
+parking_lot = { version = "0.13", optional = true }
+# Resolve the startup catalog on the socket reader thread.
+pollster = { optional = true, version = "1.0" }
+tracing = { optional = true, version = "0.1" }
 # The C ABI's stderr log: the simulator loading this library has no subscriber.
-tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+tracing-subscriber = { optional = true, version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+serde_json = { version = "1", optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The stand-in producer: a native Vulkan renderer that hands the bridge

@@ -37,37 +37,65 @@ These commands need a Linux host with an AMD (RADV) or NVIDIA (NVENC) GPU, excep
 group. To run the container on an AMD GPU, add
 `--device /dev/dri --group-add keep-groups` to `podman run`.
 
-**Sharing a GPU:** set `FLEET_ENCODER_PAIRS` to cap how many cameras encode at once. The bridge
-otherwise admits every camera whose encoder opens. It does not measure rendering, so a busy GPU
-can admit all 32 and then miss 30 fps, as [measured below](#nvidia).
+**Sharing a GPU** — Set `FLEET_ENCODER_PAIRS=N` to allow up to N HD and N SD sessions
+independently. The default is one pair per agent (16). These are configured budgets.
+The bridge does no load test at startup. A busy GPU can admit all 32 sessions and then
+miss 30 fps, as [measured below](#nvidia).
 
 ## Production
 
 Fleet is live on `https://cdn.kixel.ai/demo` as the broadcast `fleet`, from the `nixos` host (RTX 3070 Ti)
-that also runs CARLA. `FLEET_ENCODER_PAIRS=2` caps it there, so two of the sixteen agents stream
-video at once and the other cameras report `unavailable`. Raise the cap only after CARLA retires and
-a solo `just fleet acceptance` passes.
+that also runs CARLA. `FLEET_ENCODER_PAIRS=2` allows two HD and two SD encoders there.
+An HD request can fall back to SD. Cameras report `unavailable` when neither fits.
+Raise the cap only after CARLA retires and a solo `just fleet acceptance` passes.
 
 ### Update `nixos`
 
-Over SSH, in the standalone clone `~/work/demos-fleet`. The Nix unit, `fleet-worker.service`, runs it.
-A linked worktree would not do, since the host removes idle ones.
+Update Godot, bridge and worker together. The service now runs the Fleet flake directly.
+**Reinstall the unit on both update and rollback.** Restarting alone keeps the old command.
+The installer writes both service files, reloads the user systemd manager and leaves
+`~/.config/moq/fleet.env` alone. Keep that file at mode `0600` with `MOQ_URL` and
+`FLEET_ENCODER_PAIRS=2`. The credential expires on 2027-12-31.
+
+Prebuild the target commit on another x86_64 Linux host to avoid taking CPU from CARLA.
+Run `nix copy --to ssh://nixos "$(nix build --accept-flake-config --no-link --print-out-paths .#fleet)"`
+from that checkout. Then run the following on `nixos` in the standalone clone.
+The host removes idle linked worktrees.
 
 ```bash
-git rev-parse HEAD                                    # note it, to roll back
+cd ~/work/demos-fleet
+previous=$(git rev-parse HEAD)
+echo "$previous"                                     # save for rollback
+git switch main
 git pull --ff-only
-nix build --accept-flake-config --no-link .#fleet     # before the restart, so it stays short
+nix build --accept-flake-config --no-link .#fleet
+just fleet service-install                           # includes systemctl --user daemon-reload
+systemctl --user cat fleet-worker.service | grep '^ExecStart='
 systemctl --user restart fleet-worker.service
-just fleet remote-smoke https://cdn.kixel.ai/demo     # from a machine with a browser
+systemctl --user is-active fleet-worker.service
+journalctl --user -u fleet-worker.service --since '2 minutes ago' --no-pager
 ```
 
-A new engine or worker compiles for a long time, which costs CARLA frames. Build those on another
-x86_64 Linux host and `nix copy --to ssh://nixos` the result first.
+Expect `nix run --accept-flake-config ${FLEET_REPO}#fleet` in the unit. Look for NVENC on the
+RTX 3070 Ti and a single worker connecting to the relay. From a browser host run
+`just fleet remote-smoke https://cdn.kixel.ai/demo`. Check the HUD shows limits of 2 for
+both renditions and a waiting camera recovers when another viewer releases a slot.
+Watch CARLA's frame rate and check for worker restarts or GPU errors in the journal.
 
-If the smoke fails or CARLA stays below 29 fps for several minutes, stop Fleet with `just fleet service-disable`. To roll
-back, check out the noted commit, build it and run `just fleet service-enable`. Run `git switch main`
-before the next update. The relay credential lives in
-`~/.config/moq/fleet.env`, described below, and expires on 2027-12-31.
+If smoke fails or CARLA stays below 29 fps for several minutes, roll back on `nixos`.
+Use the saved SHA for `previous` if the shell changed.
+
+```bash
+cd ~/work/demos-fleet
+just fleet service-disable
+git switch --detach "$previous"
+nix build --accept-flake-config --no-link .#fleet
+just fleet service-install                           # restore the matching unit and reload
+just fleet service-enable
+just fleet service-status
+```
+
+Repeat the remote smoke and CARLA check. Leave the checkout at that commit until the next update.
 
 Measured on 2026-12-31 over 5.5 minutes, with six remote smokes: CARLA stayed at 30.0 fps (minimum
 29.9, against 29.97 on average before Fleet started), with 6513 MiB of VRAM in use and about 150 W.
@@ -247,9 +275,11 @@ requirements. It adds the private
 renderer submission boundary beside the Vulkan driver, so the extension never
 pretends that Godot's public main `RenderingDevice` is a local device.
 
-The first camera to register makes the bridge open real encoder sessions, up to the ceiling, and
-admit only as many as opened. HD falls back to SD when only SD is left. Every refusal reaches the
-worker as a `Status` event.
+The bridge owns the encoder budget and resolves the two H.264 catalog entries on the
+renderer’s device, one session at a time. It caches them across worker reconnects.
+On shutdown Godot flushes pending callbacks before closing sources and waits for the
+last copy into each slot. A failed or timed-out GPU wait aborts the process before
+the producer can free an image, its memory or a semaphore still in use.
 
 ## Relay worker
 
@@ -263,18 +293,17 @@ local sockets, and exits when either closes so a supervisor restarts it:
   `{agentId}/{camera}`, for every agent and every `--cameras` name (default `front`).
 
 ```text
-cargo run --release -p moq-fleet-worker -- --connect https://relay.example \
-  --encoder vulkan --device-uuid <deviceUUID> --driver-uuid <driverUUID>
+cargo run --release -p moq-fleet-worker -- --connect https://relay.example
 ```
 
-Both UUIDs come from `vulkaninfo` for the GPU the simulator renders on. At startup the
-worker opens one encoder per rendition there to learn the exact catalog entries, because
-the bridge encodes nothing until a viewer picks a track. A camera whose first IDR does
-not match its entry is reported as `unavailable` rather than published.
+The supervisor translates `MOQ_URL` into the worker's `MOQ_CONNECT` environment setting.
+The worker advertises the bridge's catalog before demand and checks each first IDR against
+it. A mismatch makes that camera `unavailable`. The simulator sends a roster on connect.
+The worker stays parked without a heartbeat until someone watches.
 
 A focused viewer plays SD during `sd_fallback` and keeps an HD subscription open so the
-worker can retry HD. An `unavailable` camera keeps its subscribers too. A failed stream
-reopens after a second while wanted. A failed simulator capture exits for the supervisor
+worker can retry HD when the bridge announces a released permit. An `unavailable` camera
+keeps its subscribers too. A failed stream reopens after a second while wanted. A failed simulator capture exits for the supervisor
 to restart. The worker reads up to 64 control publications across the fleet. Additional
 publications wait for a free slot. A control publication that sends no valid command
 or heartbeat for 30 seconds yields its slot and must announce afresh to drive again.
@@ -282,8 +311,7 @@ This limit does not apply to video viewers.
 
 The worker numbers the commands it sends the simulator itself, and `fleet/status`
 translates the simulator's echo back to the driver's own `cmd_seq` and `cmd_sent_ms`.
-`capacity.hd_max` and `capacity.sd_max` are `null` because the bridge reports what it
-granted, not its limits.
+`capacity.hd_max` and `capacity.sd_max` report the configured limits, including when parked.
 
 `cargo test -p moq-fleet-worker` runs the worker against mock sockets, without a GPU.
 

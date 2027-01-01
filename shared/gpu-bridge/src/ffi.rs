@@ -217,6 +217,17 @@ fn v2_backend(value: u32) -> Result<Hardware> {
 	}
 }
 
+fn v2_capacity(mode: u32, hd: u32, sd: u32) -> Result<Capacity> {
+	match mode {
+		0 if hd == 0 && sd == 0 => Ok(Capacity::Unlimited),
+		1 => Ok(Capacity::Limited(crate::EncoderCapacity {
+			hd: hd as usize,
+			sd: sd as usize,
+		})),
+		_ => bail!("invalid capacity configuration"),
+	}
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gpu_bridge_open(abi_version: u32, cfg: *const GpuBridgeConfig) -> *mut Bridge {
 	guard(std::ptr::null_mut(), || {
@@ -230,17 +241,7 @@ pub unsafe extern "C" fn gpu_bridge_open(abi_version: u32, cfg: *const GpuBridge
 			bail!("empty socket path");
 		}
 		let hardware = v2_backend(config.backend)?;
-		let counts = crate::EncoderCapacity {
-			hd: config.hd as usize,
-			sd: config.sd as usize,
-		};
-		let none = counts == Default::default();
-		let capacity = match config.capacity_mode {
-			0 if none => Capacity::Unlimited,
-			1 => Capacity::Limited(counts),
-			2 if !none => Capacity::Probe(counts),
-			_ => bail!("invalid capacity configuration"),
-		};
+		let capacity = v2_capacity(config.capacity_mode, config.hd, config.sd)?;
 		init_log();
 		Ok(Box::into_raw(Box::new(Bridge::start(
 			socket,
@@ -296,7 +297,7 @@ pub unsafe extern "C" fn gpu_bridge_source_open(
 					.with_context(|| format!("import slot {index}"))?,
 			);
 		}
-		bridge.shared.admission.probe(bridge.shared.hardware, device)?;
+		bridge.shared.admission.register(device)?;
 		let stream = bridge.shared.stream(stream)?;
 		let source = Source::register(stream, device, size, format, imports.into_iter().map(Some))?;
 		Ok(Box::into_raw(Box::new(source)))
@@ -384,12 +385,12 @@ pub unsafe extern "C" fn gpu_bridge_source_fail(ptr: *mut Source, message: *cons
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gpu_bridge_source_close(ptr: *mut Source) {
-	guard((), || {
-		if !ptr.is_null() {
-			drop(unsafe { Box::from_raw(ptr) });
-		}
-		Ok(())
-	})
+	// Returning from close allows the producer to destroy its Vulkan objects.
+	// A panic here must abort at the C boundary instead of being caught by guard.
+	ERROR.take();
+	if !ptr.is_null() {
+		drop(unsafe { Box::from_raw(ptr) });
+	}
 }
 
 #[unsafe(no_mangle)]

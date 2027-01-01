@@ -45,6 +45,8 @@ struct Worker {
 	control: VecDeque<Event>,
 	frames: VecDeque<protocol::Frame>,
 	draining: bool,
+	fleet: bool,
+	available: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,11 +66,22 @@ impl Output {
 			control: VecDeque::new(),
 			frames: VecDeque::new(),
 			draining: false,
+			fleet: false,
+			available: false,
 		});
 		if let Some(previous) = previous {
 			tracing::warn!("a new worker connected; dropping the previous one");
 			self.ready.notify_all();
 			let _ = previous.socket.shutdown(Shutdown::Both);
+		}
+	}
+
+	/// Coalesce releases independently of the control queue, including
+	/// releases from a previous connection whose sessions are still draining.
+	pub fn available(&self) {
+		if let Some(worker) = self.current.lock().as_mut().filter(|w| w.fleet && !w.draining) {
+			worker.available = true;
+			self.ready.notify_one();
 		}
 	}
 
@@ -135,6 +148,9 @@ impl Output {
 			// checking for controls and taking its first frame.
 			if let Some(event) = worker.control.pop_front() {
 				return Some(event);
+			}
+			if std::mem::take(&mut worker.available) {
+				return Some(Event::Available);
 			}
 			if let Some(frame) = worker.frames.pop_front() {
 				return Some(Event::Frame(frame));
@@ -284,6 +300,16 @@ impl Connection<'_> {
 				}
 				self.hello = true;
 				self.shared.output.send(self.key, Event::Hello { version: VERSION });
+			}
+			Request::Fleet => {
+				if !self.streams.is_empty() || self.shared.output.current.lock().as_ref().is_some_and(|w| w.fleet) {
+					bail!("Fleet startup must precede Open and occur once");
+				}
+				let limits = self.shared.admission.startup(self.shared.hardware)?;
+				self.shared.output.send(self.key, limits);
+				if let Some(worker) = self.shared.output.current.lock().as_mut().filter(|w| w.key == self.key) {
+					worker.fleet = true;
+				}
 			}
 			Request::Open { id, name, renditions } => {
 				if id == 0 {

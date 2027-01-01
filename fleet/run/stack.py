@@ -52,8 +52,16 @@ async def appears(path, process, name):
     raise RuntimeError(f"{name} did not create {path}")
 
 
+def weston_diagnostics(path):
+    def report(kind, error, traceback):
+        if isinstance(error, Exception) and path.is_file():
+            log(path.read_text(errors="replace"))
+
+    return report
+
+
 def gpu(backend, env):
-    """The discrete GPU to render and encode on, as Godot numbers it and as the worker names it."""
+    """Select Godot's discrete GPU and keep the names for acceptance reports."""
     # vulkaninfo fails outright on a display it cannot reach.
     env = {
         key: value
@@ -68,16 +76,19 @@ def gpu(backend, env):
         if fields["vendorID"] == VENDORS[backend] and fields["deviceType"].endswith(
             "DISCRETE_GPU"
         ):
-            return {"index": index, **fields}
+            return {
+                "index": index,
+                "deviceName": fields["deviceName"],
+                "driverInfo": fields.get("driverInfo", ""),
+            }
     raise RuntimeError(f"no discrete GPU for {backend} in vulkaninfo:\n{text}")
 
 
 class Stack:
     """The running appliance. `env` holds what a test or a probe needs to join it."""
 
-    def __init__(self, runtime, backend, device, env):
+    def __init__(self, runtime, device, env):
         self.runtime = runtime
-        self.backend = backend
         self.device = device
         self.env = env
         self.processes = {}
@@ -101,7 +112,7 @@ async def simulator(relay=False):
             "XDG_RUNTIME_DIR": str(runtime),
             "WAYLAND_DISPLAY": "wayland-fleet",
         }
-        fleet = Stack(runtime, backend, gpu(backend, env), env)
+        fleet = Stack(runtime, gpu(backend, env), env)
         log(f"{backend} on {fleet.device['deviceName']}")
 
         async def start(name, *args, **kwargs):
@@ -112,6 +123,8 @@ async def simulator(relay=False):
             return process
 
         # Only Godot's window needs the compositor, and nothing draws in it.
+        # Run after terminating Weston and before deleting the runtime directory.
+        stack.push(weston_diagnostics(runtime / "weston.log"))
         compositor = await start(
             "weston",
             *(
@@ -181,7 +194,7 @@ async def simulator(relay=False):
                 else []
             ),
         )
-        # The simulator listens last, once the bridge has measured the encoders.
+        # The simulator listens last, after registering the cameras.
         await appears(runtime / "sim.sock", engine, "godot")
         if not fleet.bridge.exists():
             raise RuntimeError("Godot started without its GPU bridge")
@@ -200,6 +213,13 @@ async def reachable(url, process):
     raise RuntimeError(f"nothing answered at {url}")
 
 
+def worker_env(env, url):
+    """Only the supervisor understands MOQ_URL. The worker rejects unknown MOQ_ keys."""
+    worker = {**env, "MOQ_CONNECT": url}
+    worker.pop("MOQ_URL", None)
+    return worker
+
+
 async def supervise(fleet, url, bridge=None, restart=True):
     """Keep one worker running, since it exits whenever it loses the relay or a socket.
 
@@ -213,17 +233,7 @@ async def supervise(fleet, url, bridge=None, restart=True):
         while True:
             async with child(
                 "worker",
-                *(
-                    os.environ["FLEET_WORKER"],
-                    "--encoder",
-                    fleet.backend,
-                ),
-                *(
-                    "--device-uuid",
-                    fleet.device["deviceUUID"],
-                    "--driver-uuid",
-                    fleet.device["driverUUID"],
-                ),
+                os.environ["FLEET_WORKER"],
                 *(
                     "--sim-socket",
                     fleet.runtime / "sim.sock",
@@ -231,7 +241,7 @@ async def supervise(fleet, url, bridge=None, restart=True):
                     bridge or fleet.bridge,
                 ),
                 # Its token does not belong in the process list.
-                env={**fleet.env, "MOQ_CONNECT": url},
+                env=worker_env(fleet.env, url),
             ) as worker:
                 fleet.processes["worker"] = worker
                 pid.write_text(str(worker.pid))

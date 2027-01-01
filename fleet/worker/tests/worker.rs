@@ -1,9 +1,13 @@
 //! The whole worker against mock simulator and GPU bridge sockets, and an in-process origin.
 //!
-//! The mock simulator only sends poses a test asks for, so each is one renewal tick.
+//! Poses, bridge replies and encoder releases can arrive independently.
 #![cfg(target_os = "linux")]
 
 use std::path::Path;
+use std::sync::{
+	Arc,
+	atomic::{AtomicUsize, Ordering},
+};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -67,8 +71,7 @@ impl Sim {
 
 	async fn pose(&mut self) {
 		self.seq += 1;
-		let pose =
-			json!({"type":"pose","seq":self.seq,"timestamp_us":self.seq * 33_333,"parked":false,"agents":self.agents});
+		let pose = json!({"type":"pose","seq":self.seq,"timestamp_us":self.seq * 33_333,"parked":self.seq==1,"agents":self.agents});
 		self.writer.write_all(format!("{pose}\n").as_bytes()).await.unwrap();
 	}
 
@@ -94,6 +97,17 @@ impl Bridge {
 		};
 		assert_eq!(bridge.request().await, Request::Hello { version: VERSION });
 		bridge.send(Event::Hello { version: VERSION }).await;
+		assert_eq!(bridge.request().await, Request::Fleet);
+		let mut entry = moq_mux::codec::h264::config(&parameter_sets(LEVEL)).unwrap();
+		entry.bitrate = Some(800_000);
+		entry.framerate = Some(30.);
+		bridge
+			.send(Event::Limits {
+				hd_max: 2,
+				sd_max: 3,
+				catalog: serde_json::to_vec(&[&entry, &entry]).unwrap().into(),
+			})
+			.await;
 		bridge
 	}
 
@@ -179,6 +193,7 @@ struct Rig {
 	published: origin::Consumer,
 	viewers: origin::Producer,
 	worker: JoinHandle<Result<()>>,
+	polls: Arc<AtomicUsize>,
 	_dir: tempfile::TempDir,
 }
 
@@ -193,26 +208,30 @@ async fn start_with(agents: &[(&str, &str)], idle: Duration) -> Rig {
 	let (sim_listener, bridge_listener) = (listen("sim"), listen("bridge"));
 	let publish = moq_tokio::origin::spawn();
 	let viewers = moq_tokio::origin::spawn();
-	let mut entry = moq_mux::codec::h264::config(&parameter_sets(LEVEL)).unwrap();
-	// A probe knows these. The parameter sets do not.
-	entry.bitrate = Some(800_000);
-	entry.framerate = Some(30.);
 	let options = Options {
 		sim_socket: dir.path().join("sim"),
 		bridge_socket: dir.path().join("bridge"),
 		cameras: vec!["front".into()],
-		catalog: [entry.clone(), entry],
 		// Slack for a busy machine. The unit tests cover the real second.
 		watchdog: Duration::from_secs(3),
 		idle,
 	};
 	let published = publish.consume();
 	let incoming = viewers.consume();
-	let worker = tokio::spawn(async move { worker::run(options, &publish, &incoming).await });
+	let polls = Arc::new(AtomicUsize::new(0));
+	let counter = polls.clone();
+	let worker = tokio::spawn(async move {
+		let run = worker::run(options, &publish, &incoming);
+		tokio::pin!(run);
+		std::future::poll_fn(|cx| {
+			counter.fetch_add(1, Ordering::Relaxed);
+			run.as_mut().poll(cx)
+		})
+		.await
+	});
 
 	let mut sim = Sim::new(sim_listener.accept().await.unwrap().0, agents);
 	let mut bridge = Bridge::new(bridge_listener.accept().await.unwrap().0).await;
-	assert_eq!(sim.command().await, json!({"type":"park","active":false}));
 	sim.pose().await;
 	for (index, (agent, _)) in agents.iter().enumerate() {
 		let Request::Open { id, name, renditions } = bridge.request().await else {
@@ -221,8 +240,8 @@ async fn start_with(agents: &[(&str, &str)], idle: Duration) -> Rig {
 		assert_eq!((id, name), (index as u32 + 1, format!("{agent}/front")));
 		assert_eq!(renditions, gpu_bridge::fleet_profiles());
 	}
-	assert_eq!(sim.command().await, json!({"type":"park","active":true}));
 	Rig {
+		polls,
 		sim,
 		bridge,
 		published,
@@ -414,7 +433,20 @@ async fn video_is_advertised_before_it_exists_and_encoded_only_on_demand() {
 }
 
 #[tokio::test]
-async fn refused_cameras_recover_in_turn_without_a_new_subscriber() {
+async fn parked_worker_has_no_heartbeat_or_connect_wake() {
+	let mut rig = start(&[("car1", "car")]).await;
+	let before = rig.polls.load(Ordering::Relaxed);
+	assert!(
+		tokio::time::timeout(Duration::from_millis(800), rig.sim.commands.next_line())
+			.await
+			.is_err()
+	);
+	assert_eq!(rig.polls.load(Ordering::Relaxed), before);
+	let _status = rig.status().await;
+}
+
+#[tokio::test]
+async fn refused_cameras_recover_on_release_without_a_new_subscriber() {
 	let mut rig = start(&[("car1", "car"), ("bot1", "robot"), ("fly1", "drone")]).await;
 	let mut status = rig.status().await;
 	let first = rig.watch("car1", "hd").await;
@@ -439,13 +471,11 @@ async fn refused_cameras_recover_in_turn_without_a_new_subscriber() {
 		.await;
 	assert_eq!(
 		value["capacity"],
-		json!({"hd_active":0,"hd_max":null,"sd_active":1,"sd_max":null,"degraded":true})
+		json!({"hd_active":0,"hd_max":2,"sd_active":1,"sd_max":3,"degraded":true})
 	);
 
-	// Everyone gets a turn, one per tick, and only after an answer.
-	for _ in 0..3 {
-		rig.sim.pose().await;
-	}
+	rig.no_demand().await;
+	rig.bridge.send(Event::Available).await;
 	let mut asked = Vec::new();
 	for _ in 0..3 {
 		asked.push(rig.bridge.demand().await);
@@ -476,6 +506,7 @@ async fn refused_cameras_recover_in_turn_without_a_new_subscriber() {
 	rig.bridge.admission(2, 0, false).await;
 	rig.tick_until(&mut status, |value| video_state(value, 1) == "unavailable")
 		.await;
+	rig.bridge.send(Event::Available).await;
 	assert_eq!(rig.bridge.demand().await, (2, HD));
 	rig.bridge.status(2, 0).await;
 	drop((status, _second));
@@ -691,7 +722,6 @@ async fn a_missing_socket_is_named() {
 		sim_socket: Path::new("/nonexistent/sim.sock").into(),
 		bridge_socket: Path::new("/nonexistent/bridge.sock").into(),
 		cameras: vec!["front".into()],
-		catalog: [(); 2].map(|()| moq_mux::codec::h264::config(&parameter_sets(LEVEL)).unwrap()),
 		watchdog: Duration::from_secs(1),
 		idle: Duration::from_secs(30),
 	};
@@ -782,7 +812,8 @@ async fn browser_admission() {
 	let fallback = rig
 		.tick_until(&mut status, |v| video_state(v, 0) == "sd_fallback")
 		.await;
-	assert_eq!(rig.bridge.demand().await, (1, HD)); // renewal
+	rig.bridge.send(Event::Available).await;
+	assert_eq!(rig.bridge.demand().await, (1, HD));
 	browser.update(&rig, fallback, true).await;
 	assert_eq!(rig.bridge.demand().await, (1, SD | HD));
 	assert_eq!(browser.marker(false).await, 0xaa);

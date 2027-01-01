@@ -27,12 +27,36 @@ const DEMAND: u8 = 0x03;
 const KEYFRAME: u8 = 0x04;
 const CLOSE: u8 = 0x05;
 
+const FLEET: u8 = 0x06;
+
 const EVENT_HELLO: u8 = 0x81;
 const EVENT_CONFIG: u8 = 0x82;
 const EVENT_FRAME: u8 = 0x83;
 const EVENT_ERROR: u8 = 0x84;
 const EVENT_STATUS: u8 = 0x85;
 const EVENT_STATUS_CHANGED: u8 = 0x86;
+
+const EVENT_LIMITS: u8 = 0x87;
+const EVENT_AVAILABLE: u8 = 0x88;
+
+pub fn fleet_profiles() -> [Rendition; 2] {
+	[
+		Rendition {
+			name: "sd".into(),
+			width: 426,
+			height: 240,
+			bitrate: 800_000,
+			framerate: 30,
+		},
+		Rendition {
+			name: "hd".into(),
+			width: 1280,
+			height: 720,
+			bitrate: 4_000_000,
+			framerate: 30,
+		},
+	]
+}
 
 /// One encoded size of a stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +76,8 @@ pub struct Rendition {
 pub enum Request {
 	/// The first message on a connection.
 	Hello { version: u16 },
+	/// Opt into Fleet startup data and permit notifications after Hello.
+	Fleet,
 	/// Encode the capture sources registered as `name` as stream `id`. The
 	/// CARLA NVENC bridge answers with one [`Event::Config`] per rendition
 	/// in order. Vulkan and capacity-limited workers must send Demand first:
@@ -74,6 +100,10 @@ pub enum Request {
 pub enum Event {
 	/// The answer to [`Request::Hello`].
 	Hello { version: u16 },
+	/// Explicit limits and JSON Hang VideoConfigs in fleet_profiles order.
+	Limits { hd_max: u32, sd_max: u32, catalog: Bytes },
+	/// One or more encoders drained. Reconsider outstanding shortfalls.
+	Available,
 	/// A rendition's Annex-B parameter sets, sent before any of its frames so
 	/// the worker can advertise the track before anyone subscribes.
 	Config { id: u32, rendition: u8, init: Bytes },
@@ -118,6 +148,7 @@ impl Request {
 				out.kind(HELLO);
 				out.buf.put_u16_le(*version);
 			}
+			Self::Fleet => out.kind(FLEET),
 			Self::Open { id, name, renditions } => {
 				out.kind(OPEN);
 				out.buf.put_u32_le(*id);
@@ -153,6 +184,7 @@ impl Request {
 		let body = &mut body;
 		let request = match kind {
 			HELLO => Self::Hello { version: u16_le(body)? },
+			FLEET => Self::Fleet,
 			OPEN => {
 				let id = u32_le(body)?;
 				let name = string(body)?;
@@ -196,6 +228,17 @@ impl Event {
 				out.kind(EVENT_HELLO);
 				out.buf.put_u16_le(*version);
 			}
+			Self::Available => out.kind(EVENT_AVAILABLE),
+			Self::Limits {
+				hd_max,
+				sd_max,
+				catalog,
+			} => {
+				out.kind(EVENT_LIMITS);
+				out.buf.put_u32_le(*hd_max);
+				out.buf.put_u32_le(*sd_max);
+				out.blob(catalog);
+			}
 			Self::Config { id, rendition, init } => {
 				out.kind(EVENT_CONFIG);
 				out.buf.put_u32_le(*id);
@@ -237,6 +280,12 @@ impl Event {
 		let body = &mut body;
 		let event = match kind {
 			EVENT_HELLO => Self::Hello { version: u16_le(body)? },
+			EVENT_AVAILABLE => Self::Available,
+			EVENT_LIMITS => Self::Limits {
+				hd_max: u32_le(body)?,
+				sd_max: u32_le(body)?,
+				catalog: blob(body)?,
+			},
 			EVENT_CONFIG => Self::Config {
 				id: u32_le(body)?,
 				rendition: u8_(body)?,
@@ -428,6 +477,7 @@ mod tests {
 	fn requests() -> Vec<(Request, &'static str)> {
 		vec![
 			(Request::Hello { version: 1 }, HELLO_HEX),
+			(Request::Fleet, "0100000006"),
 			(
 				Request::Open {
 					id: 7,
@@ -457,6 +507,15 @@ mod tests {
 	fn events() -> Vec<(Event, &'static str)> {
 		vec![
 			(Event::Hello { version: 1 }, EVENT_HELLO_HEX),
+			(Event::Available, "0100000088"),
+			(
+				Event::Limits {
+					hd_max: 2,
+					sd_max: 3,
+					catalog: Bytes::from_static(b"[]"),
+				},
+				"0f000000870200000003000000020000005b5d",
+			),
 			(
 				Event::Status {
 					reply: false,

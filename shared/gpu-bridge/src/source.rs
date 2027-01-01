@@ -23,6 +23,7 @@
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use moq_video::Size;
@@ -446,27 +447,49 @@ impl Source {
 
 impl Drop for Source {
 	fn drop(&mut self) {
+		self.drain(Instant::now() + Duration::from_secs(5));
+	}
+}
+
+impl Source {
+	// Returning to either C caller authorizes freeing the exported Vulkan
+	// objects. Even leaking the imports here alone would not be safe.
+	fn drain(&self, deadline: Instant) {
 		self.stream.detach(self.inner.id);
 		let mut slots = self.inner.slots.lock();
 		if slots.states.iter().any(|state| matches!(state, State::Acquired { .. })) {
 			tracing::error!(source = self.inner.id, "closing source with outstanding acquisition");
 		}
-		// A queued slot is about to be published or handed back; wait for it
-		// rather than guess, since publishing starts GPU work on the image.
 		while slots.states.iter().any(|state| matches!(state, State::Queued)) {
-			self.inner.settled.wait(&mut slots);
-		}
-		let states = std::mem::take(&mut slots.states);
-		drop(slots);
-		for state in states {
-			if let State::InFlight { completion, .. } = state {
-				// Resolves once the encoders have signalled completion. On a device
-				// error the slot is released instead; either way nothing on the GPU
-				// still references the image afterwards.
-				let _ = pollster::block_on(completion.wait());
+			if self.inner.settled.wait_until(&mut slots, deadline).timed_out() {
+				unsafe_shutdown("timed out draining queued capture");
 			}
 		}
+		let mut states = std::mem::take(&mut slots.states);
+		drop(slots);
+		loop {
+			reap(&mut states);
+			if states.iter().any(|s| matches!(s, State::Failed)) {
+				unsafe_shutdown("GPU completion failed");
+			}
+			if !states.iter().any(|s| matches!(s, State::InFlight { .. })) {
+				return;
+			}
+			if Instant::now() >= deadline {
+				unsafe_shutdown("timed out waiting for GPU completion");
+			}
+			std::thread::sleep(Duration::from_millis(1));
+		}
 	}
+}
+
+fn unsafe_shutdown(reason: &str) -> ! {
+	use std::io::Write;
+	let _ = writeln!(
+		std::io::stderr(),
+		"gpu-bridge: {reason}, aborting before releasing Vulkan objects"
+	);
+	std::process::abort()
 }
 
 /// Move every slot the GPU has finished with back to idle, without waiting.
@@ -587,6 +610,39 @@ pub(crate) mod tests {
 		// SAFETY: nothing imports these stand-in descriptors on a GPU.
 		unsafe { source.import(0, handle(), handle(), 64 * 64 * 4, 0) }.unwrap();
 		source
+	}
+
+	#[test]
+	fn timeout_aborts_before_returning_ownership() {
+		use std::os::unix::process::ExitStatusExt;
+		if std::env::var_os("GPU_BRIDGE_STUCK_FRAME").is_some() {
+			let stream = Stream::spawn("stuck".into(), Arc::default()).unwrap();
+			let source = source(&stream);
+			let mut slots = source.inner.slots.lock();
+			let State::Idle { slot, .. } = slots.states.pop().unwrap() else {
+				unreachable!()
+			};
+			// Keep a real published frame alive so the completion cannot resolve.
+			let (_frame, completion) = slot.publish(Timeline { ready: 1, complete: 2 }).unwrap();
+			slots.states.push(State::InFlight {
+				completion,
+				complete: 2,
+			});
+			drop(slots);
+			source.drain(Instant::now());
+			std::process::exit(1);
+		}
+		let child = std::process::Command::new(std::env::current_exe().unwrap())
+			.args([
+				"--exact",
+				"source::tests::timeout_aborts_before_returning_ownership",
+				"--nocapture",
+			])
+			.env("GPU_BRIDGE_STUCK_FRAME", "1")
+			.output()
+			.unwrap();
+		assert_eq!(child.status.signal(), Some(libc::SIGABRT));
+		assert!(String::from_utf8_lossy(&child.stderr).contains("timed out waiting for GPU completion"));
 	}
 
 	#[test]

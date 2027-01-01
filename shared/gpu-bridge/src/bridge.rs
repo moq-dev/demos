@@ -1,0 +1,229 @@
+use std::collections::HashMap;
+use std::fs::{File, TryLockError};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileTypeExt;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+use std::thread::JoinHandle;
+
+use anyhow::{Context, Result, bail};
+use parking_lot::Mutex;
+
+use crate::{backend, capacity, server, source, stream};
+
+pub use backend::Hardware;
+pub use capacity::{Capacity, EncoderCapacity};
+pub use moq_video::Size;
+pub use moq_video::frame::vulkan::{Device, Format};
+pub use source::{Acquired, Previous, Source};
+
+use capacity::Admission;
+use server::Output;
+use stream::Stream;
+
+/// The bridge: a socket for the worker and the streams it encodes.
+pub struct Bridge {
+	pub(crate) shared: Arc<Shared>,
+	listener: Option<JoinHandle<()>>,
+	/// The listening descriptor stays here so shutdown still wakes `accept` if
+	/// the socket path is removed while the bridge is live.
+	socket: UnixListener,
+	/// Held for the bridge's life: whoever holds it owns the socket path, so a
+	/// second process refuses the path instead of unlinking a live listener.
+	_lock: File,
+}
+
+/// Selection for one bridge. Defaults to unlimited NVENC or, in a
+/// Vulkan-only build, unlimited RADV.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+	pub hardware: Hardware,
+	pub capacity: Capacity,
+}
+
+pub(crate) struct Shared {
+	pub(crate) hardware: Hardware,
+	pub(crate) admission: Admission,
+	pub(crate) path: PathBuf,
+	pub(crate) output: Arc<Output>,
+	pub(crate) streams: Mutex<HashMap<String, Entry>>,
+	pub(crate) closing: AtomicBool,
+}
+
+pub(crate) struct Entry {
+	pub(crate) stream: Weak<Stream>,
+	// CARLA must see a producer failure on every Open until a camera
+	// registers, even when no stream thread survives between opens.
+	pub(crate) failed: Arc<Mutex<Option<String>>>,
+}
+
+impl Bridge {
+	/// Listen for the worker at `path`, replacing a socket a previous process
+	/// left behind. Another live bridge on `path` is an error.
+	pub fn listen(path: impl Into<PathBuf>) -> Result<Self> {
+		Self::start(path, Options::default())
+	}
+
+	/// Listen with an explicit hardware backend and optional startup budget.
+	pub fn start(path: impl Into<PathBuf>, options: Options) -> Result<Self> {
+		options.hardware.backend()?;
+		let path = path.into();
+		// A socket file cannot say whether its listener is alive, and probing it
+		// with a connection would displace that bridge's worker. An flock beside
+		// it can: the kernel releases it when its holder exits.
+		let mut lock_path = path.clone().into_os_string();
+		lock_path.push(".lock");
+		let lock_path = PathBuf::from(lock_path);
+		let lock = File::options()
+			.write(true)
+			.create(true)
+			.truncate(false)
+			.open(&lock_path)
+			.with_context(|| format!("open {}", lock_path.display()))?;
+		match lock.try_lock() {
+			Ok(()) => {}
+			Err(TryLockError::WouldBlock) => {
+				bail!("another bridge is listening on {}", path.display())
+			}
+			Err(TryLockError::Error(err)) => {
+				return Err(err).with_context(|| format!("lock {}", lock_path.display()));
+			}
+		}
+		match std::fs::symlink_metadata(&path) {
+			Ok(meta) if meta.file_type().is_socket() => {
+				std::fs::remove_file(&path).with_context(|| format!("remove the stale socket {}", path.display()))?;
+			}
+			Ok(_) => bail!("{} exists and is not a socket", path.display()),
+			Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+			Err(err) => return Err(err).with_context(|| format!("inspect {}", path.display())),
+		}
+		let listener = UnixListener::bind(&path).with_context(|| format!("listen on {}", path.display()))?;
+		let output = Arc::default();
+		let shared = Arc::new(Shared {
+			hardware: options.hardware,
+			admission: Admission::with_output(options.capacity, Arc::downgrade(&output)),
+			path,
+			output,
+			streams: Mutex::default(),
+			closing: AtomicBool::new(false),
+		});
+		let socket = listener.try_clone().context("clone the bridge listener")?;
+		let listener = std::thread::Builder::new()
+			.name("gpu-bridge:listen".into())
+			.spawn({
+				let shared = shared.clone();
+				move || server::listen(&shared, listener)
+			})
+			.context("start the bridge listener")?;
+		Ok(Self {
+			shared,
+			listener: Some(listener),
+			socket,
+			_lock: lock,
+		})
+	}
+
+	/// The socket the worker connects to.
+	pub fn path(&self) -> &Path {
+		&self.shared.path
+	}
+
+	/// Register a camera of `stream` rendering `size` images in `format` on the
+	/// Vulkan `device`, with `slots` images to cycle. Every camera of a stream
+	/// renders on one device.
+	pub fn source(&self, stream: &str, device: Device, size: Size, format: Format, slots: usize) -> Result<Source> {
+		self.shared.admission.register(device)?;
+		let stream = self.shared.stream(stream)?;
+		Source::new(stream, device, size, format, slots)
+	}
+}
+
+impl Drop for Bridge {
+	fn drop(&mut self) {
+		self.shared.closing.store(true, Ordering::Release);
+		if let Some(listener) = self.listener.take() {
+			// Wake either an accept error backoff or a blocking accept. The path may
+			// have been unlinked already, so connecting to it is not sufficient.
+			listener.thread().unpark();
+			// SAFETY: `self.socket` owns the listening descriptor through this call.
+			unsafe { libc::shutdown(self.socket.as_raw_fd(), libc::SHUT_RDWR) };
+			let _ = listener.join();
+		}
+		let streams = std::mem::take(&mut *self.shared.streams.lock());
+		for stream in streams.into_values().filter_map(|entry| entry.stream.upgrade()) {
+			stream.shutdown();
+		}
+		let _ = std::fs::remove_file(&self.shared.path);
+	}
+}
+
+impl Shared {
+	pub(crate) fn closing(&self) -> bool {
+		self.closing.load(Ordering::Acquire)
+	}
+
+	/// The stream called `name`, started on first use by either side.
+	pub(crate) fn stream(self: &Arc<Self>, name: &str) -> Result<Arc<Stream>> {
+		let mut streams = self.streams.lock();
+		let entry = streams.get(name);
+		if let Some(stream) = entry.and_then(|entry| entry.stream.upgrade()) {
+			return Ok(stream);
+		}
+		let failed = entry.map(|entry| entry.failed.clone()).unwrap_or_default();
+		let stream = Stream::start(
+			name.to_owned(),
+			self.output.clone(),
+			Arc::downgrade(self),
+			failed.clone(),
+		)?;
+		streams.insert(
+			name.to_owned(),
+			Entry {
+				stream: Arc::downgrade(&stream),
+				failed,
+			},
+		);
+		Ok(stream)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::os::unix::net::UnixStream;
+
+	#[test]
+	fn a_live_bridge_keeps_its_socket() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("bridge.sock");
+		let first = Bridge::listen(&path).unwrap();
+		let err = Bridge::listen(&path).err().expect("a second bridge on the path");
+		assert!(err.to_string().contains("another bridge"), "{err:#}");
+		// The first bridge still owns a socket that accepts connections.
+		UnixStream::connect(&path).expect("the first bridge still listens");
+		drop(first);
+	}
+
+	#[test]
+	fn a_stale_socket_is_replaced() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("bridge.sock");
+		// A listener that exited without unlinking, like a crashed process.
+		drop(UnixListener::bind(&path).unwrap());
+		let bridge = Bridge::listen(&path).unwrap();
+		UnixStream::connect(&path).expect("the new bridge listens");
+		drop(bridge);
+	}
+
+	#[test]
+	fn shutdown_after_unlink() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("bridge.sock");
+		let bridge = Bridge::listen(&path).unwrap();
+		UnixStream::connect(&path).expect("the bridge listens");
+		std::fs::remove_file(&path).unwrap();
+		drop(bridge);
+	}
+}

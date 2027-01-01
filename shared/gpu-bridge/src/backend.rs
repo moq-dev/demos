@@ -37,9 +37,8 @@ impl Hardware {
 		Ok(config)
 	}
 
-	/// Open one real hardware session. A startup probe can retain successful
-	/// sessions while measuring capacity, then drop them before listening.
-	pub fn probe(self, rendition: &Rendition, device: Device) -> Result<Encoder> {
+	/// Open one hardware session.
+	pub fn open(self, rendition: &Rendition, device: Device) -> Result<Encoder> {
 		Ok(Encoder::new(&self.config(rendition, device)?)?)
 	}
 }

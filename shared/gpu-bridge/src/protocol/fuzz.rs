@@ -27,6 +27,7 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
 			.prop_map(|(id, name, renditions)| Request::Open { id, name, renditions }),
 		(id(), any::<u8>()).prop_map(|(id, renditions)| Request::Demand { id, renditions }),
 		(id(), any::<u8>()).prop_map(|(id, rendition)| Request::Keyframe { id, rendition }),
+		Just(Request::Fleet),
 		id().prop_map(|id| Request::Close { id }),
 	]
 }
@@ -34,6 +35,12 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
 fn event() -> impl Strategy<Value = Event> {
 	let bytes = || prop::collection::vec(any::<u8>(), 0..64).prop_map(Bytes::from);
 	prop_oneof![
+		Just(Event::Available),
+		(any::<u32>(), any::<u32>(), bytes()).prop_map(|(hd_max, sd_max, catalog)| Event::Limits {
+			hd_max,
+			sd_max,
+			catalog
+		}),
 		any::<u16>().prop_map(|version| Event::Hello { version }),
 		(any::<u32>(), any::<u8>(), bytes()).prop_map(|(id, rendition, init)| Event::Config { id, rendition, init }),
 		(any::<(u32, u8, u64, u64, bool)>(), bytes()).prop_map(

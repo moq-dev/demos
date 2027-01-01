@@ -627,6 +627,7 @@ dependencies = [
  "parking_lot",
  "pollster",
  "proptest",
+ "serde_json",
  "tempfile",
  "tracing",
  "tracing-subscriber",

@@ -15,7 +15,7 @@ pub struct Snapshot<'a> {
 	pub agents: Vec<Agent<'a>>,
 }
 
-/// The bridge reports grants but not its limits, so the maximums stay unknown.
+/// The configured bridge budget and current grants, per rendition.
 #[derive(Debug, Default, Serialize)]
 pub struct Capacity {
 	pub hd_active: u32,

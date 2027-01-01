@@ -18,6 +18,8 @@ pub struct Admission {
 	settled: bool,
 	/// Demands sent whose Status has not arrived.
 	outstanding: u32,
+	/// A release may race the Status that tells us we were refused.
+	released: bool,
 }
 
 impl Admission {
@@ -39,6 +41,7 @@ impl Admission {
 		// shortfall. Advertising Ok before the answer would send it back to HD.
 		self.settled = self.state() == VideoState::SdFallback && mask & (1 << HD) != 0;
 		self.requested = mask;
+		self.released = false;
 		self.outstanding += 1;
 		true
 	}
@@ -50,6 +53,21 @@ impl Admission {
 		}
 		self.granted = granted;
 		self.settled |= self.outstanding == 0;
+	}
+
+	pub fn available(&mut self) {
+		self.released = true;
+	}
+
+	/// Coalesce releases while awaiting a reply. A settled refusal gets one
+	/// retry per notification, even if the simulator sends no more poses.
+	#[must_use]
+	pub fn take_retry(&mut self) -> bool {
+		if self.outstanding != 0 || !std::mem::take(&mut self.released) || self.missing() == 0 {
+			return false;
+		}
+		self.outstanding = 1;
+		true
 	}
 
 	/// Subscribed renditions the bridge refused.
@@ -74,79 +92,26 @@ impl Admission {
 	}
 }
 
-/// Takes turns asking again for refused renditions. A slot freed by a draining encoder is
-/// not announced, so someone has to ask.
-#[derive(Debug, Default)]
-pub struct Renewals {
-	cursor: usize,
-}
-
-impl Renewals {
-	/// The next camera to ask for again, or `None` when all are admitted or still waiting for
-	/// an answer. Call once per pose. The caller must send the camera's requested mask.
-	pub fn next<'a>(&mut self, cameras: impl ExactSizeIterator<Item = &'a mut Admission>) -> Option<usize> {
-		let count = cameras.len();
-		let (index, camera) = cameras
-			.enumerate()
-			.filter(|(_, camera)| camera.outstanding == 0 && camera.missing() != 0)
-			.min_by_key(|(index, _)| (index + count - self.cursor) % count)?;
-		camera.outstanding += 1;
-		self.cursor = (index + 1) % count;
-		Some(index)
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	#[test]
-	fn renewals_take_turns_and_wait_for_an_answer() {
-		let mut cameras: [Admission; 3] = Default::default();
-		let mut renewals = Renewals::default();
-		for camera in &mut cameras {
-			assert!(camera.request(0b10));
-			assert!(!camera.request(0b10));
-		}
-		assert_eq!(renewals.next(cameras.iter_mut()), None, "nothing is answered yet");
-		for camera in &mut cameras {
-			camera.status(0, true);
-		}
-		for expected in [0, 1, 2] {
-			assert_eq!(renewals.next(cameras.iter_mut()), Some(expected));
-		}
-		assert_eq!(renewals.next(cameras.iter_mut()), None, "all three are in flight");
-		cameras[0].status(0, true);
-		cameras[2].status(0b01, true);
-		assert_eq!(renewals.next(cameras.iter_mut()), Some(0));
-		assert_eq!(renewals.next(cameras.iter_mut()), Some(2));
-		cameras[1].status(0b10, true);
-		cameras[2].status(0b10, true);
-		assert!(cameras[0].request(0));
-		cameras[0].status(0, true);
-		cameras[0].status(0, true);
-		assert_eq!(renewals.next(cameras.iter_mut()), None, "admitted or unsubscribed");
-	}
-
-	#[test]
-	fn camera_changes_do_not_settle_pending_demands() {
+	fn a_release_racing_refusal_is_consumed_once() {
 		let mut camera = Admission::default();
-		let mut renewals = Renewals::default();
-		assert!(camera.request(1));
 		assert!(camera.request(2));
-		camera.status(1, false);
-		camera.status(0, true);
+		camera.available();
+		camera.available();
 		camera.status(0, false);
-		assert_eq!(camera.missing(), 0);
-		assert_eq!(renewals.next(std::iter::once(&mut camera)), None);
+		assert!(!camera.take_retry());
 		camera.status(1, true);
-		assert_eq!(camera.state(), VideoState::SdFallback);
-		assert_eq!(renewals.next(std::iter::once(&mut camera)), Some(0));
-		camera.status(0, false);
-		assert_eq!(camera.state(), VideoState::Unavailable);
-		assert_eq!(renewals.next(std::iter::once(&mut camera)), None);
-		camera.status(2, true);
-		assert_eq!(camera.state(), VideoState::Ok);
+		assert!(camera.take_retry());
+		camera.status(1, true);
+		assert!(!camera.take_retry());
+		camera.available();
+		assert!(camera.request(0));
+		camera.status(0, true);
+		assert!(!camera.take_retry());
 	}
 
 	#[test]

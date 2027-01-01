@@ -5,7 +5,6 @@ class_name FleetSimulator
 
 const SIM_HZ := 30
 const STEP := 1.0 / SIM_HZ
-const MAX_AGENTS := 24
 const IPC_MAX_LINE := 256 * 1024
 const DEFAULT_SOCKET := "fleet-sim/sim.sock"
 const Paint = preload("res://paint.gd")
@@ -32,10 +31,8 @@ var bridge: Object
 var agents: Array[Dictionary] = []
 var world_environment: WorldEnvironment
 var sun: DirectionalLight3D
-var simulation_seconds := 0.0
 var simulation_us: int = 0
 var sequence: int = 0
-var telemetry_sequence: int = 0
 var gpu_bridge_ready := false
 var _materials: Dictionary = {}
 
@@ -79,7 +76,6 @@ func _start() -> void:
     if not await _open_gpu_bridge():
         get_tree().quit(1)
         return
-    # A worker probes the encoder too, which must not overlap the bridge measuring its budget.
     if not _listen():
         get_tree().quit(1)
         return
@@ -404,6 +400,8 @@ func _is_listening(path: String) -> bool:
     return false
 
 func _exit_tree() -> void:
+    if bridge != null:
+        bridge.call("close")
     if ipc_server != null:
         ipc_server.stop()
 
@@ -683,7 +681,6 @@ func _sync_cameras() -> void:
             camera.camera.global_transform = pose
 
 func _physics_process(_delta: float) -> void:
-    simulation_seconds += STEP
     simulation_us += 33333
     for agent in agents:
         _step_agent(agent, STEP)

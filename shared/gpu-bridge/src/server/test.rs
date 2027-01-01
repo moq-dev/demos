@@ -52,6 +52,33 @@ fn connected() -> (Arc<Output>, Arc<UnixStream>, UnixStream) {
 }
 
 #[test]
+fn only_fleet_gets_coalesced_releases_after_the_last_permit_holder() {
+	use crate::capacity::{Admission, Permits};
+	let (output, _socket, _peer) = connected();
+	let admission = Admission::with_output(
+		crate::Capacity::Limited(crate::EncoderCapacity { sd: 1, hd: 1 }),
+		Arc::downgrade(&output),
+	);
+	let mut permits = Permits::default();
+	let tracks = crate::fleet_profiles();
+	assert_eq!(admission.update(1, &tracks, &mut permits, 3, 3, true).0, 3);
+	drop(permits);
+	assert!(!output.current.lock().as_ref().unwrap().available);
+	let mut permits = Permits::default();
+	assert_eq!(admission.update(1, &tracks, &mut permits, 3, 3, true).0, 3);
+	let encoder = permits.clone();
+	drop(permits);
+	let (socket, _peer) = UnixStream::pair().unwrap();
+	output.connect(2, Arc::new(socket));
+	output.current.lock().as_mut().unwrap().fleet = true;
+	assert!(!output.current.lock().as_ref().unwrap().available);
+	drop(encoder);
+	output.finish(2);
+	assert_eq!(output.next(2), Some(Event::Available));
+	assert_eq!(output.next(2), None);
+}
+
+#[test]
 fn a_live_worker_gets_hello_before_sending_the_next_request() {
 	let dir = tempfile::tempdir().unwrap();
 	let bridge = crate::Bridge::listen(dir.path().join("bridge.sock")).unwrap();

@@ -684,7 +684,7 @@ impl Encoding {
 			if session.hardware == Hardware::AmdRadv || session.admission.limited() {
 				pending_config |= 1 << index;
 			} else {
-				let init = session.hardware.probe(rendition, device).and_then(probe);
+				let init = session.hardware.open(rendition, device).and_then(probe);
 				configs.push(init.with_context(|| format!("probe rendition {}", rendition.name))?);
 			}
 		}
@@ -706,7 +706,7 @@ impl Encoding {
 			let rendition = &self.session.renditions[index];
 			self.session
 				.hardware
-				.probe(rendition, self.device)
+				.open(rendition, self.device)
 				.with_context(|| format!("open the encoder for {}", rendition.name))
 		});
 		if result.is_err() {

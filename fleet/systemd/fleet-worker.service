@@ -7,8 +7,8 @@ Type=simple
 Environment=FLEET_REPO=@FLEET_REPO@
 # MOQ_URL lives here, so a JWT in it stays off the command line.
 EnvironmentFile=@ENV_FILE@
-ExecStart=@NIX_BIN@ develop --accept-flake-config ${FLEET_REPO} --command just --justfile ${FLEET_REPO}/justfile fleet worker
-# How the recipe and the supervisor report an ordinary stop.
+ExecStart=@NIX_BIN@ run --accept-flake-config ${FLEET_REPO}#fleet
+# The supervisor treats SIGINT and SIGTERM as ordinary stops.
 SuccessExitStatus=130 143
 Restart=on-failure
 RestartSec=10s
