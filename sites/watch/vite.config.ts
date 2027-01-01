@@ -7,8 +7,7 @@ import { routing } from "../lib/dev";
 export default defineConfig({
 	// Both dev servers can run at once, and by default would overwrite each other's optimized dependencies.
 	cacheDir: "node_modules/.vite",
-	// Share the repo-root .env files with the Astro site, which means Astro's
-	// PUBLIC_ prefix rather than Vite's default VITE_.
+	// Both sites read the same public settings from sites/.env.*.
 	envDir: "..",
 	envPrefix: "PUBLIC_",
 	plugins: [routing({ obs: true }), media("@moq/watch")],
