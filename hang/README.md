@@ -2,6 +2,8 @@
 
 Real-time spatial conferencing built on [Media over QUIC](https://moq.dev) with zero WebRTC. Try it at [hang.live](https://hang.live).
 
+Share `https://hang.live/@room?watch` with **Copy watch link**. Viewers see and hear the room without prompting for devices or appearing in the call. **Join call** opens the usual private preview. Anyone with either link can choose either mode.
+
 See [`VISION.md`](VISION.md) for product goals and anti-goals.
 
 ## Structure
@@ -9,7 +11,7 @@ See [`VISION.md`](VISION.md) for product goals and anti-goals.
 ```text
 ├── app/
 │   ├── src/      # SolidJS + Vite + Tailwind CSS v4 frontend and WebGL2 room renderer (@hang/live)
-│   ├── worker/   # Stateless Cloudflare Worker signing /room/:room/join and /room/:room/external
+│   ├── worker/   # Stateless Cloudflare Worker signing /room/:room/{join,watch,external}
 │   └── dev/      # Vite middleware running the Worker's room-token routes in local dev
 └── dev/          # Local moq-relay config (root.toml) and auth helper recipes
 ```
@@ -53,7 +55,7 @@ export RELAY_SECRET
 | `bun run --cwd hang/app check` | TypeScript typecheck |
 | `bun run --cwd hang/app test` | Worker, dev middleware, and app tests, including Happy DOM component tests |
 | `just hang-test-media` | Playwright Chromium end-to-end media tests |
-| `just hang-smoke` | Two guests join a local room using a temporary signing key and private services |
+| `just hang-smoke` | Two guests and a viewer exercise live media and room permissions on a private relay |
 | `bun run --cwd hang/app smoke https://hang.live` | Two-page Playwright smoke test against a deployed origin |
 
 The local Playwright recipes enter `nix develop .#smoke` automatically. Use that shell for a direct `bun` smoke against a deployed origin.

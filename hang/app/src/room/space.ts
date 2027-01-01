@@ -74,6 +74,7 @@ export class Space {
 				// Spatial departures must not linger on top of a rearranged grid.
 				for (const tile of this.#rip) tile.close();
 				this.#rip = [];
+				this.#rest();
 				return;
 			}
 			this.#spatialInput(effect);
@@ -81,8 +82,8 @@ export class Space {
 
 		this.#signals.run(this.#runScale.bind(this));
 
-		// Physics steps with each rendered frame, so it pauses whenever the canvas is hidden.
-		this.#signals.set(this.canvas.scene, this.#frame.bind(this));
+		// No local tile in an empty watch room. Rest the canvas until the first participant or demo.
+		this.#signals.cleanup(() => this.canvas.scene.set(undefined));
 
 		// End any drag that a hidden or lost canvas can no longer draw.
 		this.#signals.run((effect) => {
@@ -317,6 +318,7 @@ export class Space {
 
 		// Append the broadcast; the effect below keeps the list sorted by z-index.
 		this.ordered.update((prev) => [...prev, broadcast]);
+		if (!this.canvas.scene.peek()) this.canvas.scene.set(this.#frame.bind(this));
 
 		// Resort the broadcasts when the z-index changes.
 		broadcast.signals.run((effect) => {
@@ -419,6 +421,7 @@ export class Space {
 		if (this.#speaker.peek() === broadcast) this.#speaker.set(undefined);
 		if (Settings.layout.peek() !== "spatial") {
 			broadcast.close();
+			this.#rest();
 			return broadcast.source;
 		}
 		this.#rip.push(broadcast);
@@ -436,9 +439,14 @@ export class Space {
 		if (index < 0) return broadcast.source;
 
 		this.#rip.splice(index, 1);
+		this.#rest();
 		broadcast.close();
 
 		return broadcast.source;
+	}
+
+	#rest() {
+		if (!this.lookup.size && !this.#rip.length) this.canvas.scene.set(undefined);
 	}
 
 	// Drop input immediately, even on tiles without a remote handle to revoke.

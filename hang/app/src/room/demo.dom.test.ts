@@ -21,6 +21,7 @@ let clock: Manual;
 let installed: Clock.Installed;
 let canvas: Canvas;
 let room: Room;
+let participant: Local;
 let origin: Moq.Origin.Producer;
 let status: Signal<Moq.Connection.Status>;
 let demoOrigin: Moq.Origin.Producer;
@@ -54,14 +55,14 @@ beforeEach(async () => {
 		};
 		return demo;
 	};
-	const local = new Local({ connection, identity: Moq.Path.from("me") });
-	room = new Room({ connection, local, canvas, dialDemo });
+	participant = new Local({ connection, identity: Moq.Path.from("me") });
+	room = new Room({ connection, local: participant, canvas, dialDemo });
 	await settle();
 });
 
 afterEach(() => {
 	room.close();
-	room.local.close();
+	participant.close();
 	room.connection.close();
 	canvas.close();
 	origin.close();
@@ -132,12 +133,12 @@ test("the demo tile drags, pans, and zooms on this page alone", async () => {
 	expect(tile.position.peek().s).toBeGreaterThan(1);
 
 	// Nothing about it is asked of peers.
-	expect(room.local.camera.location.peers.positions.peek()).toBeUndefined();
-	expect(room.local.camera.location.live.peer.peek()).toBeUndefined();
+	expect(participant.camera.location.peers.positions.peek()).toBeUndefined();
+	expect(participant.camera.location.live.peer.peek()).toBeUndefined();
 });
 
 test("removing the demo closes its connection and leaves ours publishing", async () => {
-	const { broadcast } = room.local.camera;
+	const { broadcast } = participant.camera;
 	const published = broadcast.out.active.peek();
 	expect(published).toBeDefined();
 	await add();
@@ -146,7 +147,7 @@ test("removing the demo closes its connection and leaves ours publishing", async
 	expect(dialed).toEqual([{ closed: true }]);
 	expect(room.space.lookup.has(Demo.PATH)).toBe(false);
 	expect(broadcast.out.active.peek()).toBe(published);
-	expect(room.local.core.enabled.peek()).toBe(true);
+	expect(participant.core.enabled.peek()).toBe(true);
 	await settle(1000);
 
 	// Adding it again dials afresh, and leaving the room closes that too.
@@ -218,7 +219,7 @@ test("a solo demo takes the stage without redialing or moving the spatial tile",
 			expect(tile.position.peek()).toEqual(position);
 			if (mode === "speaker") {
 				expect(tile.slot.peek()?.strip).toBe(false);
-				const local = room.space.lookup.get(room.local.camera.name.peek());
+				const local = room.space.lookup.get(participant.camera.name.peek());
 				expect(local?.slot.peek()?.strip).toBe(true);
 			}
 		}

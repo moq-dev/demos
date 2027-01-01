@@ -22,6 +22,7 @@ let clock: Manual;
 let installed: Clock.Installed;
 let origin: Moq.Origin.Producer;
 let room: Room;
+let participant: Local;
 let canvas: Canvas;
 const settle = () => clock.advance(Clock.Duration.ZERO);
 const fade = Clock.Duration.secs(1);
@@ -35,14 +36,14 @@ beforeEach(async () => {
 	element.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 1000);
 	canvas = new Canvas(element);
 	canvas.viewport.set(Vector.create(1000, 1000));
-	const local = new Local({ connection, identity: Moq.Path.from("me") });
-	room = new Room({ connection, local, canvas });
+	participant = new Local({ connection, identity: Moq.Path.from("me") });
+	room = new Room({ connection, local: participant, canvas });
 	await settle();
 });
 
 afterEach(() => {
 	room.close();
-	room.local.close();
+	participant.close();
 	room.connection.close();
 	canvas.close();
 	origin.close();
@@ -319,7 +320,7 @@ test("a wheel over a locked tile zooms it and shows the zoom cursor", async () =
 
 test("dragging a peer's tile streams where it is but not our zoom, and pinching it streams nothing", async () => {
 	const { tile, source } = await peer();
-	const live = room.local.camera.location.live.peer;
+	const live = participant.camera.location.live.peer;
 	const frame = () => canvas.scene.peek()?.(0);
 
 	touch("touchstart", [50, 150]);
@@ -336,7 +337,7 @@ test("dragging a peer's tile streams where it is but not our zoom, and pinching 
 	mouse("mouseup");
 	frame();
 	expect(live.peek()).toBeUndefined();
-	const moves = room.local.camera.location.peers.positions;
+	const moves = participant.camera.location.peers.positions;
 	const move = moves.peek()?.alice;
 	if (!move) throw new Error("missing move for alice");
 	expect(move).toEqual({ x: 0.25, y: -0.4, id: expect.any(String) });
@@ -437,7 +438,7 @@ test("moving or zooming a tile never re-sorts the room, but raising one does", a
 
 test("retry preserves pending moves and never reapplies a move the owner overrode", async () => {
 	const { source, publisher, track } = await peer();
-	const target = room.local.camera.location.window;
+	const target = participant.camera.location.window;
 	target.handle.set("camera");
 	target.movable.set(true);
 	const location = publisher.createTrack("hang/location.json", { timescale: Moq.Time.Timescale.MILLI });
@@ -455,7 +456,7 @@ test("retry preserves pending moves and never reapplies a move the owner overrod
 	expect(target.position.peek()?.x).toBe(0.25);
 
 	target.position.set({ x: 0.1 });
-	const pending = room.local.camera.location.peers.positions;
+	const pending = participant.camera.location.peers.positions;
 	pending.set({ alice: { x: 0.4, id: "second" } });
 	source.retry();
 	await settle();
@@ -494,7 +495,7 @@ test("an alias change detaches the old inbox and volume meter immediately and ke
 	const { tile, source, publisher } = await peer();
 	const close = spyOn(source, "close");
 	const meter = spyOn(tile.audio, "close");
-	const target = room.local.camera.location.window;
+	const target = participant.camera.location.window;
 	target.handle.set("camera");
 	target.movable.set(true);
 	source.location.peers.positions.set({ camera: { x: 0.25, id: "first" } });
@@ -603,7 +604,7 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 		expect(focus()).toBe(alice.tile);
 		expect(bob.source.video.target.peek()?.pixels).toBeLessThanOrEqual(640 * 360);
 		// Speaking locally must not demote the person we're watching.
-		const self = room.space.lookup.get(room.local.camera.name.peek());
+		const self = room.space.lookup.get(participant.camera.name.peek());
 		if (!self) throw new Error("missing local camera");
 		self.audio.volume = 1;
 		bob.tile.audio.volume = 0.03;
@@ -647,7 +648,7 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 
 test("only a local zoom survives both live and durable peer drags", async () => {
 	const { source } = await peer();
-	const camera = room.local.camera;
+	const camera = participant.camera;
 	const target = camera.location.window;
 	target.movable.set(true);
 	target.handle.set("me");

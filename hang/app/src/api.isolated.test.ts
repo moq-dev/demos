@@ -34,10 +34,28 @@ test("an error page or an empty body leaves only the status to show", async () =
 
 test("invalid room names never reach fetch", async () => {
 	for (const room of ["", ".", "..", "bad/name", "bad?name", "a".repeat(101)]) {
+		await expect(Api.watch(room, new AbortController().signal)).rejects.toThrow(ROOM_NAME_ERROR);
 		await expect(Api.join(room, new AbortController().signal)).rejects.toThrow(ROOM_NAME_ERROR);
 		await expect(Api.external(room)).rejects.toThrow(ROOM_NAME_ERROR);
 	}
 	expect(fetched).not.toHaveBeenCalled();
+});
+
+test("watch and join grants cannot be interchanged and an older Worker cannot trigger a join", async () => {
+	const signal = new AbortController().signal;
+	const grant = { relay: "https://relay.example/hang/a", lifetime: 600, token: "jwt" };
+	fetched.mockResolvedValueOnce(Response.json({ ...grant, future: true }));
+	expect(await Api.watch("a", signal)).toEqual(grant);
+	fetched.mockResolvedValueOnce(Response.json({ ...grant, path: "guest/a" }));
+	await expect(Api.watch("a", signal)).rejects.toThrow("Invalid watch response");
+	fetched.mockResolvedValueOnce(new Response("Not found", { status: 404 }));
+	await expect(Api.watch("a", signal)).rejects.toThrow("HTTP 404");
+	for (const [path, init] of fetched.mock.calls) {
+		expect(path).toBe("/room/a/watch");
+		expect(init).toEqual({ method: "POST", signal });
+	}
+	fetched.mockResolvedValueOnce(Response.json(grant));
+	await expect(Api.join("a", signal)).rejects.toThrow("Invalid room response");
 });
 
 test("both endpoints check their response and tolerate added fields", async () => {

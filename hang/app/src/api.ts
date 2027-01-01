@@ -14,6 +14,11 @@ export async function join(room: string, signal: AbortSignal): Promise<Protocol.
 	return Protocol.parseGrant(raw);
 }
 
+// Never fall back to joining if an older Worker doesn't support watching yet.
+export async function watch(room: string, signal: AbortSignal): Promise<Protocol.Grant> {
+	return Protocol.parseWatch(await post(`/room/${encodeURIComponent(Protocol.parseRoomName(room))}/watch`, { signal }));
+}
+
 // Mint tokens for a tool outside the browser to stream into or watch `room`.
 export async function external(room: string): Promise<Protocol.External> {
 	return Protocol.parseExternal(await post(`/room/${encodeURIComponent(Protocol.parseRoomName(room))}/external`));

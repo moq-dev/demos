@@ -2,8 +2,11 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as Clock from "@moq/clock";
 import { createServer } from "vite";
 import { smoke } from "../../../shared/test/smoke.ts";
+
+import { watchRelay } from "./watch-relay";
 
 await smoke(async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "hang-smoke-"));
@@ -13,6 +16,11 @@ await smoke(async (t) => {
 	process.env.RELAY_URL = await t.relay(key);
 	process.env.RELAY_SECRET = readFileSync(key, "utf8");
 
+	const env = { RELAY_URL: process.env.RELAY_URL, RELAY_SECRET: process.env.RELAY_SECRET, RELAY_PREFIX: "demo" };
+	await t.step("the relay confines a watch token to its room until expiry", () =>
+		Clock.timeout(Clock.Duration.secs(20), watchRelay(env)),
+	);
+
 	const origin = await t.serve((server) =>
 		createServer({
 			// `just hang-test-media` can run beside this one, and would share its optimized dependencies.
@@ -20,5 +28,5 @@ await smoke(async (t) => {
 			server: { middlewareMode: true, open: false, ws: { server } },
 		}),
 	);
-	await t.run("bun", "run", "smoke", origin);
+	await t.run("bun", "run", "smoke", origin, "--watch");
 });

@@ -6,7 +6,7 @@ export default function Privacy() {
 		<Layout>
 			<div class="max-w-4xl mx-auto px-6 py-12">
 				<h1 class="text-3xl font-bold mb-8">Privacy Policy</h1>
-				<p class="text-sm text-gray-400 mb-8">Last Updated: December 27, 2026</p>
+				<p class="text-sm text-gray-400 mb-8">Last Updated: January 1, 2027</p>
 
 				<section class="mb-8">
 					<h2 class="text-2xl font-semibold mb-4 underline decoration-link-hue underline-offset-2">Philosophy</h2>
@@ -18,7 +18,7 @@ export default function Privacy() {
 					<p class="mb-4">We collect minimal information to provide our service:</p>
 					<ul class="list-disc pl-6 space-y-2">
 						<li>
-							<strong>No Accounts</strong>: There is no sign-in. Each browser tab joins with a random guest identity,
+							<strong>No Accounts</strong>: There is no sign-in. Each participant joins with a random guest identity,
 							and we keep no record of it on our servers.
 						</li>
 						<li>
@@ -50,7 +50,7 @@ export default function Privacy() {
 					<h2 class="text-2xl font-semibold mb-4 underline decoration-link-hue underline-offset-2">
 						How We Use Your Information
 					</h2>
-					<p class="mb-4">Your name and avatar are only displayed to other participants in your hangs.</p>
+					<p class="mb-4">Anyone watching or participating in your hang can see your name and avatar when you join.</p>
 				</section>
 
 				<section class="mb-8">
@@ -81,8 +81,8 @@ export default function Privacy() {
 						<li>
 							<strong>MoQ relays</strong> (<code>cdn.kixel.ai</code>) carry everything you share in a hang: video,
 							audio, screen shares, chat messages, cursors, tile positions, your name, and your avatar. The relays
-							forward it to other participants live and keep only the relay cache described above. The relays also log
-							your IP address when you connect.
+							forward it to participants and viewers live and keep only the relay cache described above. The relays also
+							log your IP address when you connect.
 						</li>
 					</ul>
 				</section>
@@ -101,7 +101,7 @@ export default function Privacy() {
 				<section class="mb-8">
 					<h2 class="text-2xl font-semibold mb-4 underline decoration-link-hue underline-offset-2">Hang Privacy</h2>
 					<ul class="list-disc pl-6 space-y-2">
-						<li>All hangs are public to anyone with the URL</li>
+						<li>Anyone with the room URL can join or watch. Viewers do not appear in the call.</li>
 						<li>Do not share sensitive information in hangs</li>
 						<li>We do not monitor or moderate content</li>
 						<li>You control who can join by managing URL access</li>

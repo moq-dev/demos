@@ -14,13 +14,17 @@ export const EXTERNAL_LIFETIME = 4 * 60 * 60;
 /** The relay tokens are signed for: its URL, the path every room lives beneath, and its secret key. */
 export type Relay = Record<"RELAY_SECRET" | "RELAY_PREFIX" | "RELAY_URL", string>;
 
-/** Answers `POST /room/:room/join` and `/room/:room/external`, or nothing for any other request. */
+/** Answers room token POSTs, or nothing for any other request. */
 export async function route(request: Request, env: Relay): Promise<Response | undefined> {
-	const [, name, action] = /^\/room\/([^/]+)\/(join|external)$/.exec(new URL(request.url).pathname) ?? [];
+	const [, name, action] = /^\/room\/([^/]+)\/(join|watch|external)$/.exec(new URL(request.url).pathname) ?? [];
 	if (request.method !== "POST" || name === undefined) return undefined;
 
 	const room = decode(name);
 	if (room === undefined || !Protocol.isValidRoom(room)) return new Response(Protocol.ROOM_NAME_ERROR, { status: 400 });
+
+	// A watch POST needs no body or cookies. Refuse cross-site browser requests before signing.
+	if (action === "watch" && request.headers.get("Sec-Fetch-Site") === "cross-site")
+		return new Response("Cross-site request", { status: 403 });
 
 	let path: string | undefined;
 	if (action === "join") {
@@ -38,7 +42,12 @@ export async function route(request: Request, env: Relay): Promise<Response | un
 	const { RELAY_URL, RELAY_PREFIX, RELAY_SECRET } = env;
 	const bindings = { RELAY_URL, RELAY_PREFIX, RELAY_SECRET };
 	try {
-		const tokens = path === undefined ? await external(bindings, room) : await join(bindings, room, path);
+		const tokens =
+			action === "external"
+				? await external(bindings, room)
+				: path === undefined
+					? await watch(bindings, room)
+					: await join(bindings, room, path);
 		return Response.json(tokens, { headers: { "Cache-Control": "no-store" } });
 	} catch (error) {
 		// Log only the binding name, never key material or raw signer errors.
@@ -102,6 +111,13 @@ export async function join(env: Relay, room: string, path: string): Promise<Prot
 	const target = parseRelayEnv(env, Protocol.parseRoomName(room));
 	const token = await sign(target, { subscribe: [""], publish: [path] }, LIFETIME);
 	return { relay: target.relay, path, token, lifetime: LIFETIME };
+}
+
+// No identity or publish grant, including for presence. The room itself is the token root.
+async function watch(env: Relay, room: Protocol.RoomName): Promise<Protocol.Grant> {
+	const target = parseRelayEnv(env, room);
+	const token = await sign(target, { subscribe: [""] }, LIFETIME);
+	return { relay: target.relay, token, lifetime: LIFETIME };
 }
 
 // Mints an identity no participant holds, so the publish token can never stream as anyone else.

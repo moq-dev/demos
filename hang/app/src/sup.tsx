@@ -22,7 +22,7 @@ import "@moq/publish/support/element";
 import Settings from "./settings";
 
 // One set of local devices per room, shared by its private preview and the call.
-export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
+export function Sup(props: { canvas: Canvas; room: string; watch?: boolean }): JSX.Element {
 	if (!props.canvas.supported) return <WebGLUnsupported />;
 
 	// Renewed tokens reach the live session over AUTH on moq-lite 07, and otherwise the next dial.
@@ -30,27 +30,29 @@ export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 	const connection = new Moq.Connection({ enabled: true, tokens });
 	onCleanup(() => connection.close());
 
-	const local = new Local({ connection });
-	onCleanup(() => local.close());
+	const identity = new Signal<Moq.Path.Valid | undefined>(undefined);
+	const local = props.watch ? undefined : new Local({ connection, identity });
+	onCleanup(() => local?.close());
 
 	// A room switch, failed grant or refused redirect releases the devices. A normal redial keeps them.
 	const stopCapture = () => {
+		if (!local) return;
 		local.core.camera.enabled.set(false);
 		local.core.microphone.enabled.set(false);
 		local.core.screen.enabled.set(false);
 	};
 	onCleanup(stopCapture);
 
-	const join = new Join({ connection, tokens, identity: local.identity, wake: wakes() });
-	const [attempt, setAttempt] = createSignal(0);
+	const join = new Join({ connection, tokens, identity, wake: wakes() });
+	const [attempt, setAttempt] = createSignal(local ? 0 : 1);
 
 	// A retry abandons any request still in flight.
 	createEffect(
 		() => ({ room: props.room, attempt: attempt() }),
 		({ room, attempt }) => {
 			if (!attempt) return;
-			// Every renewal names the same identity, as this tab's secret derives it.
-			join.start((signal) => Api.join(room, signal));
+			const sign = local ? Api.join : Api.watch;
+			join.start((signal) => sign(room, signal));
 			return () => join.close();
 		},
 	);
@@ -72,16 +74,28 @@ export function Sup(props: { canvas: Canvas; room: string }): JSX.Element {
 		<Show
 			when={state().kind === "granted"}
 			fallback={
-				<Prejoin
-					room={props.room}
-					local={local}
-					error={error()}
-					pending={attempt() > 0 && state().kind === "pending"}
-					join={(muted) => {
-						if (muted) stopCapture();
-						setAttempt((n) => n + 1);
-					}}
-				/>
+				local ? (
+					<Prejoin
+						room={props.room}
+						local={local}
+						error={error()}
+						pending={attempt() > 0 && state().kind === "pending"}
+						join={(muted) => {
+							if (muted) stopCapture();
+							setAttempt((n) => n + 1);
+						}}
+					/>
+				) : (
+					<WebLayout>
+						<Show when={error()} fallback={<p>Connecting…</p>}>
+							{(reason) => (
+								<Banner action="Retry" onAction={rejoin}>
+									Can't watch this room. {reason()}
+								</Banner>
+							)}
+						</Show>
+					</WebLayout>
+				)
 			}
 		>
 			<App
@@ -110,7 +124,7 @@ function App(props: {
 	retry: () => void;
 	canvas: Canvas;
 	room: string;
-	local: Local;
+	local?: Local;
 }): JSX.Element {
 	const room = new Room({
 		canvas: props.canvas,
@@ -136,6 +150,8 @@ function App(props: {
 	onSettled(() => room.space.measure(stage, toolbar));
 
 	const names = solid(room.names);
+	const alone = solid(room.demo.alone);
+	const demo = solid(room.demo.enabled);
 
 	const audioEnabled = solid(Settings.audio.enabled);
 	const suspended = solid(room.suspended);
@@ -147,9 +163,11 @@ function App(props: {
 	};
 
 	return (
-		<AppLayout connection={room.connection} retry={props.retry}>
+		<AppLayout watching={!props.local} connection={room.connection} retry={props.retry}>
 			<moq-watch-support class="relative z-[890] self-center rounded-xl bg-black/90" prop:show="error" />
-			<moq-publish-support class="relative z-[890] self-center rounded-xl bg-black/90" prop:show="error" />
+			{props.local && (
+				<moq-publish-support class="relative z-[890] self-center rounded-xl bg-black/90" prop:show="error" />
+			)}
 			<Show when={audioEnabled() && suspended().size > 0}>
 				<button
 					type="button"
@@ -165,6 +183,12 @@ function App(props: {
 				{/* Keyed by identity, so a rename updates its entry in place. */}
 				<For each={[...names().keys()]}>{(identity) => <li>{names().get(identity)}</li>}</For>
 			</ul>
+			<Show when={!props.local && alone() && !demo()}>
+				<div class="relative my-4 self-center rounded-xl bg-black/80 px-5 py-3 text-center">
+					<p class="font-semibold text-white">Waiting for someone to join</p>
+					<p class="text-sm text-gray-300">You won’t appear in the call while watching.</p>
+				</div>
+			</Show>
 			<DemoStream demo={room.demo} />
 			<CanvasBanner outage={props.canvas.outage} />
 			{diagnostics}
@@ -175,7 +199,6 @@ function App(props: {
 				}}
 				name={props.room}
 				room={room}
-				local={props.local}
 				canvas={props.canvas}
 			/>
 		</AppLayout>

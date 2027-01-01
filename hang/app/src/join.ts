@@ -4,7 +4,7 @@ import { type Getter, Signal } from "@moq/signals";
 import type * as Protocol from "./protocol";
 import * as Relay from "./relay";
 
-/** The relay grant `/room/:room/join` returns, with `lifetime` optional for non-renewing grants. */
+/** The relay grant `/join or /watch` returns, with `lifetime` optional for non-renewing grants. */
 export type Grant = Omit<Protocol.Grant, "lifetime"> & { lifetime?: number };
 
 /** Where the active join attempt stands: awaiting its grant, holding one, or refused one. */
@@ -96,7 +96,7 @@ export class Join {
 			if (signal.aborted) return;
 			// The identity before the URL, so the new room never sees us as the previous one. The token
 			// before the URL too, so the dial the URL starts presents it.
-			identity.set(Moq.Path.from(grant.path));
+			identity.set(grant.path === undefined ? undefined : Moq.Path.from(grant.path));
 			tokens.set([grant.token]);
 			connection.url.set(new URL(grant.relay));
 

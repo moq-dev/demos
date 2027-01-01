@@ -1,10 +1,13 @@
 // Joins a deployed hang.live from two headless Chromium pages with fake cameras and checks that each
 // lists the other by name, reading only what the shipped page shows: A starts the room from the landing page and
 // B opens its link, as a second tab would. Run locally with `just hang-smoke` or pass a deployed origin.
+import assert from "node:assert/strict";
+import * as Moq from "@moq/net";
 import * as Playwright from "playwright";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
 import { awaitPropagation, PROPAGATION, retryable, retryPropagation } from "../../../shared/test/propagation.ts";
 import { Steps } from "../../../shared/test/smoke.ts";
+import { parseWatch } from "../src/protocol";
 import { isRenderError } from "./console.ts";
 
 const target = process.argv[2];
@@ -12,7 +15,8 @@ if (!target) throw new Error("usage: bun test/smoke.ts <origin> [index.html], su
 const origin = new URL(target);
 // A just-deployed build's exact page, which the single-page fallback serves for the room: while Cloudflare
 // propagates a deploy, a page may still come from the previous build, which must not stand in for this one.
-const expected = process.argv[3] ? await Bun.file(process.argv[3]).text() : undefined;
+const localWatch = process.argv[3] === "--watch";
+const expected = !localWatch && process.argv[3] ? await Bun.file(process.argv[3]).text() : undefined;
 
 // A fresh room under a prefix kept for the smoke, so neither a visitor nor an overlapping run changes who is in it.
 // Rooms are not stored and each tab joins as its own `guest/` path, so a run leaves nothing behind.
@@ -44,6 +48,7 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 		// A returning guest's saved name, so the other page can tell this one apart.
 		localStorage.setItem("settings.account.name", name);
 	}, name);
+	if (target.searchParams.has("watch")) await page.addInitScript(measureWatch);
 	await awaitPropagation(page, target.origin);
 	let stale: Error | undefined;
 	if (expected !== undefined) {
@@ -120,6 +125,82 @@ async function launch(): Promise<Playwright.Browser> {
 	return browser;
 }
 
+declare global {
+	interface Window {
+		watchFrames: { audio: number; video: number; capture: number };
+	}
+}
+
+// Count decoded output, so a catalog or a queued encoded chunk alone cannot pass the smoke.
+function measureWatch() {
+	const frames = { audio: 0, video: 0, capture: 0 };
+	window.watchFrames = frames;
+	window.VideoDecoder = class extends VideoDecoder {
+		constructor(init: VideoDecoderInit) {
+			super({
+				...init,
+				output(frame) {
+					frames.video++;
+					init.output(frame);
+				},
+			});
+		}
+	};
+	window.AudioDecoder = class extends AudioDecoder {
+		constructor(init: AudioDecoderInit) {
+			super({
+				...init,
+				output(frame) {
+					frames.audio++;
+					init.output(frame);
+				},
+			});
+		}
+	};
+	const capture = async () => {
+		frames.capture++;
+		throw new Error("Spectator attempted capture");
+	};
+	navigator.mediaDevices.getUserMedia = capture;
+	navigator.mediaDevices.getDisplayMedia = capture;
+}
+
+async function watch(a: Playwright.Page, b: Playwright.Page) {
+	await a.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await a.getByRole("button", { name: "Copy watch link" }).click();
+	assert.equal(await a.evaluate(() => navigator.clipboard.readText()), new URL("?watch", url).href);
+	await a.getByRole("switch", { name: "Toggle microphone", exact: true }).click();
+	await a.locator('[aria-label="Toggle microphone"][data-state="live"]').waitFor();
+	const response = await fetch(new URL(`/room/${room}/watch`, origin), { method: "POST" });
+	const { relay, token } = parseWatch(await response.json());
+	const observer = await Moq.Connection.connect({ url: new URL(relay), tokens: [token] });
+	const listing = observer.announced();
+	const paths = new Set<string>();
+	const collect = (async () => {
+		for await (const event of listing) if (event.kind === "present") paths.add(event.prefix);
+	})();
+	try {
+		const page = await open(await launch(), "Spectator", new URL("?watch", url));
+		await page.getByText("Watching", { exact: true }).waitFor();
+		await page.waitForFunction(() => window.watchFrames.video >= 5 && window.watchFrames.audio >= 5);
+		assert.equal(await page.evaluate(() => window.watchFrames.capture), 0);
+		assert.equal(await page.locator("#chat, moq-publish-support").count(), 0);
+		await Promise.all([lists(a, "Smoke B"), lists(b, "Smoke A")]);
+		const peers = page.getByRole("list", { name: "Others in this hang" }).getByRole("listitem");
+		await peers.and(page.getByText("Smoke A", { exact: true })).waitFor();
+		await peers.and(page.getByText("Smoke B", { exact: true })).waitFor();
+		await page.getByRole("link", { name: "Join call" }).click();
+		await page.waitForURL(url.href);
+		await captureOff(page);
+		await page.getByRole("button", { name: "Join muted", exact: true }).waitFor();
+	} finally {
+		listing.close();
+		await collect;
+		observer.abort();
+	}
+	assert.equal(paths.size, 2, `expected only the two cameras, saw ${[...paths]}`);
+}
+
 console.info(`smoke: ${url.href}`);
 try {
 	const chromiumA = await steps.step("launch A's Chromium", launch);
@@ -148,6 +229,10 @@ try {
 	await steps.step("A and B each list the other by name", async () => {
 		await Promise.all([lists(a, "Smoke B"), lists(b, "Smoke A")]);
 	});
+	if (localWatch)
+		await steps.step("a spectator decodes live audio and video without publishing, then opens prejoin", () =>
+			watch(a, b),
+		);
 	console.info("smoke passed");
 } catch (error) {
 	console.error(`smoke failed at step "${steps.current}" on ${url.href}`);
