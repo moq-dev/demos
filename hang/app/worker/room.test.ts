@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:t
 import * as MoqAuth from "@moq/auth";
 import {
 	type External,
-	type Grant,
 	isValidRoom,
 	parseExternal,
 	parseGrant,
+	parseWatch,
 	ROOM_NAME_ERROR,
 	secret,
 } from "../src/protocol";
@@ -45,7 +45,7 @@ async function routes() {
 	const join = async (body: object, room = "friends") => {
 		const response = await call(body, room);
 		expect(response.status).toBe(200);
-		const joined = (await response.json()) as Grant;
+		const joined = parseGrant(await response.json());
 		// Every join may publish only beneath the path it was given, in the room it asked for.
 		const permissions = MoqAuth.Claims.authorize(await MoqAuth.Key.verify(key, joined.token), `hang/${room}`);
 		expect(permissions.publish.matches(`${joined.path}/camera`)).toBe(true);
@@ -76,6 +76,28 @@ test("join grants publishing only beneath the participant identity", async () =>
 		publish: ["guest/alice/**"],
 		subscribe: ["**"],
 	});
+});
+
+test("watch grants only this room, without even a presence identity", async () => {
+	const { env, key, post } = await routes();
+	for (const name of ["a%2Fb", "%zz", "%2A", tooLong]) expect((await post(`/room/${name}/watch`)).status).toBe(400);
+	const url = "https://hang.example/room/friends/watch";
+	expect(await Room.route(new Request(url), env)).toBeUndefined();
+	const foreign = new Request(url, { method: "POST", headers: { "Sec-Fetch-Site": "cross-site" } });
+	expect((await Room.route(foreign, env))?.status).toBe(403);
+
+	const response = await post("/room/friends/watch");
+	expect(response.headers.get("Cache-Control")).toBe("no-store");
+	const raw = await response.json();
+	const grant = parseWatch(raw);
+	expect(raw).toEqual({ relay: "https://relay.example/hang/friends", token: grant.token, lifetime: Room.LIFETIME });
+	expect(decode(grant.token)).not.toHaveProperty("publish");
+	expect(decode(grant.token).exp).toBe(START + Room.LIFETIME);
+	const claims = await MoqAuth.Key.verify(key, grant.token);
+	const permissions = MoqAuth.Claims.authorize(claims, "hang/friends");
+	expect(permissions.publish.size).toBe(0);
+	expect(permissions.subscribe.matches("guest/alice/camera")).toBe(true);
+	expect(() => MoqAuth.Claims.authorize(claims, "hang/friends2")).toThrow();
 });
 
 test("room tokens stop working once their lifetime passes", async () => {
@@ -190,16 +212,16 @@ test("direct joins require a routable room and exactly one literal participant i
 	expect((await Room.join(env, "friends", "external/a.b_-1")).path).toBe("external/a.b_-1");
 });
 
-test("both token routes append a nested prefix after the base URL and forbid caching", async () => {
+test("all token routes append a nested prefix after the base URL and forbid caching", async () => {
 	const { key, env, post } = await routes();
 	env.RELAY_PREFIX = "team/hang";
 	for (const base of ["http://localhost:4443/v1", "http://localhost:4443/v1/"]) {
 		env.RELAY_URL = base;
-		for (const action of ["join", "external"]) {
+		for (const action of ["join", "watch", "external"]) {
 			const response = await post(`/room/friends/${action}`, "{}");
 			expect(response.headers.get("Cache-Control")).toBe("no-store");
 			const raw = await response.json();
-			const grant = action === "join" ? parseGrant(raw) : parseExternal(raw);
+			const grant = action === "join" ? parseGrant(raw) : action === "watch" ? parseWatch(raw) : parseExternal(raw);
 			expect(grant.relay).toBe("http://localhost:4443/v1/team/hang/friends");
 			const token = "token" in grant ? grant.token : grant.publish;
 			expect((await MoqAuth.Key.verify(key, token)).root).toBe("team/hang/friends");
@@ -207,7 +229,7 @@ test("both token routes append a nested prefix after the base URL and forbid cac
 	}
 });
 
-test("invalid relay bindings leave both routes unavailable without returning key material", async () => {
+test("invalid relay bindings leave all routes unavailable without returning key material", async () => {
 	const { key, env } = await relay();
 	using logged = spyOn(console, "error").mockImplementation(() => {});
 	for (const invalid of [
@@ -218,7 +240,7 @@ test("invalid relay bindings leave both routes unavailable without returning key
 		{ RELAY_SECRET: "broken" },
 		{ RELAY_SECRET: JSON.stringify({ ...key, key_ops: ["verify"] }) },
 	]) {
-		for (const action of ["join", "external"]) {
+		for (const action of ["join", "watch", "external"]) {
 			const request = new Request(`https://hang.example/room/friends/${action}`, { method: "POST", body: "{}" });
 			const response = await Room.route(request, { ...env, ...invalid });
 			expect(response?.status).toBe(503);
