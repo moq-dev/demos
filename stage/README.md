@@ -92,8 +92,8 @@ group completion and exact length, then verify the digest **before decoding**.
 
 Subscribe to coarse before fine and give coarse higher priority. Replace proxies
 as each LOD becomes ready. GLB files must be self-contained glTF 2.0 binaries
-with embedded buffers and images. Reject external URIs before any resource
-fetch. SPZ files contain baked Gaussian splats.
+with embedded buffers and images. Meshopt compression is supported, Draco is
+not. Reject external URIs before any resource fetch. SPZ files contain baked Gaussian splats.
 
 ## State
 
@@ -312,9 +312,12 @@ and no inbound producer port. Roll back by stopping the unit, restoring the
 previous image digest, and restarting it. Keep the previous digest until a
 remote smoke has passed.
 
-### Current live deployment (2026-12-30)
+### Last live deployment (2026-12-30)
 
-The verified live CPU-only producer runs on Azure VM `stage-mujoco` in resource
+Stage has no live producer. Its Azure VM was deallocated on 2026-12-31, pending a
+local GPU host. This records how it ran until then.
+
+The verified live CPU-only producer ran on Azure VM `stage-mujoco` in resource
 group `kixel-demos`, region `westus`, using `Standard_D2as_v6` (2 vCPU, 8 GiB,
 x86_64, Ubuntu 24.04 LTS, Podman 4.9.3). Its NSG has no inbound rules and
 allows outbound UDP/TCP only. The VM runs the image built from

@@ -53,9 +53,9 @@ impl Playback {
 		if !ready {
 			return None;
 		}
-		let mut frames = clock::interval(self.period);
-		frames.set_missed_tick_behavior(clock::MissedTickBehavior::Skip);
-		Some(frames)
+		// Late ticks run back to back. Audio is stamped by sample count, so a
+		// skipped frame would leave it behind the video until the next park.
+		Some(clock::interval(self.period))
 	}
 
 	pub fn update(&self, video: &mut Track, audio: &mut Track) {
@@ -110,5 +110,22 @@ mod tests {
 		assert!(clock::timeout(period / 2, resumed.tick()).await.is_err());
 		drop(a);
 		assert!(playback.resume().await.is_none());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn a_stall_skips_no_frames() {
+		let broadcast = broadcast::Producer::new(Default::default());
+		let v = broadcast.create_track("v", track::Info::default()).unwrap();
+		let a = broadcast.create_track("a", track::Info::default()).unwrap();
+		let period = Duration::from_millis(16);
+		let playback = Playback::new(v.demand(), a.demand(), period);
+		let _sub = a.subscribe(None);
+		let mut ticks = playback.resume().await.unwrap();
+		ticks.tick().await;
+		tokio::time::advance(period * 5).await;
+		for _ in 0..5 {
+			clock::timeout(Duration::ZERO, ticks.tick()).await.expect("a late frame still runs");
+		}
+		assert!(clock::timeout(period / 2, ticks.tick()).await.is_err());
 	}
 }

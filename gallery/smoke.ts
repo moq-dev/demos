@@ -43,7 +43,9 @@ const connects = (page: Page, tag: string) =>
 	}, tag);
 
 async function index(page: Page): Promise<void> {
-	await connects(page, "moq-stage");
+	const featured = demos.find((demo) => demo.kind === "page");
+	assert(featured);
+	await connects(page, featured.tag);
 	// At least one demo is running, so the relay's announcements reach the badges.
 	await page.locator(".live:visible").first().waitFor();
 	const missing = await page.evaluate(async () => {
