@@ -378,6 +378,9 @@ test("hovering previews another agent, but never while piloting", async () => {
 	const hud = find(".fleet-hud");
 	second?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
 	await settle();
+	expect(hud.textContent).toContain("HD");
+	second?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+	await settle();
 	expect(hud.textContent).toContain("SD");
 	expect(hud.textContent).toContain("No video");
 	second?.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
@@ -385,7 +388,7 @@ test("hovering previews another agent, but never while piloting", async () => {
 	expect(hud.textContent).toContain("HD");
 
 	press("keydown", "KeyW");
-	second?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+	second?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 	await settle();
 	expect(hud.textContent).toContain("HD");
 	expect(hud.textContent).not.toContain("No video");
@@ -485,7 +488,7 @@ test("video waits for status, keeps demand during failure and drops the HD hold 
 	expect(find(".fleet-hud").textContent).toContain("SD fallback");
 	expect(first.hd.peek()).toBe(true);
 	const other = el.shadowRoot?.querySelectorAll(".agent")[1];
-	other?.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+	other?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 	await settle();
 	expect(first.hd.peek()).toBe(false);
 	expect(second.catalog.peek()).toBe(true);
@@ -568,7 +571,11 @@ test("map focus, filter and keycaps follow the vehicle kind", async () => {
 		["drone", "Altitude"],
 	]) {
 		const marker = find(`[data-marker="${kind}-1"]`);
+		const previous = find(".identity").textContent;
 		marker.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+		await settle();
+		expect(find(".identity").textContent).toBe(previous);
+		marker.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 		await settle();
 		expect(find(".identity .icon").dataset.icon).toBe(kind);
 		expect(find(".hints").textContent).toContain(hint);
@@ -674,6 +681,7 @@ test("compact map hover leaves camera demand alone, clicking selects, and malfor
 	find(".map-toggle").click();
 	const marker = find('[data-marker="car2"]');
 	marker.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+	marker.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
 	await settle();
 	expect(marker.title).toContain("3.0 m/s");
 	expect(find(".identity").textContent).toBe("car1");

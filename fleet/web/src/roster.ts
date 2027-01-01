@@ -81,16 +81,18 @@ export class MapView {
 					else controller.focusCanvas();
 				};
 				target.onpointerenter = (event) => {
-					// A compatibility mouseenter during a tap could move the target before click.
-					if (event.pointerType !== "mouse") return;
-					target.title = item.title;
-					// The compact map covers the camera. Don't consume a preview stream behind it.
-					if (!compact) controller.setHovered(id);
+					if (event.pointerType === "mouse") target.title = item.title;
 				};
-				if (!compact)
-					target.onpointerleave = (event) => {
-						if (event.pointerType === "mouse") controller.setHovered(undefined);
-					};
+				// The compact map covers the camera. Keep its tooltip without opening a hidden stream.
+				if (compact) continue;
+				// Scrolling the focused canvas into view or moving a marker can fire
+				// pointerenter under a stationary cursor. Only mouse movement starts a preview.
+				target.onpointermove = (event) => {
+					if (event.pointerType === "mouse" && controller.hovered.peek() !== id) controller.setHovered(id);
+				};
+				target.onpointerleave = (event) => {
+					if (event.pointerType === "mouse" && controller.hovered.peek() === id) controller.setHovered(undefined);
+				};
 			}
 			list.append(button);
 			yard.element.append(marker);

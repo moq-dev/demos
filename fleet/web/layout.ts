@@ -157,6 +157,49 @@ async function drive(page: Page, what: string, names: [string, string]): Promise
 	await cdp.detach();
 }
 
+/** The canvas scrolls into view after a selection. A card moving under a
+ * stationary mouse must not take the picture back from the clicked agent. */
+async function scrollPreview(page: Page) {
+	await mount(page, 1280, "car", false);
+	const drone = page.locator('[data-agent="drone-01"]');
+	const box = await drone.boundingBox();
+	assert(box && box.y + box.height > 720, "drone card must start below the fold");
+	await drone.scrollIntoViewIfNeeded();
+	const before = await page.evaluate(() => scrollY);
+	await drone.click();
+	const selection = () =>
+		page.locator("moq-fleet").evaluate(async (host) => {
+			// Let Chromium deliver boundary events after scrolling and paint their effects.
+			await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			const root = host.shadowRoot;
+			return {
+				stage: root?.querySelector(".identity")?.textContent,
+				roster: root?.querySelector('.agent[aria-pressed="true"]')?.getAttribute("data-agent"),
+				under: root?.querySelector(".agent:hover")?.getAttribute("data-agent"),
+				y: scrollY,
+			};
+		});
+	const clicked = await selection();
+	assert(clicked.y < before, "selecting the drone must bring the camera back into view");
+	assert(clicked.under && clicked.under !== "drone-01", "focus scroll must move another card under the mouse");
+	assert.equal(clicked.stage, "drone-01", "focus scroll previewed another agent");
+	assert.equal(clicked.roster, "drone-01");
+	// A real move over the card now under the pointer must preview immediately.
+	await page.locator(".agent:hover").hover({ position: { x: 20, y: 15 } });
+	const preview = await selection();
+	assert.equal(preview.stage, clicked.under);
+	assert.equal(preview.roster, clicked.under);
+	// Scroll exactly one row so a different card lands under that same point.
+	const first = await page.locator(".agent").first().boundingBox();
+	const hovered = await page.locator(".agent:hover").boundingBox();
+	assert(first && hovered);
+	await page.evaluate((delta) => window.scrollBy(0, delta), first.y - hovered.y);
+	const scrolled = await selection();
+	assert(scrolled.under && scrolled.under !== clicked.under, "manual scroll must move another card under the mouse");
+	assert.equal(scrolled.stage, "drone-01", "manual scroll previewed another agent");
+	assert.equal(scrolled.roster, "drone-01");
+}
+
 const web = await createServer({
 	root: import.meta.dir,
 	server: { host: "127.0.0.1", port: 0 },
@@ -167,6 +210,10 @@ const site = web.resolvedUrls?.local[0];
 assert(site, "Vite did not report a local URL");
 const browser = await chromium.launch(chromiumOptions());
 try {
+	const short = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+	await short.goto(new URL("test/blank.html", site).href);
+	await scrollPreview(short);
+	await short.close();
 	if (shots) await mkdir(shots, { recursive: true });
 	for (const touch of [true, false]) {
 		// The page stays wide, so only the element's own width can narrow the layout.
