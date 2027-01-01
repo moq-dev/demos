@@ -23,8 +23,10 @@ const paths = {
 	previous: "M15 5L8 12L15 19",
 	next: "M9 5L16 12L9 19",
 };
-export function icon(name: keyof typeof paths) {
-	const host = create("span", { className: "icon", dataset: { icon: name }, attributes: { "aria-hidden": "true" } });
+/** Decorative, unless `label` gives it words that the visible text beside it leaves out. */
+export function icon(name: keyof typeof paths, label?: string) {
+	const attributes: Record<string, string> = label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
+	const host = create("span", { className: "icon", dataset: { icon: name }, attributes });
 	const image = svg("svg", {
 		viewBox: "0 0 24 24",
 		fill: "none",

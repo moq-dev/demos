@@ -43,7 +43,8 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 export async function select(page: Page, id: string, allowSd = false): Promise<void> {
 	await page
 		.locator("[data-agent]")
-		.and(page.getByRole("button", { name: `${id.split("-")[0]} ${id}`, exact: true }))
+		// The state and speed the card shows follow its kind and ID.
+		.and(page.getByRole("button", { name: new RegExp(`^${id.split("-")[0]} ${id} `) }))
 		.click();
 	await hud(page).locator(".identity").filter({ hasText: id }).waitFor();
 	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
