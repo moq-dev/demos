@@ -1,6 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::pin::Pin;
 
+use demos_follower::{self as core, Action, Event, Reason};
 use futures_util::{
 	StreamExt,
 	future::{AbortHandle, abortable},
@@ -8,10 +9,11 @@ use futures_util::{
 };
 use moq_net::{
 	Identity, Path,
-	announce::Event,
+	announce::Event as Announcement,
 	broadcast,
 	origin::{self, Following},
 };
+use slab::Slab;
 use tokio::{sync::oneshot, task::JoinSet};
 
 /// One publishing run. `id` is the whole path relative to the follower origin.
@@ -59,187 +61,127 @@ pub struct ViewerFollower {
 impl ViewerFollower {
 	pub async fn run(&self, origin: &origin::Consumer, handler: impl ViewerHandler) -> anyhow::Result<()> {
 		let mut announced = origin.announced();
-		// One task per slot, returning its path once the slot can go to someone else.
+		let mut scheduler = core::new(self.max_viewers);
 		let mut tasks = JoinSet::<(Path, Following)>::new();
-		let mut slots = HashMap::<Path, Slot>::new();
-		// A read can finish while its path stays announced, and a takeover beneath that announcement
-		// is only visible to the path's own follow handle. Watch those here instead of in a task each.
 		let mut watches = FuturesUnordered::new();
-		let mut finished = HashMap::<Path, AbortHandle>::new();
-		let mut waiting = Waiting::default();
-		loop {
-			tokio::select! {
-				// Free slots first. Each slot ends once and each watch fires once, so neither can
-				// starve the rest.
+
+		// A handle is stable through cleanup, including while a path is absent.
+		let mut ids = HashMap::<Path, usize>::new();
+		let mut bindings = Slab::<Binding>::new();
+		let error = loop {
+			let (id, event, following) = tokio::select! {
+				// Each slot ends once and each watch fires once. Free them first.
 				biased;
 				Some(ended) = tasks.join_next() => {
 					let (path, following) = ended?;
-					let slot = slots.remove(&path).expect("one slot per task");
-					match slot.next {
-						Next::Watch => {
-							let (watch, abort) = abortable(changed(path.clone(), following));
-							finished.insert(path, abort);
-							watches.push(watch);
-						}
-						Next::Free => {}
-						Next::Wait => waiting.push(path),
-						Next::Read => {
-							slots.insert(path.clone(), Slot::start(&mut tasks, origin, path, &handler)?);
-						}
-					}
+					let id = ids[&path];
+					bindings[id].cancel = None;
+					(id, Event::TaskEnded, Some(following))
 				},
 				Some(watched) = watches.next() => {
-					// An aborted watch was already removed, and its path may have a newer one.
-					if let Ok((path, changed)) = watched {
-						finished.remove(&path);
-						if changed {
-							waiting.push(path);
-						}
-					}
+					// Aborted futures can outlive the binding and even its recycled ID.
+					let Ok((id, available)) = watched else { continue };
+					(id, Event::WatchChanged(available), None)
 				},
-				event = announced.next() => {
-					let (path, present) = match event {
-						Some(Event::Present(a)) => (a.prefix, true),
-						Some(Event::Absent(a)) => (a.prefix, false),
+				announcement = announced.next() => {
+					let (path, event) = match announcement {
+						Some(Announcement::Present(a)) => (a.prefix, Event::Present),
+						Some(Announcement::Absent(a)) => (a.prefix, Event::Absent),
 						Some(_) => continue,
-						None => break,
+						None => break "viewer origin closed",
 					};
 					if !handler.accepts(&path) {
 						continue;
 					}
-					if let Some(slot) = slots.get_mut(&path) {
-						if present {
-							slot.replace();
-						} else {
-							slot.free();
-						}
-						continue;
-					}
-					if let Some(watch) = finished.remove(&path) {
-						watch.abort();
-					}
-					if present {
-						waiting.push(path);
-					} else {
-						waiting.remove(&path);
-					}
+					let id = *ids.entry(path.clone()).or_insert_with(|| bindings.insert(Binding {
+						path, cancel: None, watch: None,
+					}));
+					(id, event, None)
 				}
+			};
+
+			let effects = core::step(&mut scheduler, id, event);
+			let binding = &mut bindings[id];
+			match effects.action {
+				Action::StartRead => binding.start(&mut tasks, origin, &handler)?,
+				Action::StartWatch => {
+					// Only a path's own follow handle sees a takeover beneath
+					// a continuous announcement. No task per finished path.
+					let (watch, abort) = abortable(changed(id, following.expect("watch follows a task")));
+					binding.watch = Some(abort);
+					watches.push(watch);
+				}
+				Action::DrainAll => break "viewer ticket space exhausted",
+				action => binding.stop(action),
 			}
-			while self.max_viewers.is_none_or(|max| slots.len() < max)
-				&& let Some(path) = waiting.pop()
-			{
-				slots.insert(path.clone(), Slot::start(&mut tasks, origin, path, &handler)?);
+			if matches!(event, Event::WatchChanged(_)) {
+				binding.watch = None;
 			}
-		}
-		for slot in slots.values_mut() {
-			slot.free();
+			if effects.forget {
+				ids.remove(&bindings.remove(id).path);
+			}
+			while let Some(read) = core::admit(&mut scheduler) {
+				bindings[read.path].start(&mut tasks, origin, &handler)?;
+			}
+		};
+
+		while let Some(end) = core::drain(&mut scheduler) {
+			bindings.remove(end.path).stop(end.action);
 		}
 		while let Some(ended) = tasks.join_next().await {
 			ended?;
 		}
-		anyhow::bail!("viewer origin closed")
+		anyhow::bail!(error)
 	}
 }
 
-/// Paths without a slot, in arrival order. A path that leaves gives up its place.
-#[derive(Default)]
-struct Waiting {
-	/// The next ticket.
-	next: u64,
-	tickets: HashMap<Path, u64>,
-	order: BTreeMap<u64, Path>,
+/// I/O resources for one scheduler handle. The core owns all admission and
+/// lifecycle state, including whether the cancel signal has already been sent.
+struct Binding {
+	path: Path,
+	cancel: Option<oneshot::Sender<Departure>>,
+	watch: Option<AbortHandle>,
 }
 
-impl Waiting {
-	/// A path already waiting keeps its place.
-	fn push(&mut self, path: Path) {
-		if self.tickets.contains_key(&path) {
-			return;
-		}
-		self.tickets.insert(path.clone(), self.next);
-		self.order.insert(self.next, path);
-		self.next += 1;
+impl Binding {
+	fn start(
+		&mut self,
+		tasks: &mut JoinSet<(Path, Following)>,
+		origin: &origin::Consumer,
+		handler: &impl ViewerHandler,
+	) -> anyhow::Result<()> {
+		let following = origin.follow(&self.path, None)?;
+		let (cancel, cancelled) = oneshot::channel();
+		tasks.spawn(read(self.path.clone(), following, handler.clone(), cancelled));
+		self.cancel = Some(cancel);
+		Ok(())
 	}
 
-	fn remove(&mut self, path: &Path) {
-		if let Some(ticket) = self.tickets.remove(path) {
-			self.order.remove(&ticket);
+	fn stop(&mut self, action: Action) {
+		match action {
+			Action::Idle => {}
+			Action::CancelSlot(reason) => {
+				let reason = match reason {
+					Reason::Replaced => Departure::Replaced,
+					Reason::Disconnected => Departure::Disconnected,
+				};
+				// The task may already be releasing its viewer.
+				let _ = self.cancel.take().expect("one cancel per task").send(reason);
+			}
+			Action::AbortWatch => self.watch.take().expect("one abort per watch").abort(),
+			_ => unreachable!("only shutdown or cancellation effects"),
 		}
-	}
-
-	fn pop(&mut self) -> Option<Path> {
-		let (_, path) = self.order.pop_first()?;
-		self.tickets.remove(&path);
-		Some(path)
 	}
 }
 
 /// Wait for something new to read at a finished path. False once the origin closes.
-async fn changed(path: Path, mut following: Following) -> (Path, bool) {
+async fn changed(id: usize, mut following: Following) -> (usize, bool) {
 	loop {
 		match following.available().await {
-			Ok(Some(_)) => return (path, true),
-			Err(moq_net::Error::Closed) => return (path, false),
+			Ok(Some(_)) => return (id, true),
+			Err(moq_net::Error::Closed) => return (id, false),
 			// Refusal is retried by the follower on a route change.
 			Ok(None) | Err(_) => {}
-		}
-	}
-}
-
-/// What to do with a path once its slot's task ends.
-enum Next {
-	/// The read ended or the path refused to resolve while still announced.
-	Watch,
-	/// The path is gone.
-	Free,
-	/// The path went away and came back during the cleanup, so it queues like any other arrival.
-	Wait,
-	/// The path was announced afresh, which keeps its slot.
-	Read,
-}
-
-/// One viewer's claim to be read, held until its departure is handled.
-struct Slot {
-	/// Present until the task is told to stop.
-	cancel: Option<oneshot::Sender<Departure>>,
-	next: Next,
-}
-
-impl Slot {
-	fn start(
-		tasks: &mut JoinSet<(Path, Following)>,
-		origin: &origin::Consumer,
-		path: Path,
-		handler: &impl ViewerHandler,
-	) -> anyhow::Result<Self> {
-		let following = origin.follow(&path, None)?;
-		let (cancel, cancelled) = oneshot::channel();
-		tasks.spawn(read(path, following, handler.clone(), cancelled));
-		Ok(Self {
-			cancel: Some(cancel),
-			next: Next::Watch,
-		})
-	}
-
-	/// Read the path again once the current publisher is released.
-	fn replace(&mut self) {
-		self.stop(Departure::Replaced);
-		self.next = match self.next {
-			Next::Watch | Next::Read => Next::Read,
-			Next::Free | Next::Wait => Next::Wait,
-		};
-	}
-
-	fn free(&mut self) {
-		self.stop(Departure::Disconnected);
-		self.next = Next::Free;
-	}
-
-	/// The task releases its own viewer, so a slow cleanup never blocks the follower. Only the
-	/// first reason counts. The task may also have ended already.
-	fn stop(&mut self, reason: Departure) {
-		if let Some(cancel) = self.cancel.take() {
-			let _ = cancel.send(reason);
 		}
 	}
 }

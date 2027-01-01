@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub mod Table
+use Rattle.demos_follower.crate.needs as needs
+from Rattle.demos_follower.crate.proofs.Table use changed, preserve, recount
+from Rattle.demos_follower.specs use ticket
+from RattleGenerated.Prelude use None, inl, inr
+from std.Path use ap, refl, sym
+
+pub write-returns-clause-changed {𝓁} : needs.write-returns-clause-changed-goal {𝓁}
+write-returns-clause-changed known = elim known.match-place.branch [
+  | inl some ↦ rw some.in-Some.is some.insert.ensures.value.1.1
+  | inr none ↦ rw none.in-None.is none.remove.ensures.removes.1.1
+]
+
+pub commit-invariant_of-s {𝓁} : needs.commit-invariant_of-s-goal {𝓁}
+commit-invariant_of-s known =
+    let s = known.args.s.old in
+    let p = known.args.path in
+    let plan = known.args.plan in
+    let inv = known.ranges.s-invariant in
+    let before = known.args.old in
+    let old = known.active.ensures.value in
+    let new = known.active-2.ensures.value in
+    let was = known.requires.was in
+    let some = recount s.paths p None in
+    let now = recount s.paths p plan.place in
+    record {
+      by_path = known.write.ensures.sorted;
+      by_ticket = known.reindex.ensures.sorted;
+      bound = grind only (known.requires.room, old, new, inv.exact, some, was);
+      exact = grind only (known.write.ensures.changed, old, new, inv.exact, some, now, was);
+      index =
+          rw (known.write.ensures.changed, known.reindex.ensures.changed,
+              known.ticket.ensures.value, known.ticket-2.ensures.value)
+            (preserve s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
+              plan.next (ticket before) (ticket plan.place) (ap ticket (sym was)) refl
+              known.requires.fresh);
+    }
+
+pub commit-returns {𝓁} : needs.commit-returns-goal {𝓁}
+commit-returns known =
+    let change =
+      changed known.args.s.old.paths known.args.path known.args.plan.place
+        known.ranges.s-invariant.by_path in
+    rw (known.end-s, known.write.ensures.changed, known.reindex.ensures.changed,
+        known.ticket.ensures.value, known.ticket-2.ensures.value, known.requires.was)
+      (refl, refl, refl, grind only (change known.args.path), λ q ne. grind only (change q, ne),
+        refl)
+
+pub commit-overflow_sub-active {𝓁} : needs.commit-overflow_sub-active-goal {𝓁}
+commit-overflow_sub-active known = grind only (known.active.ensures.value,
+    known.ranges.s-invariant.exact, known.requires.was,
+    recount known.args.s.old.paths known.args.path None)
+
+pub commit-returns-clause-usage {𝓁} : needs.commit-returns-clause-usage-goal {𝓁}
+commit-returns-clause-usage known = grind only (known.end-s, known.active.ensures.value,
+    known.active-2.ensures.value, known.ranges.s-invariant.exact, known.requires.was,
+    recount known.args.s.old.paths known.args.path None)

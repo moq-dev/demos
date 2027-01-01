@@ -603,6 +603,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "demos_follower"
+version = "0.1.0"
+
+[[package]]
 name = "demos_lease"
 version = "0.1.0"
 
@@ -1901,12 +1905,14 @@ name = "moq-demos-common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "demos_follower",
  "demos_lease",
  "futures-util",
  "kio",
  "moq-net",
  "moq-tokio",
  "proptest",
+ "slab",
  "tokio",
  "tracing",
  "usage-rs",

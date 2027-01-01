@@ -5,6 +5,7 @@ members = [
 	"shared/rs",
 	"stage/godot/rs",
 	"fleet/worker",
+	"rattle/demos_follower",
 	"rattle/demos_lease",
 	"rattle/boy_core",
 ]

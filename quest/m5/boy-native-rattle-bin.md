@@ -33,7 +33,6 @@ Verification when executing:
 
 ## Required
 
-- [Rewrite ViewerFollower scheduler core in native Rattle](/quest/m5/viewer-follower-rattle-core.md) - provides `rattle/demos_follower`
 - [Port shared DemandGate and CLI/env startup helpers to native Rattle](/quest/m5/demos-runtime-rattle-helpers.md) - provides shared `DemandGate` and CLI/env validation
 
 ## Related
