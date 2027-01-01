@@ -321,6 +321,15 @@ kbd.held {
 	stroke-width: 0.22;
 	stroke: var(--_line-strong);
 }
+.yard .aerial {
+	display: block;
+	width: 100%;
+	height: 100%;
+	opacity: 0.6;
+}
+.yard foreignObject ~ :is(.apron, .container, .roof) {
+	fill-opacity: 0.25;
+}
 .yard text {
 	stroke: none;
 	font-family: var(--_font-mono);

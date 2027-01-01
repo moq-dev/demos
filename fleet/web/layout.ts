@@ -202,7 +202,7 @@ async function scrollPreview(page: Page) {
 
 const web = await createServer({
 	root: import.meta.dir,
-	server: { host: "127.0.0.1", port: 0 },
+	server: { host: "127.0.0.1", port: 0, headers: { "Content-Security-Policy": "img-src 'none'" } },
 	logLevel: "error",
 });
 await web.listen();
@@ -211,8 +211,21 @@ assert(site, "Vite did not report a local URL");
 const browser = await chromium.launch(chromiumOptions());
 try {
 	const short = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+	short.on("pageerror", (error) => {
+		throw error;
+	});
 	await short.goto(new URL("test/blank.html", site).href);
+	// Even with a rejected decode, all lanes, markers and selection must work.
+	await short.evaluate(() => {
+		window.createImageBitmap = async () => {
+			throw new Error("WebP unavailable");
+		};
+	});
 	await scrollPreview(short);
+	assert.equal(await short.locator(".yard .aerial").count(), 0);
+	assert.equal(await short.locator(".yard .road").count(), 2);
+	assert.equal(await short.locator(".yard .aisle").count(), 5);
+	assert.equal(await short.locator(".yard .marker").count(), 16);
 	await short.close();
 	if (shots) await mkdir(shots, { recursive: true });
 	for (const touch of [true, false]) {
@@ -233,6 +246,8 @@ try {
 				for (const kind of ["car", "robot", "drone"] as const) {
 					const what = `${compact ? "compact" : "full"} ${width}px ${kind}${touch ? "" : ", mouse"}`;
 					await mount(page, width, kind, compact);
+					if (compact) assert.equal(await page.locator(".yard .aerial").count(), 0);
+					else await page.locator(".yard .aerial").waitFor();
 					const pads = await check(page, what, touch, compact);
 					await page.locator(`.identity [data-icon="${kind}"] svg`).waitFor();
 					if (!compact) {
@@ -283,7 +298,7 @@ try {
 					await check(page, `${what} spectating`, touch, compact, true);
 					await capture("spectating");
 					if (compact) await page.locator(".map-toggle").click();
-					await page.locator(".yard").waitFor();
+					await page.locator(".yard .aerial").waitFor();
 					assert.equal(await page.locator(".marker:visible").count(), 16);
 					assert.equal(await page.locator(".marker.agent--spectator").count(), 2);
 					assert.equal(await page.locator(".count").textContent(), "2 live pilots");

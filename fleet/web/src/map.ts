@@ -3,6 +3,7 @@ import { create } from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
 import { svg } from "./icons.ts";
 import type { FleetAgent } from "./schemas.ts";
+import bounds from "./yard_aerial.json";
 import yard from "./yard_layout.json";
 
 const { minX, maxX, minZ, maxZ } = yard.bounds;
@@ -29,9 +30,34 @@ export function interpolate(a: Position, b: Position, t: number): Position {
 	};
 }
 
+// Decode the bundled bytes directly. An <image> URL would need the host to allow
+// data: or blob: in img-src. Keep the complete vector yard until decoding succeeds.
+async function underlay(drawing: SVGSVGElement) {
+	const aerial = new URL("./yard_aerial.webp?inline", import.meta.url);
+	if (aerial.protocol !== "data:") return;
+	const bytes = Uint8Array.fromBase64(aerial.pathname.split(",")[1]);
+	const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/webp" }));
+	try {
+		if (!drawing.isConnected) return;
+		const canvas = create("canvas", { className: "aerial", width: bitmap.width, height: bitmap.height });
+		const context = canvas.getContext("2d");
+		if (!context) return;
+		context.drawImage(bitmap, 0, 0);
+		const layer = svg("foreignObject", {
+			x: bounds.minX,
+			y: bounds.minZ,
+			width: bounds.maxX - bounds.minX,
+			height: bounds.maxZ - bounds.minZ,
+		});
+		layer.append(canvas);
+		drawing.prepend(layer);
+	} finally {
+		bitmap.close();
+	}
+}
+
 function backdrop() {
 	const drawing = svg("svg", { viewBox: `${minX} ${minZ} ${width} ${height}`, "aria-hidden": "true" });
-	// Insert the calibrated aerial here, under the vector features in the same metre viewBox.
 	const block = (kind: string, [w, , h]: number[], [x, , z]: number[]) =>
 		drawing.append(svg("rect", { class: kind, x: x - w / 2, y: z - h / 2, width: w, height: h }));
 	block("apron", yard.apron.size, yard.apron.center);
@@ -84,7 +110,9 @@ export class Yard {
 	#pending = false;
 
 	constructor(effect: Effect) {
-		this.element.append(backdrop());
+		const drawing = backdrop();
+		this.element.append(drawing);
+		let decodingStarted = false;
 		const visible = new Signal(false);
 		const observer = new IntersectionObserver((entries) => visible.set(entries[entries.length - 1].isIntersecting));
 		observer.observe(this.element);
@@ -93,6 +121,12 @@ export class Yard {
 		effect.event(document, "visibilitychange", () => hidden.set(document.hidden));
 		effect.run((inner) => {
 			if (!inner.get(visible) || inner.get(hidden)) return;
+			if (!decodingStarted) {
+				decodingStarted = true;
+				void underlay(drawing).catch(() => {
+					// The vector map also works without WebP or bitmap support.
+				});
+			}
 			this.#frames = inner;
 			inner.cleanup(() => {
 				this.#frames = undefined;
