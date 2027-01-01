@@ -4,8 +4,8 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
+import yard from "../sim/yard_layout.json";
 import type { FleetAgent } from "./src/schemas.ts";
-import yard from "./src/yard_layout.json";
 import { now, openMonitor, openPage, until, withBrowser } from "./test/browser.ts";
 
 type Pose = FleetAgent["pose"];
