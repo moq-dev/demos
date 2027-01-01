@@ -100,6 +100,8 @@ function download(spec: string, integrity: string): Files {
 function onlyRangesMoved(before: string, after: string, versions: Map<string, string>) {
 	const old = JSON.parse(before) as Candidate["manifest"];
 	const now = JSON.parse(after) as Candidate["manifest"];
+	const text = () => `${JSON.stringify(old, null, 2)}\n`;
+	if (text() !== before) return false;
 	for (const kind of ["dependencies", "peerDependencies"] as const) {
 		const ranges = old[kind] ?? {};
 		for (const [name, range] of Object.entries(ranges)) {
@@ -108,7 +110,7 @@ function onlyRangesMoved(before: string, after: string, versions: Map<string, st
 				ranges[name] = packed;
 		}
 	}
-	return `${JSON.stringify(old, null, 2)}\n` === after;
+	return text() === after;
 }
 
 /** What differs from npm beyond moved sibling ranges. Anything listed needs a version bump. */

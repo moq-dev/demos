@@ -142,9 +142,9 @@ function modules(file: string, code: string) {
 			assert(source.type === "Literal" && typeof source.value === "string", `${file}: nonliteral import`);
 			imports.push(source);
 		},
-		// Bundlers keep a CommonJS dependency's external as require() or __require().
+		// Bundlers keep a CommonJS dependency's external as require(), __require() or __require2().
 		CallExpression({ callee, arguments: args }) {
-			if (callee.type === "Identifier" && /^(?:__)?require$/.test(callee.name)) literal(args[0]);
+			if (callee.type === "Identifier" && /^(?:__)?require\d*$/.test(callee.name)) literal(args[0]);
 		},
 		TSExternalModuleReference({ expression }) {
 			literal(expression);

@@ -50,6 +50,7 @@ test("Worker isolation reads real imports, not comments or strings", () => {
 		'await import("@moq/watch/element");',
 		'require("node:fs");',
 		'var fs = __require("node:fs");',
+		'var fs = __require2("node:fs");',
 	])
 		expect(() => checkWorker("worker.js", js), js).toThrow("dependency");
 	for (const ts of ['export type U = import("@moq/demo-ui/embed").U;', 'import fs = require("node:fs");'])

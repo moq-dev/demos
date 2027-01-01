@@ -104,6 +104,9 @@ test("preflight skips an unbumped package only when its sibling ranges alone mov
 		expect(() => release(before, after), why).toThrow("Bump the version");
 		expect(() => release(before, after), why).toThrow(file);
 	}
+	// Parsing would hide a change of formatting.
+	const compact = JSON.stringify(JSON.parse(contents("^0.9.0")["package.json"]));
+	expect(() => release(tarball({ ...moved, "package.json": compact }), tarball(moved))).toThrow("package.json");
 	// The published range was handwritten, so becoming `workspace:` was a source change.
 	expect(() => release(tarball(contents(">=0.9.0")), tarball(moved))).toThrow("package.json");
 });
