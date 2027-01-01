@@ -26,12 +26,13 @@ def check(lease):
 def expire(lease, idle, seen, changed, now):
     """Expire, and check it happened exactly on the reference deadlines."""
     owner, last = lease.owner, lease.last
+    last_ignored = lease.ignored
     lease.expire(now)
     if owner is not None:
         timed_out = now - changed >= IDLE
         assert (lease.owner is None) == (timed_out or now - seen >= WATCHDOG)
         if timed_out:
-            idle[owner] = last.motion
+            idle[owner] = (last.motion, last_ignored)
     else:
         assert lease.owner is None
     check(lease)
@@ -57,6 +58,7 @@ def test_random_sequences_keep_the_lease_exclusive():
             elif op < 0.3:
                 before = (lease.owner, lease.stopped, lease.last)
                 lease.close(who)
+                idle.pop(who, None)
                 if before[0] is who:
                     assert lease.owner is None
                     outcomes["closed"] += 1
@@ -71,11 +73,13 @@ def test_random_sequences_keep_the_lease_exclusive():
                     before = (lease.owner, lease.stopped, lease.last)
                     accepted = lease.accept(who, Command(sequence, 0, motion), now)
                     spoofed = before[0] is not None and before[0] is not who
-                    idled = idle.get(who) == motion
+                    idled = motion in idle.get(who, ())
                     outcomes["spoofed"] += spoofed
                     outcomes["idled"] += idled and not spoofed
                     stopped = before[1] and motion.kind == "drive"
                     assert accepted == (not spoofed and not idled and not stopped)
+                    if stopped and not spoofed:
+                        seen = now
                     if accepted:
                         assert lease.owner is who
                         idle.pop(who, None)
