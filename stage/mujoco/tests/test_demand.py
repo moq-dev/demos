@@ -113,3 +113,46 @@ def test_frozen_clock_across_park_wake_and_new_publisher(monkeypatch):
     fresh.tick(0)
     assert tracks["state"].append_group.call_args.args[1] == (0, MICRO)
     assert tracks["status"].update.call_args.args[1] == (0, MICRO)
+
+
+def test_rapid_reconnect_between_demand_notifications(monkeypatch):
+    import asyncio
+
+    from moq_stage_mujoco.__main__ import publish_loop
+
+    async def run():
+        _, broadcast, scene, _, now = setup_publisher(monkeypatch)
+        now.to_timedelta.return_value = timedelta(0)
+        pub = Publisher(broadcast, scene)
+        changes = asyncio.Queue()
+        pub.state_demand.wanted_changed = changes.get
+        pub.status_demand.wanted_changed = asyncio.Queue().get
+        pub.status_demand.wanted.return_value = False
+        pub.state_demand.wanted.return_value = True
+        changes.put_nowait(True)
+        ticks, resume = asyncio.Queue(), asyncio.Queue()
+
+        async def pause(delay):
+            ticks.put_nowait(scene.advance.call_count)
+            await resume.get()
+
+        monkeypatch.setattr(asyncio, "sleep", pause)
+        task = asyncio.create_task(publish_loop(pub))
+        try:
+            async with asyncio.timeout(2):
+                assert await ticks.get() == 1
+                # Demand drops for one tick, then returns before the watcher
+                # polls. Its last result remains true and no event follows.
+                pub.state_demand.wanted.return_value = False
+                resume.put_nowait(None)
+                assert await ticks.get() == 2
+                pub.state_demand.wanted.return_value = True
+                resume.put_nowait(None)
+                assert await ticks.get() == 3
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if not task.cancelled():
+                task.result()
+
+    asyncio.run(run())

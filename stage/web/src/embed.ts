@@ -7,7 +7,7 @@ import { StageRenderer } from "./renderer.ts";
 import { Teleop } from "./teleop.ts";
 import { nowMs } from "./time.ts";
 import { openFeed, VideoTextures } from "./video.ts";
-import { decodeState, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
+import { decodeState, decodeStateHeader, type Manifest, manifestSchema, type Status, statusSchema } from "./wire.ts";
 
 export { AssetLoader, sha256, validateAsset } from "./assets.ts";
 export { CameraController, compose, slerp } from "./camera.ts";
@@ -86,18 +86,46 @@ export class Stage {
 					})
 					.ordered();
 				let loader: AssetLoader | undefined;
-				let currentGroup: bigint | undefined;
+				// Only the current group may wait for its manifest. Both readers run their
+				// transitions synchronously, so neither can miss the other's revision change.
+				let pending: { revision: number; payloads: Uint8Array[]; bytes: number } | undefined;
+				let reading: Moq.Group.Consumer | undefined;
+				const invalidate = () => {
+					pending = undefined;
+					this.#camera?.invalidateGroup();
+					this.#message = "Waiting for keyframe…";
+				};
+				const apply = (camera: CameraController, payload: Uint8Array, first: boolean) => {
+					const frame = decodeState(payload, camera.manifest);
+					if (frame.keyframe !== first || !camera.apply(frame)) throw new Error("Missing matching keyframe");
+					this.#message = "";
+				};
+				const install = (camera: CameraController) => {
+					this.#camera = camera;
+					this.teleop.scene(camera);
+					this.#message = "Waiting for keyframe…";
+					if (!pending || pending.revision > camera.manifest.revision) return;
+					const group = pending;
+					pending = undefined;
+					if (group.revision !== camera.manifest.revision) return;
+					try {
+						for (const [i, payload] of group.payloads.entries()) apply(camera, payload, i === 0);
+					} catch {
+						invalidate();
+					}
+				};
 				const videos =
 					options.canvas && new VideoTextures((entry) => openFeed(connection.origin, entry), options.canvas);
 				this.#videos = videos;
 				const assetCache = new Map<string, Uint8Array>();
 				const initial = Promise.withResolvers<void>();
-				let manifestChanged = Promise.withResolvers<void>();
+				let manifestFailed = false;
 				let manifestEnded = false;
 				session.cleanup(() => {
 					manifestEnded = true;
 					initial.resolve();
-					manifestChanged.resolve();
+					pending = undefined;
+					reading?.close();
 					state.close();
 					statuses.close();
 					manifests.close();
@@ -123,7 +151,7 @@ export class Stage {
 				session.spawn(async () => {
 					try {
 						for await (const snapshot of statuses) {
-							if (session.abort.aborted) return;
+							if (session.abort.aborted || manifestFailed) return;
 							this.#status = snapshot.value;
 							this.teleop.status(snapshot.value);
 						}
@@ -145,25 +173,22 @@ export class Stage {
 							manifestRevision = manifest.revision;
 							const previous = this.#camera;
 							loader?.close();
-							this.#renderer?.close(false);
 							const camera = new CameraController(manifest);
 							if (previous) camera.adoptInteraction(previous);
-							this.#camera = camera;
-							this.teleop.scene(camera);
-							currentGroup = undefined;
+							install(camera);
 							const wanted = new Set<string>();
 							for (const asset of Object.values(manifest.assets)) {
 								for (const ref of Object.values(asset.lods)) if (ref) wanted.add(cacheKey(asset.kind, ref));
 							}
 							for (const key of assetCache.keys()) if (!wanted.has(key)) assetCache.delete(key);
-							manifestChanged.resolve();
-							manifestChanged = Promise.withResolvers<void>();
 							initial.resolve();
-							this.#message = "Waiting for keyframe…";
 							this.#assetWarning = "";
-							const renderer = options.canvas ? new StageRenderer(camera, options.canvas) : undefined;
-							if (renderer) renderer.videos = videos;
-							this.#renderer = renderer;
+							if (this.#renderer) this.#renderer.setScene(camera);
+							else if (options.canvas) {
+								this.#renderer = new StageRenderer(camera, options.canvas);
+								this.#renderer.videos = videos;
+							}
+							const renderer = this.#renderer;
 							const assets = new AssetLoader(
 								active,
 								manifest,
@@ -191,12 +216,22 @@ export class Stage {
 					} catch (error) {
 						if (!session.abort.aborted) {
 							console.warn("Stage manifest unavailable", error);
+							manifestFailed = true;
 							this.#message = "Invalid or unavailable manifest";
+							this.#camera?.invalidateGroup();
+							this.#status = undefined;
+							this.teleop.status(undefined);
+							statuses.close();
+							reading?.close();
 							state.close();
+							loader?.close();
+							videos?.close();
+							this.#renderer?.close(false);
+							this.#renderer = undefined;
 						}
 					} finally {
 						manifestEnded = true;
-						manifestChanged.resolve();
+						pending = undefined;
 						manifests.close();
 						initial.resolve();
 					}
@@ -204,145 +239,59 @@ export class Stage {
 				session.spawn(async () => {
 					await initial.promise;
 					if (session.abort.aborted) return;
-					let buffered: { revision: number; group: bigint; payloads: Uint8Array[] } | undefined;
-					let nextGroup = state.nextGroup();
-					const applyBuffered = () => {
-						const pending = buffered;
-						const camera = this.#camera;
-						if (!pending || camera?.manifest.revision !== pending.revision) return false;
-						try {
-							for (const [frameIndex, payload] of pending.payloads.entries()) {
-								const decoded = decodeState(payload, camera.manifest);
-								if (decoded.keyframe !== (frameIndex === 0) || !camera.apply(decoded))
-									throw new Error("Missing matching keyframe");
-							}
-							currentGroup = pending.group;
-							this.#message = "";
-						} catch {
-							camera.invalidateGroup();
-							currentGroup = undefined;
-							this.#message = "Waiting for keyframe…";
-						} finally {
-							buffered = undefined;
-						}
-						return true;
-					};
 					try {
-						for (;;) {
-							if (buffered) {
-								const camera = this.#camera;
-								if (camera?.manifest.revision === buffered.revision) applyBuffered();
-								else if (manifestEnded || (camera && camera.manifest.revision > buffered.revision))
-									buffered = undefined;
-							}
-							if (session.abort.aborted) return;
-							const result = manifestEnded
-								? { kind: "group" as const, group: await nextGroup }
-								: await Promise.race([
-										nextGroup.then((group) => ({ kind: "group" as const, group })),
-										manifestChanged.promise.then(() => ({ kind: "manifest" as const })),
-									]);
-							if (result.kind === "manifest") continue;
-							nextGroup = state.nextGroup();
-							const group = result.group;
+						while (!session.abort.aborted && !manifestFailed) {
+							const group = await state.nextGroup();
 							if (!group) break;
-							let index = 0;
-							let pendingForGroup: { revision: number; group: bigint; payloads: Uint8Array[] } | undefined;
-							let pendingFrame = group.readFrame();
+							reading = group;
+							let first = true;
 							try {
 								for (;;) {
-									const result = manifestEnded
-										? { kind: "frame" as const, frame: await pendingFrame }
-										: await Promise.race([
-												pendingFrame.then((frame) => ({ kind: "frame" as const, frame })),
-												manifestChanged.promise.then(() => ({ kind: "manifest" as const })),
-											]);
-									if (result.kind === "manifest") {
-										if (pendingForGroup) {
-											const camera = this.#camera;
-											if (camera?.manifest.revision === pendingForGroup.revision) {
-												buffered = pendingForGroup;
-												applyBuffered();
-												pendingForGroup = undefined;
-											} else if (camera && camera.manifest.revision > pendingForGroup.revision) {
-												pendingForGroup = undefined;
-											}
-										}
-										continue;
-									}
-									const frame = result.frame;
-									if (session.abort.aborted) return;
+									if (session.abort.aborted || manifestFailed) return;
+									const frame = await group.readFrame();
+									if (session.abort.aborted || manifestFailed) return;
 									if (!frame) break;
-									pendingFrame = group.readFrame();
-									this.stats.stateBytes += frame.payload.byteLength;
+									const { payload } = frame;
+									this.stats.stateBytes += payload.byteLength;
 									this.sample();
-									if (pendingForGroup) {
-										pendingForGroup.payloads.push(frame.payload);
-										index++;
-										continue;
-									}
 									const camera = this.#camera;
-									let header: ReturnType<typeof decodeState> | undefined;
-									try {
-										header = decodeState(frame.payload);
-									} catch {
-										this.#camera?.invalidateGroup();
-										currentGroup = undefined;
-										this.#message = "Waiting for keyframe…";
-										index++;
-										continue;
-									}
-									if (camera && header.manifestRevision < camera.manifest.revision) {
-										index++;
-										continue;
-									}
-									if (
-										index === 0 &&
-										header.keyframe &&
-										(!camera || header.manifestRevision !== camera.manifest.revision)
-									) {
-										if (!camera || header.manifestRevision > camera.manifest.revision) {
-											camera?.invalidateGroup();
-											currentGroup = undefined;
-											this.#message = "Waiting for keyframe…";
-											pendingForGroup = {
-												revision: header.manifestRevision,
-												group: group.start,
-												payloads: [frame.payload],
-											};
-											index++;
-											continue;
+									if (!camera) break;
+									if (first) {
+										pending = undefined;
+										const header = decodeStateHeader(payload);
+										if (header.manifestRevision < camera.manifest.revision) break;
+										if (!header.keyframe) throw new Error("Missing keyframe");
+										if (header.manifestRevision > camera.manifest.revision) {
+											invalidate();
+											if (manifestEnded) break;
+											pending = { revision: header.manifestRevision, payloads: [], bytes: 0 };
 										}
 									}
-									if (camera && (index === 0 || currentGroup === group.start)) {
-										try {
-											const decoded = decodeState(frame.payload, camera.manifest);
-											if (decoded.keyframe !== (index === 0) || !camera.apply(decoded))
-												throw new Error("Missing matching keyframe");
-											currentGroup = group.start;
-											this.#message = "";
-										} catch {
-											camera.invalidateGroup();
-											currentGroup = undefined;
-											this.#message = "Waiting for keyframe…";
+									if (pending) {
+										// Allow a second at 120 Hz or 30 full 4096-entity poses.
+										pending.bytes += payload.byteLength;
+										if (pending.payloads.length >= 120 || pending.bytes > 4 * 1024 * 1024) {
+											invalidate();
+											break;
 										}
-									}
-									index++;
+										// A subarray could otherwise pin a much larger transport buffer.
+										pending.payloads.push(new Uint8Array(payload));
+									} else if (first || camera.ready) apply(camera, payload, first);
+									else break;
+									first = false;
 								}
 							} catch {
-								this.#camera?.invalidateGroup();
-								currentGroup = undefined;
-								this.#message = "Waiting for keyframe…";
+								if (!session.abort.aborted && !manifestFailed) invalidate();
 							} finally {
 								group.close();
+								reading = undefined;
 							}
-							if (pendingForGroup && (!buffered || pendingForGroup.revision >= buffered.revision))
-								buffered = pendingForGroup;
 						}
 					} catch (error) {
 						if (!session.abort.aborted) console.warn("Stage state unavailable", error);
 					} finally {
-						if (!session.abort.aborted) {
+						pending = undefined;
+						if (!session.abort.aborted && !manifestFailed) {
 							this.#camera?.invalidateGroup();
 							if (this.#camera) this.#message = "State offline";
 						}

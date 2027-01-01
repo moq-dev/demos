@@ -61,6 +61,11 @@ fuzz-wire cases="10000" seed="2": _check-js-deps
         ./stage/web/src/fuzz.test.ts ./pointcloud/web/src/fuzz.test.ts ./fleet/web/src/wire.test.ts
     finish_jobs
 
+# Include native simulation and in-process MoQ demand tests skipped by offline CI.
+stage-mujoco-test:
+    PYTHONPATH=stage/mujoco UV_PYTHON_PREFERENCE=managed uv run --isolated --no-project --python 3.12 \
+        --with-editable ./stage/mujoco --with pytest --with hypothesis python -m pytest -q stage/mujoco/tests
+
 stage-mujoco-venv *args:
     shared/python/venv.sh stage/mujoco {{ args }}
 

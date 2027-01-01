@@ -9,16 +9,27 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
 const SAFE: u64 = (1 << 53) - 1;
+
+// A JSON number such as 1.0 has the same value as 1 in the web schema.
+fn safe_integer<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+	let n = f64::deserialize(d)?;
+	if n.fract() != 0. || !(0.0..=SAFE as f64).contains(&n) {
+		return Err(serde::de::Error::custom("expected a nonnegative safe integer"));
+	}
+	Ok(n as u64)
+}
+
 pub const HEARTBEAT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Control {
 	Drive,
-	IkTarget { bounds: Bounds },
+	IkTarget { bounds: Option<Bounds> },
 }
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Bounds {
 	min: [f64; 3],
 	max: [f64; 3],
@@ -28,11 +39,13 @@ pub struct Bounds {
 #[serde(deny_unknown_fields)]
 struct Stamp {
 	label: String,
+	#[serde(deserialize_with = "safe_integer")]
 	ts: u64,
 }
 
 #[derive(Debug, Deserialize)]
 struct Input {
+	#[serde(deserialize_with = "safe_integer")]
 	sequence: u64,
 	timestamps: [Stamp; 1],
 	#[serde(flatten)]
@@ -59,13 +72,18 @@ pub struct Action {
 }
 
 impl Control {
-	fn parse(&self, value: Value, previous: &mut u64) -> Option<Action> {
+	pub fn parse(&self, value: Value, previous: &mut u64) -> Option<Action> {
+		// Serde also accepts positional arrays for structs. The wire requires
+		// a named stamp, even when the array happens to have the right length.
+		if !value["timestamps"][0].is_object() {
+			return None;
+		}
 		let Input {
 			sequence,
 			timestamps,
 			command,
 		} = serde_json::from_value(value).ok()?;
-		if sequence <= *previous || sequence > SAFE || timestamps[0].label != "sent" || timestamps[0].ts > SAFE {
+		if sequence <= *previous || timestamps[0].label != "sent" {
 			return None;
 		}
 		let mut clamped = false;
@@ -76,8 +94,10 @@ impl Control {
 			),
 			(Self::IkTarget { bounds }, Command::IkTarget { x, y, z, gripper }) => {
 				let mut xyz = [x, y, z];
-				for (i, v) in xyz.iter_mut().enumerate() {
-					*v = v.clamp(bounds.min[i], bounds.max[i]);
+				if let Some(bounds) = bounds {
+					for (i, v) in xyz.iter_mut().enumerate() {
+						*v = v.clamp(bounds.min[i], bounds.max[i]);
+					}
 				}
 				clamped = xyz != [x, y, z];
 				(
@@ -101,17 +121,40 @@ impl Control {
 	}
 }
 
+impl Bounds {
+	pub fn parse(value: &Value) -> Result<Self> {
+		ensure!(value.is_object(), "expected bounds object");
+		let bounds: Self = Self::deserialize(value)?;
+		ensure!((0..3).all(|i| bounds.min[i] <= bounds.max[i]), "invalid bounds");
+		Ok(bounds)
+	}
+}
+
 pub type Controls = HashMap<String, Control>;
 
 pub fn controls(entities: &[Value]) -> Result<Controls> {
 	let mut controls = Controls::new();
+	let mut workspaces = HashMap::new();
 	for spec in entities.iter().filter_map(|e| e.get("controllable")) {
 		let id = spec["agentId"].as_str().unwrap_or_default();
-		ensure!(moq_net::Path::new(id)?.parts().count() == 1, "invalid agent ID");
-		let control: Control = serde_json::from_value(spec.clone())?;
-		if let Control::IkTarget { bounds } = &control {
-			ensure!((0..3).all(|i| bounds.min[i] <= bounds.max[i]), "invalid IK bounds");
+		ensure!(
+			!id.contains('/') && moq_net::Path::new(id)?.parts().count() == 1,
+			"invalid agent ID"
+		);
+		ensure!(
+			spec.as_object()
+				.is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "agentId" | "kind" | "bounds"))),
+			"invalid control fields"
+		);
+		let bounds = spec.get("bounds").map(Bounds::parse).transpose()?;
+		if let Some(previous) = workspaces.insert(id, bounds.clone()) {
+			ensure!(previous == bounds, "inconsistent bounds for {id}");
 		}
+		let control = match spec["kind"].as_str() {
+			Some("drive") => Control::Drive,
+			Some("ik_target") => Control::IkTarget { bounds },
+			_ => anyhow::bail!("invalid control kind"),
+		};
 		if let Some(existing) = controls.insert(id.into(), control.clone()) {
 			ensure!(control == existing, "inconsistent control for {id}");
 		}
@@ -167,6 +210,10 @@ pub struct Agent {
 }
 
 impl Agent {
+	pub fn held(&self) -> bool {
+		self.lease.pilot().is_some()
+	}
+
 	pub fn status(&self) -> Value {
 		let (Some(owner), Some(action)) = (self.lease.pilot(), &self.echo) else {
 			return json!({"mode":"autonomous"});

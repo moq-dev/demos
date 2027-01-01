@@ -9,7 +9,8 @@ import struct
 import sys
 from typing import Any
 
-from moq_stage_mujoco.geometry import Transform
+from moq_stage_mujoco.control import WORKSPACE, Lease, Publication, bounds, parse_control
+from moq_stage_mujoco.geometry import Transform, zup_to_yup
 from moq_stage_mujoco.producer import Stream
 from moq_stage_mujoco.wire import CameraPose, EntityPose, StateFrame, decode_state, encode_state
 
@@ -56,7 +57,40 @@ def render(frame: StateFrame) -> dict[str, Any]:
     }
 
 
+def lease_trace(spec: dict[str, Any], steps: list[dict[str, Any]]) -> list[Any]:
+    lease = Lease()
+    publications = [Publication(name) for name in ("alice", "alice", "bob")]
+    workspace = WORKSPACE if "bounds" in spec else None
+    if workspace:
+        assert spec["bounds"] == bounds()
+    results = []
+    for step in steps:
+        publication = publications[step["who"]]
+        now = step["ms"] / 1000
+        before = lease.owner
+        lease.expire(now)
+        if step.get("close"):
+            lease.close(publication)
+        released = before is not None and lease.owner is None
+        applied = None
+        if "payload" in step:
+            cmd = parse_control(step["payload"].encode(), spec["agentId"], workspace=workspace)
+            if cmd and lease.accept(publication, cmd, now):
+                motion = cmd.motion
+                values = {}
+                if motion.target:
+                    x, y, z = zup_to_yup(motion.target)
+                    values = {"x": x, "y": y, "z": z, "gripper": motion.gripper}
+                elif motion.kind == "drive":
+                    values = {"linear": motion.linear, "angular": motion.angular}
+                applied = [motion.kind, values]
+        results.append([released, applied, lease.status()])
+    return results
+
+
 def run(case: dict[str, Any]) -> Any:
+    if case["op"] == "lease":
+        return lease_trace(case["spec"], case["steps"])
     if case["op"] == "delta":
         stream = Stream()
         return [encode_state(stream.filter(parse(frame))).hex() for frame in case["frames"]]

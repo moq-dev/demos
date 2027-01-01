@@ -11,6 +11,7 @@ export const MAX_VIDEO_DECODERS = 4;
 const BILLBOARD_DISTANCE = 0.09;
 /** How long a stream outlives its mesh while a new manifest revision reloads geometry. */
 const RELOAD_GRACE_MS = 10_000;
+const RETRY_MS = 5_000;
 
 type Entry = Manifest["videoTextures"][number];
 
@@ -56,15 +57,17 @@ class Stream {
 	readonly texture = new THREE.CanvasTexture(this.#canvas);
 	#painted = false;
 	#failure?: Error;
-	#warned = false;
 
-	constructor(readonly feed: Feed) {
+	readonly feed: Feed;
+
+	constructor(open: () => Feed) {
+		this.feed = open();
 		this.texture.colorSpace = THREE.SRGBColorSpace;
 		// Match glTF, whose texture coordinates start at the top left.
 		this.texture.flipY = false;
 		this.texture.generateMipmaps = false;
 		this.texture.minFilter = THREE.LinearFilter;
-		this.#effect.cleanup(() => feed.close());
+		this.#effect.cleanup(() => this.feed.close());
 		this.#effect.spawn(() => this.#read());
 	}
 
@@ -74,18 +77,16 @@ class Stream {
 	}
 
 	get error() {
-		const error = this.#failure ?? this.feed.error();
-		if (error && !this.#warned) console.warn("Stage video unavailable", error);
-		this.#warned = !!error;
-		return error;
+		return this.#failure ?? this.feed.error();
 	}
 
 	async #read() {
-		const reader = this.feed.frames(this.#effect).getReader();
+		let reader: ReadableStreamDefaultReader<VideoFrame> | undefined;
 		try {
+			reader = this.feed.frames(this.#effect).getReader();
 			for (;;) {
 				const { value: frame, done } = await reader.read();
-				if (done) return;
+				if (done) throw new Error("Video stream ended");
 				try {
 					if (this.#effect.abort.aborted) return;
 					this.#paint(frame);
@@ -96,9 +97,8 @@ class Stream {
 		} catch (error) {
 			if (this.#effect.abort.aborted) return;
 			this.#failure = error instanceof Error ? error : new Error(String(error));
-			this.feed.close();
 		} finally {
-			reader.cancel().catch(() => {});
+			reader?.cancel().catch(() => {});
 		}
 	}
 
@@ -132,6 +132,7 @@ class Stream {
 /** Spread the picture over a mesh's two widest axes, upright when seen from its positive side. */
 export function project(source: THREE.BufferGeometry): THREE.BufferGeometry {
 	const geometry = source.clone();
+	if (!geometry.hasAttribute("position")) return geometry;
 	geometry.computeBoundingBox();
 	const { min, max } = geometry.boundingBox ?? new THREE.Box3();
 	const size = max.clone().sub(min);
@@ -152,7 +153,7 @@ export function project(source: THREE.BufferGeometry): THREE.BufferGeometry {
 function findMesh(root: THREE.Object3D, name?: string): THREE.Mesh | undefined {
 	const meshes: THREE.Mesh[] = [];
 	root.traverse((object) => {
-		if (object instanceof THREE.Mesh) meshes.push(object);
+		if (object instanceof THREE.Mesh && object.geometry.hasAttribute("position")) meshes.push(object);
 	});
 	if (name === undefined) {
 		const screen = ({ material }: THREE.Mesh) =>
@@ -160,13 +161,17 @@ function findMesh(root: THREE.Object3D, name?: string): THREE.Mesh | undefined {
 		return meshes.find(screen) ?? meshes[0];
 	}
 	// GLTFLoader sanitizes names, so prefer the originals kept in userData.
-	return meshes.find((mesh) => {
-		for (let object: THREE.Object3D | null = mesh; object; object = object.parent) {
-			if ([object.userData.meshName, object.userData.name, object.name].includes(name)) return true;
-			if (object === root) break;
-		}
-		return false;
-	});
+	const matches = (object: THREE.Object3D) =>
+		[object.userData.meshName, object.userData.name, object.name].includes(name);
+	return (
+		meshes.find(matches) ??
+		meshes.find((mesh) => {
+			for (let object = mesh.parent; object && object !== root.parent; object = object.parent) {
+				if (matches(object)) return true;
+			}
+			return false;
+		})
+	);
 }
 
 /** Whether the mesh and its ancestors are enabled. Entity visibility sits on the outermost group. */
@@ -210,7 +215,6 @@ class Binding {
 		}
 		const assetId = controller.manifest.entities.find((entity) => entity.id === targetEntityId)?.assetId;
 		const level = assetId === undefined ? "fine" : renderer.levels.get(assetId);
-		if (!level) return "loading";
 		const root = renderer.entityGeometry(targetEntityId);
 		if (root !== this.#root) {
 			this.hide();
@@ -266,6 +270,13 @@ class Binding {
 	hide() {
 		this.#restore?.();
 		this.#restore = undefined;
+		this.#material.map = null;
+	}
+
+	detach() {
+		this.hide();
+		this.#mesh = undefined;
+		this.#root = undefined;
 	}
 
 	close() {
@@ -281,6 +292,7 @@ class Binding {
  */
 export class VideoTextures {
 	readonly #streams = new Map<string, Stream>();
+	readonly #retryAt = new Map<string, number>();
 	readonly #events = new AbortController();
 	readonly #open: (entry: Entry) => Feed;
 	#renderer?: StageRenderer;
@@ -333,8 +345,22 @@ export class VideoTextures {
 		}
 		const wanted = new Map<string, { entry: Entry; surfaces: Map<Binding, THREE.Mesh> }>();
 		const claimed = new Set<THREE.Mesh>();
+		// Drop broken feeds before allocating slots in manifest order.
+		for (const [key, stream] of this.#streams) {
+			const error = stream.error;
+			if (!error) continue;
+			console.warn("Stage video unavailable", error);
+			this.#retryAt.set(key, now + RETRY_MS);
+		}
+		let failed = false;
 		for (const binding of this.#bindings) {
 			const { key, entry } = binding;
+			if (now < (this.#retryAt.get(key) ?? 0)) {
+				binding.hide();
+				failed = true;
+				continue;
+			}
+			this.#retryAt.delete(key);
 			const target = binding.target(renderer);
 			const streaming = this.#streams.has(key);
 			// Visibility is only known once a keyframe has applied.
@@ -360,15 +386,20 @@ export class VideoTextures {
 			wanted.delete(key);
 		}
 		for (const key of [...this.#streams.keys()]) if (!wanted.has(key)) this.#end(key);
-		let failed = false;
 		for (const [key, { entry, surfaces }] of wanted) {
 			let stream = this.#streams.get(key);
 			if (!stream) {
-				stream = new Stream(this.#open(entry));
-				this.#streams.set(key, stream);
+				try {
+					stream = new Stream(() => this.#open(entry));
+					this.#streams.set(key, stream);
+				} catch (error) {
+					console.warn("Stage video unavailable", error);
+					this.#retryAt.set(key, now + RETRY_MS);
+					failed = true;
+					continue;
+				}
 			}
 			for (const [binding, mesh] of surfaces) binding.show(mesh, stream, renderer);
-			if (stream.error) failed = true;
 		}
 		if (feeds > MAX_VIDEO_DECODERS) this.warning = `Showing ${MAX_VIDEO_DECODERS} of ${feeds} video feeds`;
 		else if (failed) this.warning = "Video unavailable";
@@ -383,12 +414,18 @@ export class VideoTextures {
 		stream.close();
 	}
 
+	/** Return borrowed materials and geometry before the renderer replaces this subtree. */
+	detach(entity: number) {
+		for (const binding of this.#bindings) {
+			if (binding.entry.targetEntityId === entity && binding.entry.frustumCameraId === undefined) binding.detach();
+		}
+	}
+
 	/** Let go of the renderer's scene. Streams keep playing for the next one. */
 	unbind() {
 		for (const binding of this.#bindings) binding.close();
 		this.#bindings = [];
-		// The next renderer may share this GL context, but not its record of the uploads.
-		for (const { texture } of this.#streams.values()) texture.dispose();
+		this.#retryAt.clear();
 		this.#renderer = undefined;
 	}
 

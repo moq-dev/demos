@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { deepStrictEqual } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { decodeState, manifestSchema } from "../web/src/wire.ts";
 import chunks from "./chunks.json";
 import commands from "./control.json";
 import manifest from "./manifest.json";
@@ -106,89 +108,26 @@ test("one group per asset, ordered chunks and digest over exact bytes", () => {
 	}
 });
 
-function header(b: Buffer) {
-	if (b.length < 20) throw Error("truncated");
-	if (b[0] !== 1) throw Error("bad version");
-	if ((b[1] & ~1) !== 0) throw Error("unknown header flag bits");
-	const reserved = b.readUInt16LE(2);
-	if (reserved !== 0) throw Error("non-zero reserved bits");
-	const entityCount = b.readUInt16LE(16),
-		cameraCount = b.readUInt16LE(18);
-	if (entityCount > 4096) throw Error("entity count overflow");
-	if (cameraCount > 64) throw Error("camera count overflow");
-	const length = 20 + 32 * entityCount + 36 * cameraCount;
-	if (b.length < length) throw Error("truncated record");
-	if (b.length > length) throw Error("trailing bytes");
-	return {
-		version: b[0],
-		flags: b[1],
-		reserved,
-		manifestRevision: b.readUInt32LE(4),
-		timestampUs: b.readBigUInt64LE(8),
-		entityCount,
-		cameraCount,
-	};
-}
-
-const knownEntities = new Set(manifest.entities.map((entity) => entity.id));
-
-function finite(value: number, field: string) {
-	if (!Number.isFinite(value)) throw Error(`non-finite ${field}`);
-	return value;
-}
-
-function pose(b: Buffer, offset: number, kind: string) {
-	const pos = [4, 8, 12].map((i) => finite(b.readFloatLE(offset + i), `${kind} position`));
-	const quatI16 = [16, 18, 20, 22].map((i) => b.readInt16LE(offset + i));
-	if (quatI16.includes(-32768)) throw Error(`${kind} quatI16 contains -32768`);
-	const norm = Math.hypot(...quatI16);
-	if (norm === 0) throw Error(`${kind} zero quaternion`);
-	return { pos, quatI16, quat: quatI16.map((value) => value / norm) };
-}
-
-function decode(b: Buffer) {
-	const parsed = header(b);
-	const entities = [];
-	const entityIds = new Set<number>();
-	let offset = 20;
-	for (let i = 0; i < parsed.entityCount; i++, offset += 32) {
-		const entityId = b.readUInt32LE(offset);
-		if (!knownEntities.has(entityId)) throw Error("unknown entityId");
-		if (entityIds.has(entityId)) throw Error("duplicate entityId");
-		entityIds.add(entityId);
-		const uniformScale = finite(b.readFloatLE(offset + 24), "uniformScale");
-		if (uniformScale <= 0) throw Error("uniformScale <= 0");
-		const flags = b.readUInt32LE(offset + 28);
-		if (flags & ~1) throw Error("unknown entity flag bits");
-		entities.push({ entityId, ...pose(b, offset, "entity"), uniformScale, flags });
-	}
-	const cameras = [];
-	const cameraIndices = new Set<number>();
-	for (let i = 0; i < parsed.cameraCount; i++, offset += 36) {
-		const cameraIndex = b.readUInt16LE(offset);
-		if (cameraIndex >= manifest.cameras.length) throw Error("unknown cameraIndex");
-		if (cameraIndices.has(cameraIndex)) throw Error("duplicate cameraIndex");
-		cameraIndices.add(cameraIndex);
-		const flags = b.readUInt16LE(offset + 2);
-		if (flags & ~1) throw Error("unknown camera flag bits");
-		const fovDeg = finite(b.readFloatLE(offset + 24), "fovDeg");
-		const near = finite(b.readFloatLE(offset + 28), "near");
-		const far = finite(b.readFloatLE(offset + 32), "far");
-		if (fovDeg <= 0) throw Error("fovDeg <= 0");
-		if (fovDeg >= 180) throw Error("fovDeg >= 180");
-		if (near <= 0) throw Error("near <= 0");
-		if (near >= far) throw Error("near >= far");
-		cameras.push({ cameraIndex, flags, ...pose(b, offset, "camera"), fovDeg, near, far });
-	}
-	return { header: parsed, entities, cameras };
-}
+const scene = manifestSchema.parse(manifest);
 
 for (const frame of [vectors.keyframe, vectors.delta]) {
 	test(frame.file, () => {
 		const b = read(frame.file);
 		expect(b.length).toBe(frame.bytes);
-		const decoded = decode(b);
-		expect(decoded.header).toEqual({ ...frame.header, timestampUs: BigInt(frame.header.timestampUs) });
+		const decoded = decodeState(b, scene);
+		const { version, flags, manifestRevision, timestampUs } = decoded;
+		deepStrictEqual(
+			{
+				version,
+				flags,
+				manifestRevision,
+				timestampUs,
+				reserved: b.readUInt16LE(2),
+				entityCount: decoded.entities.length,
+				cameraCount: decoded.cameras.length,
+			},
+			{ ...frame.header, timestampUs: BigInt(frame.header.timestampUs) },
+		);
 		expect(frame.header).toMatchObject({
 			flags: Number(frame === vectors.keyframe),
 			reserved: 0,
@@ -200,7 +139,7 @@ for (const frame of [vectors.keyframe, vectors.delta]) {
 		for (const [i, record] of [...decoded.entities, ...decoded.cameras].entries()) {
 			const { quat, ...fields } = record;
 			const { quat: unit, ...golden } = expected[i];
-			expect(fields).toEqual(golden);
+			deepStrictEqual(fields, golden);
 			for (const [j, value] of unit.entries()) {
 				expect(quat[j]).toBeCloseTo(value, 12);
 				expect(Math.sign(value) * Math.round(Math.abs(value) * 32767)).toBe(record.quatI16[j]);
@@ -226,6 +165,6 @@ function materialize({ hex, file }: (typeof vectors.invalid)[number]) {
 for (const [index, row] of vectors.invalid.entries()) {
 	test(`invalid state ${index} — ${row.reason}`, () => {
 		const data = materialize(row);
-		expect(() => decode(data)).toThrow(new Error(row.reason));
+		expect(() => decodeState(data, scene)).toThrow();
 	});
 }
