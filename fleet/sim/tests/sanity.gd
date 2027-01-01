@@ -38,10 +38,23 @@ func _init() -> void:
                 check(absf(absf(wheel.transform.basis.y.z) - 1.0) < 0.001, "AMR wheel axle is not body-space lateral")
                 check(absf(wheel.global_position.y - 0.19) < 0.01, "AMR wheel does not contact the ground")
             check(absf(robot_body.position.y + robot_visual.position.y - 0.02) < 0.001, "AMR chassis clearance is wrong")
+    Engine.max_fps = 0
+    await physics_frame
+    check_solids(simulator)
+    await check_patrol(simulator, false)
+    await reset_world(simulator)
+    await check_patrol(simulator, true)
+    await reset_world(simulator)
+    await check_bends(simulator)
+    await check_flight_limits(simulator)
+    await check_driving(simulator)
+    await check_impacts(simulator)
+    await check_respawn_and_camera(simulator)
     simulator._wake_world()
+    var first_tick := simulator.sequence
     for _frame in 90:
-        simulator._physics_process(STEP)
-    check(simulator.sequence == 90, "simulation did not advance at fixed 30 Hz")
+        await physics_frame
+    check(simulator.sequence == first_tick + 90, "simulation did not advance at fixed 30 Hz")
     simulator._control_agent({"type": "control", "agent": "car-01", "kind": "car", "cmd_seq": 7, "throttle": 0.5, "steer": 0.1, "brake": 0.0})
     var car := simulator._find_agent("car-01")
     check(car["teleop"] and car["cmd_seq"] == 7, "car teleop command was not accepted")
@@ -49,11 +62,12 @@ func _init() -> void:
     check(not car["teleop"] and car["cmd_seq"] == null, "release did not return to autonomy")
     var turned_drone := simulator._find_agent("drone-01")
     var drone_body: CharacterBody3D = turned_drone["body"]
-    drone_body.position = Vector3.ZERO
+    drone_body.position = Vector3(0, 6, 0)
+    drone_body.velocity = Vector3.ZERO
     drone_body.rotation.y = PI / 2.0
-    turned_drone["teleop"] = true
-    turned_drone["control"] = {"vx": 0.0, "vy": 0.0, "vz": -1.0, "yaw_rate": 0.0}
-    simulator._step_agent(turned_drone, 1.0 / 30.0, 0)
+    simulator._control_agent({"agent": turned_drone.id, "vz": -1.0})
+    for tick in 4:
+        await physics_frame
     check(drone_body.position.x < -0.01, "drone forward velocity ignored its yaw")
     simulator._respawn_agent("drone-01")
     check(turned_drone["teleop"] and turned_drone["control"].is_empty(), "respawn did not clear motion for its pilot")
@@ -69,6 +83,214 @@ func _init() -> void:
     if failures == 0:
         print("Fleet headless sanity passed: %s" % report)
     quit(mini(failures, 1))
+
+## Run each tick in a fresh physics frame so Godot updates its collision broad phase.
+## The packaged sanity command uses --fixed-fps 30, independent of the host's load.
+func check_patrol(sim: Node, blocked: bool) -> void:
+    var parked_car: Dictionary = sim._find_agent("car-01")
+    if blocked:
+        sim._control_agent({"agent": parked_car.id, "brake": 1})
+    var previous := {}
+    var passed := {}
+    var waited := {}
+    var travelled := {}
+    var velocities := {}
+    var bounds: Dictionary = sim.layout.bounds
+    for a in sim.agents:
+        travelled[a.id] = 0.0
+        previous[a.id] = a.body.transform
+    for tick in 1800:
+        await physics_frame
+        sim._physics_process(STEP)
+        for a in sim.agents:
+            var body: CharacterBody3D = a.body
+            var at := body.position
+            var before: Transform3D = previous[a.id]
+            var velocity: Vector3 = (at - before.origin) / STEP
+            var acceleration := velocity.distance_to(velocities.get(a.id, Vector3.ZERO)) / STEP
+            var yaw_rate := absf(angle_difference(before.basis.get_euler().y, body.rotation.y)) / STEP
+            var outside: bool = (at.x < bounds.minX or at.x > bounds.maxX or at.z < bounds.minZ
+                or at.z > bounds.maxZ or at.y > bounds.ceiling or (a.kind == "drone" and at.y < 1.5))
+            if not sim._clear(a, body.transform) or a.respawns or outside:
+                check(false, "%s collided, escaped or respawned at %s tick %d" % [a.id, at, tick])
+                return
+            if acceleration > 5.1 or yaw_rate > 1.85:
+                check(false, "%s acceleration %f yaw rate %f tick %d" % [a.id, acceleration, yaw_rate, tick])
+                return
+            velocities[a.id] = velocity
+            previous[a.id] = body.transform
+            travelled[a.id] += velocity.length() * STEP
+            if a.patrol.waiting >= 3.0:
+                waited[a.id] = true
+            if waited.has(a.id) and at.x > parked_car.home.x + 5 and absf(at.z - parked_car.home.z) < 0.75:
+                passed[a.id] = true
+    for a in sim.agents:
+        if not a.teleop:
+            check(travelled[a.id] > 75, "%s failed to patrol (%f m)" % [a.id, travelled[a.id]])
+    if blocked:
+        check(parked_car.body.position.is_equal_approx(parked_car.home), "the blocker moved")
+        for id in ["car-02", "car-03", "car-04"]:
+            check(passed.has(id), id + " did not wait, pass the pilot and rejoin")
+    print("Fleet: 60 seconds of patrol, parked blocker=", blocked, ", passed=", passed.keys())
+
+func reset_world(sim: Node) -> void:
+    # Clear the lanes first, so an agent crossing a peer's home cannot affect test setup.
+    for a in sim.agents:
+        a.body.position = Vector3(0, 50, 0)
+    await physics_frame
+    for a in sim.agents:
+        sim._release_agent(a.id)
+        sim._respawn_agent(a.id)
+        a.respawns = 0
+    await physics_frame
+
+func check_solids(sim: Node) -> void:
+    var solids := sim.get_node("UrbanWarehouseYard").find_children("*", "StaticBody3D", false, false)
+    var expected := 4
+    for group in sim.layout.boxes:
+        expected += group.centers.size()
+    for post in sim.layout.posts:
+        expected += post.xs.size()
+    check(solids.size() == expected, "missing solid yard geometry")
+    # Overlap each actual collider with every type, including at heights below the flight floor.
+    for kind in ["car", "robot", "drone"]:
+        var a: Dictionary = sim._find_agent(kind + "-01")
+        var query: PhysicsShapeQueryParameters3D = a.query
+        for solid in solids:
+            query.transform = solid.global_transform
+            var hits: Array = sim.get_world_3d().direct_space_state.intersect_shape(query)
+            check(hits.any(func(hit): return hit.collider == solid), "%s missed %s" % [kind, solid.name])
+
+## Vary the parked pilot's position through the straights and bends of both road loops.
+func check_bends(sim: Node) -> void:
+    for ids in [["car-01", "car-02"], ["car-05", "car-06"]]:
+        for a in sim.agents:
+            a.body.position.y = 50
+        await physics_frame
+        var lead: Dictionary = sim._find_agent(ids[0])
+        var tail: Dictionary = sim._find_agent(ids[1])
+        var lane = lead.patrol
+        sim._control_agent({"agent": lead.id})
+        for i in 24:
+            var distance: float = i * lane.path.get_baked_length() / 24
+            var at: Vector3 = lane.ahead(lead.home, distance)
+            var start: Vector3 = lane.ahead(lead.home, distance - 14)
+            lead.body.transform = Transform3D(Basis.looking_at(lane.ahead(at, 0.2) - at), at)
+            tail.body.transform = Transform3D(Basis.looking_at(lane.ahead(start, 0.2) - start), start)
+            tail.patrol.reset()
+            tail.speed = 0
+            tail.steer = 0
+            tail.body.velocity = Vector3.ZERO
+            var goal: Vector3 = lane.ahead(at, 10)
+            var passed := false
+            for tick in 750:
+                await physics_frame
+                sim._step_agent(tail, STEP)
+                if tail.respawns or not sim._clear(tail, tail.body.transform):
+                    break
+                if tail.body.position.distance_to(goal) < 2.5:
+                    passed = true
+                    break
+            check(passed, "%s could not pass a pilot parked at %s" % [tail.id, at])
+    await reset_world(sim)
+
+func check_flight_limits(sim: Node) -> void:
+    var a: Dictionary = sim._find_agent("drone-01")
+    for direction in [-1, 1]:
+        var limit: float = 1.5 if direction < 0 else sim.layout.bounds.ceiling
+        sim._control_agent({"agent": a.id, "vy": direction})
+        for tick in 165:
+            await physics_frame
+            sim._step_agent(a, STEP)
+            check(a.body.position.y >= 1.5 and a.body.position.y <= sim.layout.bounds.ceiling, "drone escaped airspace")
+        check(is_equal_approx(a.body.position.y, limit), "drone missed flight limit")
+    # Rise into the underside of the projecting warehouse roof.
+    a.body.position = Vector3(12, 6, -16)
+    for tick in 60:
+        await physics_frame
+        sim._step_agent(a, STEP)
+        check(sim._clear(a, a.body.transform) and a.body.position.y < 8.5, "drone penetrated roof")
+    await reset_world(sim)
+
+func check_impacts(sim: Node) -> void:
+    # Start a few metres south of each face, nose towards -Z, and keep applying power.
+    for kind in ["car", "robot", "drone"]:
+        var a: Dictionary = sim._find_agent(kind + "-01")
+        var body: CharacterBody3D = a.body
+        var height: float = 1.7 if kind == "drone" else a.home.y
+        var targets := {
+            "container": Vector2(-26, -15.825), "perimeter": Vector2(0, -30),
+            "warehouse": Vector2(34, -24.725), "pole": Vector2(20, 2.12)
+        }
+        if kind != "drone":
+            targets.bollard = Vector2(-10, 16.18)
+            targets.pallet = Vector2(2, 21.55)
+            targets.dock = Vector2(17, -20.9)
+        var other: Dictionary = sim._find_agent(kind + "-02")
+        other.body.position = Vector3(0, height, -5)
+        other.body.rotation = Vector3.ZERO
+        targets.peer = Vector2(0, -5)
+        for target in targets:
+            sim._respawn_agent(a.id)
+            body.position = Vector3(targets[target].x, height, targets[target].y + 4)
+            body.rotation = Vector3.ZERO
+            sim._control_agent({"agent": a.id, "linear": 1, "throttle": 1, "vz": -1})
+            var hit := false
+            for tick in 90:
+                await physics_frame
+                sim._step_agent(a, STEP)
+                hit = hit or body.get_slide_collision_count() > 0
+                if body.position.z < targets[target].y or not sim._clear(a, body.transform):
+                    check(false, "%s penetrated %s at %s" % [kind, target, body.position])
+                    break
+            check(hit and body.position.z < targets[target].y + 2.4 and body.velocity.length() < 0.2,
+                "%s did not stop at %s: %s %s" % [kind, target, body.position, body.velocity])
+        await reset_world(sim)
+
+func check_driving(sim: Node) -> void:
+    for kind in ["car", "robot", "drone"]:
+        var a: Dictionary = sim._find_agent(kind + "-01")
+        var body: CharacterBody3D = a.body
+        var start := body.rotation.y
+        sim._control_agent({"agent": a.id, "steer": 1, "angular": 1, "yaw_rate": 1})
+        check(a.beacon.visible, kind + " has no pilot beacon")
+        for tick in 75:
+            await physics_frame
+            if tick == 12:
+                sim._control_agent({"agent": a.id, "throttle": 1, "steer": 1, "linear": 1, "angular": 1, "yaw_rate": 1, "vz": -1})
+                if kind == "car":
+                    check(is_equal_approx(body.rotation.y, start), "car turned in place")
+                else:
+                    check(body.rotation.y > start, kind + " cannot yaw in place")
+            if tick == 36:
+                sim._control_agent({"agent": a.id, "brake": 1})
+            var before := body.velocity
+            var yaw := body.rotation.y
+            sim._step_agent(a, STEP)
+            check(before.distance_to(body.velocity) <= 7.5 * STEP, kind + " unbounded drive acceleration")
+            check(absf(angle_difference(yaw, body.rotation.y)) <= 2.41 * STEP, kind + " unbounded turn")
+        check(body.rotation.y > start + 0.2, kind + " did not steer")
+        check(body.velocity.length() < 0.01, kind + " did not stop")
+        sim._release_agent(a.id)
+        check(not a.beacon.visible, kind + " beacon stayed on")
+        sim._respawn_agent(a.id)
+
+func check_respawn_and_camera(sim: Node) -> void:
+    var car: Dictionary = sim._find_agent("car-01")
+    var other: Dictionary = sim._find_agent("car-02")
+    car.body.position = Vector3(-40.6, 0.55, 0)
+    other.body.position = car.home
+    await physics_frame
+    sim._sync_cameras()
+    var camera: Camera3D = car.camera.hd.camera
+    check(camera.global_transform == car.camera.sd.camera.global_transform, "SD and HD mounts diverged")
+    check(camera.position.x > sim.layout.bounds.minX and car.arm.length() < 4, "chase camera went through the wall")
+    var ray := PhysicsRayQueryParameters3D.create(car.body.position + Vector3.UP * 0.4, camera.position, 1, [car.body.get_rid()])
+    check(sim.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(), "wall obscures car")
+    sim._respawn_agent(car.id)
+    check(car.body.position.distance_to(car.home) > 2 and car.body.position.distance_to(car.home) < 5, "occupied home fallback failed")
+    check(sim._clear(car, car.body.transform), "respawn penetrated another body")
+    await reset_world(sim)
 
 ## Replay the worker's wire vectors, mapping fixture IDs to this scene's zero-padded IDs.
 func check_commands(simulator: Node) -> void:

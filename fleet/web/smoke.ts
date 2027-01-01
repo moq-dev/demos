@@ -5,15 +5,16 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import type { FleetAgent } from "./src/schemas.ts";
+import yard from "./src/yard_layout.json";
 import { now, openMonitor, openPage, until, withBrowser } from "./test/browser.ts";
 
 type Pose = FleetAgent["pose"];
 
-/** Where each kind respawns, and the keys that must move it in each direction. */
+/** The keys that must move it in each direction. */
 const AGENTS = [
-	{ id: "car-01", home: [-34, -4], left: ["KeyW", "KeyA"], climbs: false },
-	{ id: "robot-01", home: [-15, -18], left: ["KeyA"], climbs: false },
-	{ id: "drone-01", home: [-24, -13], left: ["KeyQ"], climbs: true },
+	{ id: "car-01", left: ["KeyW", "KeyA"], climbs: false },
+	{ id: "robot-01", left: ["KeyA"], climbs: false },
+	{ id: "drone-01", left: ["KeyQ"], climbs: true },
 ] as const;
 
 const distance = (a: Pose, b: Pose) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -97,18 +98,18 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	const taken = await until(monitor, id, "was taken over", piloted);
 	await pilot.keyboard.up("KeyW");
 	let from = await rest(monitor, id);
-	await hold(pilot, ["KeyW"], 700);
+	await hold(pilot, ["KeyW"], 850);
 	let to = await rest(monitor, id);
-	assert(ahead(from, to) > 0.5, `${id} went ${ahead(from, to)} m forward`);
+	assert(ahead(from, to) > 0.75, `${id} went ${ahead(from, to)} m forward`);
 	from = to;
-	await hold(pilot, agent.left, 400);
+	await hold(pilot, agent.left, 850);
 	to = await rest(monitor, id);
-	assert(turned(from, to) > 0.2, `${id} turned ${turned(from, to)} rad left`);
+	assert(turned(from, to) > 0.25, `${id} turned ${turned(from, to)} rad left`);
 	if (agent.climbs) {
 		from = to;
-		await hold(pilot, ["ShiftLeft"], 400);
+		await hold(pilot, ["ShiftLeft"], 700);
 		to = await rest(monitor, id);
-		assert(to.y - from.y > 0.5, `${id} climbed ${to.y - from.y} m`);
+		assert(to.y - from.y > 0.75, `${id} climbed ${to.y - from.y} m`);
 	}
 
 	// The echo of a command reaches its sender as a round trip.
@@ -134,7 +135,7 @@ async function drive(browser: Browser, site: string, relay: string, monitor: Pag
 	await pilot.waitForTimeout(400);
 	const home = await now(monitor, id);
 	assert.equal(home.lease.driver_id, taken.lease.driver_id, `${id} lost its pilot on respawn`);
-	const [x, z] = agent.home;
+	const [x, , z] = yard.agents[id].home;
 	assert(Math.hypot(home.pose.x - x, home.pose.z - z) < 0.5, `${id} respawned at ${JSON.stringify(home.pose)}`);
 
 	await button(pilot, "Release").click();

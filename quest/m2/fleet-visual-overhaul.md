@@ -32,10 +32,6 @@ Verification when executing:
 
 - linux - requires a Linux GPU host to render Forward+ captures, inspect visual quality, and run `just fleet acceptance`
 
-## Required
-
-- [Add Fleet yard collisions, smooth physics, chase cameras, and calm routes](/quest/m2/fleet-physics-collision-and-autonomy.md) - establishes `yard_layout.json`, obstacle placement, and chase camera framing before upgrading materials and baking the aerial map
-
 ## Related
 
 - [Build MoQ Fleet minimap, live pilot presence, and Midnight Tide teleop UI](/quest/m2/fleet-minimap-and-ui-redesign.md) - displays the calibrated orthographic yard map under live MoQ poses
