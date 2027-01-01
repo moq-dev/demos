@@ -54,6 +54,7 @@
             moqPackages.moq-relay
             moqPackages.moq
           ];
+          moq-boy = import ./boy/rs { inherit pkgs rustToolchain; };
           fleet = import ./fleet/build { inherit pkgs rustToolchain moqTools; };
           stage = import ./stage/build { inherit pkgs moqTools; };
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
@@ -63,7 +64,9 @@
           }}";
         in
         {
-          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (fleet // stage);
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
+            fleet // stage // { inherit moq-boy; }
+          );
           shell = {
             packages = moqTools ++ [
               pkgs.nodejs_24
@@ -110,12 +113,16 @@
               pkgs.just
               pkgs.cmake
               pkgs.clang
-              ((quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages).nightly."2026-12-01".minimal.override {
-                extensions = [
-                  "miri"
-                  "rust-src"
-                ];
-              })
+              (
+                (quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages)
+                .nightly."2026-12-01".minimal.override
+                  {
+                    extensions = [
+                      "miri"
+                      "rust-src"
+                    ];
+                  }
+              )
             ];
           };
           devShells.web = pkgs.mkShellNoCC {

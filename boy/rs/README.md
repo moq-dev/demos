@@ -16,6 +16,13 @@ cargo run --bin moq-boy --features openh264 -- --connect http://localhost:4443 -
 
 The `openh264` feature is required: a console's frame can be below hardware encoders' minimum size, so Cargo refuses to build the binary without the software encoder.
 
+On Linux, the Nix package includes OpenH264 and jemalloc heap profiling. Building it also runs the emulator tests against the workspace lockfile.
+
+```bash
+nix build .#moq-boy
+./result/bin/moq-boy --connect http://localhost:4443 --rom path/to/game.gbc
+```
+
 | Flag | Default | |
 | --- | --- | --- |
 | `--connect` | *(required)* | MoQ relay URL |
