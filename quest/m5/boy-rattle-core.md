@@ -18,16 +18,17 @@ Implementation guidance:
   - Monotonic status timestamps: every accepted status publish strictly increases the published millisecond tick (`tick > previous`) and rejects `u64::MAX` overflow cleanly.
   - Bounded latency stages: per-viewer latency breakdown contains at most `STAGES.len() + 2` entries (`encode`, up to 3 stages, `input`) regardless of hostile viewer timestamps.
   - Park cleanliness: parking clears all held buttons, active viewers, votes, and queued input batches while preserving the reset cooldown.
-- **Transitional `mir2rs` integration in `boy/rs`:**
+- **Transitional `mir2rs` integration & Nix wiring (`boy/rs/`, `boy/rs/default.nix`, `.github/workflows/check.yml`):**
   - Replace the hand-written logic in `boy/rs/src/{emulator.rs,input.rs,playback.rs,status.rs,stats.rs}` with calls into `mir2rs`-generated `boy_core`, preserving wire JSON compatibility with `boy/wire.json` and `boy/web`.
+  - Include the generated `boy_core` crate in `boy/rs/default.nix` (`lib.fileset.unions`) and confirm `.github/workflows/check.yml`'s `boy` path filter covers `rattle/boy_core`.
   - Keep all unit tests (`boy/rs/src/emulator/test.rs`, `boy/rs/src/status/test.rs`, `input.rs`, `playback.rs`, `video.rs`) and `just boy-smoke` passing.
 
 Verification when executing:
-- Prove `rattle/boy_core` cleanly (`snek prove --check`), refresh/upload MIR, and run `just ci` + `just boy-smoke`.
+- Prove `rattle/boy_core` cleanly (`snek prove --check`), refresh/upload MIR, run `just ci` + `just boy-smoke`, and build `nix build --no-link .#moq-boy` on Linux.
 
 ## Hosts
 
-- linux - proves `rattle/boy_core` and runs `just ci` + `just boy-smoke`
+- linux - proves `rattle/boy_core`, runs `just ci` + `just boy-smoke`, and builds `.#moq-boy`
 
 ## Required
 
@@ -35,4 +36,4 @@ Verification when executing:
 
 ## Related
 
-- [Rewrite MoQ Boy as a standalone native Rattle binary](/quest/m5/boy-native-rattle-bin.md) - consumes `rattle/boy_core` directly in the standalone native Rattle binary
+- [Rewrite MoQ Boy as a standalone native Rattle binary with C emulator cores](/quest/m5/boy-native-rattle-bin.md) - consumes `rattle/boy_core` directly in the standalone native Rattle binary

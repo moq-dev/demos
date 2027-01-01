@@ -22,16 +22,18 @@ Implementation guidance:
     - Each acquired slot yields a strictly larger timeline `ready` value than every prior use of that slot.
     - No slot can be acquired twice simultaneously, submitted/cancelled with a mismatched/reused/zero lease token, or reused after transitioning to `Failed`.
     - Teardown reports whether any slot remains `InFlight` (enforcing the bounded-wait leak-not-destroy safety invariant from `fleet-gpu-bridge-ipc-cleanup.md`).
-- **Transitional `mir2rs` integration in `shared/gpu-bridge`:**
+- **Transitional `mir2rs` integration, Nix filesets, and verification gates:**
   - Wire `shared/gpu-bridge/src/{protocol.rs,capacity.rs,source.rs,stream.rs}` to call `mir2rs`-generated `gpu_bridge_core`, keeping the Vulkan `moq-video` encoder, Unix socket server, threads, and C ABI shell unchanged until Wave 2's native Rattle staticlib cutover.
+  - Update `fleet/build/default.nix` (`bridge` and `fleet-worker` filesets) so the generated `gpu_bridge_core` crate is available inside both Nix build sandboxes.
+  - Update `shared/gpu-bridge/AGENTS.md` and `justfile` to cover `rattle/gpu_bridge_core`, and flag adding `rattle/gpu_bridge_core/` to root `AGENTS.md`'s `just gpu-bridge-gpu` / `just fleet-bridge-gpu` path trigger (requesting maintainer sign-off in that implementation PR) so edits under `rattle/gpu_bridge_core/` cannot bypass GPU verification gates.
   - Keep `shared/gpu-bridge/src/protocol/fuzz.rs`, `src/ffi/model.rs`, `src/ffi/test.rs`, `tests/godot.rs`, and `tests/gpu.rs` passing.
 
 Verification when executing:
-- Prove `rattle/gpu_bridge_core` cleanly (`snek prove --check`), refresh/upload MIR, and run `just ci`, `just gpu-bridge-miri`, and on a Linux GPU host run `just gpu-bridge-gpu` and `just fleet-bridge-gpu`.
+- Prove `rattle/gpu_bridge_core` cleanly (`snek prove --check`), refresh/upload MIR, run `just ci`, `just gpu-bridge-miri`, `nix build --no-link .#fleet-godot .#fleet-worker`, and on a Linux GPU host run `just gpu-bridge-gpu` and `just fleet-bridge-gpu`.
 
 ## Hosts
 
-- linux - proves `rattle/gpu_bridge_core` and runs Linux GPU verification (`just gpu-bridge-gpu`, `just fleet-bridge-gpu`)
+- linux - proves `rattle/gpu_bridge_core`, builds `.#fleet-godot` + `.#fleet-worker`, and runs Linux GPU verification (`just gpu-bridge-gpu`, `just fleet-bridge-gpu`)
 
 ## Required
 

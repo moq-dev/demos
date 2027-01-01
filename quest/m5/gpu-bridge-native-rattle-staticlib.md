@@ -8,6 +8,7 @@ Replace the remaining Rust OS, threading, Unix-socket, and C-ABI shell in `share
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` Rattle/`snek` rewrite):
 - ✅ Migrate `fleet/build/module/fleet_bridge.cpp` directly to `snek ffi --lang c`'s generated C header (`snek_status` + typed out-parameters, compatible with Godot's `-fno-exceptions` C++17 build) rather than preserving the hand-written `gpu_bridge.h` + TLS `gpu_bridge_error()` + `catch_unwind` shim, since `fleet_bridge.cpp` is the sole internal consumer after `retire-carla.md` (rejected: keeping hand-written `extern "C"` TLS glue; using `snek ffi --lang cpp` which requires C++23 exceptions).
+- ✅ Require [`fleet-worker-native-rattle-bin.md`](/quest/m5/fleet-worker-native-rattle-bin.md) before deleting `shared/gpu-bridge/` so Rust `fleet/worker/Cargo.toml`'s path dependency on `shared/gpu-bridge` is already gone and the Cargo workspace never breaks mid-migration.
 
 Implementation guidance:
 - **Native Rattle `rattle/gpu_bridge` (`rattle/gpu_bridge/`, built via `snek c` / `snek ffi --lang c`):**
@@ -15,7 +16,7 @@ Implementation guidance:
     - `std::fs::File::try_lock` (`flock`) + `FileTypeExt::is_socket` stale-socket check + `std::os::unix::net::UnixListener` + `shutdown(Shutdown::Both)` drop wakeup.
     - `std::thread::spawn` listener and per-stream encoder threads, synchronized with `Mutex` and `Condvar::wait_timeout` (preserving the bounded-teardown leak-not-destroy safety invariant from `fleet-gpu-bridge-ipc-cleanup.md`).
     - `std::os::linux::fcntl_getfd` + `OwnedFd` validation and ownership transfer of incoming Vulkan opaque memory/timeline FDs (clearing caller FD slots to `-1` unconditionally, even on failure).
-  - Link the native Vulkan/NVENC hardware encoder driver (from `moq-dev/moq` / `moq-dev/kodecs` native Rattle or C encoder library, declared with explicit `imports.axioms` and zero Rust Cargo `staticlib` dependency).
+  - Link the native Vulkan/NVENC hardware encoder driver ([`moq-dev/moq#15202`](https://github.com/moq-dev/moq/issues/15202), declared with explicit `imports.axioms` and zero Rust Cargo `staticlib` dependency).
   - Keep conditional MIR proof claims (64-bit Rattle MIR of `rattle/gpu_bridge` + `gpu_bridge_core`, conditional on declared encoder `imports.axioms`) explicitly distinct from tested-only `mir2llvm` lowering, C header bindings, Godot C++ module integration, and Vulkan/NVENC hardware encoding.
 - **Godot module & Nix build cutover (`fleet/build/`):**
   - Update `fleet/build/module/{godot_gpu_bridge_module.h,fleet_bridge.cpp,register_types.cpp}` to include the generated `snek ffi --lang c` header and link `libgpu_bridge.a` built via `snek c` in `fleet/build/default.nix` (removing `rustPlatform.buildRustPackage` for `gpu-bridge` and `remove-references-to` for `rustToolchain` in `fleet-godot`).
@@ -30,12 +31,13 @@ Verification when executing:
 
 ## Waiting
 
-- kixel-ai/snek: [kixel-ai/snek#929](https://github.com/kixel-ai/snek/issues/929) (OS-hosted `[c]` / `snek ffi` staticlib support for `std::thread`, `UnixListener`, `flock`, `fcntl_getfd`, and non-Rust C/system-library linking) and [kixel-ai/snek#930](https://github.com/kixel-ai/snek/issues/930) (`mir2llvm` hosted Linux syscalls for `listen`, `accept4`, `shutdown`, `flock`, `fcntl_getfd`) land and are pinned in `snek.toml`. Check: `gh issue view 929 --repo kixel-ai/snek --json state` and `gh issue view 930 --repo kixel-ai/snek --json state` both report `CLOSED`.
-- moq-dev/moq: native Rattle or non-Rust C encoder interface for `moq-video` Vulkan/NVENC hardware encoding (accepting Vulkan opaque memory/timeline FDs without Rust `moq-video` / `ash`) is published/pinned for downstream consumers. Check: `moq-dev/moq` exposes a non-Rust Rattle/C Vulkan+NVENC encoder package consumable via `snek.toml` `[external]` or C library headers.
+- kixel-ai/snek: [`kixel-ai/snek#929`](https://github.com/kixel-ai/snek/issues/929) (OS-hosted `[c]` / `snek ffi` staticlib support for `std::thread`, `UnixListener`, `flock`, `fcntl_getfd`, and non-Rust C/system-library linking) and [`kixel-ai/snek#930`](https://github.com/kixel-ai/snek/issues/930) (`mir2llvm` hosted Linux syscalls for `listen`, `accept4`, `shutdown`, `flock`, `fcntl_getfd`) land and are pinned in `snek.toml`. Check: `gh issue view 929 --repo kixel-ai/snek --json state` and `gh issue view 930 --repo kixel-ai/snek --json state` both report `CLOSED`.
+- moq-dev/moq: [`moq-dev/moq#15202`](https://github.com/moq-dev/moq/issues/15202) (non-Rust Rattle/C `moq-video` Vulkan/NVENC opaque-FD hardware encoder interface) lands and is consumable without Rust `moq-video` / `ash`. Check: `gh issue view 15202 --repo moq-dev/moq --json state` reports `CLOSED`.
 
 ## Required
 
 - [Rewrite gpu-bridge protocol, capacity, and slot-lifecycle cores in native Rattle](/quest/m5/gpu-bridge-rattle-core.md) - provides the proved `rattle/gpu_bridge_core` protocol, capacity, and slot-lifecycle crates
+- [Rewrite Fleet worker as a standalone native Rattle binary](/quest/m5/fleet-worker-native-rattle-bin.md) - removes `fleet/worker/Cargo.toml`'s path dependency on `shared/gpu-bridge` before deleting `shared/gpu-bridge/`
 
 ## Related
 
