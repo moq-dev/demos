@@ -1,4 +1,4 @@
-/** The network freeze through a real VoiceSession and <moq-voice>. Only the call's relay is in memory. */
+/** Exercise VoiceSession, including the freeze control, on in-memory MoQ broadcasts. */
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { Duration, type Installed } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
@@ -32,6 +32,8 @@ class CallConnection {
 	readonly relay = new Net.Origin.Producer();
 	readonly origin = new Signal(this.relay);
 	readonly allocator = new Signal(undefined);
+	readonly error = new Signal<Error | undefined>(undefined);
+	readonly failure = new Signal<Error | undefined>(undefined);
 	closed = false;
 
 	constructor() {
@@ -43,7 +45,22 @@ class CallConnection {
 		this.relay.close();
 	}
 }
-mock.module("@moq/publish", () => ({ ...Publish, Net: { ...Net, Connection: CallConnection } }));
+// Let the pickup timeout see a ready catalog without opening a real microphone.
+let catalogReady = false;
+class Encoder extends Publish.Audio.Encoder {
+	constructor(...args: ConstructorParameters<typeof Publish.Audio.Encoder>) {
+		super(...args);
+		if (catalogReady)
+			Object.assign(this, {
+				out: { ...this.out, catalog: new Signal({ codec: "opus", sampleRate: 48000, numberOfChannels: 1 }) },
+			});
+	}
+}
+mock.module("@moq/publish", () => ({
+	...Publish,
+	Audio: { ...Publish.Audio, Encoder },
+	Net: { ...Net, Connection: CallConnection },
+}));
 
 const { VoiceSession } = await import("./session");
 const { default: MoqVoice } = await import("./element");
@@ -57,6 +74,7 @@ beforeEach(() => {
 	manual = new Manual();
 	installed = manual.install();
 	CallConnection.last = undefined;
+	catalogReady = false;
 	getUserMedia.mockReset();
 	// The probe passes, then the call's own capture stays pending: no audio graph is needed.
 	getUserMedia.mockImplementation(() => new Promise<never>(() => {}));
@@ -92,13 +110,13 @@ async function until<T>(read: () => T | undefined | null | false): Promise<T> {
 }
 
 /** A lent status connection whose agent is free. */
-function relay() {
+function relay(max_duration_secs = 300) {
 	const { connection, origin } = lend();
 	cleanups.push(() => origin.close());
 	const track = origin.route(Net.Path.from(STATUS)).broadcast.createTrack("status");
 	if (!track) throw new Error("the status track already exists");
 	new Json.Snapshot.Producer({ track }).update(
-		{ active: 0, max: 4, busy: false, budget_exhausted: false, max_duration_secs: 300 },
+		{ active: 0, max: 4, busy: false, budget_exhausted: false, max_duration_secs },
 		START,
 	);
 	return connection;
@@ -114,12 +132,22 @@ async function pickup(session: Session) {
 	if (!catalog || !timeline || !transcript) throw new Error("duplicate reply track");
 	route.announce();
 	await until(() => session.state.peek() === "live");
-	return { call, messages: new Json.Stream.Producer<Record<string, unknown>>({ track: transcript }) };
+	return {
+		call,
+		route,
+		records: new Json.Window.Producer<unknown>({ track: timeline }),
+		messages: new Json.Stream.Producer<unknown>({ track: transcript }),
+	};
+}
+
+function createSession({ connection = relay(), ...props }: Partial<VoiceSessionProps> = {}) {
+	const session = new VoiceSession({ connection, challenge: async () => "passed", ...props });
+	cleanups.push(() => session.close());
+	return session;
 }
 
 async function live(props: Partial<VoiceSessionProps> = {}) {
-	const session = new VoiceSession({ connection: relay(), challenge: async () => "passed", ...props });
-	cleanups.push(() => session.close());
+	const session = createSession(props);
 	await until(() => session.agent.peek());
 	expect(session.freezeAvailable.peek()).toBe(false);
 	expect(session.freeze()).toBe(false);
@@ -306,4 +334,148 @@ test("unmounting mid-freeze ends the call and leaves the old button inert", asyn
 	await manual.advance(Duration.secs(3));
 	expect(freeze).not.toHaveBeenCalled();
 	expect(button.textContent).toBe(text);
+});
+
+for (const announced of [false, true]) {
+	test(`pickup timeout with announced=${announced}`, async () => {
+		catalogReady = announced;
+		const session = createSession();
+		await until(() => session.agent.peek());
+		await session.start();
+		await manual.advance(Duration.millis(19_999));
+		expect(session.state.peek()).toBe("dialing");
+		await manual.advance(Duration.millis(1));
+		expect(session.outcome.peek()).toBe(announced ? "no_pickup" : "unavailable");
+		expect(CallConnection.last?.closed).toBe(true);
+	});
+}
+
+for (const field of ["error", "failure"] as const) {
+	test(`connection.${field} fails the dial immediately`, async () => {
+		const session = createSession();
+		await until(() => session.agent.peek());
+		await session.start();
+		const call = await until(() => CallConnection.last);
+		call[field].set(new Error("relay unavailable"));
+		await until(() => call.closed);
+		expect(session.outcome.peek()).toBe("unavailable");
+		await manual.advance(Duration.secs(20));
+		expect(session.outcome.peek()).toBe("unavailable");
+	});
+}
+
+for (const [status, body, outcome] of [
+	[403, { error: "challenge" }, "challenge"],
+	[429, { error: "rate_limited" }, "rate_limited"],
+	[503, { error: "unconfigured" }, "unavailable"],
+	[502, { error: "unavailable" }, "unavailable"],
+	[200, { project: "other", id: ID, token: "token" }, "unavailable"],
+] as const) {
+	test(`ticket HTTP ${status} cannot start a call with ${JSON.stringify(body)}`, async () => {
+		using _ = spyOn(console, "error").mockImplementation(() => {});
+		spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(body, { status }));
+		const session = createSession();
+		await until(() => session.agent.peek());
+		await session.start();
+		expect(session.state.peek()).toBe("idle");
+		expect(session.outcome.peek()).toBe(outcome);
+		expect(CallConnection.last).toBeUndefined();
+	});
+}
+
+test("a failed status read backs off, doubles the wait, then recovers on the same broadcast", async () => {
+	using latest = spyOn(Json.Snapshot.Consumer.prototype, "latest")
+		.mockRejectedValueOnce(new Error("first"))
+		.mockRejectedValueOnce(new Error("second"));
+	const session = createSession();
+	await until(() => latest.mock.calls.length === 1);
+	await manual.advance(Duration.millis(999));
+	expect(latest).toHaveBeenCalledTimes(1);
+	await manual.advance(Duration.millis(1));
+	expect(latest).toHaveBeenCalledTimes(2);
+	await manual.advance(Duration.millis(1999));
+	expect(latest).toHaveBeenCalledTimes(2);
+	expect(session.agent.peek()).toBeUndefined();
+	await manual.advance(Duration.millis(1));
+	await until(() => session.agent.peek());
+	expect(session.agent.peek()?.busy).toBe(false);
+});
+
+test("a live call rides out a flicker but drops after five seconds without the agent", async () => {
+	const { session, call, route, messages } = await live({ replyOrigin: (_, connection) => connection.origin });
+	call.failure.set(new Error("reconnecting"));
+	route.withdraw();
+	await manual.advance(Duration.millis(4999));
+	expect(session.state.peek()).toBe("live");
+	route.announce();
+	messages.append({ type: "bot-output", data: { text: "back" } }, START);
+	await until(() => session.transcript.peek().length);
+	await manual.advance(Duration.secs(1));
+	expect(session.state.peek()).toBe("live");
+	route.withdraw();
+	await manual.advance(Duration.millis(4999));
+	expect(session.state.peek()).toBe("live");
+	await manual.advance(Duration.millis(1));
+	expect(session.outcome.peek()).toBe("dropped");
+});
+
+for (const [elapsed, outcome] of [
+	[14_999, "dropped"],
+	[15_000, "time_up"],
+] as const) {
+	test(`session-ending at ${elapsed} ms of 30 seconds is ${outcome}`, async () => {
+		const { session, messages } = await live({ connection: relay(30) });
+		await manual.advance(Duration.millis(elapsed));
+		messages.append({ label: "moq-transport", type: "session-ending" }, START);
+		await until(() => session.state.peek() === "idle");
+		expect(session.outcome.peek()).toBe(outcome);
+	});
+}
+
+test("a negative limit keeps the agent online and expires the call at the default limit", async () => {
+	const { session } = await live({ connection: relay(-1) });
+	expect(session.remaining.peek()).toBe(300);
+	await manual.advance(Duration.secs(299));
+	expect(session.remaining.peek()).toBe(1);
+	await manual.advance(Duration.secs(1));
+	expect(session.outcome.peek()).toBe("time_up");
+});
+
+test("malformed records do not suppress later measurements, speech, barge-in or hangup", async () => {
+	const { session, records, messages } = await live();
+	session.freeze();
+	await until(() => session.freezeRemaining.peek());
+	for (const junk of [null, 1, "bad", {}, { seq: 100 }]) {
+		messages.append(junk, START);
+		records.push(junk, START);
+	}
+	records.push({ version: 2, type: "arrival", media_ticks: 10, timescale: 1000, arrival_ns: 30_000_000 }, START);
+	for (const [seq, data] of [
+		{ text: "one" },
+		{ text: "two" },
+		{ text: "three", segment_id: 0 },
+		{ text: "duplicate", segment_id: 0 },
+	].entries()) {
+		messages.append({ type: "bot-output", seq, data }, START);
+	}
+	messages.append({ type: "user-started-speaking" }, START);
+	await until(() => session.freezeRemaining.peek() === undefined);
+	await until(() => session.log.peek()?.mic.length);
+	expect(session.transcript.peek()).toEqual([{ who: "ai", text: "one two three", interim: "" }]);
+	messages.append({ label: "moq-transport", type: "session-ending" }, START);
+	await until(() => session.state.peek() === "idle");
+	expect(session.outcome.peek()).toBe("dropped");
+});
+
+test("a failed timeline warns but a broken control stream ends the call", async () => {
+	using warning = spyOn(console, "warn").mockImplementation(() => {});
+	using timeline = spyOn(Json.Window.Consumer.prototype, "next").mockRejectedValueOnce(new Error("timeline"));
+	using control = spyOn(Json.Stream.Consumer.prototype, "next");
+	const { session, messages } = await live();
+	await until(() => warning.mock.calls.some(([message]) => message === "voice: timeline stream failed"));
+	expect(timeline).toHaveBeenCalled();
+	expect(session.state.peek()).toBe("live");
+	control.mockRejectedValueOnce(new Error("control"));
+	messages.append({ type: "user-started-speaking" }, START);
+	await until(() => session.outcome.peek() === "dropped");
 });
