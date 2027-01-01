@@ -21,7 +21,7 @@ embeds an image.
 
 "Cesium Milk Truck" by [Cesium](https://cesium.com), donated to the Khronos glTF Sample Models, is
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The simulator scales and
-rotates it, and changes nothing else. Its decal carries the Cesium name and logo, which are
+rotates it, replaces the painted surface with numbered fleet colors and adds lights and trim. The original decal carries the Cesium name and logo, which are
 trademarks covered by the
 [Cesium trademark terms](https://github.com/AnalyticalGraphicsInc/cesium/wiki/CesiumTrademark.pdf).
 The copyright licence does not grant trademark rights, so never present the truck as an endorsement.
@@ -31,7 +31,7 @@ above.
 
 ## Generated geometry
 
-The yard is generated from Godot `MeshInstance3D` primitives with PBR materials: asphalt, lane
-markings, loading docks, warehouse cladding, bollards, pallets and area lights. The simulator also
-adds four tires and hubs to the AMR, whose model has no running gear, and spins the quadrotor's
-rotors.
+The yard uses batched Godot primitives. [Paint](paint.gd) generates the surface maps,
+contact shadows, numbers and signs without any external textures or fonts. The simulator
+adds tires and hubs to the AMR, spins the quadrotor rotors and gives each model colored
+bodywork, lights and an ID. The aerial map is a render of the empty procedural yard.

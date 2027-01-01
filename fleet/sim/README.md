@@ -35,7 +35,7 @@ Pass these after `--`:
 | `--bridge-socket` | `$FLEET_BRIDGE_SOCKET`, then `bridge.sock` beside it | GPU bridge socket |
 | `--bridge-backend` | `vulkan` | `vulkan` or `nvenc` |
 | `--encoder-pairs` | 16 | Most SD and HD encoders to open, each |
-| `--capture-dir` | | Save a PNG of each kind of agent and of the yard, then exit |
+| `--capture-dir` | | Write [HD, SD and aerial views](VISUAL_REVIEW.md) offline and exit. Requires cwebp |
 
 A lost worker connection hands every agent back and parks the yard. The
 newest worker wins. A second simulator refuses a socket that still answers.
