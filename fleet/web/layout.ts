@@ -321,6 +321,8 @@ try {
 					await page.locator(".jump").click();
 					await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
 					const pill = page.locator(".network-pill");
+					// The stage's own button reset must stay in a layer below the shared pill's styles.
+					assert.equal(await pill.evaluate((element) => getComputedStyle(element).fontSize), "12px", what);
 					await pill.click();
 					const panel = page.locator(".network-panel");
 					await panel.filter({ hasText: "HD encoders" }).waitFor();

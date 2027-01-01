@@ -23,7 +23,6 @@ export interface MediaStats {
 	jitter?: Duration;
 	delay?: Duration;
 	controlMs?: number;
-	publisher?: { rtt: Duration; hops?: number };
 	extra?: Record<string, string | undefined>;
 }
 
@@ -37,6 +36,8 @@ export interface NetworkStatsProps {
 const dash = "—";
 const bitrate = (bps?: number) => (bps === undefined ? dash : formatBitrate(bps));
 const millis = (ms?: number) => (ms === undefined ? dash : formatMillis(ms));
+// Opening or closing the panel redraws between samples. Too little arrives in less time than this to give a rate.
+const MIN_SAMPLE_MS = 200;
 const transport = { webtransport: "WebTransport / QUIC", websocket: "WebSocket / QMux" };
 
 // Copy cumulative counters. Decoders can mutate them in place or reset on a switch.
@@ -49,20 +50,56 @@ function rates(previous: ReturnType<typeof counters>, current: ReturnType<typeof
 	const rate = (key: Exclude<keyof typeof current, "at">) => {
 		const a = previous[key];
 		const b = current[key];
-		return seconds > 0 && a !== undefined && b !== undefined && b >= a ? (b - a) / seconds : undefined;
+		return a !== undefined && b !== undefined && b >= a ? (b - a) / seconds : undefined;
 	};
-	const audio = rate("audio");
-	const video = rate("video");
-	const sent = rate("sentAudioBytes");
-	const total =
-		audio === undefined && video === undefined && sent === undefined
-			? undefined
-			: 8 * ((audio ?? 0) + (video ?? 0) + (sent ?? 0));
+	const bits = (key: "audio" | "video" | "sentAudioBytes") => {
+		const bytes = rate(key);
+		return bytes === undefined ? undefined : bytes * 8;
+	};
+	// A stream that started, ended or reset since the last sample has no rate, so the sum has none either.
+	const streams = (["audio", "video", "sentAudioBytes"] as const).filter(
+		(key) => previous[key] !== undefined || current[key] !== undefined,
+	);
+	const total = streams.map(bits).reduce((a, b) => (a === undefined || b === undefined ? undefined : a + b), 0);
 	return {
-		total,
+		total: streams.length ? total : undefined,
 		fps: rate("frames"),
-		audio: audio === undefined ? undefined : audio * 8,
-		sent: sent === undefined ? undefined : sent * 8,
+		audio: bits("audio"),
+		sent: bits("sentAudioBytes"),
+	};
+}
+
+/** Empty until two samples are far enough apart to compare. */
+type Rates = Partial<ReturnType<typeof rates>>;
+
+/** Show `values` in `list`. Existing rows keep their nodes, so a reader can select their text. */
+function table(list: HTMLElement) {
+	const rows = new Map<string, { dt: HTMLElement; dd: HTMLElement; text: Text }>();
+	return (values: Record<string, string | undefined>) => {
+		for (const [key, { dt, dd }] of rows) {
+			if (values[key] !== undefined) continue;
+			dt.remove();
+			dd.remove();
+			rows.delete(key);
+		}
+		let next = list.firstChild;
+		for (const [key, value] of Object.entries(values)) {
+			if (value === undefined) continue;
+			const row = rows.get(key);
+			if (row) {
+				// Writing even the same text would collapse a selection.
+				if (row.text.data !== value) row.text.data = value;
+				next = row.dd.nextSibling;
+				continue;
+			}
+			const text = document.createTextNode(value);
+			const dt = create("dt", {}, key);
+			const dd = create("dd");
+			dd.append(text);
+			list.insertBefore(dt, next);
+			list.insertBefore(dd, next);
+			rows.set(key, { dt, dd, text });
+		}
 	};
 }
 
@@ -123,17 +160,13 @@ export class NetworkStatsHud {
 			// The relay only sends PROBE while someone subscribes.
 			effect.cleanup(link.probe.subscribe(() => {}));
 			let previous: ReturnType<typeof counters> | undefined;
+			let speed: Rates = {};
 			effect.run((poll) => {
 				const open = poll.get(this.#open);
 				this.#button.setAttribute("aria-expanded", String(open));
-				const panel = open ? this.#panel(poll, link, props.audioOnly) : undefined;
-				const tick = () => {
-					const media = props.media();
-					const current = counters(media);
-					const speed = rates(previous ?? current, current);
-					previous = current;
-					const probe = link.probe.peek();
-					const hop = probe?.rtt?.asMillis() || panel?.stats()?.rtt?.asMillis() || undefined;
+				let media: MediaStats = {};
+				const draw = () => {
+					const hop = (link.probe.peek()?.rtt ?? panel?.stats()?.rtt)?.asMillis();
 					const kind = link.transport.peek();
 					const badge = kind === "webtransport" ? "QUIC" : kind === "websocket" ? "QMux" : dash;
 					const rtt = media.controlMs ?? hop;
@@ -141,6 +174,19 @@ export class NetworkStatsHud {
 					this.#label.replaceChildren(`${source} ${millis(rtt)} · ${bitrate(speed.total)} · `, create("b", {}, badge));
 					this.#button.title = `Network stats · ${this.#label.textContent}`;
 					panel?.draw(media, speed, hop);
+					return rtt;
+				};
+				const panel = open ? this.#panel(poll, link, draw, props.audioOnly) : undefined;
+				const tick = () => {
+					media = props.media();
+					const current = counters(media);
+					if (!previous) previous = current;
+					else if (current.at.since(previous.at).asMillis() >= MIN_SAMPLE_MS) {
+						speed = rates(previous, current);
+						previous = current;
+					}
+					const rtt = draw();
+					panel?.sample(media, speed, rtt);
 				};
 				tick();
 				poll.interval(tick, Duration.millis(open ? 250 : 1000));
@@ -148,7 +194,8 @@ export class NetworkStatsHud {
 		});
 	}
 
-	#panel(effect: Effect, link: BorrowedConnection, audioOnly = false) {
+	/** `redraw` runs when transport counters arrive, which is after the tick that asked for them. */
+	#panel(effect: Effect, link: BorrowedConnection, redraw: () => void, audioOnly = false) {
 		const rtt = graph(effect, "RTT", { color: "var(--_accent)", format: formatMillis });
 		const traffic = graph(effect, "Bitrate", { color: "var(--_marker)", format: formatBitrate });
 		const playback = graph(effect, audioOnly ? "Audio jitter" : "Frame rate", {
@@ -156,6 +203,7 @@ export class NetworkStatsHud {
 			format: audioOnly ? formatMillis : formatFps,
 		});
 		const rows = create("dl");
+		const show = table(rows);
 		const panel = create(
 			"section",
 			{ className: "network-panel", tabIndex: 0, attributes: { "aria-label": "Network stats" } },
@@ -177,36 +225,38 @@ export class NetworkStatsHud {
 		effect.cleanup(link.sample.subscribe(() => {}));
 		let stats: Moq.Connection.Stats | undefined;
 		let pending = false;
+		const counted = () => link.sample.peek() ?? stats;
 		const read = async () => {
-			if (pending) return;
+			if (pending || link.sample.peek()) return;
 			pending = true;
 			try {
-				stats = link.sample.peek() ?? (await link.stats());
+				stats = await link.stats();
 			} catch {
 				stats = undefined;
 			} finally {
 				pending = false;
 			}
+			if (!effect.abort.aborted) redraw();
 		};
 
-		const draw = (media: MediaStats, speed: ReturnType<typeof rates>, hop?: number) => {
+		/** Extend the graphs, once per tick. */
+		const sample = (media: MediaStats, speed: Rates, roundTrip?: number) => {
 			void read();
-			rtt.push(media.controlMs ?? hop);
+			rtt.push(roundTrip);
 			traffic.push(speed.total);
 			playback.push(audioOnly ? media.jitter?.asMillis() : speed.fps);
+		};
+
+		const draw = (media: MediaStats, speed: Rates, hop?: number) => {
+			const stats = counted();
 			const kind = link.transport.peek();
 			// QMux introduced liveness and datagrams together. Peers may decline datagrams.
 			const capable = kind === "webtransport" || link.liveness.peek() !== undefined;
-			const { video, audio, publisher } = media;
+			const { video, audio } = media;
 			const stalls = (d: Decoder) => `${d.stalls} · ${formatMillis(d.stalled.asMillis())}`;
-			const values: Record<string, string | undefined> = {
+			show({
 				"Control RTT": media.controlMs === undefined ? undefined : millis(media.controlMs),
 				"Relay hop RTT": millis(hop),
-				"Publisher path":
-					publisher &&
-					[formatMillis(publisher.rtt.asMillis()), publisher.hops === undefined ? "" : `${publisher.hops} hops`]
-						.filter(Boolean)
-						.join(" · "),
 				Transport: kind && transport[kind],
 				Datagrams: kind && (capable ? "Capable" : "Unsupported"),
 				"Downlink est.": bitrate(link.probe.peek()?.estimatedRecvRate),
@@ -226,13 +276,8 @@ export class NetworkStatsHud {
 				"Audio stalls": audio && stalls(audio),
 				Underruns: audio?.underruns.toString(),
 				...media.extra,
-			};
-			rows.replaceChildren(
-				...Object.entries(values).flatMap(([key, value]) =>
-					value === undefined ? [] : [create("dt", {}, key), create("dd", {}, value)],
-				),
-			);
+			});
 		};
-		return { draw, stats: () => link.sample.peek() ?? stats };
+		return { draw, sample, stats: counted };
 	}
 }

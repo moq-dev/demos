@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, onTestFinished, test } from "bun:test";
+import { afterEach, beforeEach, expect, onTestFinished, spyOn, test } from "bun:test";
 import { Duration, type Installed, wall, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
@@ -196,7 +196,6 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	await clock.advance(Duration.millis(20));
 	await publish(agent("car-1", lease));
 	expect(find(".agent").className).toContain("agent--piloted");
-	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
 	const pill = find(".network-pill");
 	scroll(pill, true);
 	await settle();
@@ -206,11 +205,11 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 	expect(find(".network-panel").textContent).toContain("Control RTT20 ms");
 	// Status repeats the echo until a newer command reaches it.
 	await publish(agent("car-1", lease));
-	expect(find(".fleet-hud").textContent).toContain("control RTT 20 ms");
+	await clock.advance(Duration.millis(250));
+	expect(pill.textContent).toContain("Control 20 ms");
 
 	find(".fleet-actions button:last-child").click();
 	await settle();
-	expect(find(".fleet-hud").textContent).toContain("control RTT —");
 	// Release is also an outside click, so the next reading is at the collapsed cadence.
 	expect(pill.getAttribute("aria-expanded")).toBe("false");
 	await clock.advance(Duration.secs(1));
@@ -224,7 +223,6 @@ test("a viewer claims a free agent and drives it until another pilot takes it", 
 
 	await publish(agent("car-1", { driver_id: "rival" }));
 	expect(live.size).toBe(0);
-	expect(find(".fleet-hud").textContent).toContain("control RTT —");
 	expect(find(".fleet-hud").textContent).toContain("Spectating");
 	press("keydown", "KeyW");
 	await settle();
@@ -473,6 +471,19 @@ test("video latency is how far the painted frame trails the newest received one"
 	// It grows while nothing arrives.
 	await clock.advance(Duration.millis(10));
 	expect(controller.videoLatency()).toBe(50);
+});
+
+test("the stage shows video latency while the network pill is off screen", async () => {
+	const videoLatency = spyOn(FleetController.prototype, "videoLatency").mockReturnValue(40);
+	onTestFinished(() => videoLatency.mockRestore());
+	const { publish, find } = await fleet();
+	await publish(agent("car-1"));
+	scroll(find(".network-pill"), false);
+	await clock.advance(Duration.secs(1));
+	expect(find(".latency").textContent).toBe("video latency 40 ms");
+	videoLatency.mockReturnValue(55);
+	await clock.advance(Duration.secs(1));
+	expect(find(".latency").textContent).toBe("video latency 55 ms");
 });
 
 test("video waits for status, keeps demand during failure and drops the HD hold on switch or teardown", async () => {
