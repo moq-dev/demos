@@ -64,6 +64,8 @@ export default class MoqFleet extends EmbedElement<typeof attributes> {
 				if (!compact) board.append(map.roster);
 				effect.cleanup(() => {
 					if (restored && controller.status.peek()) {
+						// Clear any transient hover preview so cleanup captures the focused agent's own layers.
+						if (controller.hovered.peek() !== undefined) controller.setHovered(undefined);
 						const focused = controller.focused.peek();
 						const target = controller.displayed.peek();
 						const layer = controller.lidar.peek() ? "lidar" : controller.projection.peek() ? "projection" : "rgb";

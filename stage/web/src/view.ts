@@ -7,8 +7,7 @@ import { mountTeleop, option } from "./teleop-view.ts";
 import template from "./view.html?raw";
 
 export interface StageSelection {
-	camera?: string;
-	freeCam: boolean;
+	camera?: CameraController;
 	robot?: string;
 }
 
@@ -49,8 +48,10 @@ export function mount(
 			free.title = free.disabled ? "Free camera locked by producer" : "Drag to orbit, right drag to pan, WASD to fly";
 			if (!restored && selection) {
 				restored = true;
-				if (selection.camera && cameras.some((c) => c.id === selection.camera)) camera.selectCamera(selection.camera);
-				if (selection.freeCam && cameraPolicy.allowFreeCam) camera.setFreeCam(true);
+				if (selection.camera) {
+					camera.adoptInteraction(selection.camera);
+					camera.onChange?.();
+				}
 				if (selection.robot && stage.teleop.robots.has(selection.robot)) stage.teleop.select(selection.robot);
 			}
 		}
@@ -82,10 +83,9 @@ export function mount(
 		close(): StageSelection | undefined {
 			let saved = selection;
 			if (restored && stage.camera) {
-				const camera = stage.camera.followingDirector ? undefined : stage.camera.activeCamera;
-				const freeCam = stage.camera.freeCam;
+				const camera = stage.camera;
 				const robot = stage.teleop.robot?.agentId;
-				saved = camera !== undefined || freeCam || robot !== undefined ? { camera, freeCam, robot } : undefined;
+				saved = !camera.followingDirector || robot !== undefined ? { camera, robot } : undefined;
 			}
 			effects.close();
 			teleop.close();

@@ -102,11 +102,11 @@ test("a full stage parks all subscriptions in a hidden tab, including when the t
 		hideTab(false);
 		await check(true);
 		await clock.advance(Duration.millis(250));
-		const manualCam = scene.cameras[1]?.id ?? scene.cameras[0].id;
-		el.stage?.camera?.selectCamera(manualCam);
+		// Free cam enabled from director-follow keeps its moved pose and returns to Follow director when exited.
 		el.stage?.camera?.setFreeCam(true);
+		el.stage?.camera?.moveFreeCam([1, 2, 0]);
+		const movedPos = [...(el.stage?.camera?.view.pos ?? [])];
 		el.stage?.teleop.select("arm-1");
-		expect(el.stage?.camera?.activeCamera).toBe(manualCam);
 		expect(el.stage?.camera?.freeCam).toBe(true);
 		expect(el.stage?.teleop.robot?.agentId).toBe("arm-1");
 
@@ -120,10 +120,12 @@ test("a full stage parks all subscriptions in a hidden tab, including when the t
 		hideTab(false);
 		await check(true);
 		await clock.advance(Duration.millis(250));
-		expect(el.stage?.camera?.activeCamera).toBe(manualCam);
 		expect(el.stage?.camera?.freeCam).toBe(true);
+		expect([...(el.stage?.camera?.view.pos ?? [])]).toEqual(movedPos);
 		expect(el.stage?.teleop.robot?.agentId).toBe("arm-1");
 		expect(el.stage?.teleop.holding).toBe(false);
+		el.stage?.camera?.setFreeCam(false);
+		expect(el.stage?.camera?.followingDirector).toBe(true);
 	} finally {
 		el.remove();
 		manifests.close();

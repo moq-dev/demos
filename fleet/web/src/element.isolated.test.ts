@@ -1241,6 +1241,11 @@ test("RGB, projected scans and radar subscribe independently and park on hide, s
 	await toggle("projection");
 	expect(wanted()).toEqual([true, false, true]);
 	await toggle("projection");
+	// A transient hover preview at tab hide must not overwrite the focused car's layers.
+	find('[data-agent="robot-04"]').dispatchEvent(
+		new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }),
+	);
+	await settle();
 	hideTab(true);
 	await settle();
 	expect(wanted()).toEqual([false, false, false]);
