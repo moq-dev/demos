@@ -11,6 +11,17 @@ use super::{Button, Core, Held};
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 144;
 
+/// 59.7275 Hz: a 4,194,304 Hz CPU at 70,224 cycles per frame (`16,742,706.3 ns`).
+const FRAME_DURATION: Duration = Duration::from_nanos(16_742_706);
+
+/// Boytacean's true APU output rate, rounded to the nearest integer Hz.
+///
+/// Boytacean's APU emits one stereo sample every `floor(4,194,304 / 44,100) = 95`
+/// CPU cycles (`4,194,304 / 95 = 44,150.568 Hz`), not nominal `44,100 Hz`
+/// (`+1,147 ppm`). `moq_audio::encode::Input` takes an integer `u32`, leaving
+/// `-9.8 ppm` (`-35 ms/hour`) of residual drift.
+const AUDIO_SAMPLE_RATE: u32 = 44_151;
+
 /// Gain from raw APU levels to 16-bit PCM.
 ///
 /// The APU emits the sum of four 4-bit channels (at most 60), not full-scale audio.
@@ -72,13 +83,12 @@ impl Core for GameBoyCore {
 		HEIGHT
 	}
 
-	/// 59.727 Hz: a 4194304 Hz CPU at 70224 cycles per frame.
 	fn frame_duration(&self) -> Duration {
-		Duration::from_micros(16_742)
+		FRAME_DURATION
 	}
 
 	fn audio_sample_rate(&self) -> u32 {
-		44_100
+		AUDIO_SAMPLE_RATE
 	}
 
 	fn controllers(&self) -> u8 {
@@ -137,8 +147,8 @@ mod tests {
 		// An empty ROM, as in GameBoy::load_rom_empty.
 		let mut core = GameBoyCore::new(vec![0; 32 * 1024]).unwrap();
 		assert_eq!((core.width(), core.height(), core.controllers()), (160, 144, 1));
-		assert_eq!(core.frame_duration(), Duration::from_micros(16_742));
-		assert_eq!(core.audio_sample_rate(), 44_100);
+		assert_eq!(core.frame_duration(), Duration::from_nanos(16_742_706));
+		assert_eq!(core.audio_sample_rate(), 44_151);
 		core.tick().unwrap();
 		assert_eq!(core.framebuffer().len(), 160 * 144 * 4);
 	}
