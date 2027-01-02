@@ -26,12 +26,14 @@ void main() {
 		discard;
 	}
 
-	// Fill the entire area with black (no transparency gaps)
-	vec3 color = vec3(0.0);
-	float alpha = 1.0;
+	// Discard the interior covered by the opaque video/avatar, leaving a 2px overlap under its AA edge.
+	vec2 innerHalf = max(u_size * 0.5 - u_radius, vec2(0.0));
+	if (roundedBoxSDF(center, innerHalf, u_radius) < -2.0) {
+		discard;
+	}
 
 	// Antialiasing only on the outer edge
 	float aa = 1.0 - smoothstep(-1.0, 0.0, outerDist);
 
-	fragColor = vec4(color, alpha * aa * u_opacity);
+	fragColor = vec4(0.0, 0.0, 0.0, aa * u_opacity);
 }

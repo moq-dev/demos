@@ -7,7 +7,7 @@ import * as Moq from "@moq/net";
 import { Metadata } from "@moq/room";
 import { Signal } from "@moq/signals";
 import Settings from "../settings";
-import { Canvas } from "./canvas";
+import { Canvas, FADE } from "./canvas";
 import { Bounds, Vector } from "./geometry";
 import { GLContext } from "./gl/context";
 import { Room } from "./index";
@@ -25,7 +25,7 @@ let room: Room;
 let participant: Local;
 let canvas: Canvas;
 const settle = () => clock.advance(Clock.Duration.ZERO);
-const fade = Clock.Duration.secs(1);
+const fade = Clock.Duration.millis(FADE);
 
 beforeEach(async () => {
 	clock = new Manual();
@@ -738,5 +738,121 @@ test("all live layers write depth before departures blend, and even a failed dra
 	} finally {
 		canvas.context.set(undefined);
 		context?.close();
+	}
+});
+
+test("silent tiles skip AudioRenderer draws, programs bind once per layer, and u_projection uploads only on resize", async () => {
+	await peer("alice/camera");
+	await peer("bob/camera");
+	let draws = 0;
+	let programBinds = 0;
+	let projectionUploads = 0;
+	const gl = new Proxy(
+		{
+			getUniformLocation: (_: unknown, name: string) => name,
+			getAttribLocation: () => 0,
+			useProgram: () => {
+				programBinds++;
+			},
+			uniformMatrix4fv: (loc: unknown) => {
+				if (loc === "u_projection") projectionUploads++;
+			},
+			drawElements: () => {
+				draws++;
+			},
+		},
+		{ get: (target, key) => Reflect.get(target, key) ?? (() => ({})) },
+	) as unknown as WebGL2RenderingContext;
+	canvas.element.getContext = (() => gl) as unknown as typeof canvas.element.getContext;
+	const context = GLContext.create(canvas.element, canvas.viewport);
+	canvas.context.set(context);
+	await settle();
+	try {
+		const frame = () => canvas.scene.peek()?.(1000);
+		// 3 tiles (self + alice + bob), all silent: only border + broadcast layers (2 * 3 = 6 draws, 2 useProgram).
+		programBinds = draws = projectionUploads = 0;
+		frame();
+		expect(draws).toBe(6);
+		expect(programBinds).toBe(2);
+		expect(projectionUploads).toBe(2);
+
+		// Steady-state frame: 0 u_projection uploads; still 2 useProgram across 3 tiles.
+		programBinds = draws = projectionUploads = 0;
+		frame();
+		expect(draws).toBe(6);
+		expect(programBinds).toBe(2);
+		expect(projectionUploads).toBe(0);
+
+		// Resize increments camera version, re-uploading u_projection once per active shader.
+		canvas.camera.updateOrtho(Vector.create(800, 600));
+		programBinds = draws = projectionUploads = 0;
+		frame();
+		expect(projectionUploads).toBe(2);
+	} finally {
+		canvas.context.set(undefined);
+		context?.close();
+	}
+});
+
+test("decoupled audio polling updates active speaker and mic meter while rAF is parked and stays idle on silence", async () => {
+	class FakeContext {
+		sample = 128;
+	}
+	class FakeNode {
+		readonly context: FakeContext;
+		constructor(context: FakeContext) {
+			this.context = context;
+		}
+		connect() {}
+		disconnect() {}
+		getByteTimeDomainData(data: Uint8Array) {
+			data.fill(this.context.sample);
+		}
+	}
+	const prevAnalyser = globalThis.AnalyserNode;
+	Object.assign(globalThis, { AnalyserNode: FakeNode });
+
+	const alice = await peer("alice/camera");
+	const bob = await peer("bob/camera");
+	const initialLayout = Settings.layout.peek();
+	try {
+		Settings.layout.set("speaker");
+		canvas.visible.set(true);
+		await settle();
+
+		const focus = () => room.space.ordered.peek().find((tile) => tile.slot.peek()?.strip === false);
+		expect(focus()).toBe(alice.tile);
+
+		// Attach a silent AnalyserNode to bob: polling runs without waking the canvas.
+		const bobCtx = new FakeContext();
+		const bobRoot = bob.source.player.audio.out.root as Signal<AudioNode | undefined>;
+		bobRoot.set(new FakeNode(bobCtx) as unknown as AudioNode);
+		await settle();
+		using invalidate = spyOn(canvas, "invalidate");
+		await clock.advance(Clock.Duration.millis(200));
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(focus()).toBe(alice.tile);
+
+		// Sustained speech from bob wakes the canvas and promotes bob to stage focus without any rAF tick.
+		bobCtx.sample = 255;
+		await clock.advance(Clock.Duration.millis(450));
+		expect(invalidate).toHaveBeenCalled();
+		expect(focus()).toBe(bob.tile);
+
+		// Silence decays the ring back to 0 and stops waking the canvas.
+		bobCtx.sample = 128;
+		await clock.advance(Clock.Duration.secs(1));
+		expect(bob.tile.audio.volume).toBeLessThan(0.001);
+		invalidate.mockClear();
+		await clock.advance(Clock.Duration.millis(300));
+		expect(invalidate).not.toHaveBeenCalled();
+
+		// Detaching the analyser cleanly stops the timer.
+		bobRoot.set(undefined);
+		await settle();
+		expect(bob.tile.audio.active.peek()).toBe(false);
+	} finally {
+		Settings.layout.set(initialLayout);
+		globalThis.AnalyserNode = prevAnalyser;
 	}
 });

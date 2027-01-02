@@ -39,5 +39,6 @@ void main() {
 	vec4 avatarColor = u_avatarActive && u_frameOpacity < 1.0 ? texture(u_avatarTexture, v_pos) : vec4(0.0, 0.0, 0.0, 1.0);
 	vec4 baseColor = mix(avatarColor, frameColor, u_frameOpacity);
 
-	fragColor = vec4(baseColor.rgb, baseColor.a * alpha * u_opacity);
+	// Composite transparent avatar pixels over a solid black tile interior so border.frag can stay hollow.
+	fragColor = vec4(baseColor.rgb * baseColor.a, alpha * u_opacity);
 }

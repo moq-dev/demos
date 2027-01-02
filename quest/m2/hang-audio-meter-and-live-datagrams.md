@@ -16,7 +16,7 @@ Physical budget & baseline:
 - **Cold timer/memory hygiene (`components/stream.tsx:23, 39-53, 321`, `controls/capture.tsx:35`, `room/index.ts:125` / `locator.ts:20`):** Replace raw `setTimeout`s with `Clock.sleep`/`Effect.timer`, evict expired entries from `stream.tsx`'s `minting` map, and consolidate `Locator`'s split 7s/8s close+fade constants. Keep `hang/app/src/relay.ts:9-11`'s `SLEEP_CHECK` untouched so silent host sleep without `online` events still renews tokens (`relay.test.ts:74`).
 
 Implementation guidance:
-- Move `tile.audio.tick()` out of `Broadcast.step()` into `#frame()` (or the decoupled audio-sampling timer from [`hang-webgl-upload-and-compositor-starvation.md`](/quest/m2/hang-webgl-upload-and-compositor-starvation.md)); short-circuit `!this.#analyser` (`if (this.volume < 0.001) { this.volume = 0; return; } this.volume *= 0.7; return;`).
+- Move `tile.audio.tick()` out of `Broadcast.step()` into `#frame()` (or the decoupled audio-sampling timer from `hang-webgl-upload-and-compositor-starvation.md`); short-circuit `!this.#analyser` (`if (this.volume < 0.001) { this.volume = 0; return; } this.volume *= 0.7; return;`).
 - Quantize `audio.level` updates (e.g. 1% steps) and render `<Meter>` in `capture.tsx:488-499` with `transform: scaleY(level)` + `transform-origin: bottom` instead of `style.top`.
 - Replace `capture.tsx:127-146`'s 1 s `suspended()` timer with `AudioContext.state` + `statechange`, and park `Prejoin`'s meter animation when silent.
 - In `metadata.ts` (staying clear of `Json.Window.Decoder` and `origin.request` shims deleted by `drop-room-watch-shims.md`): keep one persistent `250 ms` heartbeat interval checking `lastSent` instead of destroying/recreating the interval per send, replace receiver `heard` signal + `1000 ms` timer teardown with a single deadline timestamp checked on expiry, and replace `LiveSchema.safeParse` on the hot path with a direct validator matching the exact schema.
@@ -29,5 +29,4 @@ Verification when executing:
 ## Related
 
 - [Drop Hang @moq/room, @moq/watch, and @moq/net workaround shims](/quest/m2/hang/drop-room-watch-shims.md) - touches other sections of `hang/app/src/room/metadata.ts`
-- [Coalesce Hang WebGL2 uploads, park idle rAF, and fix compositor starvation](/quest/m2/hang-webgl-upload-and-compositor-starvation.md) - sibling Hang render/compositor quest
 - [moq-dev/demos#207](https://github.com/moq-dev/demos/issues/207) - `<Meter>` mutates layout-triggering `style.top` inside the `"Toggle microphone"` button while the mic is active (note: at `smoke.ts:162` the mic is still off, so the primary `#207` suspects are WebGL2/compositor starvation and DOM reflows)

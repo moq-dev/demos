@@ -7,10 +7,13 @@ import tileVertSource from "./tile.vert";
 /** Shared vertex program, meshes, and placement/wobble uniforms for every tile renderer. */
 export class TileShader {
 	readonly program: Shader;
+	#context: GLContext;
 	#meshes: Meshes;
+	#projectionVersion = -1;
 	#u_projection: WebGLUniformLocation;
 	#u_bounds: WebGLUniformLocation;
 	#u_depth: WebGLUniformLocation;
+	#u_inset: WebGLUniformLocation;
 	#u_radius: WebGLUniformLocation;
 	#u_size: WebGLUniformLocation;
 	#u_opacity: WebGLUniformLocation;
@@ -20,11 +23,13 @@ export class TileShader {
 	#u_zoomCenter: WebGLUniformLocation;
 
 	constructor(context: GLContext, fragmentSource: string) {
+		this.#context = context;
 		this.program = new Shader(context.gl, tileVertSource, fragmentSource);
 		try {
 			this.#u_projection = this.program.uniform("u_projection");
 			this.#u_bounds = this.program.uniform("u_bounds");
 			this.#u_depth = this.program.uniform("u_depth");
+			this.#u_inset = this.program.uniform("u_inset");
 			this.#u_radius = this.program.uniform("u_radius");
 			this.#u_size = this.program.uniform("u_size");
 			this.#u_opacity = this.program.uniform("u_opacity");
@@ -39,12 +44,12 @@ export class TileShader {
 		}
 	}
 
-	/** Activate the program and upload the shared tile placement, opacity, and wobble uniforms. */
+	/** Activate the program if needed and upload the shared tile placement, opacity, and wobble uniforms. */
 	begin(
 		broadcast: Broadcast,
 		camera: Camera,
 		maxZ: number,
-		props: { expand?: number; depthOffset?: number; opacity?: number } = {},
+		props: { expand?: number; depthOffset?: number; opacity?: number; ringInset?: number } = {},
 	) {
 		const bounds = broadcast.bounds.peek();
 		const expand = props.expand ?? 0;
@@ -52,10 +57,18 @@ export class TileShader {
 		const height = bounds.size.y + expand * 2;
 
 		const gl = this.program.gl;
-		this.program.use();
-		gl.uniformMatrix4fv(this.#u_projection, false, camera.projection);
+		this.#context.useProgram(this.program.program);
+		if (this.#projectionVersion !== camera.version) {
+			gl.uniformMatrix4fv(this.#u_projection, false, camera.projection);
+			this.#projectionVersion = camera.version;
+		}
 		gl.uniform4f(this.#u_bounds, bounds.position.x - expand, bounds.position.y - expand, width, height);
 		gl.uniform1f(this.#u_depth, camera.zToDepth(broadcast.z.peek(), maxZ) + (props.depthOffset ?? 0));
+		if (props.ringInset !== undefined && !broadcast.deform.active) {
+			const insetX = width > 0 ? Math.min(props.ringInset / width, 0.5) : 0.5;
+			const insetY = height > 0 ? Math.min(props.ringInset / height, 0.5) : 0.5;
+			gl.uniform2f(this.#u_inset, insetX, insetY);
+		}
 		gl.uniform1f(this.#u_radius, broadcast.border);
 		gl.uniform2f(this.#u_size, width, height);
 		gl.uniform1f(this.#u_opacity, props.opacity ?? broadcast.opacity);
@@ -72,6 +85,11 @@ export class TileShader {
 	/** Draw the tile using the subdivided grid while wobbling and the plain quad otherwise. */
 	draw(broadcast: Broadcast) {
 		this.#meshes.draw(broadcast.deform.active);
+	}
+
+	/** Draw the tile using the subdivided grid while wobbling and the hollow ring otherwise. */
+	drawRing(broadcast: Broadcast) {
+		this.#meshes.drawRing(broadcast.deform.active);
 	}
 
 	close() {
