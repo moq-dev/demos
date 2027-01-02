@@ -84,6 +84,71 @@ test("a lost context reports the outage until one is restored, even after a rest
 	expect(canvas.context.peek()).toBeDefined();
 });
 
+test("canvas rect is cached across relative/page reads and DPR changes reuse last observed size", async () => {
+	const previous = Settings.render.scale.peek();
+	const observer = globalThis.ResizeObserver;
+	let disconnects = 0;
+	let observes = 0;
+	const callbacks = new Map<Element, ResizeObserverCallback>();
+	globalThis.ResizeObserver = class {
+		readonly callback: ResizeObserverCallback;
+		constructor(callback: ResizeObserverCallback) {
+			this.callback = callback;
+		}
+		observe(el: Element) {
+			observes++;
+			callbacks.set(el, this.callback);
+		}
+		unobserve() {}
+		disconnect() {
+			disconnects++;
+		}
+	};
+
+	const element = document.createElement("canvas");
+	element.getContext = (() => gl) as unknown as typeof element.getContext;
+	let rect = new DOMRect(10, 20, 400, 200);
+	let reads = 0;
+	element.getBoundingClientRect = () => {
+		reads++;
+		return rect;
+	};
+	Settings.render.scale.set(1);
+	canvas = new Canvas(element);
+	try {
+		const entry = { contentBoxSize: [{ inlineSize: 400, blockSize: 200 }] } as unknown as ResizeObserverEntry;
+		callbacks.get(element)?.([entry], {} as ResizeObserver);
+		await yieldNow();
+		const readsAfterResize = reads;
+
+		const bounds = new Bounds(new Vector(20, 10), new Vector(80, 40));
+		for (let i = 0; i < 50; i++) {
+			expect(canvas.relative(210, 120)).toEqual(new Vector(200, 100));
+			expect(canvas.page(bounds)).toEqual(new DOMRect(30, 30, 80, 40));
+		}
+		expect(reads).toBe(readsAfterResize);
+
+		// Scrolling refreshes the cached rect without needing a ResizeObserver tick.
+		rect = new DOMRect(10, -30, 400, 200);
+		window.dispatchEvent(new Event("scroll"));
+		expect(canvas.page(bounds).top).toBe(-20);
+		expect(reads).toBe(readsAfterResize + 1);
+
+		// Changing DPR resizes from stored (inlineSize, blockSize) without disconnecting ResizeObserver.
+		const observesBefore = observes;
+		const disconnectsBefore = disconnects;
+		Settings.render.scale.set(2);
+		await yieldNow();
+		expect(element.width).toBe(800);
+		expect(element.height).toBe(400);
+		expect(observes).toBe(observesBefore);
+		expect(disconnects).toBe(disconnectsBefore);
+	} finally {
+		globalThis.ResizeObserver = observer;
+		Settings.render.scale.set(previous);
+	}
+});
+
 test("the default backing store initializes the projection, and a DPR-only resize remeasures the room", async () => {
 	const previous = Settings.render.scale.peek();
 	const observer = globalThis.ResizeObserver;
@@ -145,6 +210,7 @@ test("the default backing store initializes the projection, and a DPR-only resiz
 		expect(canvas.page(collapsed).bottom).toBe(120);
 		expect(collapsed.size.y).toBe(0);
 		rect = new DOMRect(10, 20, 0, 0);
+		window.dispatchEvent(new Event("resize"));
 		expect(canvas.relative(45, 60)).toEqual(new Vector(0, 0));
 		expect(canvas.page(bounds).height).toBe(0);
 	} finally {

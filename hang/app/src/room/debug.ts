@@ -36,8 +36,9 @@ const BOX = "px-2 py-1 rounded font-mono text-[11px] leading-snug whitespace-now
 const PANEL = `bg-black/75 text-white ${BOX}`;
 
 // @moq/ui's sparkline keeps its layout in a stylesheet made for MoQ's shadow roots, so lay it out here.
+// w-0 + min-w-full keeps the canvas's backing width attribute from inflating the w-max panel after hiding wider rows.
 const GRAPHS =
-	"flex flex-col gap-1 w-max min-w-40 [&_.graph-header]:flex [&_.graph-header]:justify-between [&_.graph-label]:text-white/50 [&_.graph-canvas]:block [&_.graph-canvas]:w-full [&_.graph-canvas]:h-6";
+	"flex flex-col gap-1 w-max min-w-40 [&_.graph-header]:flex [&_.graph-header]:justify-between [&_.graph-label]:text-white/50 [&_.graph-canvas]:block [&_.graph-canvas]:w-0 [&_.graph-canvas]:min-w-full [&_.graph-canvas]:h-6";
 
 // Milliseconds on the monotonic clock, for turning counters into rates.
 const at = () => now().since(Instant.ZERO).asMillis();
@@ -96,7 +97,7 @@ export class Debug {
 
 		// A container, so a small tile's boxes drop the details that would spill over it.
 		const root = DOM.create("div", {
-			className: "@container fixed pointer-events-none select-none",
+			className: "@container fixed left-0 top-0 pointer-events-none select-none",
 		});
 		const column = DOM.create("div", {
 			className: "absolute top-1 right-1 max-w-full flex flex-col items-end gap-1",
@@ -109,33 +110,133 @@ export class Debug {
 		root.append(panel);
 
 		// The panel shares the tile with the column, so drop its rows from the last until they fit beside or below
-		// it, which changes with the counters and the active rendition's label.
+		// it, computed from ResizeObserver measurements without interleaved style-write/layout-read loops.
 		const rows = Array.from(panel.children) as HTMLElement[];
-		const fit = () => {
-			for (const row of rows) row.style.display = "";
-			panel.style.visibility = "";
-			const fits = () =>
-				panel.offsetHeight + MARGIN <= root.clientHeight &&
-				panel.offsetWidth + MARGIN <= root.clientWidth &&
-				(panel.offsetWidth + column.offsetWidth + MARGIN <= root.clientWidth ||
-					panel.offsetHeight + column.offsetHeight + MARGIN <= root.clientHeight);
-			for (const row of rows.slice(1).reverse()) {
-				if (fits()) return;
-				row.style.display = "none";
+		const rowW = new Array<number>(rows.length).fill(0);
+		const rowH = new Array<number>(rows.length).fill(0);
+		const isGraph = rows.map((row) => row.classList.contains("graph"));
+		const rowHidden = new Array<boolean>(rows.length).fill(false);
+		let panelHidden = false;
+		let rootW = 0;
+		let rootH = 0;
+		let colW = 0;
+		let colH = 0;
+		let panelW = 0;
+		let panelH = 0;
+		let metrics: { padX: number; padY: number; gap: number; minW: number } | undefined;
+
+		const fits = (w: number, h: number) =>
+			h + MARGIN <= rootH && w + MARGIN <= rootW && (w + colW + MARGIN <= rootW || h + colH + MARGIN <= rootH);
+
+		const applyFit = () => {
+			if (rootW <= 0 || rootH <= 0) return;
+
+			if (rows.length <= 1) {
+				const hide = panelW > 0 && panelH > 0 && !fits(panelW, panelH);
+				if (hide !== panelHidden) {
+					panelHidden = hide;
+					panel.style.visibility = hide ? "hidden" : "";
+				}
+				return;
 			}
-			// Hidden rather than removed from layout, so its size is still there to measure.
-			if (!fits()) panel.style.visibility = "hidden";
+
+			if (!metrics) {
+				const style = getComputedStyle(panel);
+				metrics = {
+					padX: (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0),
+					padY: (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0),
+					gap: Number.parseFloat(style.rowGap) || 0,
+					minW: Number.parseFloat(style.minWidth) || 0,
+				};
+			}
+
+			let keep = 0;
+			let totalH = metrics.padY;
+			let maxRowW = 0;
+			for (let i = 0; i < rows.length; i++) {
+				if (i > 0) totalH += metrics.gap;
+				totalH += rowH[i];
+				if (!isGraph[i] && rowW[i] > maxRowW) maxRowW = rowW[i];
+				const w = Math.max(metrics.minW, metrics.padX + maxRowW);
+				if (!fits(w, totalH)) break;
+				keep = i + 1;
+			}
+
+			// Keep row 0 in layout even when nothing fits, matching visibility: hidden sizing.
+			const shown = Math.max(1, keep);
+			const hide = keep === 0;
+			for (let i = 0; i < rows.length; i++) {
+				const shouldHide = i >= shown;
+				if (shouldHide !== rowHidden[i]) {
+					rowHidden[i] = shouldHide;
+					rows[i].style.display = shouldHide ? "none" : "";
+				}
+			}
+			if (hide !== panelHidden) {
+				panelHidden = hide;
+				panel.style.visibility = hide ? "hidden" : "";
+			}
 		};
-		const resize = new ResizeObserver(fit);
+
+		const readBox = (entry: ResizeObserverEntry, content: boolean) => {
+			const box = (content ? entry.contentBoxSize : entry.borderBoxSize)?.[0];
+			return box ? [box.inlineSize, box.blockSize] : [entry.contentRect.width, entry.contentRect.height];
+		};
+
+		const resize = new ResizeObserver((entries) => {
+			for (const entry of entries) {
+				if (entry.target === root) {
+					[rootW, rootH] = readBox(entry, true);
+				} else if (entry.target === column) {
+					[colW, colH] = readBox(entry, false);
+				} else if (entry.target === panel) {
+					const [w, h] = readBox(entry, false);
+					if (w > 0 || h > 0) {
+						panelW = w;
+						panelH = h;
+					}
+				} else {
+					const index = rows.indexOf(entry.target as HTMLElement);
+					if (index >= 0 && !rowHidden[index]) {
+						const [w, h] = readBox(entry, false);
+						if (w > 0 || h > 0) {
+							rowW[index] = w;
+							rowH[index] = h;
+						}
+					}
+				}
+			}
+			applyFit();
+		});
 		for (const el of [root, column, panel]) resize.observe(el);
+		if (rows.length > 1) {
+			for (const row of rows) resize.observe(row);
+		}
 		effect.cleanup(() => resize.disconnect());
 
+		let lastX = Number.NaN;
+		let lastY = Number.NaN;
+		let lastW = Number.NaN;
+		let lastH = Number.NaN;
 		this.broadcast.overlay(effect, root, (tile) => {
-			root.style.left = `${Math.round(tile.x)}px`;
-			root.style.top = `${Math.round(tile.y)}px`;
-			root.style.width = `${Math.round(tile.width)}px`;
-			root.style.height = `${Math.round(tile.height)}px`;
-			place();
+			const x = Math.round(tile.x);
+			const y = Math.round(tile.y);
+			const w = Math.round(tile.width);
+			const h = Math.round(tile.height);
+			if (x !== lastX || y !== lastY) {
+				lastX = x;
+				lastY = y;
+				root.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+			}
+			if (w !== lastW) {
+				lastW = w;
+				root.style.width = `${w}px`;
+			}
+			if (h !== lastH) {
+				lastH = h;
+				root.style.height = `${h}px`;
+			}
+			place(tile);
 		});
 
 		DOM.render(effect, document.body, root);
@@ -148,7 +249,7 @@ export class Debug {
 		source: WatchBroadcast | HangLocalSource,
 		root: HTMLElement,
 		column: HTMLElement,
-	): () => void {
+	): (tile?: DOMRect) => void {
 		const health = grade(parent, source);
 
 		const list = DOM.create("ul", {
@@ -241,15 +342,62 @@ export class Debug {
 			place();
 		});
 
+		let lastTile: DOMRect | undefined;
+		let pillHeight = 0;
+		let listWidth = 0;
+		let listHeight = 0;
+		if (typeof ResizeObserver !== "undefined") {
+			const observer = new ResizeObserver((entries) => {
+				let changed = false;
+				for (const entry of entries) {
+					const box = entry.borderBoxSize?.[0];
+					const w = box ? box.inlineSize : entry.contentRect.width;
+					const h = box ? box.blockSize : entry.contentRect.height;
+					if (entry.target === pill && h > 0 && h !== pillHeight) {
+						pillHeight = h;
+						changed = true;
+					} else if (entry.target === list && w > 0 && h > 0 && (w !== listWidth || h !== listHeight)) {
+						listWidth = w;
+						listHeight = h;
+						changed = true;
+					}
+				}
+				if (changed && !list.hidden) place();
+			});
+			observer.observe(pill);
+			observer.observe(list);
+			parent.cleanup(() => observer.disconnect());
+		}
+
 		// Below the pill and flush with its right edge, unless that would leave the window.
-		function place() {
+		function place(tile?: DOMRect) {
+			if (tile) lastTile = tile;
 			if (list.hidden) return;
-			const anchor = pill.getBoundingClientRect();
-			const above = anchor.bottom + list.offsetHeight + INSET > window.innerHeight;
+			const rect = tile ?? lastTile;
+			let anchorRight: number;
+			let anchorBottom: number;
+			let width = listWidth;
+			let height = listHeight;
+			if (rect && pillHeight > 0 && width > 0 && height > 0) {
+				// `column` sits at `top-1 right-1` (4px inset) with `pill` as its first item.
+				anchorRight = Math.round(rect.x) + Math.round(rect.width) - 4;
+				anchorBottom = Math.round(rect.y) + 4 + pillHeight;
+			} else {
+				// Read all layout metrics before writing any styles to avoid interleaved reflows.
+				const anchor = pill.getBoundingClientRect();
+				anchorRight = anchor.right;
+				anchorBottom = anchor.bottom;
+				width = list.offsetWidth;
+				height = list.offsetHeight;
+				if (anchor.height > 0) pillHeight = anchor.height;
+				if (width > 0) listWidth = width;
+				if (height > 0) listHeight = height;
+			}
+			const above = anchorBottom + height + INSET > window.innerHeight;
 			list.style.top = above ? "" : "100%";
 			list.style.bottom = above ? "100%" : "";
-			const right = anchor.right - list.offsetWidth;
-			const left = Math.max(INSET, Math.min(right, window.innerWidth - INSET - list.offsetWidth));
+			const right = anchorRight - width;
+			const left = Math.max(INSET, Math.min(right, window.innerWidth - INSET - width));
 			list.style.transform = `translateX(${left - right}px)`;
 		}
 		return place;
@@ -328,17 +476,37 @@ export class Debug {
 			body,
 		);
 
+		const rows = new Map<
+			string,
+			{ tr: HTMLTableRowElement; label: HTMLTableCellElement; cells: HTMLTableCellElement[] }
+		>();
 		const update = () => {
-			body.replaceChildren(
-				...Object.entries(sent(source.broadcast)).map(([id, stats]) =>
-					DOM.create(
-						"tr",
-						{},
-						DOM.create("th", { className: "text-left font-normal", scope: "row" }, id.split("/").pop() ?? id),
-						...columns.map(([, className, read]) => cell("td", className, read(stats))),
-					),
-				),
-			);
+			const entries = Object.entries(sent(source.broadcast));
+			const seen = new Set<string>();
+			for (const [id] of entries) seen.add(id);
+			for (const [id, row] of rows) {
+				if (!seen.has(id)) {
+					row.tr.remove();
+					rows.delete(id);
+				}
+			}
+			for (const [index, [id, stats]] of entries.entries()) {
+				let row = rows.get(id);
+				if (!row) {
+					const label = DOM.create("th", { className: "text-left font-normal", scope: "row" }, "");
+					const cells = columns.map(([, className]) => cell("td", className, ""));
+					const tr = DOM.create("tr", {}, label, ...cells);
+					row = { tr, label, cells };
+					rows.set(id, row);
+				}
+				if (body.children[index] !== row.tr) {
+					body.insertBefore(row.tr, body.children[index] ?? null);
+				}
+				setText(row.label, id.split("/").pop() ?? id);
+				for (let c = 0; c < columns.length; c++) {
+					setText(row.cells[c], columns[c][2](stats));
+				}
+			}
 		};
 		update();
 		parent.interval(update, POLL);
@@ -457,9 +625,9 @@ export class Debug {
 		const bitrate = graph(parent, "Video", { color: "#a855f7", format: formatBitrate });
 		const fps = graph(parent, "Frame rate", { color: "#facc15", format: formatFps });
 		const jitter = graph(parent, "Audio jitter", { color: "#fb7185", format: formatMillis });
-		const videoCounters = DOM.create("div");
-		const audioCounters = DOM.create("div");
-		const live = DOM.create("div");
+		const videoCounters = DOM.create("div", { className: "self-start" });
+		const audioCounters = DOM.create("div", { className: "self-start" });
+		const live = DOM.create("div", { className: "self-start" });
 		// The playout buffer, plus half a round trip once there is one, so no clocks are compared.
 		const measure = () => {
 			const delay = source.delay.peek().asMillis();
