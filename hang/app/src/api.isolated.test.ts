@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as Api from "./api";
 import { ROOM_NAME_ERROR } from "./protocol";
+import { Unavailable } from "./relay";
 
 const fetched = spyOn(globalThis, "fetch");
 afterEach(() => fetched.mockReset());
@@ -30,6 +31,42 @@ test("an error page or an empty body leaves only the status to show", async () =
 	expect(await failure(page, "text/html; charset=UTF-8", named)).toBe("Internal Server Error");
 	expect(await failure(page, "text/html; charset=UTF-8", { status: 500 })).toBe("HTTP 500");
 	expect(await failure(" \n", "text/plain", { status: 502 })).toBe("HTTP 502");
+});
+
+test("only an outage is worth asking again", async () => {
+	const outcome = (signal = new AbortController().signal) =>
+		Api.join("friends", signal).catch((error: unknown) => error instanceof Unavailable);
+	for (const [status, unavailable] of [
+		[400, false],
+		[403, false],
+		[404, false],
+		[429, true],
+		[500, true],
+		[503, true],
+	] as const) {
+		fetched.mockResolvedValueOnce(new Response("", { status }));
+		expect(await outcome()).toBe(unavailable);
+	}
+	fetched.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+	expect(await outcome()).toBe(true);
+	// The headers arrive, then the connection drops.
+	const dropped = (type: string, status: number) =>
+		new Response(new ReadableStream({ start: (body) => body.error(new TypeError("network error")) }), {
+			status,
+			headers: { "content-type": type },
+		});
+	for (const [type, status, unavailable] of [
+		["application/json", 200, true],
+		["text/plain", 503, true],
+		["text/plain", 403, false],
+	] as const) {
+		fetched.mockResolvedValueOnce(dropped(type, status));
+		expect(await outcome()).toBe(unavailable);
+	}
+	fetched.mockResolvedValueOnce(new Response("{", { headers: { "content-type": "application/json" } }));
+	expect(await outcome()).toBe(false);
+	fetched.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+	expect(await outcome(AbortSignal.abort())).toBe(false);
 });
 
 test("invalid room names never reach fetch", async () => {

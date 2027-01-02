@@ -52,6 +52,8 @@ export class Join {
 	#sign?: (signal: AbortSignal) => Promise<Grant>;
 	#loop?: AbortController;
 	#resigning = false;
+	// Whether the loop awaits the Worker, rather than its next turn to ask.
+	#signing = false;
 	#state = new Signal<State>({ kind: "pending" });
 
 	/** The active attempt's state. A grant outlives a dial that gives up, which {@link retry} repeats. */
@@ -86,6 +88,7 @@ export class Join {
 
 	#clear(): void {
 		this.#resigning = false;
+		this.#signing = false;
 		const { connection, tokens, identity } = this.#props;
 		connection.url.set(undefined);
 		tokens.set([]);
@@ -102,7 +105,8 @@ export class Join {
 		if (this.#state.peek().kind === "failed" || refused) {
 			rejoin();
 		} else if (this.#state.peek().kind === "granted" && isAuthSessionError(error)) {
-			if (!this.#resigning) this.#launch(true, rejoin);
+			// Ask now rather than wait out the backoff, unless an answer is already on its way.
+			if (!this.#resigning || !this.#signing) this.#launch(true, rejoin);
 		} else {
 			redial(connection);
 		}
@@ -121,7 +125,14 @@ export class Join {
 		if (resign) this.#resigning = true;
 
 		this.#run(
-			() => sign(signal),
+			async () => {
+				this.#signing = true;
+				try {
+					return await sign(signal);
+				} finally {
+					if (this.#loop === loop) this.#signing = false;
+				}
+			},
 			signal,
 			resign,
 			() => {
@@ -149,7 +160,7 @@ export class Join {
 		const { connection, tokens, identity, wake } = this.#props;
 		let granted = resign;
 		let forced = resign;
-		for await (const grant of Relay.renew(sign, signal, wake)) {
+		for await (const grant of Relay.renew(sign, signal, wake, resign)) {
 			if (signal.aborted) return;
 			onApplied();
 			// The identity before the URL, so the new room never sees us as the previous one. The token

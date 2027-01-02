@@ -4,6 +4,7 @@ import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
 import { Signal } from "@moq/signals";
 import { type Grant, Join, redial } from "./join";
+import { Unavailable } from "./relay";
 
 let installed: Clock.Installed | undefined;
 let abort: AbortController | undefined;
@@ -231,6 +232,51 @@ test("retrying after an expired or unauthorized session re-signs in place, falli
 		expect(rejoins).toBe(1);
 		abort.abort();
 	}
+});
+
+test("retrying while the Worker is unavailable keeps the grant and re-signs until it answers", async () => {
+	const clock = new Manual();
+	installed = clock.install();
+	const { connection, tokens, join, retries } = harness();
+	let rejoins = 0;
+	const answers: (Grant | Error)[] = [
+		{ ...grant("a"), token: "token-1", lifetime: 600 },
+		new Unavailable("offline"),
+		new Unavailable("HTTP 503"),
+		{ ...grant("a"), token: "token-2", lifetime: 600 },
+		new Unavailable("offline"),
+		new Error("Forbidden"),
+	];
+	abort = new AbortController();
+	join.start(async () => {
+		const next = answers.shift();
+		if (!next) throw new Error("unscripted sign");
+		if (next instanceof Error) throw next;
+		return next;
+	}, abort.signal);
+	await clock.advance(Clock.Duration.ZERO);
+
+	connection.error.set(new Moq.Errors.Session(Moq.SessionCode.Expired));
+	join.retry(() => void rejoins++);
+	await clock.advance(Clock.Duration.ZERO);
+	expect(answers.length).toBe(4);
+	expect(join.state.peek()).toEqual({ kind: "granted" });
+	expect(connection.url.peek()?.href).toBe("https://relay.test/a");
+
+	// The backoff is 1 s, then 2 s, which another click cuts short.
+	await clock.advance(Clock.Duration.secs(1));
+	expect(answers.length).toBe(3);
+	join.retry(() => void rejoins++);
+	await clock.advance(Clock.Duration.ZERO);
+	expect(tokens.peek()).toEqual(["token-2"]);
+	expect(retries).toEqual([["token-2"]]);
+	expect(rejoins).toBe(0);
+
+	// A refusal still rejoins, even after an outage.
+	join.retry(() => void rejoins++);
+	await clock.advance(Clock.Duration.secs(1));
+	expect(answers.length).toBe(0);
+	expect(rejoins).toBe(1);
 });
 
 test("a wake after a sleep replaces the expired token without redialing", async () => {
