@@ -76,13 +76,15 @@ test("the package rejects missing files, undeclared types and build-only syntax"
 		'import "./worker.js?worker";',
 		'import "./worker.js?sharedworker";',
 		'import "./worker.js?worker&inline";',
+		'new URL("./yard_aerial.webp?inline", import.meta.url);',
+		'new URL("./asset.wasm?url", import.meta.url);',
 		"import.meta.env.PUBLIC_KEY",
 	]) {
 		files.set("src/cat.js", code);
 		expect(() => validate(pkg, files), code).toThrow("Vite syntax");
 	}
-	// Plain query strings in code are not Vite imports.
-	files.set("src/cat.js", 'export const query = "?url";');
+	// Plain query strings in code (and regular relative URLs without Vite queries) are not Vite imports.
+	files.set("src/cat.js", 'export const query = "?url"; export const plain = new URL("./a.js", import.meta.url);');
 	validate(pkg, files);
 	files.delete("src/cat.js");
 	expect(() => validate(pkg, files)).toThrow("missing ./src/cat.js");

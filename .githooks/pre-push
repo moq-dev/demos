@@ -120,7 +120,7 @@ if $docs; then
                 exit 1
                 ;;
         esac
-        exec nix build --no-link --print-build-logs ".#checks.${system}.quest"
+        exec nix build --accept-flake-config --no-link --print-build-logs ".#checks.${system}.quest"
     fi
     echo "pre-push: install quest or Nix to verify docs-only pushes" >&2
     exit 1

@@ -60,10 +60,10 @@ function expandTestCommands(scripts: Record<string, string> | undefined): string
 		for (const part of script.split(/\s*(?:&&|\|\||;)\s*/)) {
 			const trimmed = part.trim();
 			if (!trimmed) continue;
-			const run = /^bun\s+run\s+([\w:.-]+)(?:\s|$)/.exec(trimmed);
+			const run = /^bun\s+run\s+([\w:.-]+)(?:\s+(.*))?$/.exec(trimmed);
 			if (run && scripts?.[run[1]] && !seen.has(run[1])) {
-				seen.add(run[1]);
-				visit(scripts[run[1]], seen);
+				const target = run[2] ? `${scripts[run[1]]} ${run[2]}` : scripts[run[1]];
+				visit(target, new Set([...seen, run[1]]));
 			} else {
 				commands.push(trimmed);
 			}

@@ -83,7 +83,7 @@ if [[ -n $expected_system ]]; then
         cp "$tmp/bin/$tool" "$tmp/bin-no-quest/$tool"
     done
     # Use isolated system utilities so host quest/nix binaries never leak onto PATH.
-    PATH="$tmp/bin-no-quest:$tmp/sysbin" expect "nix build --no-link --print-build-logs .#checks.${expected_system}.quest" "a $docs b $base"
+    PATH="$tmp/bin-no-quest:$tmp/sysbin" expect "nix build --accept-flake-config --no-link --print-build-logs .#checks.${expected_system}.quest" "a $docs b $base"
     rm "$tmp/bin-no-quest/nix"
     for copy in "$hook" "$tmp/landed/pre-push"; do
         if PATH="$tmp/bin-no-quest:$tmp/sysbin" "$copy" origin <<< "a $docs b $base" >/dev/null 2>&1; then

@@ -96,17 +96,23 @@ test("orphan CLAUDE.md files and workspaces with unisolated *.isolated.test.* sc
 		);
 
 		write("orphan/AGENTS.md", "rules\n");
-		// Various broken test scripts: plain bun test, ignoring without running isolated, or running shared without ignore.
-		for (const testScript of [
-			"bun test",
-			"bun test --path-ignore-patterns='**/*.isolated.test.*'",
-			"bun test && bun test --isolate .isolated.test.",
+		// Various broken test scripts: plain bun test, ignoring without running isolated, running shared without ignore,
+		// or forwarding a non-isolated filter (like `.dom.test.`) to an isolated helper while omitting `.isolated.test.`.
+		for (const scripts of [
+			{ test: "bun test" },
+			{ test: "bun test --path-ignore-patterns='**/*.isolated.test.*'" },
+			{ test: "bun test && bun test --isolate .isolated.test." },
+			{
+				test: "bun run test:unit && bun run test:app .dom.test.",
+				"test:unit": "bun test --path-ignore-patterns='**/*.{dom,isolated}.test.*' src",
+				"test:app": "bun test --isolate --conditions=browser --preload ./test/setup.ts",
+			},
 		]) {
-			write("pkg/package.json", JSON.stringify({ name: "pkg", scripts: { test: testScript } }));
-			expect(await hygiene(root), testScript).toHaveLength(1);
+			write("pkg/package.json", JSON.stringify({ name: "pkg", scripts }));
+			expect(await hygiene(root), JSON.stringify(scripts)).toHaveLength(1);
 		}
 
-		// Valid forms: all-isolated, split ignore + isolated, and chained bun run sub-scripts.
+		// Valid forms: all-isolated, split ignore + isolated, chained sub-scripts, and repeated sub-script calls.
 		for (const scripts of [
 			{ test: "bun test --only-failures --isolate" },
 			{ test: "bun test --path-ignore-patterns='**/*.isolated.test.*' && bun test --isolate .isolated.test." },
@@ -114,6 +120,11 @@ test("orphan CLAUDE.md files and workspaces with unisolated *.isolated.test.* sc
 				test: "bun run test:unit && bun run test:isolated",
 				"test:unit": "bun test --path-ignore-patterns='**/*.{dom,isolated}.test.*' src",
 				"test:isolated": "bun test --isolate .isolated.test.",
+			},
+			{
+				test: "bun run test:unit && bun run test:app .dom.test. && bun run test:app .isolated.test.",
+				"test:unit": "bun test --path-ignore-patterns='**/*.{dom,isolated}.test.*' src",
+				"test:app": "bun test --isolate --conditions=browser --preload ./test/setup.ts",
 			},
 		]) {
 			write("pkg/package.json", JSON.stringify({ name: "pkg", scripts }));

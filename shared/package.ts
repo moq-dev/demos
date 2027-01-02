@@ -117,9 +117,18 @@ function modules(file: string, code: string) {
 	const ast = parseSync(file, code);
 	assert(!ast.errors.length, `${file}: ${ast.errors.map((error) => error.message).join("\n")}`);
 	const imports: ESTree.StringLiteral[] = [];
+	const assetUrls: string[] = [];
 	const literal = (node?: ESTree.Node) => {
 		if (node?.type === "Literal" && typeof node.value === "string") imports.push(node as ESTree.StringLiteral);
 	};
+	const isImportMetaUrl = (node?: ESTree.Node) =>
+		node?.type === "MemberExpression" &&
+		!node.computed &&
+		node.object.type === "MetaProperty" &&
+		node.object.meta.name === "import" &&
+		node.object.property.name === "meta" &&
+		node.property.type === "Identifier" &&
+		node.property.name === "url";
 	const add = ({ source }: { source: ESTree.StringLiteral | null }) => {
 		if (source) imports.push(source);
 	};
@@ -153,6 +162,12 @@ function modules(file: string, code: string) {
 		CallExpression({ callee, arguments: args }) {
 			if (callee.type === "Identifier" && /^(?:__)?require\d*$/.test(callee.name)) literal(args[0]);
 		},
+		NewExpression({ callee, arguments: args }) {
+			if (callee.type === "Identifier" && callee.name === "URL" && isImportMetaUrl(args[1])) {
+				const target = staticKey(args[0]);
+				if (target !== undefined) assetUrls.push(target);
+			}
+		},
 		TSExternalModuleReference({ expression }) {
 			literal(expression);
 		},
@@ -185,7 +200,7 @@ function modules(file: string, code: string) {
 			if (exprName.type === "Identifier" && browser.includes(exprName.name)) dom = true;
 		},
 	}).visit(ast.program);
-	return { imports, dom };
+	return { imports, assetUrls, dom };
 }
 
 // TypeScript's rewriteRelativeImportExtensions only rewrites JS. Keep declaration map
@@ -284,8 +299,15 @@ export function validate(pkg: ReturnType<typeof manifest>, files: Map<string, st
 		assert(!file.endsWith(".ts") || file.endsWith(".d.ts"), `${name}: raw TypeScript ${file}`);
 		if (!file.endsWith(".js") && !file.endsWith(".d.ts")) continue;
 		assert(!/import\.meta\.(env|glob)\b/.test(code), `${name}: Vite syntax in ${file}`);
+		const parsed = modules(file, code);
+		for (const url of parsed.assetUrls) {
+			assert(
+				!/[?&](inline|no-inline|raw|url|worker|sharedworker)(?:[=&]|$)/.test(url),
+				`${name}: Vite syntax in ${file}`,
+			);
+		}
 		const edges: string[] = [];
-		for (const { value: id } of modules(file, code).imports) {
+		for (const { value: id } of parsed.imports) {
 			assert(
 				!/[?&](inline|no-inline|raw|url|worker|sharedworker)(?:[=&]|$)/.test(id),
 				`${name}: Vite syntax in ${file}`,
