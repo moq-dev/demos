@@ -48,17 +48,45 @@ await smoke(async (t) => {
 		return { page, badge };
 	};
 	const [parked, watching] = await Promise.all([open("parked"), open("watching")]);
-	await t.step("a hidden tab stops watching and keeps its badges", async () => {
+	await t.step("a hidden tab closes its relay socket and keeps its badges", async () => {
 		await hide(parked.page, true);
+		await parked.page.waitForFunction(() => {
+			const el = document.querySelector<
+				HTMLElement & { connection?: { enabled: { peek(): boolean }; status: { peek(): string } } }
+			>(".featured > [url]");
+			return el?.connection?.enabled.peek() === false && el.connection.status.peek() === "disconnected";
+		});
 		demo.close();
 		await watching.badge("carla").waitFor({ state: "hidden" });
 		// Time for the hidden tab to hear of it too, were it still watching.
 		await Bun.sleep(500);
 		assert(await parked.badge("carla").isVisible());
 	});
-	await t.step("showing it again clears only the stale badge", async () => {
+	await t.step("showing it again reconnects and clears only the stale badge", async () => {
 		await hide(parked.page, false);
+		await parked.page.waitForFunction(() => {
+			const el = document.querySelector<
+				HTMLElement & { connection?: { enabled: { peek(): boolean }; status: { peek(): string } } }
+			>(".featured > [url]");
+			return el?.connection?.enabled.peek() === true && el.connection.status.peek() === "connected";
+		});
 		await parked.badge("carla").waitFor({ state: "hidden" });
 		assert(await parked.badge("boy").isVisible());
+	});
+	await t.step("pagehide closes the socket and pageshow reconnects", async () => {
+		await parked.page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+		await parked.page.waitForFunction(() => {
+			const el = document.querySelector<
+				HTMLElement & { connection?: { enabled: { peek(): boolean }; status: { peek(): string } } }
+			>(".featured > [url]");
+			return el?.connection?.enabled.peek() === false && el.connection.status.peek() === "disconnected";
+		});
+		await parked.page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+		await parked.page.waitForFunction(() => {
+			const el = document.querySelector<
+				HTMLElement & { connection?: { enabled: { peek(): boolean }; status: { peek(): string } } }
+			>(".featured > [url]");
+			return el?.connection?.enabled.peek() === true && el.connection.status.peek() === "connected";
+		});
 	});
 });

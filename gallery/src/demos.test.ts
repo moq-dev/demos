@@ -56,6 +56,19 @@ test("the featured demo waits behind its own poster", () => {
 	expect(readFileSync(join(import.meta.dir, "style.css"), "utf8")).not.toContain("/posters/");
 });
 
+test("404.html omits the JS entrypoint and gallery ships _headers with CSP and media MIME rules", () => {
+	const files = render(RELAY);
+	const notFound = files.get("404.html") ?? "";
+	expect(notFound).not.toContain("<script");
+	expect(notFound).not.toContain("/src/main.ts");
+	const headers = readFileSync(join(REPO, "gallery/public/_headers"), "utf8");
+	expect(headers).toContain("Content-Security-Policy:");
+	expect(headers).toContain("worker-src 'self'");
+	expect(headers).toContain("'wasm-unsafe-eval'");
+	expect(headers).toContain("X-Content-Type-Options: nosniff");
+	expect(headers).toContain("Content-Type: application/wasm");
+});
+
 test("the site bundles only the demos it mounts", async () => {
 	const result = await build({ root: join(REPO, "gallery"), logLevel: "error", build: { write: false } });
 	if (!("output" in result)) throw new Error("expected one build");
