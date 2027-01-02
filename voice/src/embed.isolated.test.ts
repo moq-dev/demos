@@ -41,23 +41,69 @@ function relay() {
 	};
 }
 
-// Only the permission probe needs to resolve. Leave the real capture waiting for a device.
+function micStream() {
+	let stopped = 0;
+	const track = Object.assign(new EventTarget(), {
+		kind: "audio",
+		readyState: "live" as "live" | "ended",
+		getSettings: () => ({ deviceId: "mic", sampleRate: 48_000, channelCount: 1 }),
+		stop() {
+			stopped++;
+			this.readyState = "ended";
+		},
+	});
+	const stream = {
+		getTracks: () => [track],
+		getAudioTracks: () => [track],
+	} as unknown as MediaStream;
+	return { stream, track, stopped: () => stopped };
+}
+
+const audioGlobals = {
+	AudioWorkletNode: class {},
+	AudioContext: class extends EventTarget {
+		state = "running";
+		sampleRate = 48_000;
+		audioWorklet = { addModule: () => new Promise<void>(() => {}) };
+		close() {
+			return Promise.resolve();
+		}
+	},
+	MediaStream: class {
+		tracks: MediaStreamTrack[];
+		constructor(tracks: MediaStreamTrack[] = []) {
+			this.tracks = tracks;
+		}
+		getTracks() {
+			return this.tracks;
+		}
+		getAudioTracks() {
+			return this.tracks;
+		}
+	},
+	MediaStreamAudioSourceNode: class {
+		channelCount = 1;
+		connect() {}
+		disconnect() {}
+	},
+};
+
 function inputs() {
-	let probe = true;
 	const fetch = mock(async (_url: string, _init: RequestInit) => Response.json(ticket));
-	const capture = Promise.withResolvers<MediaStream>();
+	const streams: ReturnType<typeof micStream>[] = [];
+	const getUserMedia = mock(async () => {
+		const next = micStream();
+		streams.push(next);
+		return next.stream;
+	});
 	const devices = Object.assign(new EventTarget(), {
 		enumerateDevices: async () => [{ kind: "audioinput", deviceId: "mic" }],
-		getUserMedia: async () => {
-			if (!probe) return capture.promise;
-			probe = false;
-			return { getTracks: () => [] };
-		},
+		getUserMedia,
 	});
 	const globals = stubGlobals({
 		isSecureContext: true,
-		navigator: { mediaDevices: devices },
-		AudioWorkletNode: class {},
+		navigator: { mediaDevices: devices, userAgent: "" },
+		...audioGlobals,
 		WebTransport: undefined,
 		WebSocket: class extends EventTarget {
 			close() {}
@@ -66,7 +112,8 @@ function inputs() {
 	});
 	return {
 		fetch,
-		capture,
+		getUserMedia,
+		streams,
 		[Symbol.dispose]() {
 			globals[Symbol.dispose]();
 		},
@@ -152,10 +199,9 @@ for (const end of ["stop", "close"] as const) {
 				expect(append.mock.invocationCallOrder.at(-1)).toBeLessThan(finish.mock.invocationCallOrder[0]);
 				expect(finish.mock.invocationCallOrder[0]).toBeLessThan(closed.mock.invocationCallOrder[0]);
 				expect(host.origin.closed.peek()).toBeUndefined();
-				// A device prompt can complete after the session is gone.
-				const stopped = Promise.withResolvers<void>();
-				browser.capture.resolve({ getTracks: () => [{ stop: () => stopped.resolve() }] } as unknown as MediaStream);
-				await stopped.promise;
+				expect(browser.getUserMedia).toHaveBeenCalledTimes(1);
+				await Promise.resolve();
+				expect(browser.streams[0]?.stopped()).toBe(1);
 				await session.start();
 				expect(browser.fetch).toHaveBeenCalledTimes(1);
 			} finally {
@@ -179,19 +225,20 @@ test("call hangup relies on the pooled connection linger while a fresh call star
 	const ticket1 = { project: "kit", id: parseSessionId("aaaaaaaaaaaaaaaa"), token: "ticket-one" };
 	const ticket2 = { project: "kit", id: parseSessionId("bbbbbbbbbbbbbbbb"), token: "ticket-two" };
 	let mint = 0;
-	let probe = 0;
-	const captures = [Promise.withResolvers<MediaStream>(), Promise.withResolvers<MediaStream>()];
+	const streams: ReturnType<typeof micStream>[] = [];
+	const getUserMedia = mock(async () => {
+		const next = micStream();
+		streams.push(next);
+		return next.stream;
+	});
 	const devices = Object.assign(new EventTarget(), {
 		enumerateDevices: async () => [{ kind: "audioinput", deviceId: "mic" }],
-		getUserMedia: async () => {
-			if (probe++ % 2 === 0) return { getTracks: () => [] };
-			return captures[Math.floor((probe - 1) / 2)].promise;
-		},
+		getUserMedia,
 	});
 	using _globals = stubGlobals({
 		isSecureContext: true,
-		navigator: { mediaDevices: devices },
-		AudioWorkletNode: class {},
+		navigator: { mediaDevices: devices, userAgent: "" },
+		...audioGlobals,
 		WebTransport: undefined,
 		WebSocket: class extends EventTarget {
 			close() {}
@@ -226,6 +273,9 @@ test("call hangup relies on the pooled connection linger while a fresh call star
 		expect(session.state.peek()).toBe("idle");
 		expect(first.closed.peek()).toBeNull();
 		expect(firstOrigin.closed.peek()).toBeUndefined();
+		expect(getUserMedia).toHaveBeenCalledTimes(1);
+		await Promise.resolve();
+		expect(streams[0]?.stopped()).toBe(1);
 
 		// A second call mints a distinct ?jwt= URL and starts immediately on its own pooled origin.
 		await session.start();
@@ -272,6 +322,9 @@ test("Stop during a challenge cancels the widget and ignores a late solution", a
 		await start;
 		expect(session.state.peek()).toBe("idle");
 		expect(browser.fetch).not.toHaveBeenCalled();
+		expect(browser.getUserMedia).toHaveBeenCalledTimes(1);
+		await Promise.resolve();
+		expect(browser.streams[0]?.stopped()).toBe(1);
 	} finally {
 		session.close();
 	}
