@@ -65,6 +65,38 @@ test("a visible compact stage borrows the relay and releases all subscriptions o
 	}
 });
 
+test("a full stage parks all subscriptions in a hidden tab, including when the tab starts hidden", async () => {
+	const { connection, origin } = lend();
+	using route = origin.route(Moq.Path.from("stage/bay"));
+	const tracks = ["manifest", "state", "status"].map((name) => {
+		const track = route.broadcast.createTrack(name, { timescale: Moq.Time.Timescale.MICRO });
+		if (!track) throw new Error(name);
+		return track;
+	});
+	const el = new MoqStage();
+	el.setAttribute("full", "");
+	el.connection = connection;
+	const check = async (active: boolean) => {
+		await yieldNow();
+		expect(!!el.stage).toBe(active);
+		for (const track of tracks) expect(track.demand().wanted.peek()).toBe(active);
+	};
+	try {
+		hideTab(true);
+		document.body.append(el);
+		await check(false);
+		hideTab(false);
+		await check(true);
+		hideTab(true);
+		await check(false);
+		hideTab(false);
+		await check(true);
+	} finally {
+		el.remove();
+		origin.close();
+	}
+});
+
 test("live state consumes each delta, discards mismatched groups and resyncs on the next keyframe", async () => {
 	const { connection, origin } = lend();
 	using route = origin.route(Moq.Path.from("stage/bay"));
