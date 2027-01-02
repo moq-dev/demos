@@ -13,7 +13,7 @@ Implementation guidance:
 - **Prune Rust/Cargo/Miri from Nix, justfile, invariants, and CI:**
   - Remove `rust = { tools = true }`, `rustToolchain`, and `devShells.miri` from `flake.nix`.
   - Remove `check-rs`, `cargo fmt` in `fix`, and `gpu-bridge-miri` from `justfile`, ensuring `just check` and `just fuzz-wire` run cleanly over `just check-rattle`, JS/TS, Python, and Godot checks.
-  - Remove Cargo/Rust checks and caches from `.github/workflows/check.yml`, `.github/dependabot.yml`, and `shared/invariants/published.ts` (keeping `snek.toml`, npm, Python, and submodule invariants active).
+  - Remove Cargo/Rust checks, tasks, and caches (`rs-check`, `rust-fmt`, `moq-boy-bin`, `gpu-bridge-miri`) from `quest.toml`, `.github/workflows/` (`check.yml`/`queue-build.yml`/`nightly.yml`), `.github/dependabot.yml`, and `shared/invariants/published.ts` (keeping `snek.toml`, npm, Python, and submodule invariants active).
 - **Update repository docs & guidelines (with maintainer agreement on `AGENTS.md`/`VISION.md` at cutover time):**
   - Update `README.md`, `AGENTS.md`, and `VISION.md` to reflect the completed Rust-free Rattle + TypeScript + Python/Godot architecture (removing crates.io / `cargo` / Miri references).
 
