@@ -1,4 +1,5 @@
 import * as Protocol from "./protocol";
+import { Unavailable } from "./relay";
 
 // This tab's guest secret, held only in memory so a reload, duplicate, or opened tab never shares its identity.
 const tab = Protocol.secret();
@@ -26,8 +27,14 @@ export async function external(room: string): Promise<Protocol.External> {
 
 // Call the Worker that served this page.
 async function post(path: string, init?: RequestInit): Promise<unknown> {
-	const response = await fetch(path, { ...init, method: "POST" });
-	if (!response.ok) throw new Error(await failure(response));
+	const response = await fetch(path, { ...init, method: "POST" }).catch((cause: unknown) => {
+		if (init?.signal?.aborted) throw cause;
+		throw new Unavailable(cause instanceof Error ? cause.message : String(cause), { cause });
+	});
+	if (!response.ok) {
+		const message = await failure(response);
+		throw response.status >= 500 || response.status === 429 ? new Unavailable(message) : new Error(message);
+	}
 	const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
 	if (type !== "application/json") {
 		throw new Error("This feature is unavailable on the current server version. Reload and try again.");

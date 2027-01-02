@@ -149,7 +149,7 @@ export class Join {
 		const { connection, tokens, identity, wake } = this.#props;
 		let granted = resign;
 		let forced = resign;
-		for await (const grant of Relay.renew(sign, signal, wake)) {
+		for await (const grant of Relay.renew(sign, signal, wake, resign)) {
 			if (signal.aborted) return;
 			onApplied();
 			// The identity before the URL, so the new room never sees us as the previous one. The token
