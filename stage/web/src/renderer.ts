@@ -85,6 +85,7 @@ export class StageRenderer {
 	#raf?: number;
 	#failed = false;
 	#videos?: VideoTextures;
+	readonly #invalidate = () => this.invalidate();
 	/** @internal Called before each draw, once every pose is current. */
 	onDraw?: () => void;
 	#warning = "";
@@ -102,8 +103,16 @@ export class StageRenderer {
 		return this.#videos;
 	}
 	set videos(videos: VideoTextures | undefined) {
+		if (this.#videos && this.#videos !== videos && this.#videos.onChange === this.#invalidate) {
+			this.#videos.onChange = undefined;
+			this.#videos.unbind();
+		}
+		if (this.#events.signal.aborted) {
+			this.#videos = undefined;
+			return;
+		}
 		this.#videos = videos;
-		if (videos) videos.onChange = () => this.invalidate();
+		if (videos) videos.onChange = this.#invalidate;
 		this.invalidate();
 	}
 
@@ -113,7 +122,7 @@ export class StageRenderer {
 	) {
 		this.#controller = controller;
 		this.#build(controller);
-		controller.onChange = () => this.invalidate();
+		controller.onChange = this.#invalidate;
 		if (!canvas) return;
 		try {
 			this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -129,6 +138,8 @@ export class StageRenderer {
 				event.preventDefault();
 				this.#lost = true;
 				this.#pause();
+				this.#controls?.dispose();
+				this.#controls = undefined;
 				this.#keys.clear();
 				this.videos?.stop();
 				this.videos?.unbind();
@@ -163,6 +174,7 @@ export class StageRenderer {
 			"keydown",
 			(e) => {
 				if (
+					this.#lost ||
 					!this.controller.freeCam ||
 					this.controller.wasdCaptured ||
 					e.ctrlKey ||
@@ -204,9 +216,9 @@ export class StageRenderer {
 		if (this.#events.signal.aborted) return;
 		this.#clearScene();
 		this.#revision = new AbortController();
-		this.#controller.onChange = undefined;
+		if (this.#controller.onChange === this.#invalidate) this.#controller.onChange = undefined;
 		this.#controller = controller;
-		controller.onChange = () => this.invalidate();
+		controller.onChange = this.#invalidate;
 		this.#entities.clear();
 		this.#geometry.clear();
 		this.#models.clear();
@@ -276,8 +288,9 @@ export class StageRenderer {
 	async setAsset(id: string, loaded: LoadedAsset) {
 		const { manifest } = this.controller;
 		const { signal } = this.#revision;
-		if (signal.aborted) return;
-		if (manifest.assets[id].kind === "spz") {
+		const asset = Object.hasOwn(manifest.assets, id) ? manifest.assets[id] : undefined;
+		if (signal.aborted || !asset) return;
+		if (asset.kind === "spz") {
 			if (manifest.environment.splatAssetId !== id || !this.#renderer || this.#meshOnly) return;
 			this.#splatAsset = loaded;
 			if (this.#lost) return;
@@ -412,7 +425,7 @@ export class StageRenderer {
 			camera.far = view.far;
 			camera.updateProjectionMatrix();
 		}
-		if (this.canvas && this.controller.freeCam) {
+		if (this.canvas && this.controller.freeCam && !this.#lost) {
 			if (!this.#controls) {
 				const bounds = this.controller.manifest.bounds;
 				const center = new THREE.Vector3(...bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
@@ -508,7 +521,7 @@ export class StageRenderer {
 			if (spark === this.#spark) {
 				this.#sorting = false;
 				// Show the new order, and sort again if the view moved meanwhile.
-				this.invalidate();
+				if (!spark.renderer.getContext().isContextLost()) this.invalidate();
 			}
 		}
 	}
@@ -560,7 +573,9 @@ export class StageRenderer {
 		this.#events.abort();
 		this.#pause();
 		this.#clearScene();
-		this.controller.onChange = undefined;
+		if (this.#videos?.onChange === this.#invalidate) this.#videos.onChange = undefined;
+		this.#videos = undefined;
+		if (this.#controller.onChange === this.#invalidate) this.#controller.onChange = undefined;
 		this.#renderer?.dispose();
 		if (releaseContext) this.#renderer?.forceContextLoss();
 	}
