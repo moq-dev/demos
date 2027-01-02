@@ -230,6 +230,11 @@ check-js: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     source shared/jobs.sh
+    hang_tests=$(bun -e 'const s = (await Bun.file("hang/app/package.json").json()).scripts?.test; if (typeof s !== "string" || !s.trim()) throw new Error("hang/app/package.json scripts.test is missing or empty"); for (const part of s.split(/\s*&&\s*/)) { const cmd = part.trim(); if (cmd) console.log(cmd); }')
+    if [[ -z $hang_tests ]]; then
+        echo "hang/app test discovery produced no commands" >&2
+        exit 1
+    fi
     run_job biome bunx biome check .
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
     run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
@@ -243,7 +248,7 @@ check-js: _check-js-deps
             while IFS= read -r cmd; do
                 [[ -n $cmd ]] || continue
                 run_job "hang/app $cmd" bash -euo pipefail -c 'cd hang/app && eval "$1"' _ "$cmd"
-            done < <(bun -e 'const s = (await Bun.file("hang/app/package.json").json()).scripts.test; for (const part of s.split(/\s*&&\s*/)) console.log(part.trim());')
+            done <<< "$hang_tests"
         else
             run_job "$pkg test" bun run --cwd "$pkg" test
         fi
