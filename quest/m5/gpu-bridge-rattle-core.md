@@ -39,6 +39,7 @@ Verification when executing:
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - deletes CARLA `ffi/carla.rs` and merges `shared/gpu-bridge` into the root workspace first
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - finalizes the post-CARLA IPC protocol, removes `Capacity::Probe`, and fixes teardown semantics before porting
+- [Optimize Fleet gpu-bridge and worker media/IPC hot paths](/quest/m2/fleet-bridge-and-worker-hot-path.md) - settles lazy slots and zero-copy IPC protocol details before porting `gpu_bridge_core` to Rattle
 
 ## Related
 
