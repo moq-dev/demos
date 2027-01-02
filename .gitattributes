@@ -3,3 +3,5 @@
 *.glb binary
 rattle/** -text
 rattle/*/generated/** linguist-generated=true
+
+quest/**/*.md merge=quest
