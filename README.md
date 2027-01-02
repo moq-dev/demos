@@ -9,7 +9,6 @@ Live demos and apps built on published [Media over QUIC](https://moq.dev) (`moq-
 | [`carla/`](carla/) | [moq.dev/carla](https://moq.dev/carla) | `moq-carla-sim`, `@moq/demo-carla` | CARLA 0.9.16 teleop demo: UE4.26 source build & MoqBridge plugin (`build/`), shared C ABI (`include/carla_bridge.h`), GPU video bridge (`shared/gpu-bridge/`), Python simulator worker (`sim/`), and `<moq-carla>` player (`web/`). |
 | [`fleet/`](fleet/) | [demo.moq.dev/fleet](https://demo.moq.dev/fleet) ([runbook](fleet/README.md#production)), local (`just fleet dev`, `just fleet web`) | `moq-fleet-worker`, `@moq/demo-fleet` | Godot 4 yard of 16 cars, robots and drones to watch and pilot, with hardware-encoded cameras that run only on demand. It will replace CARLA. See the [AMD and NVIDIA benchmarks](fleet/README.md#acceptance). |
 | [`boy/`](boy/) | [demo.moq.dev/boy](https://demo.moq.dev/boy), [moq.dev/boy](https://moq.dev/boy) | `moq-boy`, `@moq/demo-boy` | Crowd-controlled (anarchy) Game Boy Color and NES emulator streamed over MoQ, plus the `rom.moq.dev` R2 Worker. |
-| [`pointcloud/`](pointcloud/) | local (`just pointcloud-producer`, `just pointcloud-web`) | `moq-pointcloud`, `@moq/demo-pointcloud` | Live LiDAR and RGB-D warehouse streamed as spatial point-cloud tiles in WebGL2, with view- and distance-driven LOD selection. |
 | [`stage/`](stage/) | local ([setup](stage/README.md#run-it)) | `@moq/demo-stage`, `moq-stage-mujoco`, `moq-stage-godot` | Live 3D scenes rendered on the viewer's GPU from glTF, Gaussian splats and 30 Hz poses, with live video textures and robot teleop. MuJoCo and stock headless Godot 4 producers share one [wire contract](stage/README.md). |
 | [`hang/`](hang/) | [hang.live](https://hang.live) | `@hang/live` | Real-time WebGL2 spatial conferencing app built on MoQ with zero WebRTC. |
 | [`sites/`](sites/) | [moq.pub](https://moq.pub), [moq.watch](https://moq.watch) | `@moq-demos/sites` | Bare-bones MoQ publisher (`moq.pub`) and player (`moq.watch`) sites. |
@@ -33,13 +32,14 @@ just install
 just ci
 ```
 
-- `just check` runs all offline Rust, JS/TS, Python, shell, and CARLA plugin checks.
-- `just ci` runs `just check`, all web builds and `just check-pack` offline. Pull requests run no CI, so run `just ci` before pushing.
+- `just check` runs the Rust, Rattle, JS/TS, Python, shell, and CARLA plugin checks.
+- `just check-rattle` proves the Rattle MIR on x86-64 Linux, ARM64 Linux and ARM64 macOS and checks the committed Rust translation byte for byte. The first run downloads the pinned toolchain. After changing a Rattle crate, run `snek fmt rattle`, `just prove`, then `snek upload` with access to the MIR store. Run `snek upload --check` before pushing to verify public availability. Commit the updated records and generated files together. Cargo and Nix build the checked-in Rust offline. Only the Rattle MIR is proved. The generated Rust, clock conversion, viewer and motion equality, and per-viewer storage are covered by tests.
+- `just ci` runs `just check`, all web builds and `just check-pack`. Pull requests run no CI, so run `just ci` before pushing.
 - `just check-pack` stages the publishable embed packages in their own `pkg/` directories and checks the npm tarballs. `just check-pack-consumer` also installs them in a fresh project and checks types, browser builds, connection sharing and a Worker dry run. Pass `--tarballs DIR` to either recipe to check an existing set of tarballs without rebuilding.
-- Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Cargo controls its own compiler parallelism with `CARGO_BUILD_JOBS`.
+- Set `JOBS` to limit concurrent check and build tasks, including nested Vite and plugin compiles. The default of five allows one Rust group, two plugin compilers and two JS tasks. Use `JOBS=1 just ci` to serialize these tasks. Set `CARGO_BUILD_JOBS` and `SNEK_JOBS` to limit compilation and proving within those tasks.
 - The pre-push hook reuses a successful `just ci` for a clean, unchanged commit. Markdown-only pushes run only `quest check` when available, except for nested READMEs, agent guides and `fleet/sim/ASSETS.md`, which a test parses. CI skips its code jobs by the same rule, [`.githooks/docs-only`](.githooks/docs-only). It builds the Nix Boy package only when one of that package's inputs changes.
 - Property tests run a fixed seed. Widen them with `PROPTEST_CASES` and `PROPTEST_RNG_SEED` (Rust) or `FUZZ_CASES` and `FUZZ_SEED` (TypeScript and Python). `just fuzz-wire` does so for the wire formats.
-- `just fix` auto-formats JS/TS and Rust.
+- `just fix` auto-formats JS/TS, Rust and Rattle.
 - `just --list` shows per-demo dev, build, and deploy recipes.
 - Deploy recipes use `nix develop .#web --command wrangler …` so the CLI comes from the pinned Nix packages.
 

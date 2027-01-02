@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.sh text eol=lf
 *.glb binary
+rattle/** -text
+rattle/*/generated/** linguist-generated=true
+
+quest/**/*.md merge=quest

@@ -1,0 +1,254 @@
+from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp
+from Rattle.demos_follower.specs use
+    Indexed, active, at, count, edit, finished, fresh, has_ticket, present, reindex, sorted, ticket,
+    waiting, watch_ticket, watching
+from Rattle.demos_follower.types use Place
+from Rattle.std.specs.Collections.BTree use BTreeMap, keyed
+from Rattle.std.specs.Lemmas.Ordered use lookup-altered
+from RattleGenerated.Prelude use
+    None, Option, Some, [], cond, eqb, inl, inr, length, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub changed : {Val : Type 0} (map : BTreeMap ℕ Val) (p : ℕ) (value : Option Val)
+    → sorted map
+    → (q : ℕ) → at (edit map p value) q ≡ cond (eqb q p) value (at map q)
+changed map p value valid q =
+    let same : is_eq (nat_cmp q p) ≡ eqb q p = grind in
+    lookup-altered nat_total p (keyed p value) value q map valid.ascends (λ _. refl)
+    ∙ ap (λ b. cond b value (at map q)) same
+
+-- Removing a key that is already absent leaves the map untouched.
+pub edit_absent_none :
+    {Val : Type 0} (map : BTreeMap ℕ Val) (p : ℕ) → at map p ≡ None → edit map p None ≡ map
+edit_absent_none [] _ _ = refl
+edit_absent_none (row ∷ rest) p absent =
+    by (nat_cmp p row.0) refl absent λ k. edit_absent_none rest p k
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → at (row ∷ rest) p ≡ None
+        → (at rest p ≡ None → edit rest p None ≡ rest)
+        → edit (row ∷ rest) p None ≡ row ∷ rest
+    by Less is _ _ = grind only is
+    by Equal is none _ = absurd (grind only (is, none))
+    by Greater is none more =
+        let inner : at rest p ≡ None = grind only (is, none) in grind only (is, more inner)
+
+-- Exact length change across any single-key edit.
+pub relength : {Val : Type 0} (map : BTreeMap ℕ Val) (p : ℕ) (value : Option Val)
+    → length (edit map p value) + present (at map p) ≡ length map + present value
+relength [] p None = refl
+relength [] p (Some _) = grind
+relength {Val = Val} (row ∷ rest) p value = by (nat_cmp p row.0) refl value (relength rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Val) → length (edit rest p v) + present (at rest p) ≡ length rest + present v
+        → length (edit (row ∷ rest) p v) + present (at (row ∷ rest) p)
+          ≡ length (row ∷ rest) + present v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
+
+-- Count actual slots in the table, including those whose tasks are leaving.
+pub recount : (map : BTreeMap ℕ Place) (p : ℕ) (value : Option Place)
+    → count (edit map p value) + active (at map p) ≡ count map + active value
+recount [] p None = refl
+recount [] p (Some _) = grind
+recount (row ∷ rest) p value = by (nat_cmp p row.0) refl value (recount rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Place) → count (edit rest p v) + active (at rest p) ≡ count rest + active v
+        → count (edit (row ∷ rest) p v) + active (at (row ∷ rest) p) ≡ count (row ∷ rest) + active v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
+
+-- Count waiting entries in the table across any single-key edit.
+pub rewaiting : (map : BTreeMap ℕ Place) (p : ℕ) (value : Option Place)
+    → waiting (edit map p value) + has_ticket (at map p) ≡ waiting map + has_ticket value
+rewaiting [] p None = refl
+rewaiting [] p (Some _) = grind
+rewaiting (row ∷ rest) p value = by (nat_cmp p row.0) refl value (rewaiting rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Place)
+        → waiting (edit rest p v) + has_ticket (at rest p) ≡ waiting rest + has_ticket v
+        → waiting (edit (row ∷ rest) p v) + has_ticket (at (row ∷ rest) p)
+          ≡ waiting (row ∷ rest) + has_ticket v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
+
+-- Count finished entries in the table across any single-key edit.
+pub refinished : (map : BTreeMap ℕ Place) (p : ℕ) (value : Option Place)
+    → finished (edit map p value) + watching (at map p) ≡ finished map + watching value
+refinished [] p None = refl
+refinished [] p (Some _) = grind
+refinished (row ∷ rest) p value = by (nat_cmp p row.0) refl value (refinished rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Place)
+        → finished (edit rest p v) + watching (at rest p) ≡ finished rest + watching v
+        → finished (edit (row ∷ rest) p v) + watching (at (row ∷ rest) p)
+          ≡ finished (row ∷ rest) + watching v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
+
+place_partition : (v : Place) → (active (Some v) + has_ticket (Some v) + finished [ (0, v) ]) ≡ 1
+place_partition (Place.Slot _) = refl
+place_partition (Place.Waiting _) = refl
+place_partition (Place.Finished _) = refl
+
+-- Every tracked path is in exactly one of Slot, Waiting, or Finished.
+pub partition : (map : BTreeMap ℕ Place) → count map + waiting map + finished map ≡ length map
+partition [] = refl
+partition (row ∷ rest) =
+    let tail = partition rest in let one = place_partition row.1 in grind only (tail, one)
+
+pub ticket_none : (x : Option Place) → ticket x ≡ None → has_ticket x ≡ 0
+ticket_none None _ = refl
+ticket_none (Some (Place.Slot _)) _ = refl
+ticket_none (Some (Place.Waiting _)) h = absurd (grind only h)
+ticket_none (Some (Place.Finished _)) _ = refl
+
+pub ticket_some : (x : Option Place) (t : ℕ) → ticket x ≡ Some t → has_ticket x ≡ 1
+ticket_some None _ h = absurd (grind only h)
+ticket_some (Some (Place.Slot _)) _ h = absurd (grind only h)
+ticket_some (Some (Place.Waiting _)) _ _ = refl
+ticket_some (Some (Place.Finished _)) _ h = absurd (grind only h)
+
+pub watch_none : (x : Option Place) → watch_ticket x ≡ None → watching x ≡ 0
+watch_none None _ = refl
+watch_none (Some (Place.Slot _)) _ = refl
+watch_none (Some (Place.Waiting _)) _ = refl
+watch_none (Some (Place.Finished _)) h = absurd (grind only h)
+
+pub watch_some : (x : Option Place) (t : ℕ) → watch_ticket x ≡ Some t → watching x ≡ 1
+watch_some None _ h = absurd (grind only h)
+watch_some (Some (Place.Slot _)) _ h = absurd (grind only h)
+watch_some (Some (Place.Waiting _)) _ h = absurd (grind only h)
+watch_some (Some (Place.Finished _)) _ _ = refl
+
+not_some : {Val : Type 0} (x : Option Val) → ((v : Val) → x ≡ Some v → ⊥) → x ≡ None
+not_some None _ = refl
+not_some (Some v) contra = absurd (contra v refl)
+
+same : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+same a b = omega
+
+-- A path edit changes at most one entry in any ticketed inverse index (waiting order
+-- or finished-watch order). If both endpoints carry a ticket, it must be the very same
+-- ticket and no index update is needed.
+mod _ (key : Option Place → Option ℕ) (paths : BTreeMap ℕ Place) (order : BTreeMap ℕ ℕ) (n : ℕ)
+    (valid : sorted paths) (ordered : sorted order) (index : Indexed key paths order n) (p : ℕ)
+    (value : Option Place) (m : ℕ) where
+  abbrev now : BTreeMap ℕ Place
+  now = edit paths p value
+
+  here : key (at now p) ≡ key value
+  here = grind only (changed paths p value valid p)
+
+  other : (q : ℕ) → q ≢ p → key (at now q) ≡ key (at paths q)
+  other q apart = grind only (changed paths p value valid q, apart)
+
+  pub index_length : (count_of : BTreeMap ℕ Place → ℕ) (weight : Option Place → ℕ)
+      → (count_of now + weight (at paths p) ≡ count_of paths + weight value)
+      → ((x : Option Place) → key x ≡ None → weight x ≡ 0)
+      → ((x : Option Place) (t : ℕ) → key x ≡ Some t → weight x ≡ 1)
+      → (old new : Option ℕ) → length order ≡ count_of paths
+      → key (at paths p) ≡ old
+      → key value ≡ new
+      → fresh old new n m
+      → length (reindex order p old new) ≡ count_of now
+  index_length _ _ recount_k knone _ None None exact was is _ =
+      omega (exact, recount_k, knone (at paths p) was, knone value is)
+  index_length _ _ recount_k _ ksome (Some a) (Some b) exact was is _ =
+      omega (exact, recount_k, ksome (at paths p) a was, ksome value b is)
+  index_length _ _ recount_k knone ksome (Some a) None exact was is _ = grind only (exact,
+      recount_k, relength order a None, index.waiting p a was, ksome (at paths p) a was,
+      knone value is)
+  index_length _ _ recount_k knone ksome None (Some b) exact was is clock =
+      let absent : at order b ≡ None =
+        not_some (at order b) λ q found. omega (clock.0, index.earlier q b found) in
+      grind only (exact, recount_k, relength order b (Some p), absent, knone (at paths p) was,
+        ksome value b is)
+
+  pub preserve : (old new : Option ℕ)
+      → key (at paths p) ≡ old
+      → key value ≡ new
+      → fresh old new n m
+      → Indexed key now (reindex order p old new) m
+  preserve None None was is clock = record {
+    waiting = λ q t waits. elim (same q p) [
+      | inl eq ↦ absurd (grind only (eq, here, is, waits))
+      | inr ne ↦ index.waiting q t (sym (other q ne) ∙ waits)
+    ];
+    queued = λ q t queued. elim (same q p) [
+      | inl eq ↦ absurd (grind only (eq, was, index.queued q t queued))
+      | inr ne ↦ other q ne ∙ index.queued q t queued
+    ];
+    earlier = λ q t queued. omega (clock, index.earlier q t queued);
+  }
+  preserve (Some a) (Some b) was is clock = record {
+    waiting = λ q t waits. index.waiting q t (elim (same q p) [
+      | inl eq ↦ grind only (eq, here, is, was, clock.0, waits)
+      | inr ne ↦ sym (other q ne) ∙ waits
+    ]);
+    queued = λ q t queued. elim (same q p) [
+      | inl eq ↦ grind only (eq, here, is, was, clock.0, index.queued q t queued)
+      | inr ne ↦ other q ne ∙ index.queued q t queued
+    ];
+    earlier = λ q t queued. omega (clock.1, index.earlier q t queued);
+  }
+  preserve (Some a) None was is clock =
+      let change = changed order a None ordered in
+      let kept : (q t : ℕ) → at (edit order a None) t ≡ Some q → (at order t ≡ Some q) × (t ≢ a) =
+        λ q t found. grind only (found, change t) in
+      record {
+        waiting = λ q t waits. elim (same q p) [
+          | inl eq ↦ absurd (grind only (eq, here, is, waits))
+          | inr ne ↦
+              grind only
+                (change t, index.waiting q t (sym (other q ne) ∙ waits), index.waiting p a was, ne)
+        ];
+        queued = λ q t found.
+            let old = index.queued q t (kept q t found).0 in
+            other q (λ eq. absurd (grind only (eq, old, was, (kept q t found).1))) ∙ old;
+        earlier = λ q t found. omega (clock, index.earlier q t (kept q t found).0);
+      }
+  preserve None (Some b) was is clock =
+      let change = changed order b (Some p) ordered in
+      let kept : (q t : ℕ) → at (edit order b (Some p)) t ≡ Some q → t ≢ b → at order t ≡ Some q =
+        λ q t found ne. grind only (found, change t, ne) in
+      record {
+        waiting = λ q t waits. elim (same q p) [
+          | inl eq ↦ grind only (eq, here, is, waits, change t)
+          | inr ne ↦
+              let old = index.waiting q t (sym (other q ne) ∙ waits) in
+              grind only (old, index.earlier q t old, clock.0, change t)
+        ];
+        queued = λ q t found. elim (same t b) [
+          | inl eq ↦ grind only (eq, found, change t, here, is)
+          | inr ne ↦
+              let old = index.queued q t (kept q t found ne) in
+              other q (λ eq. absurd (grind only (eq, old, was))) ∙ old
+        ];
+        earlier = λ q t found. elim (same t b) [
+          | inl eq ↦ omega (eq, clock.0, clock.1)
+          | inr ne ↦ omega (clock.1, index.earlier q t (kept q t found ne))
+        ];
+      }

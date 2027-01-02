@@ -54,7 +54,7 @@ impl Sim {
 			.iter()
 			.map(|(id, kind)| {
 				json!({"id":id,"kind":kind,"x":1.5,"y":0,"z":-2,"yaw":0,"pitch":0,"roll":0,"speed":3,
-					"cmd_seq":null,"cameras": if *id == "robot-04" {vec![]} else {vec!["front"]},"sensors":["lidar"]})
+					"cmd_seq":null,"cameras": if *id == "robot-04" {vec![]} else {vec!["front"]},"sensors":["lidar","overlay"]})
 			})
 			.collect();
 		Self {
@@ -368,7 +368,7 @@ async fn lidar(rig: &mut Rig, id: &str) -> track::Subscriber {
 	let subscription = sensors.track("lidar").unwrap().subscribe(None).await.unwrap();
 	assert_eq!(
 		rig.sim.command().await,
-		json!({"type":"sensor_demand","agent":id,"lidar":true})
+		json!({"type":"sensor_demand","agent":id,"lidar":true,"overlay":false})
 	);
 	subscription
 }
@@ -381,14 +381,44 @@ async fn lidar_only_wakes_and_parks_without_opening_video() {
 	assert_eq!(rig.sim.command().await, json!({"type":"park","active":false}));
 	assert_eq!(
 		rig.sim.command().await,
-		json!({"type":"sensor_demand","agent":"robot-04","lidar":true})
+		json!({"type":"sensor_demand","agent":"robot-04","lidar":true,"overlay":false})
 	);
 	rig.no_demand().await;
 	drop(sub);
 	assert_eq!(
 		rig.sim.command().await,
-		json!({"type":"sensor_demand","agent":"robot-04","lidar":false})
+		json!({"type":"sensor_demand","agent":"robot-04","lidar":false,"overlay":false})
 	);
+	assert_eq!(rig.sim.command().await, json!({"type":"park","active":true}));
+}
+
+#[tokio::test]
+async fn overlay_wakes_alone_and_tracks_lidar_independently() {
+	let mut rig = start(&[("car-01", "car")]).await;
+	let sensors = rig.broadcast("fleet/car-01/sensors").await;
+	let mut sub = sensors.track("overlay").unwrap().subscribe(None).await.unwrap();
+	assert_eq!(rig.sim.command().await, json!({"type":"park","active":false}));
+	let demand = |lidar, overlay| json!({"type":"sensor_demand","agent":"car-01","lidar":lidar,"overlay":overlay});
+	assert_eq!(rig.sim.command().await, demand(false, true));
+	rig.no_demand().await;
+	let vectors: Value = serde_json::from_str(include_str!("../../fixtures/overlay.json")).unwrap();
+	let mut expected = vectors["valid"][0].clone();
+	rig.sim
+		.writer
+		.write_all(format!("{expected}\n").as_bytes())
+		.await
+		.unwrap();
+	let mut group = soon("overlay", sub.newest_group()).await.unwrap().unwrap();
+	let frame = group.read_frame().await.unwrap().unwrap();
+	expected["timestamp_us"] = json!(frame.timestamp.as_micros().unwrap());
+	assert_eq!(serde_json::from_slice::<Value>(&frame.payload).unwrap(), expected);
+	assert!(group.read_frame().await.unwrap().is_none(), "one frame per group");
+	let scan = sensors.track("lidar").unwrap().subscribe(None).await.unwrap();
+	assert_eq!(rig.sim.command().await, demand(true, true));
+	drop(sub);
+	assert_eq!(rig.sim.command().await, demand(true, false));
+	drop(scan);
+	assert_eq!(rig.sim.command().await, demand(false, false));
 	assert_eq!(rig.sim.command().await, json!({"type":"park","active":true}));
 }
 
@@ -417,7 +447,7 @@ async fn paired(rig: &mut Rig, video: Timestamp) {
 	drop(sub);
 	assert_eq!(
 		rig.sim.command().await,
-		json!({"type":"sensor_demand","agent":"car1","lidar":false})
+		json!({"type":"sensor_demand","agent":"car1","lidar":false,"overlay":false})
 	);
 }
 

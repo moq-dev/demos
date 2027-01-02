@@ -1,0 +1,247 @@
+//! Stream paths are self-issued. Settle against the whole frame's membership,
+//! including paths that voted before ever choosing a controller.
+use std::collections::BTreeMap;
+use crate::input::{Batch, Buttons, Change};
+
+const VOTE_WINDOW: u64 = 30_000_000_000;
+
+fn live(now: u64, at: u64) -> bool
+    ensures { result ≡ not (leb 30000000000 (now - at)) }
+{
+    now.saturating_sub(at) < VOTE_WINDOW
+}
+
+// Bits in wire order: up, down, left, right, A, B, start, select.
+pub fn press(mask: u8, index: u8) -> u8 {
+    if index < 8 { mask | (1 << index) } else { mask }
+}
+
+pub fn held(mask: u8, index: u8) -> bool {
+    index < 8 && mask & (1 << index) != 0
+}
+
+// Store media times with the controller. Removing it drops both latency and
+// echo, even if an invalid command and a reset arrived in the same frame.
+#[derive(Clone, Copy, Drop)]
+pub struct Player {
+    pub buttons: Buttons,
+    pub elapsed: u128,
+    pub encode: u128,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Tally {
+    pub votes: u64,
+    pub needed: u64,
+}
+
+impl Tally {
+    pub fn passed(self) -> bool
+        ensures { result ≡ (not (eqb self.votes 0) && leb self.needed self.votes) }
+        ensures quorum { result ≡ true → self.needed ≤ self.votes }
+    {
+        self.votes > 0 && self.votes >= self.needed
+    }
+}
+
+fn tally(controllers: u8, viewers: u64, unjoined: u64, votes: u64) -> Tally
+    requires { viewers + unjoined < 2 ^ 64 }
+    ensures { result.votes ≡ votes }
+    ensures { result.needed ≡ cond (eqb controllers 1) 1 (viewers + unjoined) }
+{
+    let needed = if controllers == 1 {
+        1
+    } else {
+        viewers + unjoined
+    };
+    Tally { votes, needed }
+}
+
+#[derive(Drop)]
+pub struct Crowd {
+    controllers: u8,
+    players: BTreeMap<String, Player>,
+    votes: BTreeMap<String, u64>,
+    last_reset: Option<u64>,
+}
+
+// Editing one path cannot revive a player evicted earlier this frame.
+fn remove(players: &mut BTreeMap<String, Player>, id: &String)
+    ensures { specs.has (specs.text_cmp id.now) players.new ≡ false }
+    ensures others { (other : List ℕ) → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+{
+    players.remove(id);
+}
+
+fn insert(players: &mut BTreeMap<String, Player>, id: String, player: Player)
+    ensures others { (other : List ℕ) → specs.Different other id → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+{
+    players.insert(id, player);
+}
+
+fn replace(players: &mut BTreeMap<String, Player>, id: &String, player: Player) -> bool
+    ensures others { (other : List ℕ) → specs.Different other id.now → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+{
+    if let Some(existing) = players.get_mut(id) {
+        *existing = player;
+        return true;
+    }
+    false
+}
+
+impl Crowd {
+    pub fn new(controllers: u8) -> Crowd
+        ensures console { result.controllers ≡ controllers }
+        ensures clean { (result.players ≡ []) × (result.votes ≡ []) × (result.last_reset ≡ None) }
+    {
+        Crowd {
+            controllers,
+            players: BTreeMap::new(),
+            votes: BTreeMap::new(),
+            last_reset: None,
+        }
+    }
+
+    pub fn park(&mut self)
+        ensures clean { self.new.players ≡ [] }
+        ensures votes { self.new.votes ≡ [] }
+        ensures cooldown { self.new.last_reset ≡ self.old.last_reset }
+        ensures console { self.new.controllers ≡ self.old.controllers }
+    {
+        self.players.clear();
+        self.votes.clear();
+    }
+
+    // A crash also resets the console, without starting a new cooldown.
+    pub fn reset(&mut self)
+        ensures released { self.new.players ≡ specs.released self.old.players }
+        ensures console { self.new.controllers ≡ self.old.controllers }
+        ensures votes { self.new.votes ≡ [] }
+        ensures cooldown { self.new.last_reset ≡ self.old.last_reset }
+    {
+        self.votes.clear();
+        'release: for (_, player) in self.players.iter_mut() {
+            player.buttons.mask = 0;
+        }
+    }
+
+    fn expire(&mut self, now: u64)
+        ensures { self.new.last_reset ≡ self.old.last_reset }
+        ensures console { self.new.controllers ≡ self.old.controllers }
+    {
+        let mut expired = Vec::new();
+        for (id, at) in self.votes.iter() {
+            if !live(now, *at) {
+                expired.push(id.clone());
+            }
+        }
+        for id in expired {
+            self.votes.remove(&id);
+        }
+    }
+
+    fn apply(&mut self, id: String, change: Change, now: u64, elapsed: u128, encode: u128)
+        ensures { self.new.last_reset ≡ self.old.last_reset }
+        ensures console { self.new.controllers ≡ self.old.controllers }
+        ensures others { (other : List ℕ) → specs.Different other id → specs.has (specs.text_cmp other) self.old.players ≡ false → specs.has (specs.text_cmp other) self.new.players ≡ false }
+        ensures evicted {
+            (input : _) → change.buttons ≡ Some input → self.old.controllers ≤ input.controller
+            → specs.has (specs.text_cmp id) self.new.players ≡ false
+        }
+        ensures cancelled {
+            (input : _) → change.buttons ≡ Some input → self.old.controllers ≤ input.controller
+            → specs.has (specs.text_cmp id) self.new.votes ≡ false
+        }
+    {
+        if change.left {
+            remove(&mut self.players, &id);
+            self.votes.remove(&id);
+        }
+        if let Some(buttons) = change.buttons {
+            if buttons.controller >= self.controllers {
+                remove(&mut self.players, &id);
+                self.votes.remove(&id);
+                return;
+            }
+            let player = Player {
+                buttons,
+                elapsed,
+                encode,
+            };
+            if !replace(&mut self.players, &id, player) {
+                if change.reset {
+                    insert(&mut self.players, id.clone(), player);
+                } else {
+                    insert(&mut self.players, id, player);
+                    return;
+                }
+            }
+        }
+        if change.reset && !self.last_reset.is_some_and(|at| live(now, at)) {
+            self.votes.entry(id).or_insert(now);
+        }
+    }
+
+    fn tally(&self) -> Tally
+        ensures votes { result.votes ≡ length self.now.votes }
+        ensures exact { 1 < self.now.controllers → result.needed ≡ length self.now.players + specs.unjoined self.now.players self.now.votes }
+        ensures single { self.now.controllers ≡ 1 → result.needed ≡ 1 }
+        ensures multi { 1 < self.now.controllers → length self.now.players ≤ result.needed }
+    {
+        let votes = self.votes.len() as u64;
+        let mut unjoined = 0u64;
+        'voters: for (id, _) in self.votes.iter() {
+            if !self.players.contains_key(id) {
+                unjoined += 1;
+            }
+        }
+        tally(self.controllers, self.players.len() as u64, unjoined, votes)
+    }
+
+    // Return the pre-reset tally. The host uses the same passed() decision
+    // to drive the console and suppress a completed vote on the status track.
+    pub fn frame(&mut self, changes: Batch, now: u64, elapsed: u128, encode: u128) -> Tally
+        ensures console { self.new.controllers ≡ self.old.controllers }
+        ensures evicted { (id : List ℕ) → specs.Rejects self.old.controllers id changes.changes → specs.has (specs.text_cmp id) self.new.players ≡ false }
+        ensures settled { self.new.last_reset ≡ cond (not (eqb result.votes 0) && leb result.needed result.votes) (Some now) self.old.last_reset }
+        ensures quorum { self.new.last_reset ≡ Some now → self.old.last_reset ≢ Some now → result.needed ≤ result.votes }
+    {
+        self.expire(now);
+        'edits: for (id, change) in changes.changes {
+            self.apply(id, change, now, elapsed, encode);
+        }
+        let result = self.tally();
+        if result.passed() {
+            self.reset();
+            self.last_reset = Some(now);
+        }
+        result
+    }
+
+    pub fn union(&self, controller: Option<u8>) -> u8
+        ensures parked { self.now.players ≡ [] → result ≡ 0 }
+        ensures exact { result ≡ specs.union controller 0 self.now.players }
+    {
+        let mut mask = 0;
+        'held: for (_, player) in self.players.iter() {
+            if controller.is_none_or(|n| n == player.buttons.controller) {
+                mask |= player.buttons.mask;
+            }
+        }
+        mask
+    }
+
+    pub fn player(&self, id: &str) -> Option<Player> {
+        self.players.get(id).copied()
+    }
+
+    pub fn players(&self) -> Vec<(String, Player)>
+        ensures snapshot { result ≡ self.now.players }
+    {
+        let mut players = Vec::with_capacity(self.players.len());
+        'snapshot: for (id, player) in self.players.iter() {
+            players.push((id.clone(), *player));
+        }
+        players
+    }
+}

@@ -67,6 +67,16 @@ export async function hygiene(root: string) {
 			if (!files.has(sibling) || !/^\s*@AGENTS\.md\s*$/m.test(read(sibling)))
 				found.push(`${file}: add @AGENTS.md to ${sibling}`);
 		}
+		// Nix builds one crate from every member's manifest without the other members' sources, so Cargo
+		// cannot search for a target's file there.
+		if (posix.basename(file) === "Cargo.toml") {
+			const manifest = Bun.TOML.parse(read(file)) as Record<string, unknown>;
+			for (const kind of ["bin", "example", "test", "bench"]) {
+				for (const target of (manifest[kind] ?? []) as { name?: string; path?: string }[]) {
+					if (!target.path) found.push(`${file}: add a path to [[${kind}]] ${target.name}`);
+				}
+			}
+		}
 		if (
 			/\.test\.tsx?$/.test(file) &&
 			!/\.isolated\.test\.tsx?$/.test(file) &&

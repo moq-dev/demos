@@ -1,7 +1,6 @@
 import * as Clock from "@moq/clock";
 import { Effect, type Getter, Signal } from "@moq/signals";
 import Settings from "../settings";
-import { animate } from "./animate";
 import { type Bounds, Vector } from "./geometry";
 import { BackgroundRenderer } from "./gl/background";
 import { Camera } from "./gl/camera";
@@ -12,8 +11,8 @@ export function timestamp(): DOMHighResTimeStamp {
 	return Clock.now().since(Clock.Instant.ZERO).asMillis();
 }
 
-// How long a tile or its video takes to fade in or out, in milliseconds.
-const FADE = 300;
+/** How long a tile or its video takes to fade in or out, in milliseconds. */
+export const FADE = 300;
 
 /** The opacity at `now` of something fading in while `active`, or out otherwise, since `since`. */
 export function fade(active: boolean, since: DOMHighResTimeStamp, now: DOMHighResTimeStamp): number {
@@ -43,18 +42,32 @@ export class Canvas {
 		this.context.set(undefined);
 	}
 
-	/** Draws over the background every frame; while unset, the background is drawn once instead of animated. */
-	readonly scene = new Signal<((now: DOMHighResTimeStamp) => void) | undefined>(undefined);
+	/**
+	 * Draws over the background on demand; returns whether another animation frame is needed immediately.
+	 * While unset, the background is drawn once instead of animated.
+	 */
+	readonly scene = new Signal<((now: DOMHighResTimeStamp) => boolean | undefined) | undefined>(undefined);
 
 	readonly camera = new Camera();
 
 	visible: Signal<boolean>;
 	viewport: Signal<Vector>;
+	/** The canvas's cached bounding rectangle in viewport coordinates, updated on resize and scroll. */
+	readonly rect: Signal<DOMRect>;
 
 	// Draws one frame now, while there is a context.
 	#draw?: (now: DOMHighResTimeStamp) => void;
+	// Schedules the next animation frame when dirty, while visible with a live scene.
+	#schedule?: () => void;
+	#dirty = false;
 
 	#signals = new Effect();
+
+	/** Request a redraw on the next animation frame when visible. */
+	invalidate() {
+		this.#dirty = true;
+		this.#schedule?.();
+	}
 
 	get element() {
 		return this.#canvas;
@@ -65,6 +78,11 @@ export class Canvas {
 
 		this.visible = new Signal(false);
 		this.viewport = new Signal(Vector.create(0, 0));
+		this.rect = new Signal(this.#canvas.getBoundingClientRect());
+
+		const refreshRect = () => this.#refreshRect();
+		this.#signals.event(window, "scroll", refreshRect, { passive: true });
+		this.#signals.event(window, "resize", refreshRect, { passive: true });
 
 		const context = GLContext.create(this.#canvas, this.viewport);
 		this.supported = context !== undefined;
@@ -88,44 +106,55 @@ export class Canvas {
 		});
 
 		let lastDpr: number | undefined;
+		let lastSize: { inline: number; block: number } | undefined;
+		const applySize = (inline: number, block: number) => {
+			// Get device pixel dimensions using the user's configured ratio
+			const dpr = Settings.render.scale.peek();
+
+			// Always use contentBoxSize and multiply by our custom ratio
+			// to ensure we respect the user's setting
+			const width = inline * dpr;
+			const height = block * dpr;
+
+			const newWidth = Math.max(1, Math.floor(width));
+			const newHeight = Math.max(1, Math.floor(height));
+
+			// A fresh canvas already has a 300x150 backing store but no projection.
+			const viewport = Vector.create(newWidth / dpr, newHeight / dpr);
+			const current = this.viewport.peek();
+			if (
+				this.#canvas.width === newWidth &&
+				this.#canvas.height === newHeight &&
+				lastDpr === dpr &&
+				current.x === viewport.x &&
+				current.y === viewport.y
+			)
+				return;
+			lastDpr = dpr;
+			if (this.#canvas.width !== newWidth) this.#canvas.width = newWidth;
+			if (this.#canvas.height !== newHeight) this.#canvas.height = newHeight;
+
+			// Update WebGL viewport
+			this.context.peek()?.resize(newWidth, newHeight);
+
+			this.viewport.set(viewport);
+
+			// Update camera projection
+			this.camera.updateOrtho(viewport);
+
+			// Resizing clears the canvas, so draw now to avoid a black flicker.
+			this.#draw?.(timestamp());
+		};
+
 		const resize = (entries: ResizeObserverEntry[]) => {
+			// Refresh cached layout rect before any backing-store writes.
+			this.#refreshRect();
 			for (const entry of entries) {
-				// Get device pixel dimensions using the user's configured ratio
-				const dpr = Settings.render.scale.peek();
-
-				// Always use contentBoxSize and multiply by our custom ratio
-				// to ensure we respect the user's setting
-				const width = entry.contentBoxSize[0].inlineSize * dpr;
-				const height = entry.contentBoxSize[0].blockSize * dpr;
-
-				const newWidth = Math.max(1, Math.floor(width));
-				const newHeight = Math.max(1, Math.floor(height));
-
-				// A fresh canvas already has a 300x150 backing store but no projection.
-				const viewport = Vector.create(newWidth / dpr, newHeight / dpr);
-				const current = this.viewport.peek();
-				if (
-					this.#canvas.width === newWidth &&
-					this.#canvas.height === newHeight &&
-					lastDpr === dpr &&
-					current.x === viewport.x &&
-					current.y === viewport.y
-				)
-					continue;
-				lastDpr = dpr;
-				if (this.#canvas.width !== newWidth) this.#canvas.width = newWidth;
-				if (this.#canvas.height !== newHeight) this.#canvas.height = newHeight;
-
-				// Update WebGL viewport
-				this.context.peek()?.resize(newWidth, newHeight);
-
-				this.viewport.set(viewport);
-
-				// Update camera projection
-				this.camera.updateOrtho(viewport);
-
-				// Resizing clears the canvas, so draw now to avoid a black flicker.
-				this.#draw?.(timestamp());
+				lastSize = {
+					inline: entry.contentBoxSize[0].inlineSize,
+					block: entry.contentBoxSize[0].blockSize,
+				};
+				applySize(lastSize.inline, lastSize.block);
 			}
 		};
 
@@ -142,11 +171,9 @@ export class Canvas {
 
 		this.#signals.event(document, "visibilitychange", visible);
 
-		// Trigger resize when devicePixelRatio setting changes
+		// Trigger resize when devicePixelRatio setting changes using the last observed content box.
 		this.#signals.watch(Settings.render.scale, () => {
-			// Force a resize by temporarily disconnecting and reconnecting
-			resizeObserver.disconnect();
-			resizeObserver.observe(this.#canvas, { box: "content-box" });
+			if (lastSize) applySize(lastSize.inline, lastSize.block);
 		});
 
 		this.#signals.cleanup(() => {
@@ -159,6 +186,15 @@ export class Canvas {
 		this.#signals.cleanup(() => {
 			context.gl.getExtension("WEBGL_lose_context")?.loseContext();
 		});
+	}
+
+	#refreshRect() {
+		const next = this.#canvas.getBoundingClientRect();
+		const prev = this.rect.peek();
+		if (prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.height === next.height) {
+			return;
+		}
+		this.rect.set(next);
 	}
 
 	#runRender(effect: Effect) {
@@ -181,32 +217,68 @@ export class Canvas {
 			if (!effect.get(this.visible)) return;
 
 			const scene = effect.get(this.scene);
-			const draw = (now: DOMHighResTimeStamp) => {
+			const draw = (now: DOMHighResTimeStamp): boolean => {
 				const spatial = Settings.layout.peek() === "spatial";
 				context.clear(spatial);
 				if (spatial) background.render(now);
-				scene?.(now);
+				const active = scene?.(now);
+				return spatial || active === true;
 			};
-
-			this.#draw = draw;
-			effect.cleanup(() => {
-				this.#draw = undefined;
-			});
 
 			// Without a scene, redraw the still background only on resize or layout changes.
 			if (!scene) {
+				this.#draw = (now) => {
+					draw(now);
+				};
+				effect.cleanup(() => {
+					this.#draw = undefined;
+				});
 				effect.get(Settings.layout);
 				draw(timestamp());
 				return;
 			}
 
-			animate(effect, (now) => {
+			let frame: number | undefined;
+			let drawing = false;
+			const schedule = () => {
+				if (drawing || frame !== undefined) return;
+				frame = requestAnimationFrame(render);
+			};
+			const step = (now: DOMHighResTimeStamp) => {
+				this.#dirty = false;
+				drawing = true;
+				// In spatial mode, keep the loop alive across a transient draw error instead of parking.
+				let active = Settings.layout.peek() === "spatial";
 				try {
-					draw(now);
+					active = draw(now);
 				} catch (err) {
 					console.error("render error", err);
+				} finally {
+					drawing = false;
 				}
+				if (active || this.#dirty) {
+					schedule();
+				} else if (frame !== undefined) {
+					cancelAnimationFrame(frame);
+					frame = undefined;
+				}
+			};
+			const render = (now: DOMHighResTimeStamp) => {
+				frame = undefined;
+				step(now);
+			};
+
+			this.#draw = step;
+			this.#schedule = schedule;
+			effect.cleanup(() => {
+				this.#draw = undefined;
+				this.#schedule = undefined;
+				if (frame !== undefined) cancelAnimationFrame(frame);
+				frame = undefined;
 			});
+
+			// Redraw immediately on enter and whenever the layout switches (e.g., spatial <-> grid/speaker).
+			effect.watch(Settings.layout, schedule);
 		});
 	}
 
@@ -224,7 +296,7 @@ export class Canvas {
 	}
 
 	relative(x: number, y: number): Vector {
-		const rect = this.#canvas.getBoundingClientRect();
+		const rect = this.rect.peek();
 		const viewport = this.viewport.peek();
 
 		if (!viewport.area() || !rect.width || !rect.height) return new Vector(0, 0);
@@ -242,7 +314,7 @@ export class Canvas {
 	}
 
 	/** Where `bounds`, in canvas coordinates, sits on the page. */
-	page(bounds: Bounds, rect = this.#canvas.getBoundingClientRect()): DOMRect {
+	page(bounds: Bounds, rect = this.rect.peek()): DOMRect {
 		const viewport = this.viewport.peek();
 		if (!viewport.area() || !rect.width || !rect.height) return new DOMRect(rect.left, rect.top, 0, 0);
 		const scaleX = rect.width / viewport.x;

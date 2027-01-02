@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { Duration, sleep } from "@moq/clock";
+import { Duration, sleep, timeoutSignal } from "@moq/clock";
 import { git } from "./invariants/published.ts";
 import { discover, pack } from "./package.ts";
 
@@ -14,15 +14,27 @@ export const DELAYS: Duration[] = [5, 10, 15, 30, 60, 120, 180].map((seconds) =>
 
 export async function settle(
 	missing: string[],
-	found: (spec: string) => boolean,
+	found: (spec: string) => boolean | Promise<boolean>,
 	delays: Duration[] = DELAYS,
 ): Promise<string[]> {
 	let pending = missing;
-	for (const delay of delays) {
+	for (const [index, delay] of delays.entries()) {
 		if (pending.length === 0) break;
 		console.log(`Waiting ${delay.asSecs()}s for npm to serve ${pending.join(", ")}...`);
 		await sleep(delay);
-		pending = pending.filter((spec) => !found(spec));
+		const last = index === delays.length - 1;
+		const results = await Promise.allSettled(pending.map((spec) => found(spec)));
+		const next: string[] = [];
+		for (const [i, result] of results.entries()) {
+			if (result.status === "fulfilled") {
+				if (!result.value) next.push(pending[i]);
+				continue;
+			}
+			if (last) throw result.reason;
+			console.log(`::warning::Transient registry check failure for ${pending[i]}: ${result.reason}`);
+			next.push(pending[i]);
+		}
+		pending = next;
 	}
 	return pending;
 }
@@ -129,23 +141,27 @@ export function changes(before: Files, after: Files, versions: Map<string, strin
 }
 
 /** Verify versions and recover any package omitted by a canceled release run. */
-export function preflight(
+export async function preflight(
 	candidates: Omit<Candidate, "path">[],
 	previous: Map<string, string>,
-	lookup = (spec: string) => view(spec, "dist.integrity"),
+	lookup: (spec: string) => unknown | Promise<unknown> = (spec) => view(spec, "dist.integrity"),
 	published = download,
 ) {
+	for (const { name, version } of candidates) {
+		const old = previous.get(name);
+		if (old !== undefined && Bun.semver.order(version, old) < 0)
+			throw new Error(`Refusing downgrade of ${name} from ${old} to ${version}`);
+	}
+
+	const registries = await Promise.all(candidates.map(({ name, version }) => lookup(`${name}@${version}`)));
 	const publish: Record<string, string> = {};
 	const versions = new Map(candidates.map(({ name, version }) => [name, version]));
 	const skipped = new Set<string>();
 	const stale: string[] = [];
-	for (const { name, version, tarball, integrity } of candidates) {
+	for (const [index, { name, version, tarball, integrity }] of candidates.entries()) {
 		const old = previous.get(name);
-		if (old !== undefined && Bun.semver.order(version, old) < 0)
-			throw new Error(`Refusing downgrade of ${name} from ${old} to ${version}`);
-
 		const spec = `${name}@${version}`;
-		const registry = lookup(spec);
+		const registry = registries[index];
 		if (registry === undefined) {
 			console.log(old === version ? `Recovering unpublished ${spec}` : `Will publish ${spec}`);
 			publish[spec] = tarball;
@@ -196,29 +212,137 @@ export async function baseline(base: string | undefined, packages: { path: strin
 	return previous;
 }
 
-function view(spec: string, field: "version" | "dist.integrity"): unknown {
-	try {
-		const output = execFileSync("npm", ["view", spec, field, "--json", "--prefer-online"], {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "pipe"],
-		}).trim();
-		return output ? JSON.parse(output) : undefined;
-	} catch (error) {
-		const command = error as { stdout?: string; stderr?: string };
-		let code: string | undefined;
+interface Packument {
+	"dist-tags"?: Record<string, string>;
+	versions?: Record<string, { version?: string; dist?: { integrity?: string } }>;
+}
+
+export type RegistryFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+export const RETRY_DELAYS: Duration[] = [1, 2].map((seconds) => Duration.secs(seconds));
+const REGISTRY_TIMEOUT = Duration.secs(30);
+const retryableStatus = (status: number) => status === 408 || status === 429 || status >= 500;
+const SEMVER_COMPARATOR =
+	/^(?:[~^=]|>=?|<=?)?v?(?:\d+(?:\.(?:\d+|[*xX]))*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|[*xX])$/;
+
+/**
+ * Whether `selector` is a semver range rather than a dist-tag.
+ * Bun.semver.satisfies treats unparseable strings like "nonexistent" as "*",
+ * so reject non-range selectors before matching versions.
+ */
+function isSemverRange(selector: string): boolean {
+	const trimmed = selector.trim();
+	if (!trimmed) return false;
+	return trimmed.split("||").every((branch) => {
+		const normalized = branch.trim().replace(/([<>]=?|[=~^])\s+/g, "$1");
+		const tokens = normalized.split(/\s+/).filter(Boolean);
+		if (!tokens.length) return false;
+		if (tokens.length === 3 && tokens[1] === "-")
+			return SEMVER_COMPARATOR.test(tokens[0]) && SEMVER_COMPARATOR.test(tokens[2]);
+		return tokens.every((token) => SEMVER_COMPARATOR.test(token));
+	});
+}
+
+function parseSpec(spec: string): { name: string; selector: string } {
+	const at = spec.lastIndexOf("@");
+	if (at <= 0) return { name: spec, selector: "latest" };
+	return { name: spec.slice(0, at), selector: spec.slice(at + 1) || "latest" };
+}
+
+function registryBase(): string {
+	return (process.env.npm_config_registry || process.env.NPM_CONFIG_REGISTRY || "https://registry.npmjs.org").replace(
+		/\/+$/,
+		"",
+	);
+}
+
+async function fetchPackument(
+	name: string,
+	fetcher: RegistryFetch = fetch,
+	retryDelays: Duration[] = RETRY_DELAYS,
+): Promise<Packument | undefined> {
+	const url = `${registryBase()}/${encodeURIComponent(name)}`;
+	for (let attempt = 0; ; attempt++) {
+		const done = new AbortController();
+		let response: Response;
 		try {
-			code = JSON.parse(command.stdout ?? "").error?.code;
-		} catch {
-			// Preserve the original registry diagnostic below.
+			response = await fetcher(url, {
+				headers: {
+					Accept: "application/vnd.npm.install-v1+json",
+					"Cache-Control": "no-cache",
+				},
+				signal: timeoutSignal(REGISTRY_TIMEOUT, { signal: done.signal, ref: false }),
+			});
+		} catch (error) {
+			done.abort();
+			if (attempt < retryDelays.length) {
+				await sleep(retryDelays[attempt]);
+				continue;
+			}
+			throw error;
 		}
-		if (code !== "E404" && !/\bE404\b/.test(command.stderr ?? ""))
-			throw new Error(`Cannot resolve ${spec}: ${command.stderr ?? error}`, { cause: error });
-		return undefined;
+		try {
+			if (response.status === 404) return undefined;
+			if (!response.ok) {
+				const body = await response.text().catch(() => "");
+				const error = new Error(
+					`HTTP ${response.status} ${response.statusText}${body ? `: ${body.slice(0, 200)}` : ""}`,
+				);
+				if (retryableStatus(response.status) && attempt < retryDelays.length) {
+					await sleep(retryDelays[attempt]);
+					continue;
+				}
+				throw error;
+			}
+			const data = (await response.json()) as unknown;
+			if (!data || typeof data !== "object" || Array.isArray(data))
+				throw new Error(`Invalid registry metadata for ${name}`);
+			return data as Packument;
+		} finally {
+			done.abort();
+		}
 	}
 }
 
-function registryHas(spec: string) {
-	const version = view(spec, "version");
+export async function view(
+	spec: string,
+	field: "version" | "dist.integrity",
+	fetcher: RegistryFetch = fetch,
+	retryDelays: Duration[] = RETRY_DELAYS,
+): Promise<unknown> {
+	const { name, selector } = parseSpec(spec);
+	let packument: Packument | undefined;
+	try {
+		packument = await fetchPackument(name, fetcher, retryDelays);
+	} catch (error) {
+		throw new Error(`Cannot resolve ${spec}: ${error instanceof Error ? error.message : String(error)}`, {
+			cause: error,
+		});
+	}
+	if (!packument) return undefined;
+	const versions = packument.versions && typeof packument.versions === "object" ? packument.versions : {};
+	const distTags = packument["dist-tags"] && typeof packument["dist-tags"] === "object" ? packument["dist-tags"] : {};
+
+	let matched: string[];
+	if (Object.hasOwn(distTags, selector)) {
+		const tagged = distTags[selector];
+		matched = typeof tagged === "string" && Object.hasOwn(versions, tagged) ? [tagged] : [];
+	} else if (Object.hasOwn(versions, selector)) {
+		matched = [selector];
+	} else if (isSemverRange(selector)) {
+		matched = Object.keys(versions).filter((version) => Bun.semver.satisfies(version, selector));
+	} else {
+		matched = [];
+	}
+
+	if (!matched.length) return undefined;
+	if (field === "version") return matched.length === 1 ? matched[0] : matched;
+	if (matched.length === 1) return versions[matched[0]]?.dist?.integrity ?? "";
+	return matched.map((version) => versions[version]?.dist?.integrity);
+}
+
+async function registryHas(spec: string, fetcher: RegistryFetch = fetch) {
+	const version = await view(spec, "version", fetcher);
 	return typeof version === "string" ? version.length > 0 : Array.isArray(version) && version.length > 0;
 }
 
@@ -233,10 +357,12 @@ export async function checkDependencies(
 	specs: string[],
 	siblings: Map<string, string>,
 	dry: boolean,
-	found = registryHas,
+	found: (spec: string) => boolean | Promise<boolean> = registryHas,
 	delays?: Parameters<typeof settle>[2],
 ) {
-	let missing = [...new Set(specs)].filter((spec) => !found(spec));
+	const unique = [...new Set(specs)];
+	const checks = await Promise.all(unique.map((spec) => found(spec)));
+	let missing = unique.filter((_, i) => !checks[i]);
 	if (!dry && missing.length) missing = await settle(missing, found, delays);
 	const unresolved = missing.filter((spec) => {
 		const split = spec.lastIndexOf("@");
@@ -260,14 +386,30 @@ export async function publishAll(
 	publish: Record<string, string>,
 	dry: boolean,
 	send = publishTarball,
-	found = registryHas,
+	found: (spec: string) => boolean | Promise<boolean> = registryHas,
 	delays?: Duration[],
 ) {
 	const versions = new Map(candidates.map(({ name, version }) => [name, version]));
-	for (const { name, version, manifest } of ordered(candidates)) {
-		await checkDependencies(dependencySpecs(manifest), versions, dry, found, delays);
+	const sorted = ordered(candidates);
+	if (dry) {
+		const seen = new Map<string, Promise<boolean>>();
+		const cached = (spec: string) => {
+			let pending = seen.get(spec);
+			if (!pending) {
+				pending = Promise.resolve(found(spec));
+				seen.set(spec, pending);
+			}
+			return pending;
+		};
+		await Promise.all(
+			sorted.map(({ manifest }) => checkDependencies(dependencySpecs(manifest), versions, true, cached, delays)),
+		);
+		return;
+	}
+	for (const { name, version, manifest } of sorted) {
+		await checkDependencies(dependencySpecs(manifest), versions, false, found, delays);
 		const tarball = publish[`${name}@${version}`];
-		if (tarball && !dry) send(tarball);
+		if (tarball) send(tarball);
 	}
 }
 
@@ -279,7 +421,7 @@ async function release() {
 	try {
 		const candidates = pack(packages, directory);
 		const previous = await baseline(process.env.RELEASE_BASE ?? "origin/release", packages);
-		const publish = preflight(candidates, previous);
+		const publish = await preflight(candidates, previous);
 
 		// This gate consumes the exact tarballs that would be published.
 		checkTarballs(directory);

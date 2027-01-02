@@ -12,9 +12,11 @@ from .assets import CHUNK
 from .control import Lease
 from .geometry import Transform, rotation_angle
 from .scene import Scene
-from .wire import CameraPose, EntityPose, StateFrame, encode_state
+from .wire import MAX_CAMERAS, MAX_ENTITIES, CameraPose, EntityPose, StateFrame, encode_state
 
 MICRO = 1_000_000
+# At 30 Hz (33,333 us/frame), firing one tick before 1 s keeps keyframes at least once per second.
+KEYFRAME_INTERVAL_US = MICRO - 33_333
 log = logging.getLogger(__name__)
 
 
@@ -35,32 +37,65 @@ class Stream:
         self.start: int | None = None
         self.revision: int | None = None
 
-    def filter(self, frame: StateFrame) -> StateFrame:
-        if frame.keyframe:
-            self.start = frame.timestamp_us
-            self.revision = frame.manifest_revision
-            self.entities.clear()
-            self.cameras.clear()
-        entities = []
-        for entity in frame.entities:
-            old = self.entities.get(entity.entity_id)
-            if not old or old.visible != entity.visible or moved(old.transform, entity.transform):
-                self.entities[entity.entity_id] = entity
-                entities.append(entity)
-        cameras = []
-        for camera in frame.cameras:
-            prev = self.cameras.get(camera.camera_index)
-            if (
-                not prev
+    def _encode(self, frame: StateFrame) -> tuple[StateFrame, bytes]:
+        if len(frame.entities) > MAX_ENTITIES:
+            raise ValueError("entity count overflow")
+        if len(frame.cameras) > MAX_CAMERAS:
+            raise ValueError("camera count overflow")
+        if frame.manifest_revision <= 0:
+            raise ValueError("invalid revision")
+        if sum(camera.director_active for camera in frame.cameras) > 1:
+            raise ValueError("multiple directors")
+        if len({entity.entity_id for entity in frame.entities}) != len(frame.entities):
+            raise ValueError("duplicate entity id")
+        if len({camera.camera_index for camera in frame.cameras}) != len(frame.cameras):
+            raise ValueError("duplicate camera index")
+        keyframe = (
+            frame.keyframe
+            or self.revision != frame.manifest_revision
+            or self.start is None
+            or frame.timestamp_us - self.start >= KEYFRAME_INTERVAL_US
+        )
+        if keyframe:
+            entities = frame.entities
+            cameras = frame.cameras
+        else:
+            entities = tuple(
+                entity
+                for entity in frame.entities
+                if (old := self.entities.get(entity.entity_id)) is None
+                or old.visible != entity.visible
+                or moved(old.transform, entity.transform)
+            )
+            cameras = tuple(
+                camera
+                for camera in frame.cameras
+                if (prev := self.cameras.get(camera.camera_index)) is None
                 or moved(prev.transform, camera.transform)
                 or camera.fov_deg != prev.fov_deg
                 or camera.near != prev.near
                 or camera.far != prev.far
                 or camera.director_active != prev.director_active
-            ):
-                self.cameras[camera.camera_index] = camera
-                cameras.append(camera)
-        return StateFrame(frame.manifest_revision, frame.timestamp_us, tuple(entities), tuple(cameras), frame.keyframe)
+            )
+        out = StateFrame(frame.manifest_revision, frame.timestamp_us, entities, cameras, keyframe)
+        data = encode_state(out)
+        # Commit only after every record validates and encodes cleanly.
+        if keyframe:
+            self.start = frame.timestamp_us
+            self.revision = frame.manifest_revision
+            self.entities.clear()
+            self.cameras.clear()
+        for entity in entities:
+            self.entities[entity.entity_id] = entity
+        for camera in cameras:
+            self.cameras[camera.camera_index] = camera
+        return out, data
+
+    def filter(self, frame: StateFrame) -> StateFrame:
+        return self._encode(frame)[0]
+
+    def encode(self, frame: StateFrame) -> bytes:
+        return self._encode(frame)[1]
 
 
 def publish_asset(track: Any, data: bytes) -> None:
@@ -130,15 +165,8 @@ class Publisher:
                 self.rate = round(self.count / (now - self.window), 1)
                 self.window, self.count = now, 0
             self.count += 1
-            keyframe = (
-                self.group is None
-                or self.stream.start is None
-                or us - self.stream.start >= MICRO - 33333
-                or self.stream.revision != self.scene.manifest["revision"]
-            )
-            frame = self.stream.filter(self.scene.advance(self.leases, us, keyframe))
-            data = encode_state(frame)
-            if keyframe:
+            data = self.stream.encode(self.scene.advance(self.leases, us, self.group is None))
+            if data[1] & 1:
                 if self.group is not None:
                     self.group.finish()
                 self.group = self.state.append_group(data, timestamp)

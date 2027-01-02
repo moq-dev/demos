@@ -47,4 +47,4 @@ Verification when executing:
 
 ## Related
 
-- [Add RGB+LiDAR projection, minimap sweep, and path/proximity overlay tracks to Fleet](/quest/m2/fleet-lidar-projection-and-path-overlays.md) - sibling Fleet overlay layer in the same Track Layer Switcher
+- [Optimize Fleet gpu-bridge and worker media/IPC hot paths](/quest/m2/fleet-bridge-and-worker-hot-path.md) - lazy SubViewport/slot VRAM allocation frees headroom for 14 extra thermal tracks

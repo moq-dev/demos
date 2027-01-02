@@ -31,6 +31,7 @@ async function check(
 	touch: boolean,
 	compact: boolean,
 	watching = false,
+	layers = false,
 ): Promise<number[][]> {
 	const { host, video, boxes, font } = await page.evaluate((compact) => {
 		const root = document.querySelector("moq-fleet")?.shadowRoot;
@@ -109,8 +110,51 @@ async function check(
 	const hints = !touch && !watching && (!compact || host.right - host.left > 650);
 	assert.equal(await page.locator(".hints").isVisible(), hints, what);
 	assert.equal(await page.locator(".yard").isVisible(), !compact, what);
-	assert.equal(await page.locator(".map-toggle").isVisible(), compact, what);
+	assert.equal(await page.locator(".map-toggle").isVisible(), compact && !layers, what);
 	return boxes.filter((box) => box.group === "pad").map((box) => [box.left, box.top + box.scroll]);
+}
+
+/** Draw a real overlay group and check the warnings against the painted UI. */
+async function radarVisible(page: Page, what: string, map = false) {
+	await page.evaluate(async () => {
+		const module = "/test/stage.ts";
+		(await import(/* @vite-ignore */ module)).sendRadar();
+	});
+	const ring = page.locator(map ? ".marker .proximity" : ".fleet-stage .radar");
+	await ring.waitFor();
+	await ring.evaluate(
+		(ring, { what, map }) => {
+			const root = ring.getRootNode() as ShadowRoot;
+			const box = ring.getBoundingClientRect();
+			const parent = root.querySelector(map ? ".fleet-map" : ".fleet-stage")?.getBoundingClientRect();
+			if (
+				!parent ||
+				box.left < parent.left ||
+				box.right > parent.right ||
+				box.top < parent.top ||
+				box.bottom > parent.bottom
+			)
+				throw new Error(`${what}: cropped radar at ${JSON.stringify(box)} within ${JSON.stringify(parent)}`);
+			const others = map
+				? ".marker[aria-pressed=true] .badge"
+				: ".fleet-tools, .hints, .spectating, .fleet-hud, .fleet-touch-pad";
+			for (const other of root.querySelectorAll(others)) {
+				const bounds = other.getBoundingClientRect();
+				if (
+					bounds.width &&
+					bounds.height &&
+					box.left < bounds.right &&
+					box.right > bounds.left &&
+					box.top < bounds.bottom &&
+					box.bottom > bounds.top
+				)
+					throw new Error(
+						`${what}: ${other.className} overlaps radar ${JSON.stringify(box)} with ${JSON.stringify(bounds)}`,
+					);
+			}
+		},
+		{ what, map },
+	);
 }
 
 /** Hold two pads at once with real touches, lift one, then the other. */
@@ -161,7 +205,10 @@ async function drive(page: Page, what: string, names: [string, string]): Promise
  * stationary mouse must not take the picture back from the clicked agent. */
 async function scrollPreview(page: Page) {
 	await mount(page, 1280, "car", false);
-	const drone = page.locator('[data-agent="drone-01"]');
+	// Its name starts with its kind and includes the state and altitude it shows.
+	const drone = page
+		.locator('[data-agent="drone-01"]')
+		.and(page.getByRole("button", { name: /^drone drone-01 \S+ .*m/ }));
 	const box = await drone.boundingBox();
 	assert(box && box.y + box.height > 720, "drone card must start below the fold");
 	await drone.scrollIntoViewIfNeeded();
@@ -264,6 +311,47 @@ async function inputs(page: Page) {
 	assert.equal(await respawns(), 2, "a key press must still respawn after a tap");
 }
 
+/** 1 Hz layer meters stay idle inside a closed narrow popover, and wake for visible chips or an open HUD. */
+async function meters(page: Page) {
+	const send = () =>
+		page.evaluate(async () => {
+			const module = "/test/stage.ts";
+			(await import(/* @vite-ignore */ module)).sendRadar();
+		});
+	const pulse = async () => {
+		for (let i = 0; i < 4; i++) {
+			await send();
+			await page.waitForTimeout(350);
+		}
+	};
+	const live = /[1-9]\d* kbps/;
+
+	await mount(page, 390, "car", false);
+	const toggle = page.locator(".layers-toggle");
+	const rate = page.locator('[data-layer="overlay"] small');
+	await toggle.click();
+	await page.locator('[data-layer="overlay"]').click();
+	await pulse();
+	assert.equal(await rate.textContent(), "0 kbps", "closed narrow popover must not meter");
+
+	await toggle.click();
+	await pulse();
+	assert.match((await rate.textContent()) ?? "", live, "open narrow popover must meter");
+	await toggle.click();
+
+	await page.locator(".network-pill").click();
+	await pulse();
+	await page
+		.locator(".network-panel")
+		.filter({ hasText: /Path\/Radar[1-9]\d* kbps/ })
+		.waitFor();
+
+	await mount(page, 1300, "car", false);
+	await page.locator('[data-layer="overlay"]').click();
+	await pulse();
+	assert.match((await rate.textContent()) ?? "", live, "desktop chips >= 1250px must meter");
+}
+
 declare global {
 	interface Window {
 		state: { frames: number; pads: object[]; pad: { connected: boolean; axes: number[] }; respawns: number };
@@ -301,6 +389,13 @@ try {
 	await touched.goto(new URL("test/blank.html", site).href);
 	await inputs(touched);
 	await touched.close();
+	const wide = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	wide.on("pageerror", (error) => {
+		throw error;
+	});
+	await wide.goto(new URL("test/blank.html", site).href);
+	await meters(wide);
+	await wide.close();
 	if (shots) await mkdir(shots, { recursive: true });
 	for (const touch of [true, false]) {
 		// The page stays wide, so only the element's own width can narrow the layout.
@@ -324,25 +419,28 @@ try {
 					else await page.locator(".yard .aerial").waitFor();
 					const pads = await check(page, what, touch, compact);
 					const toggle = page.locator(".layers-toggle");
-					if (kind !== "drone" && (compact || width <= 390)) {
-						await toggle.click();
-						const panel = page.locator(".layers-panel");
-						const box = await panel.boundingBox();
-						const host = await page.locator("moq-fleet").boundingBox();
-						assert(
-							host &&
-								box &&
-								box.x >= host.x &&
-								box.x + box.width <= host.x + host.width &&
-								box.y >= host.y &&
-								box.y + box.height <= host.y + host.height,
-							what,
-						);
-						await panel.locator('[data-layer="lidar"]').click();
-						await page.locator(".cloud").waitFor();
-						await toggle.click();
-						await panel.locator('[data-layer="rgb"]').click();
-						await page.locator(".cloud").waitFor({ state: "hidden" });
+					if (compact || width <= 390) {
+						const demand = () =>
+							page.evaluate(async () => {
+								const module = "/test/stage.ts";
+								return (await import(/* @vite-ignore */ module)).sensorDemand();
+							});
+						const layer = async (name: string, lidar: boolean, radar: boolean) => {
+							await toggle.click();
+							if (name !== "rgb") await check(page, `${what} Layers`, touch, compact, false, true);
+							await page.locator(`[data-layer="${name}"]`).click();
+							assert.deepEqual(await demand(), [lidar, radar], `${what} after ${name}`);
+						};
+						await layer("overlay", false, true);
+						if (kind !== "drone") {
+							await layer("projection", true, true);
+							await layer("overlay", true, false);
+							await layer("projection", false, false);
+							await layer("lidar", true, false);
+							await page.locator(".cloud").waitFor();
+							await layer("rgb", false, false);
+							await page.locator(".cloud").waitFor({ state: "hidden" });
+						} else await layer("overlay", false, false);
 					}
 					await page.locator(`.identity [data-icon="${kind}"] svg`).waitFor();
 					if (!compact) {
@@ -373,11 +471,17 @@ try {
 					if (touch) await drive(page, what, kind === "drone" ? ["Left", "Up"] : ["Left", "Forward"]);
 					const canvas = page.locator(".fleet-stage > canvas:first-child");
 					await canvas.focus();
+					if (compact) {
+						await toggle.click();
+						await page.locator('[data-layer="overlay"]').click();
+						await radarVisible(page, what);
+					}
 					await page.keyboard.down("KeyW");
 					await page.locator(".status").filter({ hasText: "Controlling" }).waitFor();
 					assert.deepEqual(await check(page, `${what} controlling`, touch, compact), pads, `${what}: pads moved`);
 					assert.equal(await page.locator(".hints kbd.held").textContent(), "W");
 					if (!compact) assert.equal(await page.locator(".agent--piloted .pill").textContent(), "You");
+					if (compact) await radarVisible(page, `${what} controlling`);
 					await capture("controlling");
 					await page.keyboard.up("KeyW");
 					await page.getByRole("button", { name: "Release", exact: true }).click();
@@ -391,6 +495,7 @@ try {
 						.filter({ hasText: /Spectating live driver · Pilot #[0-9a-f]{4}/ })
 						.waitFor();
 					await check(page, `${what} spectating`, touch, compact, true);
+					if (compact) await radarVisible(page, `${what} spectating`);
 					await capture("spectating");
 					if (compact) await page.locator(".map-toggle").click();
 					await page.locator(".yard .aerial").waitFor();
@@ -410,12 +515,16 @@ try {
 					});
 					assert(!cropped, `${what}: cropped markers`);
 					if (compact) {
+						await radarVisible(page, `${what} map`, true);
 						await capture("map");
 						await page.locator(".map-close").click();
 					}
 					await page.locator(".jump").click();
 					await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
-					const pill = page.locator(".network-pill");
+					const pill = page.locator(".network-pill").and(page.getByRole("button", { name: /^Network stats/ }));
+					// Its name includes the readings wherever there is room to show them.
+					if (await pill.locator("span + span").isVisible())
+						await pill.and(page.getByRole("button", { name: /^Network stats \S/ })).waitFor();
 					// The stage's own button reset must stay in a layer below the shared pill's styles.
 					assert.equal(await pill.evaluate((element) => getComputedStyle(element).fontSize), "12px", what);
 					await pill.click();
@@ -433,13 +542,75 @@ try {
 						if (compact) await page.locator(".map-toggle").click();
 						else await page.locator(".yard").scrollIntoViewIfNeeded();
 						const edge = page.locator(".marker").nth(3);
+						const edgeId = await edge.getAttribute("data-marker");
+						assert(edgeId);
 						const box = await edge.boundingBox();
 						assert(box);
 						// A tap just outside the silhouette still selects the closest centre.
 						if (compact) await page.touchscreen.tap(box.x + box.width / 2 + 17, box.y + box.height / 2);
 						else await edge.tap();
 						if (compact) await page.locator(".yard").waitFor({ state: "hidden" });
-						assert.equal(await page.locator(".identity").textContent(), await edge.getAttribute("data-marker"));
+						assert.equal(await page.locator(".identity").textContent(), edgeId);
+
+						// Safari/WebKit fires click as a plain MouseEvent without pointerType.
+						await page.locator('.fleet-switcher button[aria-label="next agent"]').click();
+						const otherId = await page.locator(".identity").textContent();
+						assert.notEqual(otherId, edgeId);
+						if (compact) await page.locator(".map-toggle").click();
+						else await page.locator(".yard").scrollIntoViewIfNeeded();
+						// Mouse clicks outside a marker must not trigger touch assist.
+						await edge.evaluate((marker) => {
+							const yard = marker.closest(".yard");
+							if (!yard) throw new Error("missing yard");
+							const rect = marker.getBoundingClientRect();
+							const clientX = rect.left + rect.width / 2 + 17;
+							const clientY = rect.top + rect.height / 2;
+							yard.dispatchEvent(
+								new PointerEvent("pointerdown", {
+									bubbles: true,
+									pointerId: 8,
+									pointerType: "mouse",
+									clientX,
+									clientY,
+								}),
+							);
+							yard.dispatchEvent(
+								new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX, clientY }),
+							);
+						});
+						assert.equal(
+							await page.locator(".identity").textContent(),
+							otherId,
+							`${what}: mouse triggered touch assist`,
+						);
+						await edge.evaluate((marker) => {
+							const yard = marker.closest(".yard");
+							if (!yard) throw new Error("missing yard");
+							const rect = marker.getBoundingClientRect();
+							const clientX = rect.left + rect.width / 2 + 17;
+							const clientY = rect.top + rect.height / 2;
+							yard.dispatchEvent(
+								new PointerEvent("pointerdown", {
+									bubbles: true,
+									pointerId: 9,
+									pointerType: "touch",
+									clientX,
+									clientY,
+								}),
+							);
+							yard.dispatchEvent(
+								new PointerEvent("pointerup", { bubbles: true, pointerId: 9, pointerType: "touch", clientX, clientY }),
+							);
+							yard.dispatchEvent(
+								new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX, clientY }),
+							);
+						});
+						if (compact) await page.locator(".yard").waitFor({ state: "hidden" });
+						assert.equal(
+							await page.locator(".identity").textContent(),
+							edgeId,
+							`${what}: Safari MouseEvent touch assist`,
+						);
 					}
 				}
 		if (!touch) {

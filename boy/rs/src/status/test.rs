@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::time::Duration;
 
 fn status() -> Status {
 	Status {
@@ -17,6 +18,7 @@ fn status() -> Status {
 			wall_secs: 0,
 		},
 		location: None,
+		player_slots: BTreeMap::new(),
 	}
 }
 
@@ -87,6 +89,29 @@ fn refresh_and_update_use_distinct_ticks() {
 }
 
 #[test]
+fn idle_poll_refresh_answers_joiners_without_serializing_and_preserves_tick_floor() {
+	let mut publisher = publisher();
+	let mut status = status();
+	for value in 0..=10 {
+		status.location = Some(value.to_string().repeat(1024));
+		publisher.publish_at(&status, 100);
+	}
+	assert_eq!(publisher.track.largest().unwrap().group, 100);
+	let _joiner = publisher.track.subscribe(None);
+
+	// Idle frames poll refresh without re-serializing status.
+	publisher.poll_refresh();
+	assert_eq!(publisher.track.largest().unwrap().group, 111);
+
+	// The next dirty update advances strictly past the refresh group.
+	status.location = Some("after-idle-refresh".into());
+	publisher.publish_at(&status, 100);
+	let value = latest(&publisher);
+	assert_eq!(value.at, moq_net::Timestamp::from_millis(112).unwrap());
+	assert_eq!(value.value, serde_json::to_value(status).unwrap());
+}
+
+#[test]
 fn a_new_publisher_starts_with_an_independent_floor() {
 	let mut first = publisher();
 	let mut status = status();
@@ -142,16 +167,15 @@ fn published_status_matches_the_web_consumer_fixture() {
 	status.reset = Some(ResetVotes { votes: 1, needed: 2 });
 	let encode = Duration::from_millis(2);
 	let elapsed = Duration::from_millis(100);
-	let rendered = TimestampEntry {
-		label: "rendered",
-		ts: Duration::from_millis(60),
-	};
-	status
-		.latency
-		.insert("alice".into(), LatencyEntry::breakdown(encode, elapsed, vec![rendered]));
-	status
-		.latency
-		.insert("bob".into(), LatencyEntry::breakdown(encode, elapsed, vec![]));
+	let rendered = boy_core::stages(vec![("rendered".into(), 60.0)]);
+	status.latency.insert(
+		"alice".into(),
+		LatencyEntry::breakdown(encode.as_nanos(), elapsed.as_nanos(), rendered),
+	);
+	status.latency.insert(
+		"bob".into(),
+		LatencyEntry::breakdown(encode.as_nanos(), elapsed.as_nanos(), boy_core::stages(vec![])),
+	);
 	status.location = Some("local".into());
 	status.stats = StatsReport {
 		video_secs: 1,
@@ -162,4 +186,59 @@ fn published_status_matches_the_web_consumer_fixture() {
 	let mut publisher = publisher();
 	publisher.publish_at(&status, 1);
 	assert_eq!(latest(&publisher).value, wire["status"]);
+}
+
+#[test]
+fn translation_preserves_both_tick_floors_and_overflow() {
+	let floors = [None, Some(0), Some(19), Some(u64::MAX - 1), Some(u64::MAX)];
+	for last in floors {
+		for group in floors {
+			for raw in [0, 19, 20, u64::MAX] {
+				let expected = match last.max(group) {
+					None => Some(raw),
+					Some(p) => p.checked_add(1).map(|next| next.max(raw)),
+				};
+				assert_eq!(boy_core::tick(last, group, raw), expected);
+			}
+		}
+	}
+}
+
+#[test]
+fn latency_preserves_duration_rounding_and_invalid_first_occurrences() {
+	for ms in [
+		f64::NEG_INFINITY,
+		-1.0,
+		-0.0,
+		0.000_000_5,
+		0.000_001,
+		0.999_999_5,
+		1.000_001,
+		60.01,
+		1e20,
+		f64::MAX,
+		f64::INFINITY,
+		f64::NAN,
+	] {
+		let stamps = boy_core::stages(vec![
+			("rendered".into(), 500.0),
+			("decoded".into(), ms),
+			("decoded".into(), 1.0),
+			("received".into(), 70.0),
+		]);
+		let decoded = Duration::try_from_secs_f64(ms / 1000.0).ok();
+		assert_eq!(stamps.decoded, decoded.map(|d| d.as_nanos()), "{ms:?}");
+		let elapsed = Duration::from_millis(100);
+		let mut expected = vec![("encode", u32::MAX), ("received", 30)];
+		let mut oldest = Duration::from_millis(70);
+		if let Some(ts) = decoded {
+			oldest = oldest.min(ts);
+			expected.push(("decoded", elapsed.saturating_sub(ts).as_millis() as u32));
+		}
+		expected.push(("rendered", 0));
+		expected.push(("input", (elapsed - oldest).as_millis() as u32));
+		let entries = LatencyEntry::breakdown(Duration::MAX.as_nanos(), elapsed.as_nanos(), stamps);
+		let actual: Vec<_> = entries.iter().map(|e| (e.label, e.ms)).collect();
+		assert_eq!(actual, expected);
+	}
 }

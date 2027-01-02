@@ -4,24 +4,22 @@
 //! [`Emulator`] adds the crowd: each viewer plays one controller, and a button is pressed on a
 //! controller as long as at least one of its viewers holds it (union semantics - "anarchy mode").
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use boy_core::{Batch, Crowd};
+use bytes::Bytes;
 use kio::clock::Instant;
 
-use crate::input::{Batch, ViewerId};
-use crate::status::{LatencyEntry, Status};
+use crate::status::Status;
 
-mod game_boy;
-mod nes;
-
-/// How long a vote to reset counts for.
-const VOTE_WINDOW: Duration = Duration::from_secs(30);
+pub mod game_boy;
+pub mod nes;
 
 /// The eight buttons a Game Boy and an NES controller share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
 #[serde(rename_all = "lowercase")]
 pub enum Button {
 	Up,
@@ -47,6 +45,40 @@ impl Button {
 	];
 }
 
+/// The wire and both consoles use the same eight bits in Button::ALL order.
+#[derive(Clone, Copy)]
+pub struct Held(pub u8);
+
+impl FromIterator<Button> for Held {
+	fn from_iter<I: IntoIterator<Item = Button>>(buttons: I) -> Self {
+		Self(buttons.into_iter().fold(0, |mask, b| boy_core::press(mask, b as u8)))
+	}
+}
+
+impl Held {
+	fn contains(self, button: Button) -> bool {
+		boy_core::held(self.0, button as u8)
+	}
+
+	pub fn buttons(self) -> Vec<Button> {
+		let mut out = Vec::new();
+		self.write_buttons(&mut out);
+		out
+	}
+
+	pub fn write_buttons(self, out: &mut Vec<Button>) {
+		out.clear();
+		for button in Button::ALL {
+			if self.contains(button) {
+				out.push(button);
+			}
+		}
+	}
+}
+
+/// Color space used for all emulator video frames (sRGB pixel art -> BT.709 limited).
+pub const VIDEO_COLOR: moq_video::Color = moq_video::Color::BT709;
+
 /// One console with a ROM loaded. The encoders and the frame loop take their shape from it.
 pub trait Core: Send {
 	/// Width of the framebuffer in pixels.
@@ -55,8 +87,10 @@ pub trait Core: Send {
 	fn height(&self) -> u32;
 	/// How long one [`tick`](Self::tick) lasts on the real hardware.
 	fn frame_duration(&self) -> Duration;
-	/// Sample rate of [`audio_samples`](Self::audio_samples).
+	/// Sample rate of [`drain_audio`](Self::drain_audio).
 	fn audio_sample_rate(&self) -> u32;
+	/// Channel layout of [`drain_audio`](Self::drain_audio).
+	fn audio_layout(&self) -> moq_audio::Layout;
 	/// How many controllers are plugged in, at least one.
 	fn controllers(&self) -> u8;
 
@@ -64,12 +98,15 @@ pub trait Core: Send {
 	fn reset(&mut self) -> Result<()>;
 	/// Advance by one frame.
 	fn tick(&mut self) -> Result<()>;
-	/// The current frame as RGBA pixels.
-	fn framebuffer(&mut self) -> Vec<u8>;
-	/// Drain the audio produced since the last call, as interleaved stereo.
-	fn audio_samples(&mut self) -> Vec<i16>;
+	/// Convert the current frame directly to planar I420 in [`VIDEO_COLOR`].
+	fn frame_i420(&mut self) -> Result<moq_video::I420>;
+	/// Drain the audio produced since the last call as owned little-endian interleaved
+	/// `f32` PCM bytes in `[-1.0, 1.0]` matching [`audio_layout`](Self::audio_layout).
+	fn drain_audio(&mut self) -> Bytes;
+	/// Discard pending audio samples without allocating or converting.
+	fn clear_audio(&mut self);
 	/// Hold exactly these buttons on a controller, counted from 0.
-	fn set_buttons(&mut self, controller: u8, held: &BTreeSet<Button>);
+	fn set_buttons(&mut self, controller: u8, held: Held);
 }
 
 /// Load a ROM into the console its extension names: `.nes` for the NES, anything else a Game Boy.
@@ -85,28 +122,18 @@ fn load(path: &Path, controllers: Option<u8>) -> Result<Box<dyn Core>> {
 	Ok(Box::new(game_boy::GameBoyCore::new(rom)?))
 }
 
-/// What one viewer is doing.
-struct Viewer {
-	controller: u8,
-	buttons: BTreeSet<Button>,
-}
-
 /// Progress of a vote to reset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ResetVotes {
-	pub votes: usize,
+	pub votes: u64,
 	/// Votes needed to reset the current game.
-	pub needed: usize,
+	pub needed: u64,
 }
 
 /// A [`Core`] and the viewers playing it.
 pub struct Emulator {
 	core: Box<dyn Core>,
-	/// Every viewer that has sent input, including those holding nothing right now.
-	viewers: BTreeMap<ViewerId, Viewer>,
-	/// First vote per active path in this window.
-	votes: BTreeMap<ViewerId, Instant>,
-	last_reset: Option<Instant>,
+	crowd: Crowd,
 }
 
 impl Emulator {
@@ -115,12 +142,10 @@ impl Emulator {
 		Ok(Self::with_core(load(rom_path, controllers)?))
 	}
 
-	fn with_core(core: Box<dyn Core>) -> Self {
+	pub fn with_core(core: Box<dyn Core>) -> Self {
 		Self {
+			crowd: Crowd::new(core.controllers()),
 			core,
-			viewers: BTreeMap::new(),
-			votes: BTreeMap::new(),
-			last_reset: None,
 		}
 	}
 
@@ -128,26 +153,24 @@ impl Emulator {
 		&*self.core
 	}
 
+	pub fn crowd(&self) -> &Crowd {
+		&self.crowd
+	}
+
 	/// Restart the game. Every button is released, but the viewers keep their controllers.
 	pub fn reset(&mut self) -> Result<()> {
-		self.votes.clear();
-		for viewer in self.viewers.values_mut() {
-			viewer.buttons.clear();
-		}
+		self.crowd.reset();
 		self.core.reset()?;
 		self.sync_buttons();
 		Ok(())
 	}
 
-	/// Release all inputs and votes on pause, preserving the game and its cooldown.
 	pub fn park(&mut self) {
-		self.viewers.clear();
-		self.votes.clear();
+		self.crowd.park();
 		self.sync_buttons();
 	}
 
-	/// Settle once against the whole frame's membership. In particular a reset
-	/// must not win just because its path sorts before another player's join.
+	/// Apply one frame's coalesced viewer commands. Returns `(reset_passed, status_changed)`.
 	pub fn apply(
 		&mut self,
 		changes: Batch,
@@ -155,70 +178,31 @@ impl Emulator {
 		elapsed: Duration,
 		encode: Duration,
 		status: &mut Status,
-	) -> Result<bool> {
+	) -> Result<(bool, bool)> {
 		let changed = !changes.is_empty();
-		self.votes
-			.retain(|_, at| now.saturating_duration_since(*at) < VOTE_WINDOW);
-		let cooling = self
-			.last_reset
-			.is_some_and(|at| now.saturating_duration_since(at) < VOTE_WINDOW);
-		for (id, change) in changes {
-			if change.left || change.buttons.is_some() {
-				status.echoes.remove(&id);
-			}
-			if change.left {
-				self.viewer_left(&id);
-				status.latency.remove(&id);
-			}
-			if let Some(input) = change.buttons {
-				if input.controller >= self.core.controllers() {
-					self.viewer_left(&id);
-					status.latency.remove(&id);
-					continue;
-				}
-				if let Some(echo) = input.echo {
-					status.echoes.insert(id.clone(), echo);
-				}
-				self.set_buttons(&id, input.controller, input.buttons.into_iter().collect());
-				status
-					.latency
-					.insert(id.clone(), LatencyEntry::breakdown(encode, elapsed, input.timestamps));
-			}
-			if !cooling && change.reset {
-				self.votes.entry(id).or_insert(now);
-			}
-		}
-		let tally = self.reset_votes();
-		let passed = tally.is_some_and(|t| t.votes >= t.needed);
+		let changed_ids = if changed { changes.keys() } else { Vec::new() };
+		let tally = self
+			.crowd
+			.frame(changes, crate::stats::nanos(now), elapsed.as_nanos(), encode.as_nanos());
+		let passed = tally.passed();
 		if passed {
-			self.reset()?;
-			self.last_reset = Some(now);
-		} else if changed {
-			self.sync_buttons();
+			self.core.reset()?;
 		}
-		status.reset = if passed { None } else { tally };
 		if changed || passed {
-			status.update_buttons(self);
+			self.sync_buttons();
+			if passed {
+				status.update_buttons(self);
+			} else {
+				status.sync_players(self, &changed_ids);
+			}
 		}
-		Ok(passed)
-	}
-
-	fn reset_votes(&self) -> Option<ResetVotes> {
-		if self.votes.is_empty() {
-			return None;
-		}
-		// Stream identities are self-issued. Every new anonymous route must
-		// add as much to the quorum as to the vote count, or one publisher
-		// can outvote an entire match. Reset can be a viewer's first command.
-		let needed = if self.core.controllers() == 1 {
-			1
-		} else {
-			self.viewers.len() + self.votes.keys().filter(|id| !self.viewers.contains_key(*id)).count()
-		};
-		Some(ResetVotes {
-			votes: self.votes.len(),
-			needed,
-		})
+		let reset = (!passed && tally.votes != 0).then_some(ResetVotes {
+			votes: tally.votes,
+			needed: tally.needed,
+		});
+		let reset_changed = status.reset != reset;
+		status.reset = reset;
+		Ok((passed, changed || passed || reset_changed))
 	}
 
 	/// Advance the emulator by one frame.
@@ -226,65 +210,25 @@ impl Emulator {
 		self.core.tick()
 	}
 
-	/// Get the framebuffer as RGBA pixels.
-	pub fn framebuffer(&mut self) -> Vec<u8> {
-		self.core.framebuffer()
+	/// Convert the current framebuffer directly to planar I420.
+	pub fn frame_i420(&mut self) -> Result<moq_video::I420> {
+		self.core.frame_i420()
 	}
 
-	/// Drain accumulated audio, as interleaved stereo 16-bit PCM.
-	pub fn audio_samples(&mut self) -> Vec<i16> {
-		self.core.audio_samples()
+	/// Drain accumulated audio as owned little-endian interleaved `f32` PCM bytes.
+	pub fn drain_audio(&mut self) -> Bytes {
+		self.core.drain_audio()
 	}
 
-	/// Get the union of all currently pressed buttons across every viewer and controller.
-	pub fn pressed_buttons(&self) -> BTreeSet<Button> {
-		self.viewers.values().flat_map(|v| &v.buttons).copied().collect()
+	/// Discard accumulated audio without allocating or converting.
+	pub fn clear_audio(&mut self) {
+		self.core.clear_audio();
 	}
 
-	/// Only viewers holding buttons, in stable order for JSON merge patches.
-	pub fn viewer_buttons(&self) -> BTreeMap<ViewerId, Vec<Button>> {
-		self.viewers
-			.iter()
-			.filter(|(_, viewer)| !viewer.buttons.is_empty())
-			.map(|(id, viewer)| (id.clone(), viewer.buttons.iter().copied().collect()))
-			.collect()
-	}
-
-	/// Every controller's viewers, idle ones included, and the buttons each holds.
-	pub fn slots(&self) -> BTreeMap<u8, BTreeMap<ViewerId, Vec<Button>>> {
-		let mut slots: BTreeMap<u8, BTreeMap<_, _>> = (0..self.core.controllers())
-			.map(|controller| (controller, BTreeMap::new()))
-			.collect();
-		for (id, viewer) in &self.viewers {
-			slots
-				.entry(viewer.controller)
-				.or_default()
-				.insert(id.clone(), viewer.buttons.iter().copied().collect());
-		}
-		slots
-	}
-
-	/// Update membership first. Sync the controller unions once per frame.
-	fn set_buttons(&mut self, viewer: &str, controller: u8, buttons: BTreeSet<Button>) {
-		self.viewers.insert(viewer.to_string(), Viewer { controller, buttons });
-	}
-
-	fn viewer_left(&mut self, viewer: &str) {
-		self.viewers.remove(viewer);
-		self.votes.remove(viewer);
-	}
-
-	/// Recompute the union of each controller's viewers and sync with the core.
 	fn sync_buttons(&mut self) {
 		for controller in 0..self.core.controllers() {
-			let held = self
-				.viewers
-				.values()
-				.filter(|viewer| viewer.controller == controller)
-				.flat_map(|viewer| &viewer.buttons)
-				.copied()
-				.collect();
-			self.core.set_buttons(controller, &held);
+			self.core
+				.set_buttons(controller, Held(self.crowd.union(Some(controller))));
 		}
 	}
 }

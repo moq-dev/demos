@@ -43,7 +43,8 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 export async function select(page: Page, id: string, allowSd = false): Promise<void> {
 	await page
 		.locator("[data-agent]")
-		.and(page.getByRole("button", { name: `${id.split("-")[0]} ${id}`, exact: true }))
+		// The state and speed the card shows follow its kind and ID.
+		.and(page.getByRole("button", { name: new RegExp(`^${id.split("-")[0]} ${id} `) }))
 		.click();
 	await hud(page).locator(".identity").filter({ hasText: id }).waitFor();
 	assert.deepEqual(await page.locator(".fleet-actions button").allTextContents(), ["Respawn", "Release"]);
@@ -78,7 +79,7 @@ export async function plays(page: Page): Promise<void> {
 export async function sensors(
 	page: Page,
 	monitor: Page,
-	{ shots, shared = false }: { shots?: string; shared?: boolean } = {},
+	{ shots, shared = false, overlay = true }: { shots?: string; shared?: boolean; overlay?: boolean } = {},
 ): Promise<void> {
 	const width = page.viewportSize()?.width;
 	const capture = async (name: string) => {
@@ -99,8 +100,69 @@ export async function sensors(
 	await rgb.filter({ hasText: live }).waitFor();
 	assert.match(await lidar.innerText(), /0 kbps/);
 	await capture("switcher");
+	const projection = button(page, "LiDAR overlay");
+	const radar = button(page, "Path/Radar");
+	const idle = async (name: string) =>
+		page
+			.locator(`[data-layer="${name}"] small`)
+			.filter({ hasText: /^0 kbps$/ })
+			.waitFor({ state: "attached" });
+	const painted = async (selector: string) => {
+		await page
+			.locator(selector === ".sweep" || selector === ".route" ? ".yard" : ".fleet-stage")
+			.scrollIntoViewIfNeeded();
+		await page.waitForFunction((selector) => {
+			const canvas = document.querySelector("moq-fleet")?.shadowRoot?.querySelector<HTMLCanvasElement>(selector);
+			if (!canvas || canvas.hidden) return false;
+			const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+			return pixels?.some((byte, i) => i % 4 === 3 && byte > 0);
+		}, selector);
+	};
+	await idle("projection");
+	if (overlay) await idle("overlay");
+	await projection.click();
+	await until(monitor, "car-01", "projected LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === true);
+	await painted(".projection");
+	await painted(".sweep");
+	await plays(page);
+	await expand();
+	await projection.filter({ hasText: live }).waitFor();
+	await rgb.filter({ hasText: live }).waitFor();
+	if (overlay) {
+		await radar.click();
+		await until(monitor, "car-01", "started radar", (a) => a.sensors?.find((s) => s.id === "overlay")?.active === true);
+		await painted(".radar");
+		await expand();
+		await radar.filter({ hasText: live }).waitFor();
+		await capture("projection");
+	} else assert.equal(await radar.count(), 0);
+	await projection.click();
+	await idle("projection");
+	await page.locator(".projection").waitFor({ state: "hidden" });
+	if (!shared)
+		await until(
+			monitor,
+			"car-01",
+			"stopped projection",
+			(a) => a.sensors?.find((s) => s.id === "lidar")?.active === false,
+		);
+	if (overlay) {
+		await painted(".route");
+		await expand();
+		await radar.click();
+		await idle("overlay");
+		await page.locator(".radar").waitFor({ state: "hidden" });
+		if (!shared)
+			await until(
+				monitor,
+				"car-01",
+				"stopped radar",
+				(a) => a.sensors?.find((s) => s.id === "overlay")?.active === false,
+			);
+	}
+	await expand();
 	await lidar.click();
-	await until(monitor, "car-01", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
+	await until(monitor, "car-01", "started LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === true);
 	await page.locator(".cloud").waitFor();
 	await expand();
 	await lidar.filter({ hasText: live }).waitFor();
@@ -109,11 +171,9 @@ export async function sensors(
 	await capture("lidar");
 	await expand();
 	await rgb.click();
-	await page
-		.locator('[data-layer="lidar"] small')
-		.filter({ hasText: /^0 kbps$/ })
-		.waitFor({ state: "attached" });
-	if (!shared) await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
+	await idle("lidar");
+	if (!shared)
+		await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === false);
 	await plays(page);
 	const cloud = page.locator(".cloud");
 	const lose = () =>
@@ -136,14 +196,17 @@ export async function sensors(
 	await hidden.evaluate((ext) => ext.restoreContext());
 	await hidden.dispose();
 	await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
-	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
-	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor({ state: "attached" });
+	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === true);
+	await expand();
+	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor();
+	if (await layers.isVisible()) await layers.click();
 	assert.equal(await rgb.count(), 0);
 	const ext = await lose();
 	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
 	await ext.evaluate((ext) => ext.restoreContext());
 	await ext.dispose();
 	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor({ state: "hidden" });
+	await page.locator(".fleet-stage > canvas:first-child").focus();
 	await page.keyboard.down("KeyW");
 	await until(
 		monitor,

@@ -1,0 +1,223 @@
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+from Rattle.demos_follower.types use
+    Action, Admission, Departing, Effects, Event, Eviction, Next, Place, Plan, Reason, Scheduler
+from Rattle.std.specs.Collections.BTree use BTreeMap, IsValid, altered, keyed, lookup
+from RattleGenerated.Prelude use
+    Bool, None, Option, Some, [], cond, eqb, false, length, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+
+abbrev pub plan : Option Place → Action → ℕ → ℕ → Bool → Plan
+plan place action n w overflowed = record {
+  place = place;
+  action = action;
+  next = n;
+  watch_next = w;
+  overflowed = overflowed;
+}
+
+abbrev pub enqueue : Option Place → ℕ → ℕ → Action → Plan
+enqueue old n w action =
+    cond (eqb n (2 ^ 64 - 1)) (plan old Action.DrainAll n w false)
+      (plan (Some (Place.Waiting n)) action (n + 1) w false)
+
+abbrev pub finish_watch : ℕ → ℕ → Plan
+finish_watch n w =
+    cond (eqb w (2 ^ 64 - 1)) (plan None Action.DrainAll n w false)
+      (plan (Some (Place.Finished w)) Action.StartWatch n (w + 1) false)
+
+abbrev cancel : Next → Reason → Action
+cancel Next.Watch why = Action.CancelSlot why
+cancel _ _ = Action.Idle
+
+abbrev replace : Next → Next
+replace Next.Free = Next.Wait
+replace Next.Wait = Next.Wait
+replace _ = Next.Read
+
+abbrev pub decide : Option Place → ℕ → ℕ → Bool → Event → Plan
+decide (Some (Place.Slot slot)) n w _ Event.Present =
+    plan (Some (Place.Slot (replace slot))) (cancel slot Reason.Replaced) n w false
+decide (Some (Place.Finished t)) n w _ Event.Present =
+    enqueue (Some (Place.Finished t)) n w Action.AbortWatch
+decide None n w true Event.Present = plan None Action.Idle n w true
+decide None n w false Event.Present = enqueue None n w Action.Idle
+decide (Some (Place.Slot Next.Free)) n w _ Event.Rebind =
+    plan (Some (Place.Slot Next.Wait)) Action.Idle n w false
+decide (Some place) n w _ Event.Rebind = plan (Some place) Action.Idle n w false
+decide None n w true Event.Rebind = plan None Action.Idle n w true
+decide None n w false Event.Rebind = enqueue None n w Action.Idle
+decide (Some (Place.Slot slot)) n w _ Event.Absent =
+    plan (Some (Place.Slot Next.Free)) (cancel slot Reason.Disconnected) n w false
+decide (Some (Place.Slot slot)) n w _ Event.Shutdown =
+    plan None (cancel slot Reason.Disconnected) n w false
+decide (Some (Place.Finished _)) n w _ Event.Absent = plan None Action.AbortWatch n w false
+decide (Some (Place.Finished _)) n w _ Event.Shutdown = plan None Action.AbortWatch n w false
+decide _ n w _ Event.Absent = plan None Action.Idle n w false
+decide _ n w _ Event.Shutdown = plan None Action.Idle n w false
+decide (Some (Place.Slot Next.Watch)) n w _ Event.TaskEnded = finish_watch n w
+decide (Some (Place.Slot Next.Read)) n w _ Event.TaskEnded =
+    plan (Some (Place.Slot Next.Watch)) Action.StartRead n w false
+decide (Some (Place.Slot Next.Free)) n w _ Event.TaskEnded = plan None Action.Idle n w false
+decide (Some (Place.Slot Next.Wait)) n w _ Event.TaskEnded = enqueue None n w Action.Idle
+decide (Some (Place.Finished _)) n w _ (Event.WatchChanged true) = enqueue None n w Action.Idle
+decide (Some (Place.Finished _)) n w _ (Event.WatchChanged false) = plan None Action.Idle n w false
+decide old n w _ _ = plan old Action.Idle n w false
+
+abbrev pub at : {V : Type 0} → BTreeMap ℕ V → ℕ → Option V
+at map key = lookup (nat_cmp key) map
+
+abbrev pub edit : {V : Type 0} → BTreeMap ℕ V → ℕ → Option V → BTreeMap ℕ V
+edit map key value = altered (nat_cmp key) (keyed key value) value map
+
+abbrev pub present : {V : Type 0} → Option V → ℕ
+present (Some _) = 1
+present None = 0
+
+abbrev pub fits : Bool → Option Place → Option Place → Type 0
+fits true before after = present after ≤ present before
+fits false _ _ = ⊤
+
+abbrev pub active : Option Place → ℕ
+active (Some (Place.Slot _)) = 1
+active _ = 0
+
+abbrev pub has_ticket : Option Place → ℕ
+has_ticket (Some (Place.Waiting _)) = 1
+has_ticket _ = 0
+
+abbrev pub count : BTreeMap ℕ Place → ℕ
+count [] = 0
+count (row ∷ rest) = active (Some row.1) + count rest
+
+abbrev pub waiting : BTreeMap ℕ Place → ℕ
+waiting [] = 0
+waiting (row ∷ rest) = has_ticket (Some row.1) + waiting rest
+
+abbrev pub ticket : Option Place → Option ℕ
+ticket (Some (Place.Waiting t)) = Some t
+ticket _ = None
+
+abbrev pub watch_ticket : Option Place → Option ℕ
+watch_ticket (Some (Place.Finished t)) = Some t
+watch_ticket _ = None
+
+-- The two directions rule out both stale and missing inverse index entries.
+pub record Indexed (key : Option Place → Option ℕ) (paths : BTreeMap ℕ Place) (index : BTreeMap ℕ ℕ)
+    (next : ℕ) : Type 0 where
+  pub waiting : (p t : ℕ) → key (at paths p) ≡ Some t → at index t ≡ Some p
+  pub queued : (p t : ℕ) → at index t ≡ Some p → key (at paths p) ≡ Some t
+  pub earlier : (p t : ℕ) → at index t ≡ Some p → t < next
+
+abbrev pub fresh : Option ℕ → Option ℕ → ℕ → ℕ → Type 0
+fresh _ None n m = m ≡ n
+fresh None (Some t) n m = (t ≡ n) × (m ≡ n + 1)
+fresh (Some old) (Some t) n m = (t ≡ old) × (m ≡ n)
+
+abbrev pub reindex : BTreeMap ℕ ℕ → ℕ → Option ℕ → Option ℕ → BTreeMap ℕ ℕ
+reindex map p None None = map
+reindex map p None (Some t) = edit map t (Some p)
+reindex map p (Some t) None = edit map t None
+reindex map p (Some _) (Some _) = map
+
+abbrev pub sorted : {V : Type 0} → BTreeMap ℕ V → Type 0
+sorted map = IsValid nat_cmp map
+
+abbrev pub applied : Scheduler → Scheduler → ℕ → Plan → Type 0
+applied s now p it =
+    (now.max ≡ s.max)
+    × (now.max_paths ≡ s.max_paths)
+    × (now.next ≡ it.next)
+    × (now.watch_next ≡ it.watch_next)
+    × (now.overflowed ≡ (s.overflowed || it.overflowed))
+    × (now.paths ≡ edit s.paths p it.place)
+    × (at now.paths p ≡ it.place)
+    × ((q : ℕ) → q ≢ p → at now.paths q ≡ at s.paths q)
+    × (now.order ≡ reindex s.order p (ticket (at s.paths p)) (ticket it.place))
+    × (now.finished ≡ reindex s.finished p (watch_ticket (at s.paths p)) (watch_ticket it.place))
+
+abbrev pub forget : Option Place → Bool
+forget None = true
+forget _ = false
+
+abbrev pub step : Scheduler → Scheduler → ℕ → Event → Effects → Type 0
+step s now p event effects =
+    let it = decide (at s.paths p) s.next s.watch_next (eqb (length s.paths) s.max_paths) event in
+    applied s now p it × (effects.action ≡ it.action) × (effects.forget ≡ forget it.place)
+
+abbrev pub first : BTreeMap ℕ ℕ → Option (ℕ × ℕ) → Type 0
+first order None = order ≡ []
+first order (Some row) =
+    (at order row.0 ≡ Some row.1) × ((q t : ℕ) → at order t ≡ Some q → row.0 ≤ t)
+
+abbrev pub oldest : Scheduler → ℕ → ℕ → Type 0
+oldest s p t =
+    (ticket (at s.paths p) ≡ Some t) × ((q u : ℕ) → ticket (at s.paths q) ≡ Some u → t ≤ u)
+
+abbrev pub oldest_finished : Scheduler → ℕ → ℕ → Type 0
+oldest_finished s p t =
+    (watch_ticket (at s.paths p) ≡ Some t)
+    × ((q u : ℕ) → watch_ticket (at s.paths q) ≡ Some u → t ≤ u)
+
+abbrev pub admission : Scheduler → Scheduler → Option Admission → Type 0
+admission s now None = (now ≡ s) × ((s.active ≡ s.max) ⊎ (s.order ≡ []))
+admission s now (Some read) =
+    (s.active < s.max)
+    × oldest s read.path read.ticket
+    × applied s now read.path
+        (plan (Some (Place.Slot Next.Watch)) Action.StartRead s.next s.watch_next false)
+
+abbrev pub eviction : Scheduler → Scheduler → Option Eviction → Type 0
+eviction s now None = (now ≡ s) × ((length s.paths < s.max_paths) ⊎ (s.finished ≡ []))
+eviction s now (Some it) =
+    (length s.paths ≡ s.max_paths)
+    × oldest_finished s it.path it.ticket
+    × (length now.paths + 1 ≡ length s.paths)
+    × applied s now it.path (plan None Action.AbortWatch s.next s.watch_next false)
+
+abbrev pub drain : Scheduler → Scheduler → Option Departing → Type 0
+drain s now None = (now ≡ s) × (s.paths ≡ [])
+drain s now (Some it) =
+    (at s.paths it.path ≢ None)
+    × (at now.paths it.path ≡ None)
+    × step s now it.path Event.Shutdown (record { action = it.action; forget = true })
+
+-- Conservation of the right to cancel a task, and of live watch handles.
+-- These are per path. 'applied' preserves every other path, so a cancel
+-- cannot recur before a new read, even across unrelated events.
+abbrev armed : Option Place → ℕ
+armed (Some (Place.Slot Next.Watch)) = 1
+armed _ = 0
+
+abbrev pub watching : Option Place → ℕ
+watching (Some (Place.Finished _)) = 1
+watching _ = 0
+
+abbrev pub finished : BTreeMap ℕ Place → ℕ
+finished [] = 0
+finished (row ∷ rest) = watching (Some row.1) + finished rest
+
+abbrev started : Action → ℕ
+started Action.StartRead = 1
+started _ = 0
+
+abbrev cancelled : Action → ℕ
+cancelled (Action.CancelSlot _) = 1
+cancelled _ = 0
+
+abbrev ended : Event → ℕ
+ended Event.TaskEnded = 1
+ended _ = 0
+
+abbrev spawned : Action → ℕ
+spawned Action.StartWatch = 1
+spawned _ = 0
+
+abbrev removed : Action → Event → Option Place → ℕ
+removed Action.AbortWatch _ _ = 1
+removed _ (Event.WatchChanged _) before = watching before
+removed _ _ _ = 0
+
+abbrev pub lifetime : Option Place → Event → Option Place → Action → Type 0
+lifetime before event after action =
+    (armed before + started action ≡ armed after + cancelled action + ended event * armed before)
+    × (watching before + spawned action ≡ watching after + removed action event before)

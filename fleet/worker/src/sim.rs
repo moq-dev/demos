@@ -14,6 +14,9 @@ use tokio::task::JoinSet;
 /// Far above 16 agents' poses, and small enough to buffer.
 const MAX_LINE: u64 = 1 << 20;
 
+/// Maximum UTF-8 byte length of one serialized overlay frame, matching `fleet/WIRE.md`.
+pub const MAX_OVERLAY: usize = 4096;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentKind {
@@ -34,7 +37,7 @@ pub struct Position {
 	pub speed: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentPose {
 	pub id: String,
 	pub kind: AgentKind,
@@ -48,17 +51,75 @@ pub struct AgentPose {
 	pub cmd_seq: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
 	pub timestamp_us: u64,
 	pub parked: bool,
 	pub agents: Vec<AgentPose>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-enum Event {
+pub enum Event {
 	Pose(Pose),
+	Overlay(Box<Overlay>),
+}
+
+impl Event {
+	pub fn into_pose(self) -> Result<Pose> {
+		let Self::Pose(pose) = self else {
+			anyhow::bail!("expected a pose")
+		};
+		Ok(pose)
+	}
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum State {
+	Patrol,
+	Passing,
+	Yielding,
+	Piloted,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Overlay {
+	version: u8,
+	pub agent: String,
+	pub timestamp_us: u64,
+	origin: [f64; 3],
+	yaw: f64,
+	state: State,
+	path: Vec<[f64; 3]>,
+	proximity: [f64; 12],
+}
+
+impl Overlay {
+	fn validate(&self) -> Result<()> {
+		ensure!(self.version == 1, "unsupported overlay version");
+		ensure!(self.timestamp_us < 1 << 53, "unsafe overlay timestamp");
+		ensure!(
+			!matches!(self.agent.as_str(), "" | "." | "..") && self.agent.len() <= 255 && !self.agent.contains('/'),
+			"invalid overlay agent"
+		);
+		let count = if matches!(self.state, State::Piloted) { 0 } else { 10 };
+		ensure!(self.path.len() == count, "invalid path length");
+		ensure!(
+			self.origin
+				.iter()
+				.chain(self.path.iter().flatten())
+				.all(|v| v.abs() <= 1000.)
+				&& self.yaw.abs() <= std::f64::consts::PI + 1e-5,
+			"invalid overlay coordinates"
+		);
+		ensure!(
+			self.proximity.iter().all(|v| (0.0..=12.0).contains(v)),
+			"invalid proximity"
+		);
+		Ok(())
+	}
 }
 
 /// Normalized axes. Viewers send the same shape.
@@ -100,6 +161,7 @@ pub enum Command {
 	SensorDemand {
 		agent: String,
 		lidar: bool,
+		overlay: bool,
 	},
 	Control {
 		agent: String,
@@ -165,7 +227,7 @@ impl Outbox {
 /// One connection. Dropping it closes the socket, which makes the simulator hand every
 /// agent back to autonomy.
 pub struct Sim {
-	poses: mpsc::Receiver<Result<Pose>>,
+	events: mpsc::Receiver<Result<Event>>,
 	commands: Arc<Outbox>,
 	_tasks: JoinSet<()>,
 }
@@ -176,16 +238,16 @@ impl Sim {
 			.await
 			.with_context(|| format!("connect to the simulator at {}", path.display()))?;
 		let (reader, mut writer) = socket.into_split();
-		let (poses_tx, poses) = mpsc::channel(4);
+		let (events_tx, events) = mpsc::channel(4);
 		let commands = Arc::new(Outbox::default());
 		let outbox = commands.clone();
 		let mut tasks = JoinSet::new();
 		tasks.spawn(async move {
 			let mut reader = BufReader::new(reader);
 			loop {
-				let pose = read(&mut reader).await;
-				let failed = pose.is_err();
-				if poses_tx.send(pose).await.is_err() || failed {
+				let event = read(&mut reader).await;
+				let failed = event.is_err();
+				if events_tx.send(event).await.is_err() || failed {
 					break;
 				}
 			}
@@ -201,14 +263,14 @@ impl Sim {
 			}
 		});
 		Ok(Self {
-			poses,
+			events,
 			commands,
 			_tasks: tasks,
 		})
 	}
 
-	pub async fn next(&mut self) -> Result<Pose> {
-		self.poses.recv().await.context("the simulator reader stopped")?
+	pub async fn next(&mut self) -> Result<Event> {
+		self.events.recv().await.context("the simulator reader stopped")?
 	}
 
 	/// Never waits or fails: a simulator that stopped reading must not stall video.
@@ -217,7 +279,7 @@ impl Sim {
 	}
 }
 
-async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Pose> {
+async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Event> {
 	let mut line = Vec::new();
 	reader
 		.take(MAX_LINE)
@@ -226,8 +288,12 @@ async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Pose> {
 		.context("read from the simulator")?;
 	ensure!(!line.is_empty(), "the simulator disconnected");
 	ensure!(line.last() == Some(&b'\n'), "oversized or incomplete simulator message");
-	let Event::Pose(pose) = serde_json::from_slice(&line).context("invalid simulator message")?;
-	Ok(pose)
+	let event = serde_json::from_slice(&line).context("invalid simulator message")?;
+	if let Event::Overlay(frame) = &event {
+		ensure!(line.len() <= MAX_OVERLAY + 1, "oversized overlay");
+		frame.validate()?;
+	}
+	Ok(event)
 }
 
 #[cfg(test)]
@@ -236,14 +302,32 @@ mod tests {
 	use proptest::prelude::*;
 	use serde_json::json;
 
+	async fn read_pose(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Pose> {
+		read(reader).await?.into_pose()
+	}
+
+	#[tokio::test]
+	async fn overlay_vectors() {
+		let vectors: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/overlay.json")).unwrap();
+		for value in vectors["valid"].as_array().unwrap() {
+			let frame = read(&mut format!("{value}\n").as_bytes()).await.unwrap();
+			assert_eq!(serde_json::to_value(frame).unwrap(), *value);
+			for (name, patch) in vectors["hostile"].as_object().unwrap() {
+				let mut bad = value.clone();
+				bad.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+				assert!(read(&mut format!("{bad}\n").as_bytes()).await.is_err(), "{name}");
+			}
+		}
+	}
+
 	#[tokio::test]
 	async fn only_complete_poses_are_read() {
 		let pose = json!({"type":"pose","seq":1,"timestamp_us":2,"parked":false,"agents":[{
 			"id":"car1","kind":"car","x":1,"y":0.5,"z":-2,"yaw":0,"pitch":0,"roll":0,"speed":3,"cmd_seq":null}]});
-		let pose = read(&mut format!("{pose}\n").as_bytes()).await.unwrap();
+		let pose = read_pose(&mut format!("{pose}\n").as_bytes()).await.unwrap();
 		assert_eq!((pose.agents[0].position.x, pose.agents[0].cmd_seq), (1., None));
 		for bad in ["", "{\"type\":\"pose\"}\n", "{\"type\":\"other\"}\n", "{}"] {
-			assert!(read(&mut bad.as_bytes()).await.is_err(), "{bad:?}");
+			assert!(read_pose(&mut bad.as_bytes()).await.is_err(), "{bad:?}");
 		}
 	}
 
@@ -297,7 +381,7 @@ mod tests {
 		let mut fixtures = fixtures();
 		for golden in fixtures["poses"]["valid"].as_array_mut().unwrap() {
 			let line = golden["line"].take();
-			let pose = read(&mut format!("{}\n", line.as_str().unwrap()).as_bytes())
+			let pose = read_pose(&mut format!("{}\n", line.as_str().unwrap()).as_bytes())
 				.await
 				.unwrap();
 			assert_eq!(pose, serde_json::from_value(golden.take()).unwrap());
@@ -305,7 +389,7 @@ mod tests {
 		for hostile in fixtures["poses"]["hostile"].as_array().unwrap() {
 			let line = format!("{}\n", hostile["line"].as_str().unwrap());
 			assert!(
-				read(&mut line.as_bytes()).await.is_err(),
+				read_pose(&mut line.as_bytes()).await.is_err(),
 				"accepted {}",
 				hostile["reason"]
 			);
@@ -321,10 +405,12 @@ mod tests {
 			line.push(b'\n');
 			line
 		};
-		assert!(read(&mut padded(MAX_LINE as usize).as_slice()).await.is_ok());
-		let error = read(&mut padded(MAX_LINE as usize + 1).as_slice()).await.unwrap_err();
+		assert!(read_pose(&mut padded(MAX_LINE as usize).as_slice()).await.is_ok());
+		let error = read_pose(&mut padded(MAX_LINE as usize + 1).as_slice())
+			.await
+			.unwrap_err();
 		assert!(error.to_string().contains("oversized"), "{error}");
-		assert!(read(&mut pose.as_slice()).await.is_err(), "no newline");
+		assert!(read_pose(&mut pose.as_slice()).await.is_err(), "no newline");
 	}
 
 	#[test]
@@ -369,6 +455,7 @@ mod tests {
 			Command::SensorDemand {
 				agent: agent("robot"),
 				lidar: true,
+				overlay: true,
 			},
 		];
 		let lines: Vec<_> = commands
@@ -395,7 +482,7 @@ mod tests {
 	/// `read` on a whole buffer, which never waits.
 	fn read_now(mut bytes: &[u8]) -> Result<Pose> {
 		let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-		match std::pin::pin!(read(&mut bytes)).poll(&mut context) {
+		match std::pin::pin!(read_pose(&mut bytes)).poll(&mut context) {
 			std::task::Poll::Ready(pose) => pose,
 			std::task::Poll::Pending => unreachable!("a slice is always ready"),
 		}
@@ -403,6 +490,15 @@ mod tests {
 
 	proptest! {
 		#![proptest_config(crate::proptest_config())]
+
+		#[test]
+		fn overlay_sector_bounds(distance in -1.0f64..14.0, index in 0..12usize) {
+			let mut vectors: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/overlay.json")).unwrap();
+			let mut value = vectors["valid"][0].take();
+			value["proximity"][index] = json!(distance);
+			let Event::Overlay(frame) = serde_json::from_value(value).unwrap() else { unreachable!() };
+			prop_assert_eq!(frame.validate().is_ok(), (0.0..=12.0).contains(&distance));
+		}
 
 		#[test]
 		fn any_pose_is_read_back_with_its_echo(

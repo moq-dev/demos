@@ -1,9 +1,10 @@
-import { wall } from "@moq/clock";
+import { Duration, type Instant, now, wall } from "@moq/clock";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import * as Watch from "@moq/watch";
 import { FleetControl } from "./controls.ts";
+import { decodeOverlay, MAX_OVERLAY, type Overlay } from "./overlay.ts";
 import { decodeScan, MAX_SCAN, type Scan } from "./scan.ts";
 import { type FleetStatus, FleetStatusSchema, hasLidar } from "./schemas.ts";
 
@@ -17,19 +18,68 @@ function segment(name: string) {
 	}
 }
 
-const viewerStatus = FleetStatusSchema.refine(
-	({ agents }) =>
-		new Set(agents.map((agent) => agent.id)).size === agents.length &&
-		agents.every(
-			({ id, cameras, sensors, lease }) =>
-				segment(id) &&
-				(!sensors ||
-					(sensors.every((sensor) => segment(sensor.id)) &&
-						new Set([...sensors, ...cameras].map((s) => s.id)).size === sensors.length + cameras.length)) &&
-				cameras.every((camera) => segment(camera.id)) &&
-				(lease.mode === "piloted") === (lease.driver_id !== null),
-		),
-);
+type RosterShape = { id: string; cameras: string[]; sensors?: string[] }[];
+
+function matchesRoster(agents: FleetStatus["agents"], shape: RosterShape): boolean {
+	if (agents.length !== shape.length) return false;
+	for (let i = 0; i < agents.length; i++) {
+		const agent = agents[i];
+		const prev = shape[i];
+		if (agent.id !== prev.id || agent.cameras.length !== prev.cameras.length) return false;
+		for (let j = 0; j < agent.cameras.length; j++) {
+			if (agent.cameras[j].id !== prev.cameras[j]) return false;
+		}
+		if (agent.sensors === undefined) {
+			if (prev.sensors !== undefined) return false;
+		} else {
+			if (prev.sensors === undefined || agent.sensors.length !== prev.sensors.length) return false;
+			for (let j = 0; j < agent.sensors.length; j++) {
+				if (agent.sensors[j].id !== prev.sensors[j]) return false;
+			}
+		}
+	}
+	return true;
+}
+
+function createViewerStatus() {
+	let validated: RosterShape | undefined;
+	return FleetStatusSchema.refine(({ agents }) => {
+		for (let i = 0; i < agents.length; i++) {
+			const { lease } = agents[i];
+			if ((lease.mode === "piloted") !== (lease.driver_id !== null)) return false;
+		}
+		if (validated && matchesRoster(agents, validated)) return true;
+		const seenAgents = new Set<string>();
+		for (let i = 0; i < agents.length; i++) {
+			const { id, cameras, sensors } = agents[i];
+			if (seenAgents.has(id) || !segment(id)) return false;
+			seenAgents.add(id);
+			if (sensors) {
+				const seenTracks = new Set<string>();
+				for (let j = 0; j < cameras.length; j++) {
+					const cid = cameras[j].id;
+					if (!segment(cid) || seenTracks.has(cid)) return false;
+					seenTracks.add(cid);
+				}
+				for (let j = 0; j < sensors.length; j++) {
+					const sid = sensors[j].id;
+					if (!segment(sid) || seenTracks.has(sid)) return false;
+					seenTracks.add(sid);
+				}
+			} else {
+				for (let j = 0; j < cameras.length; j++) {
+					if (!segment(cameras[j].id)) return false;
+				}
+			}
+		}
+		validated = agents.map(({ id, cameras, sensors }) => ({
+			id,
+			cameras: cameras.map((c) => c.id),
+			sensors: sensors?.map((s) => s.id),
+		}));
+		return true;
+	});
+}
 
 export const DEFAULT_STATUS = Moq.Path.from("fleet/status");
 export const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/fleet");
@@ -47,13 +97,24 @@ export class FleetController {
 	/** The agent on the stage: hovered unless piloting, else focused, else the first. */
 	readonly displayed = new Moq.Signals.Signal<string | undefined>(undefined);
 	readonly lidar = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly projection = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly radar = new Moq.Signals.Signal<string | undefined>(undefined);
+	readonly overlay = new Moq.Signals.Signal<Overlay | undefined>(undefined);
 	readonly scan = new Moq.Signals.Signal<Scan | undefined>(undefined);
 	readonly visible = new Moq.Signals.Signal(true);
-	#lidarBytes = 0;
+	#bytes = { lidar: 0, overlay: 0 };
 	get lidarBytes() {
-		return this.#lidarBytes;
+		return this.#bytes.lidar;
 	}
-	#selected?: string;
+	get overlayBytes() {
+		return this.#bytes.overlay;
+	}
+	#projected?: string;
+	#radar?: string;
+	readonly #selected = new Moq.Signals.Signal<string | undefined>(undefined);
+	/** Agent whose primary view is explicitly set to LiDAR, even while another vehicle is hovered. */
+	readonly selectedLidar: Moq.Signals.Getter<string | undefined> = this.#selected;
+	#staleVideo?: { arrival: unknown; painted?: Duration };
 	readonly rendition = new Moq.Signals.Signal<"sd" | "hd">("sd");
 	readonly message = new Moq.Signals.Signal("Connecting…");
 	readonly player: Watch.Player;
@@ -103,7 +164,39 @@ export class FleetController {
 			effect.cleanup(() => hd.close());
 		});
 		this.#effects.run((effect) => this.#runControl(effect));
-		this.#effects.run((effect) => this.#runLidar(effect));
+		this.#effects.run((effect) => this.#sensor(effect, "lidar", effect.get(this.lidar) ?? effect.get(this.projection)));
+		this.#effects.run((effect) => this.#sensor(effect, "overlay", effect.get(this.radar)));
+		const expire = <T>(signal: Moq.Signals.Signal<T | undefined>, ttl: Duration) => {
+			let deadline: Instant | undefined;
+			let armed = false;
+			const check = () => {
+				armed = false;
+				if (signal.peek() === undefined || !deadline) return;
+				const remaining = deadline.since(now());
+				if (remaining.isZero()) {
+					deadline = undefined;
+					signal.set(undefined);
+					return;
+				}
+				armed = true;
+				this.#effects.timer(check, remaining);
+			};
+			this.#effects.cleanup(
+				signal.subscribe((value) => {
+					if (value === undefined) {
+						deadline = undefined;
+						return;
+					}
+					deadline = now().saturatingAdd(ttl);
+					if (!armed) {
+						armed = true;
+						this.#effects.timer(check, ttl);
+					}
+				}),
+			);
+		};
+		expire(this.scan, Duration.secs(1));
+		expire(this.overlay, Duration.millis(300));
 	}
 	setCanvas(canvas: HTMLCanvasElement | undefined): void {
 		this.#canvas.set(canvas);
@@ -111,12 +204,22 @@ export class FleetController {
 	focusCanvas(): void {
 		this.#canvas.peek()?.focus();
 	}
-	setLayer(layer: "rgb" | "lidar"): void {
-		this.#selected = layer === "lidar" ? this.displayed.peek() : undefined;
+	setLayer(layer: "rgb" | "lidar" | "projection"): void {
+		const id = this.displayed.peek() ?? this.focused.peek();
+		this.#selected.set(layer === "lidar" ? id : undefined);
+		this.#projected = layer === "projection" ? id : undefined;
+		this.#display();
+	}
+	setRadar(enabled: boolean): void {
+		this.#radar = enabled ? (this.displayed.peek() ?? this.focused.peek()) : undefined;
 		this.#display();
 	}
 	setFocused(id: string | undefined): void {
-		if (id !== this.focused.peek() && id !== this.#selected) this.#selected = undefined;
+		if (id !== this.focused.peek()) {
+			if (id !== this.#selected.peek()) this.#selected.set(undefined);
+			if (id !== this.#projected) this.#projected = undefined;
+			if (id !== this.#radar) this.#radar = undefined;
+		}
 		this.focused.set(id);
 		this.hovered.set(undefined);
 		this.#display();
@@ -144,6 +247,14 @@ export class FleetController {
 		const arrival = this.player.video.out.stats.peek()?.arrival;
 		const painted = this.player.renderer.out.timestamp.peek();
 		if (!arrival || painted === undefined) return undefined;
+		if (this.#staleVideo) {
+			if (
+				arrival === this.#staleVideo.arrival ||
+				(this.#staleVideo.painted !== undefined && painted.asMicros() === this.#staleVideo.painted.asMicros())
+			)
+				return undefined;
+			this.#staleVideo = undefined;
+		}
 		return Math.max(0, arrival.timestamp.asMillis() - painted.asMillis() + wall().since(arrival.wall).asMillis());
 	}
 	close(): void {
@@ -158,8 +269,14 @@ export class FleetController {
 		const agent = hovered ?? focused ?? agents[0];
 		this.displayed.set(agent?.id);
 		const camera = agent?.cameras.at(0);
-		const lidar = hasLidar(agent) && (!camera || this.#selected === agent?.id);
+		const lidar = hasLidar(agent) && (!camera || this.#selected.peek() === agent?.id);
 		this.lidar.set(lidar ? agent?.id : undefined);
+		this.projection.set(
+			!lidar && camera && camera.video_state !== "unavailable" && hasLidar(agent) && agent.id === this.#projected
+				? agent.id
+				: undefined,
+		);
+		this.radar.set(agent?.sensors?.some((s) => s.id === "overlay") && agent.id === this.#radar ? agent.id : undefined);
 		const fallback = !lidar && agent === focused && camera?.video_state === "sd_fallback";
 		this.#fallback.set(fallback);
 		if (lidar || !camera) {
@@ -168,6 +285,11 @@ export class FleetController {
 		}
 		this.rendition.set(agent === focused && !fallback ? "hd" : "sd");
 		this.#videoPath.set(Moq.Path.from("fleet", agent.id, `${camera.id}.hang`));
+		if (!this.#enabled.peek()) {
+			const arrival = this.player.video.out.stats.peek()?.arrival;
+			const painted = this.player.renderer.out.timestamp.peek();
+			this.#staleVideo = arrival || painted !== undefined ? { arrival, painted } : undefined;
+		}
 		// Even an unavailable camera needs demand to renew or reopen its stream.
 		this.#enabled.set(true);
 	}
@@ -191,7 +313,7 @@ export class FleetController {
 				this.message.set("Fleet offline");
 				return;
 			}
-			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: viewerStatus });
+			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: createViewerStatus() });
 			session.cleanup(() => {
 				snapshots.close();
 				this.status.set(undefined);
@@ -219,8 +341,7 @@ export class FleetController {
 			});
 		});
 	}
-	#runLidar(effect: Moq.Signals.Effect): void {
-		const id = effect.get(this.lidar);
+	#sensor(effect: Moq.Signals.Effect, name: "lidar" | "overlay", id: string | undefined): void {
 		const origin = effect.get(this.#connection.origin);
 		if (!origin || !id || !effect.get(this.visible)) return;
 		const following = origin.follow(Moq.Path.from("fleet", id, "sensors"));
@@ -228,26 +349,39 @@ export class FleetController {
 		effect.run((session) => {
 			const active = session.get(following.active);
 			if (!active) return;
-			const sub = active.track("lidar").subscribe();
+			const sub = active.track(name).subscribe();
+			const limit = name === "lidar" ? MAX_SCAN : MAX_OVERLAY;
+			let newest = -1n;
 			let group: Moq.Group.Consumer | undefined;
 			session.cleanup(() => {
 				group?.close();
 				sub.close();
-				this.scan.set(undefined);
-				this.#lidarBytes = 0;
+				if (name === "lidar") this.scan.set(undefined);
+				else this.overlay.set(undefined);
+				this.#bytes[name] = 0;
 			});
 			session.spawn(async () => {
 				while (!session.abort.aborted) {
 					group = await sub.recvGroup().catch(() => undefined);
 					if (!group) break;
 					try {
+						if (group.start <= newest) continue;
+						// Pre-inflation capping for `Compression::Deflate` tracks awaits moq-dev/moq#15256.
 						const frame = await group.nextFrame();
-						if (!frame || frame.size > MAX_SCAN) continue;
-						const scan = decodeScan(await frame.readAll());
+						if (!frame || frame.size > limit) continue;
+						const bytes = await frame.readAll();
 						if (session.abort.aborted) break;
-						this.#lidarBytes += frame.size;
-						if (scan && scan.timestamp === group.start && scan.timestamp > (this.scan.peek()?.timestamp ?? -1n))
+						if (name === "lidar") {
+							const scan = decodeScan(bytes);
+							if (!scan || scan.timestamp !== group.start) continue;
 							this.scan.set(scan);
+						} else {
+							const overlay = decodeOverlay(bytes, id);
+							if (!overlay || BigInt(overlay.timestamp_us) !== group.start) continue;
+							this.overlay.set(overlay);
+						}
+						this.#bytes[name] += frame.size;
+						newest = group.start;
 					} catch {
 						// Live groups can expire while a newer sweep arrives.
 					} finally {

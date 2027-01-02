@@ -1,0 +1,82 @@
+//! A group opened by refresh and a delta can each set the floor.
+use crate::input::Stages;
+
+fn advance(previous: u64, raw: u64) -> Option<u64>
+    ensures exact { result ≡ specs.advance previous raw }
+    ensures increases { (tick : ℕ) → result ≡ Some tick → previous < tick }
+    ensures overflow { previous ≡ 2 ^ 64 - 1 → result ≡ None }
+{
+    Some(raw.max(previous.checked_add(1)?))
+}
+
+pub fn tick(last: Option<u64>, group: Option<u64>, raw: u64) -> Option<u64>
+    ensures edit { (p t : ℕ) → last ≡ Some p → result ≡ Some t → p < t }
+    ensures refresh { (p t : ℕ) → group ≡ Some p → result ≡ Some t → p < t }
+    ensures exact { result ≡ specs.tick last group raw }
+{
+    match (last, group) {
+        (Some(a), Some(b)) => advance(a.max(b), raw),
+        (Some(p), None) | (None, Some(p)) => advance(p, raw),
+        (None, None) => Some(raw),
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Label {
+    Encode,
+    Received,
+    Decoded,
+    Rendered,
+    Input,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Component {
+    pub label: Label,
+    pub ms: u32,
+}
+
+fn component(label: Label, nanos: u128) -> Component
+    ensures { result.ms ≡ min (nanos / 1000000) (2 ^ 32 - 1) }
+    ensures { result.label ≡ label }
+{
+    Component {
+        label,
+        ms: u32::try_from(nanos / 1_000_000).unwrap_or(u32::MAX),
+    }
+}
+
+fn stage(
+    out: &mut Vec<Component>,
+    label: Label,
+    elapsed: u128,
+    stamp: Option<u128>,
+    oldest: Option<u128>,
+) -> Option<u128>
+    ensures count { length out.new ≡ length out.old + specs.count stamp }
+    ensures first { result ≡ specs.oldest oldest stamp }
+{
+    if let Some(ts) = stamp {
+        out.push(component(label, elapsed.saturating_sub(ts)));
+        return Some(match oldest {
+            Some(prev) => ts.min(prev),
+            None => ts,
+        });
+    }
+    oldest
+}
+
+pub fn breakdown(encode: u128, elapsed: u128, stamps: Stages) -> Vec<Component>
+    ensures bounded { length result ≤ 5 }
+    ensures nonempty { 1 ≤ length result }
+{
+    let mut out = Vec::with_capacity(5);
+    out.push(component(Label::Encode, encode));
+    let oldest = stage(&mut out, Label::Received, elapsed, stamps.received, None);
+    let oldest = stage(&mut out, Label::Decoded, elapsed, stamps.decoded, oldest);
+    let oldest = stage(&mut out, Label::Rendered, elapsed, stamps.rendered, oldest);
+    if let Some(ts) = oldest {
+        out.push(component(Label::Input, elapsed.saturating_sub(ts)));
+    }
+    out
+}

@@ -29,7 +29,7 @@ git update-ref refs/remotes/origin/main "$base"
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
 export IN_NIX_SHELL=impure PATH="$tmp/bin:$PATH"
-for tool in quest just nix cargo bun; do
+for tool in quest just nix cargo bun snek; do
     cat > "$tmp/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 echo "${0##*/} $*"
@@ -113,4 +113,66 @@ CHANGE='head' "$real_just" ci >/dev/null
 git rm -q code
 git commit -qm revert
 expect 'just ci' "a $(git rev-parse HEAD) b $base"
+
+# Commits touching rattle/ or snek.toml also verify MIR upload availability, even after a cached just ci.
+touch snek.toml
+git add snek.toml
+git commit -qm snek-pin
+snek_pin=$(git rev-parse HEAD)
+expect $'just ci\nsnek upload --check' "a $snek_pin b $snek_pin^"
+IN_NIX_SHELL='' expect 'nix develop --command bash -euo pipefail -c just ci && snek upload --check' "a $snek_pin b $snek_pin^"
+"$real_just" ci >/dev/null
+expect 'snek upload --check' "a $snek_pin b $snek_pin^"
+IN_NIX_SHELL='' expect 'nix develop --command snek upload --check' "a $snek_pin b $snek_pin^"
+
+mkdir -p rattle/boy_core/mir
+echo hash > rattle/boy_core/mir/rpkg.sha256
+git add rattle/boy_core/mir/rpkg.sha256
+git commit -qm rattle-mir
+rattle_mir=$(git rev-parse HEAD)
+expect $'just ci\nsnek upload --check' "a $rattle_mir b $snek_pin"
+expect $'just ci\nsnek upload --check' "a $rattle_mir b $zero"
+"$real_just" ci >/dev/null
+expect 'snek upload --check' "a $rattle_mir b $snek_pin"
+
+# Non-rattle commits do not invoke snek upload --check even when snek.toml is present.
+echo other > other
+git add other
+git commit -qm other
+other=$(git rev-parse HEAD)
+expect 'just ci' "a $other b $rattle_mir"
+"$real_just" ci >/dev/null
+expect '' "a $other b $rattle_mir"
+
+# Pushing a non-HEAD ref that touches rattle/ or snek.toml is refused so the wrong tree is never checked.
+for copy in "$hook" "$tmp/landed/pre-push"; do
+    if "$copy" origin <<< "a $rattle_mir b $snek_pin" >/dev/null 2>&1; then
+        echo "$copy unexpectedly allowed pushing non-HEAD rattle tip" >&2
+        exit 1
+    fi
+    if "$copy" origin <<< "a $other b $rattle_mir
+c $rattle_mir d $snek_pin" >/dev/null 2>&1; then
+        echo "$copy unexpectedly allowed multi-ref push with non-HEAD rattle tip" >&2
+        exit 1
+    fi
+done
+
+# Dirty rattle/ or snek.toml files in the working tree are also refused when pushing a rattle commit.
+git checkout -q "$rattle_mir"
+echo dirty >> rattle/boy_core/mir/rpkg.sha256
+for copy in "$hook" "$tmp/landed/pre-push"; do
+    if "$copy" origin <<< "a $rattle_mir b $snek_pin" >/dev/null 2>&1; then
+        echo "$copy unexpectedly allowed pushing rattle tip with dirty rattle/" >&2
+        exit 1
+    fi
+done
+git checkout -q -- rattle/boy_core/mir/rpkg.sha256
+touch rattle/boy_core/mir/untracked
+for copy in "$hook" "$tmp/landed/pre-push"; do
+    if "$copy" origin <<< "a $rattle_mir b $snek_pin" >/dev/null 2>&1; then
+        echo "$copy unexpectedly allowed pushing rattle tip with untracked rattle/ file" >&2
+        exit 1
+    fi
+done
+rm rattle/boy_core/mir/untracked
 echo "pre-push.test.sh: ok"

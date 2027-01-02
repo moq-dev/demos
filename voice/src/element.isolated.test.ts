@@ -1,13 +1,25 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import * as Json from "@moq/json";
 import { Net } from "@moq/publish";
-import { lend, scroll } from "../../shared/test/test-dom.ts";
+import { hideTab, lend, scroll } from "../../shared/test/test-dom.ts";
 import { STATUS } from "./lib";
 
 const page = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
 page.setURL("https://example.com/");
 
-const getUserMedia = mock(async () => {
+function micStream() {
+	const track = Object.assign(new EventTarget(), {
+		kind: "audio",
+		readyState: "live" as "live" | "ended",
+		getSettings: () => ({ deviceId: "mic", sampleRate: 48_000, channelCount: 1 }),
+		stop() {
+			this.readyState = "ended";
+		},
+	});
+	return { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+}
+
+const getUserMedia = mock<() => Promise<MediaStream>>(async () => {
 	throw new DOMException("refused", "NotAllowedError");
 });
 Object.defineProperty(navigator, "mediaDevices", {
@@ -17,8 +29,35 @@ Object.defineProperty(navigator, "mediaDevices", {
 	}),
 	configurable: true,
 });
-Object.assign(globalThis, { isSecureContext: true });
-Object.assign(globalThis, { AudioWorkletNode: class {} });
+Object.assign(globalThis, {
+	isSecureContext: true,
+	AudioWorkletNode: class {},
+	AudioContext: class extends EventTarget {
+		state = "running";
+		sampleRate = 48_000;
+		audioWorklet = { addModule: () => new Promise<void>(() => {}) };
+		close() {
+			return Promise.resolve();
+		}
+	},
+	MediaStream: class {
+		tracks: MediaStreamTrack[];
+		constructor(tracks: MediaStreamTrack[] = []) {
+			this.tracks = tracks;
+		}
+		getTracks() {
+			return this.tracks;
+		}
+		getAudioTracks() {
+			return this.tracks;
+		}
+	},
+	MediaStreamAudioSourceNode: class {
+		channelCount = 1;
+		connect() {}
+		disconnect() {}
+	},
+});
 
 const dialed: string[] = [];
 const dial = class extends EventTarget {
@@ -34,6 +73,7 @@ const { default: MoqVoice } = await import("./element");
 
 afterEach(() => {
 	document.body.replaceChildren();
+	hideTab(false);
 	getUserMedia.mockClear();
 	dialed.length = 0;
 });
@@ -114,9 +154,9 @@ test("only a click on Start asks for the microphone", async () => {
 	expect(dialed).toEqual([]);
 
 	start.click();
-	expect(getUserMedia).toHaveBeenCalledTimes(1);
 	expect(find(".voice__stop")).not.toBeNull();
 	await until(() => find(".voice__failed"));
+	expect(getUserMedia).toHaveBeenCalledTimes(1);
 	expect(find("[role=status]")?.textContent).toContain("No microphone access");
 });
 
@@ -127,8 +167,7 @@ test("leaving the screen mid-call tells the agent before the call's elements go"
 	});
 	const fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
 		Response.json({ project: "kit", id: "a".repeat(16), token: "token" })) as unknown as typeof fetch);
-	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
-	getUserMedia.mockImplementationOnce(() => new Promise<never>(() => {}));
+	getUserMedia.mockImplementationOnce(async () => micStream());
 	window.turnstile = {
 		render: (_container, { callback }) => {
 			queueMicrotask(() => callback("passed"));
@@ -195,7 +234,7 @@ test("Turnstile renders in light DOM, and pausing removes the widget before its 
 	const rendered = Promise.withResolvers<(token: string) => void>();
 	const remove = mock(() => {});
 	const fetch = spyOn(globalThis, "fetch");
-	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
+	getUserMedia.mockImplementationOnce(async () => micStream());
 	window.turnstile = {
 		render: (container, { callback, sitekey }) => {
 			expect(sitekey).toBe("key");
@@ -266,7 +305,7 @@ test("a blocked or cancelled Turnstile load can be retried, even when widget rem
 		document.head.appendChild(node);
 	});
 	const start = async () => {
-		getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
+		getUserMedia.mockImplementationOnce(async () => micStream());
 		(await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"))).click();
 		return until(script);
 	};
@@ -313,4 +352,55 @@ test("a failed stage mount closes the session and removes its challenge slot", a
 	expect(close).toHaveBeenCalledTimes(1);
 	expect(el.children).toHaveLength(0);
 	expect(track.demand().wanted.peek()).toBe(false);
+});
+
+test("a full voice call carries on in a hidden tab and starts in a hidden tab, while compact idles", async () => {
+	const sent: string[] = [];
+	const append = spyOn(Json.Stream.Producer.prototype, "append").mockImplementation((record) => {
+		sent.push((record as { type: string }).type);
+	});
+	const fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
+		Response.json({ project: "kit", id: "b".repeat(16), token: "token" })) as unknown as typeof fetch);
+	window.turnstile = {
+		render: (_container, { callback }) => {
+			queueMicrotask(() => callback("passed"));
+			return "widget";
+		},
+		remove: () => {},
+	};
+	try {
+		// Tab starts hidden: full voice mounts and follows status; compact stays idle.
+		hideTab(true);
+		const { el, find, track } = open();
+		scroll(el, true);
+		expect(find(".voice")).toBeNull();
+		expect(track.demand().wanted.peek()).toBe(false);
+
+		el.setAttribute("full", "");
+		const start = await until(() => find<HTMLButtonElement>(".voice__start:not(:disabled)"));
+		expect(track.demand().wanted.peek()).toBe(true);
+
+		hideTab(false);
+		getUserMedia.mockImplementationOnce(async () => micStream());
+		start.click();
+		await until(() => sent.includes("client-ready"));
+		expect(sent).toEqual(["client-ready"]);
+
+		// Hiding and showing the tab keeps the full-mode call alive.
+		hideTab(true);
+		expect(sent).toEqual(["client-ready"]);
+		expect(find(".voice__stop")).not.toBeNull();
+		hideTab(false);
+		expect(sent).toEqual(["client-ready"]);
+
+		// Switching to compact while hidden ends the call.
+		hideTab(true);
+		el.compact = true;
+		expect(sent.at(-1)).toBe("session-ending");
+		expect(find(".voice")).toBeNull();
+	} finally {
+		append.mockRestore();
+		fetched.mockRestore();
+		window.turnstile = undefined;
+	}
 });

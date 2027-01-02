@@ -18,7 +18,7 @@ Implementation guidance:
 - **Strip Vulkan/NVENC encoder probing and polling from `fleet/worker`:**
   - Now that `shared/gpu-bridge` is a root workspace member, gate its Vulkan/encoder modules behind a Cargo feature so `fleet/worker` and `fleet_probe` share the IPC protocol + `fleet_profiles` schema directly without linking Vulkan or NVENC; keep `moq-video = { default-features = false }` purely for `moq_video::encode::{Encoded, Publisher}` track framing.
   - Remove `nvidia`/`vulkan-video` features, `libvulkan.so.1` rpath, `--encoder`/`--device-uuid`/`--driver-uuid`, and startup `video::probe()` from `fleet/worker/Cargo.toml`, `fleet/worker/src/cli.rs`, `fleet/worker/src/video.rs`, `fleet/build/default.nix`, and `fleet/run/stack.py` (`vulkaninfo` UUID scraping), building camera catalogs from the bridge's reported H.264 configs instead.
-  - Add `unknown_env(prefix = "MOQ_")` to `fleet/worker/src/cli.rs:12` to match `boy/rs`, `pointcloud/rs`, and `stage/godot/rs`, **and in the same change have `fleet/run/stack.py:100,234` strip `MOQ_URL` from the worker subprocess environment** (since `~/.config/moq/fleet.env` sets `MOQ_URL` for `serve.py`, and passing it through to the worker would make `unknown_env` crash production Fleet on every start). Add a unit test verifying `stack.py` strips `MOQ_URL` from the worker env.
+  - Add `unknown_env(prefix = "MOQ_")` to `fleet/worker/src/cli.rs:12` to match `boy/rs` and `stage/godot/rs`, **and in the same change have `fleet/run/stack.py:100,234` strip `MOQ_URL` from the worker subprocess environment** (since `~/.config/moq/fleet.env` sets `MOQ_URL` for `serve.py`, and passing it through to the worker would make `unknown_env` crash production Fleet on every start). Add a unit test verifying `stack.py` strips `MOQ_URL` from the worker env.
   - Publish the bridge's real `hd_max`/`sd_max` in `fleet/worker/src/worker.rs:451-453` so the HUD shows real limits instead of `∞`.
   - Delete `Renewals` 30 Hz `Request::Demand` polling in `fleet/worker/src/worker.rs:288-296`, retrying refused cameras on bridge permit-release events instead.
 - **Fix parked idle wakeups and redundant connect wake (`fleet/worker/src/worker.rs`):**
@@ -29,21 +29,18 @@ Implementation guidance:
   - Add bounded wait timeouts on teardown (`shared/gpu-bridge/src/source.rs:444`, `fleet/build/module/fleet_bridge.cpp:225`) so a GPU fault cannot hang exit indefinitely; **on timeout, leak the still-in-flight Vulkan slots/memory/semaphores or abort the process—never proceed to `vkDestroyImage`, `vkFreeMemory`, or `vkDestroySemaphore` while the GPU may still reference them**.
   - Preserve `weston.log` (dumping to stderr on failure before temp-dir cleanup) in `fleet/run/stack.py:118-124`.
   - Simplify `fleet/systemd/fleet-worker.service:10` to invoke `.#fleet` directly instead of `nix develop ... --command just ... fleet worker`, and update `shared/python/systemd/install-user-service.test.sh` with Fleet's expected `ExecStart` command.
-  - Prune dead fields in `fleet/sim/fleet_simulator.gd` (`MAX_AGENTS`, `telemetry_sequence`, write-only `simulation_seconds`).
+  - Prune dead fields in `fleet/sim/fleet_simulator.gd` (`MAX_AGENTS`, write-only `simulation_seconds`).
 - Update `shared/gpu-bridge/src/ffi/model.rs` (Miri), `fleet/worker/src/admission/model.rs`, and `fleet/worker/tests/worker.rs` to prove the updated IPC limits/notification contract and zero parked wakeups.
 
 Verification when executing:
 - Run `just ci`, `just gpu-bridge-miri`, and on a Linux GPU host run `just gpu-bridge-gpu`, `just fleet-bridge-gpu`, and `just fleet-smoke`.
 
 Parked: parked/m2/fleet-gpu-bridge-ipc-cleanup @ 5986ffd88cab551c4d91ca0e7dc87c76af146d70 (https://github.com/moq-dev/demos/pull/180)
+When resuming after `retire-carla.md` lands and `shared/gpu-bridge` joins the root Cargo workspace, remove the temporary v1 negotiation, recheck shutdown, and rerun all gates before review.
 
 ## Hosts
 
 - linux - requires a Linux GPU host to verify `gpu-bridge` Vulkan IPC, `just fleet-bridge-gpu`, and `just fleet-smoke`
-
-## Waiting
-
-- moq-dev/demos: Resume after retire-carla.md lands and shared/gpu-bridge joins the root Cargo workspace, as decided in #181. Remove the temporary v1 negotiation, recheck shutdown and rerun the gates before review.
 
 ## Required
 

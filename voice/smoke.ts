@@ -102,6 +102,14 @@ await smoke(async (t) => {
 	const page = await browser.newPage();
 	t.observe("caller", page);
 	await page.addInitScript((challenge) => {
+		let micOpens = 0;
+		const devices = navigator.mediaDevices;
+		const getUserMedia = devices.getUserMedia.bind(devices);
+		devices.getUserMedia = (constraints) => {
+			micOpens++;
+			return getUserMedia(constraints);
+		};
+		Object.defineProperty(window, "__voiceMicOpens", { get: () => micOpens });
 		window.turnstile = {
 			render: (_container, { callback }) => {
 				callback(challenge);
@@ -147,6 +155,8 @@ await smoke(async (t) => {
 			return lead > 0 && lead < before - 0.5;
 		}, before);
 		assert((await calls())[index].microphone, "the agent heard no microphone audio");
+		const micOpens = await page.evaluate(() => (window as unknown as { __voiceMicOpens: number }).__voiceMicOpens);
+		assert.equal(micOpens, index + 1, `expected ${index + 1} getUserMedia open(s), got ${micOpens}`);
 	};
 	const hangup = async (index: number) => {
 		await button("Stop").click();

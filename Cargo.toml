@@ -2,10 +2,12 @@
 resolver = "3"
 members = [
 	"boy/rs",
-	"pointcloud/rs",
 	"shared/rs",
 	"stage/godot/rs",
 	"fleet/worker",
+	"rattle/demos_follower",
+	"rattle/demos_lease",
+	"rattle/boy_core",
 ]
 # shared/gpu-bridge has its own workspace and Cargo.lock so carla/build/build.sh can
 # compile it standalone inside the Debian bullseye container for CARLA 0.9.16.
@@ -23,6 +25,8 @@ license = "MIT OR Apache-2.0"
 [workspace.lints.clippy]
 allow_attributes_without_reason = "warn"
 
-# Keep workspace crates debuggable without linking dependency debuginfo.
+# Keep workspace crates debuggable without linking dependency debuginfo,
+# while optimizing dependencies (emulators, codecs, resampler, YUV) so dev/smoke stays real-time.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2

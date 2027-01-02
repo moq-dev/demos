@@ -5,7 +5,17 @@ import * as Json from "@moq/json";
 import * as Net from "@moq/net";
 import { Chat } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
-import { chatFields, consumeExtras, type ExtendedCatalog, locationFields, serveExtras } from "./metadata";
+import * as fc from "fast-check";
+import * as z from "zod/mini";
+import {
+	chatFields,
+	clampScale,
+	consumeExtras,
+	type ExtendedCatalog,
+	locationFields,
+	parseLive,
+	serveExtras,
+} from "./metadata";
 import * as Peers from "./peers";
 
 async function flush() {
@@ -688,4 +698,124 @@ test("a flood of requests and echoes stays within the wire limits and the next s
 		effect.close();
 		net.close();
 	}
+});
+
+test("parseLive matches the reference LiveSchema across generated valid and malformed payloads", () => {
+	const clampCoord = (n: number) => Math.max(-2, Math.min(2, n));
+	const coord = z.pipe(z.number(), z.transform(clampCoord));
+	const position = z.object({
+		x: z.optional(coord),
+		y: z.optional(coord),
+		s: z.optional(z.pipe(z.number(), z.transform(clampScale))),
+	});
+	const reference = z.object({
+		cursor: z.optional(z.object({ x: coord, y: coord })),
+		window: z.optional(position),
+		peer: z.optional(z.object({ handle: z.string().check(z.maxLength(64)), position })),
+	});
+
+	const coordArb = fc.oneof(
+		fc.double({ noNaN: true, noDefaultInfinity: true }),
+		fc.constantFrom(-1e308, -2, -0, 0, 2, 1e308, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY),
+	);
+	const positionArb = fc.record(
+		{
+			x: fc.oneof(coordArb, fc.string(), fc.constant(null)),
+			y: fc.oneof(coordArb, fc.boolean(), fc.constant(null)),
+			s: fc.oneof(coordArb, fc.constant(null)),
+			z: coordArb,
+		},
+		{ requiredKeys: [] },
+	);
+	const payloadArb = fc.oneof(
+		fc.jsonValue(),
+		fc.record(
+			{
+				cursor: fc.oneof(
+					fc.record({ x: coordArb, y: coordArb, extra: fc.integer() }, { requiredKeys: ["x", "y"] }),
+					fc.record({ x: coordArb }),
+					fc.constant(null),
+					fc.array(fc.integer()),
+				),
+				window: fc.oneof(positionArb, fc.constant(null), fc.array(fc.integer())),
+				peer: fc.oneof(
+					fc.record({
+						handle: fc.oneof(fc.string({ maxLength: 70 }), fc.integer(), fc.constant(null)),
+						position: fc.oneof(positionArb, fc.constant(null)),
+						extra: fc.boolean(),
+					}),
+					fc.constant(null),
+				),
+				extra: fc.anything(),
+			},
+			{ requiredKeys: [] },
+		),
+	);
+
+	// Check explicit non-finite JSON literals that JSON.stringify cannot emit.
+	for (const raw of [
+		"{not json",
+		"null",
+		"[]",
+		'"cursor"',
+		'{"cursor":{"x":1e400,"y":0}}',
+		'{"cursor":{"x":0,"y":-1e400}}',
+		'{"window":{"s":1e400}}',
+		'{"peer":{"handle":"ok","position":{"x":1e400}}}',
+		'{"__proto__":{"cursor":{"x":0,"y":0}}}',
+	]) {
+		let parsed: unknown;
+		let expected: unknown;
+		try {
+			parsed = JSON.parse(raw);
+			const result = reference.safeParse(parsed);
+			expected = result.success ? result.data : undefined;
+		} catch {
+			expected = undefined;
+		}
+		expect(parseLive(raw)).toEqual(expected as ReturnType<typeof parseLive>);
+	}
+
+	fc.assert(
+		fc.property(payloadArb, (value) => {
+			const text = JSON.stringify(value);
+			if (text === undefined) return;
+			const parsed = JSON.parse(text) as unknown;
+			const result = reference.safeParse(parsed);
+			const expected = result.success ? result.data : undefined;
+			expect(parseLive(text)).toEqual(expected);
+		}),
+		{ numRuns: 500, seed: 42 },
+	);
+});
+
+test("continuous live datagrams avoid per-datagram timer churn while keeping exact repeat and expiry timing", async () => {
+	using timers = spyOn(Effect.prototype, "timer");
+	using intervals = spyOn(Effect.prototype, "interval");
+	using room = live();
+	await flush();
+	timers.mockClear();
+	intervals.mockClear();
+
+	// 120 frames at 60 Hz (2 seconds of continuous pointer movement).
+	for (let i = 0; i < 120; i++) {
+		room.local.cursor.set({ x: (i % 50) / 100 - 0.25, y: 0.1 });
+		await room.clock.advance(Clock.Duration.millis(1000 / 60));
+		await flush();
+	}
+	expect(intervals).not.toHaveBeenCalled();
+	// Only periodic deadline re-arms (~8 sender heartbeats + ~2 receiver expiries), never 1 per datagram.
+	expect(timers.mock.calls.length).toBeLessThanOrEqual(15);
+	expect(room.remote.cursor.peek()).toEqual({ x: (119 % 50) / 100 - 0.25, y: 0.1 });
+
+	// Holding still still repeats every 250 ms and keeps state alive past 1000 ms.
+	await room.clock.advance(Clock.Duration.millis(1500));
+	expect(room.remote.cursor.peek()).toEqual({ x: (119 % 50) / 100 - 0.25, y: 0.1 });
+
+	// Once the sender stops without sending an empty clear, state expires at 1000 ms.
+	room.stop();
+	await room.clock.advance(Clock.Duration.millis(900));
+	expect(room.remote.cursor.peek()).toEqual({ x: (119 % 50) / 100 - 0.25, y: 0.1 });
+	await room.clock.advance(Clock.Duration.millis(150));
+	expect(room.remote.cursor.peek()).toBeUndefined();
 });

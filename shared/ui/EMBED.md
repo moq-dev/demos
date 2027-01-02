@@ -14,7 +14,6 @@ Every interactive demo is a custom element another page can mount on a small sta
 | --- | --- | --- |
 | `@moq/demo-boy` | `<moq-boy>` | `Game`, `players`, `KEY_MAP`, `Gamepads` |
 | `@moq/demo-carla` | `<moq-carla>` | `Truck`, `Interaction`, `applyKeys`, `CAMERAS` |
-| `@moq/demo-pointcloud` | `<moq-pointcloud>` | `PointCloud`, `Camera`, `Renderer`, `SHADING` |
 | `@moq/demo-stage` | `<moq-stage>` | `Stage`, `decodeState`, `Manifest` |
 | `@moq/demo-voice` | `<moq-voice>` | `VoiceSession`, `CallLog`, `Timeline`, `STATUS`, `caller`, `agent` |
 | `@moq/demo-fleet` | `<moq-fleet>` | `FleetController`, `FleetControl`, `mapKeyboard`, `mapGamepad` |
@@ -34,7 +33,7 @@ Each element adds its own attributes, listed on its class. All of them share thr
 | `compact` | Fill a 16:9 stage instead of laying out a page section. |
 | `paused` | Stay idle and show a play button, which removes the attribute. |
 
-Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Point Cloud and Stage, and `siteKey` and `tokenUrl` on Voice.
+Each is also a property (`el.url`, `el.compact`, `el.paused`). The demo-specific properties are `prefixPath` (the `prefix` attribute), `prefixGame`, and `prefixViewer` on Boy, `broadcast` on Stage, and `siteKey` and `tokenUrl` on Voice.
 
 On compact-default elements, `full` selects the full layout. If both `full` and `compact` are present when the browser upgrades existing markup, `full` wins. After construction, the last layout write wins even before attachment.
 
@@ -47,7 +46,8 @@ An idle element dials nothing, subscribes to nothing, publishes nothing, and lis
 - it is outside the document,
 - it is `paused`,
 - an attribute holds an invalid value,
-- it is `compact` and either off screen or in a hidden tab.
+- it is `compact` and off screen,
+- the tab is hidden (`document.hidden`), except a full-layout element with active background audio (`<moq-voice full>`, and `<moq-boy>` while its sound is on).
 
 Going idle releases held controls and ends a voice call. Start a stage `paused` to spend nothing until the visitor asks.
 
@@ -68,7 +68,7 @@ stage.compact = true;
 stage.connection = connection; // assign undefined to take it back
 ```
 
-The element never dials, configures, or closes a lent connection, and its own stays idle meanwhile. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
+The element never dials, configures, or closes a lent connection. Its own connection is allocated only when needed (never when a lent connection is assigned before mounting or reading `el.connection`) and closed when the element disconnects or receives a lent connection. The page keeps the connection open for as long as it wants the demo to play, and its URL and token must reach the demo's paths. Lend the connection before adding the element to the document, or the element dials its `url` first.
 
 The page retains the original `Moq.Connection` through `el.connection`. A player receives a frozen `BorrowedConnection` through `stage.connection`. It can observe `url`, `status`, `error`, `origin`, `probe`, `transport`, `liveness`, `sample`, `viewers`, and `allocator`, and call `announced()` or `stats()`. Disconnected readings may be undefined. Subscribe to `probe` only while showing RTT and to `sample` only while showing detailed transport counters. The shared `NetworkStatsHud` from `@moq/demo-ui/stats` manages those subscriptions for its parent effect. URL reads return copies. The view exposes no way to close, disable, or retarget the relay.
 
@@ -194,7 +194,7 @@ The plugin serves `/assets/` in development and emits the same files under `dist
 
 ### Voice
 
-- `<moq-voice>` defaults to a compact 16:9 stage with the cat, reply buffer, and latest caption. Set `full` for a page section with the complete transcript, packet underlines, and legend. The full layout stays active off screen. Both layouts use plain DOM and the shared theme.
+- `<moq-voice>` defaults to a compact 16:9 stage with the cat, reply buffer, and latest caption. Set `full` for a page section with the complete transcript, packet underlines, and legend. The full layout stays active off screen and in a hidden tab so voice calls carry on in the background. Both layouts use plain DOM and the shared theme.
 - `url`, or the lent connection, is the voice relay project, read only for whether the agent is free. Each call dials its own connection with a one-call token.
 - Tokens come from `@moq/demo-voice/worker`, served by the page's own origin at `token-url` (default `/voice/token`). The Worker sends no CORS headers.
 - `site-key` is the page's Turnstile site key. The widget renders in the element's light DOM, where Turnstile can find it.
@@ -221,7 +221,7 @@ session.close();
 
 1. Extend `EmbedElement` from `@moq/demo-ui/embed`. Pass a `connect` that creates its connection and a `play` that renders into the stage and returns a cleanup. Use the stage's borrowed connection. If mounting throws, the base disables its own connection before rethrowing.
 2. Declare demo attributes with `Attr.path(defaultPath?)`, `Attr.flag()`, or `Attr.string(validate?)`. A validator throws to refuse a value. Pass the descriptor map as `attributes` and include every key alongside `EMBED_ATTRIBUTES` in `static observedAttributes`. Construction fails if any are missing. Read the parsed signals from `this.values` and route property setters through `this.setValue`. The base owns `attributeChangedCallback` and handles refusal and recovery.
-3. Choose a `layout`. The default, `full-default`, fills a page unless `compact` is set. Use `compact-only` for a stage with no full layout. Use `compact-default` to start compact and let hosts select the full layout with `full` or `el.compact = false`.
+3. Choose a `layout`. The default, `full-default`, fills a page unless `compact` is set. Use `compact-only` for a stage with no full layout. Use `compact-default` to start compact and let hosts select the full layout with `full` or `el.compact = false`. Set `backgroundAudio` (a boolean or reactive `Getter<boolean>`) only when the full layout should keep playing while `document.hidden` is true.
 4. Pass only the demo's CSS. Lay out the compact stage under `:host([compact])`, with `@container embed` queries for narrow ones.
 5. Export `./element` and `./embed`, and run `testEmbedContract` from [`shared/test/test-dom.ts`](../test/test-dom.ts) (import it by relative path) over both in `src/contract.isolated.test.ts`. It checks this page's promises: idling, the lent connection, and the theme.
 

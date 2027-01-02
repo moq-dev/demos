@@ -1,0 +1,533 @@
+//! The caller gives each live path one handle. A task holds its slot through
+//! cleanup. Only TaskEnded frees it, even if the publisher has already left.
+#![total]
+#![never_panics]
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Drop)]
+pub enum Event {
+    Present,
+    Absent,
+    TaskEnded,
+    WatchChanged(bool),
+    Shutdown,
+    // Reconcile a path seen live during an overflow recovery rescan without
+    // cancelling an active read or aborting a live finished-path watch.
+    Rebind,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Reason {
+    Replaced,
+    Disconnected,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Action {
+    Idle,
+    StartRead,
+    StartWatch,
+    AbortWatch,
+    CancelSlot(Reason),
+    // A ticket counter is exhausted. Close without wrapping or reusing a ticket.
+    DrainAll,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Effects {
+    pub action: Action,
+    pub forget: bool,
+}
+
+// Only Watch has an outstanding cancel signal. The other states remember
+// what to do after the first cancellation, regardless of later announcements.
+#[derive(Clone, Copy, Drop)]
+enum Next {
+    Watch,
+    Free,
+    Wait,
+    Read,
+}
+
+#[derive(Clone, Copy, Drop)]
+enum Place {
+    Slot(Next),
+    Waiting(u64),
+    Finished(u64),
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Plan {
+    place: Option<Place>,
+    action: Action,
+    next: u64,
+    watch_next: u64,
+    overflowed: bool,
+}
+
+fn enqueue(before: Option<Place>, next: u64, watch_next: u64, action: Action) -> Plan
+    ensures { result ≡ specs.enqueue before next watch_next action }
+{
+    if next == u64::MAX {
+        return Plan {
+            place: before,
+            action: Action::DrainAll,
+            next,
+            watch_next,
+            overflowed: false,
+        };
+    }
+    Plan {
+        place: Some(Place::Waiting(next)),
+        action,
+        next: next + 1,
+        watch_next,
+        overflowed: false,
+    }
+}
+
+fn finish_watch(next: u64, watch_next: u64) -> Plan
+    ensures { result ≡ specs.finish_watch next watch_next }
+{
+    if watch_next == u64::MAX {
+        return Plan {
+            place: None,
+            action: Action::DrainAll,
+            next,
+            watch_next,
+            overflowed: false,
+        };
+    }
+    Plan {
+        place: Some(Place::Finished(watch_next)),
+        action: Action::StartWatch,
+        next,
+        watch_next: watch_next + 1,
+        overflowed: false,
+    }
+}
+
+fn decide(before: Option<Place>, next: u64, watch_next: u64, full: bool, event: Event) -> Plan
+    ensures { result ≡ specs.decide before next watch_next full event }
+    ensures capacity { specs.active result.place ≤ specs.active before }
+    ensures paths { specs.fits full before result.place }
+    ensures lifetime { specs.lifetime before event result.place result.action }
+    ensures tickets { specs.fresh (specs.ticket before) (specs.ticket result.place) next result.next }
+    ensures watches { specs.fresh (specs.watch_ticket before) (specs.watch_ticket result.place) watch_next result.watch_next }
+{
+    let mut place = before;
+    let mut action = Action::Idle;
+    match event {
+        Event::Present => match before {
+            Some(Place::Slot(slot)) => {
+                if matches!(slot, Next::Watch) {
+                    action = Action::CancelSlot(Reason::Replaced);
+                }
+                place = Some(Place::Slot(match slot {
+                    Next::Free | Next::Wait => Next::Wait,
+                    Next::Watch | Next::Read => Next::Read,
+                }));
+            }
+            Some(Place::Waiting(_)) => {}
+            Some(Place::Finished(_)) => return enqueue(
+                before,
+                next,
+                watch_next,
+                Action::AbortWatch,
+            ),
+            None => {
+                if full {
+                    return Plan {
+                        place: None,
+                        action: Action::Idle,
+                        next,
+                        watch_next,
+                        overflowed: true,
+                    };
+                }
+                return enqueue(None, next, watch_next, Action::Idle);
+            }
+        },
+        Event::Rebind => match before {
+            Some(Place::Slot(Next::Free)) => place = Some(Place::Slot(Next::Wait)),
+            Some(_) => {}
+            None => {
+                if full {
+                    return Plan {
+                        place: None,
+                        action: Action::Idle,
+                        next,
+                        watch_next,
+                        overflowed: true,
+                    };
+                }
+                return enqueue(None, next, watch_next, Action::Idle);
+            }
+        },
+        Event::Absent | Event::Shutdown => {
+            place = None;
+            match before {
+                Some(Place::Slot(slot)) => {
+                    if matches!(slot, Next::Watch) {
+                        action = Action::CancelSlot(Reason::Disconnected);
+                    }
+                    if matches!(event, Event::Absent) {
+                        place = Some(Place::Slot(Next::Free));
+                    }
+                }
+                Some(Place::Finished(_)) => action = Action::AbortWatch,
+                _ => {}
+            }
+        }
+        Event::TaskEnded => match before {
+            Some(Place::Slot(Next::Watch)) => return finish_watch(next, watch_next),
+            Some(Place::Slot(Next::Free)) => place = None,
+            Some(Place::Slot(Next::Wait)) => return enqueue(None, next, watch_next, Action::Idle),
+            Some(Place::Slot(Next::Read)) => {
+                place = Some(Place::Slot(Next::Watch));
+                action = Action::StartRead;
+            }
+            _ => {}
+        },
+        Event::WatchChanged(available) => {
+            if matches!(before, Some(Place::Finished(_))) {
+                if available {
+                    return enqueue(None, next, watch_next, Action::Idle);
+                }
+                place = None;
+            }
+        }
+    }
+    Plan {
+        place,
+        action,
+        next,
+        watch_next,
+        overflowed: false,
+    }
+}
+
+#[derive(Drop)]
+pub struct Scheduler {
+    max: usize,
+    max_paths: usize,
+    active: usize,
+    next: u64,
+    watch_next: u64,
+    overflowed: bool,
+    paths: BTreeMap<usize, Place>,
+    order: BTreeMap<u64, usize>,
+    finished: BTreeMap<u64, usize>,
+    ghost bound: { active ≤ max },
+    ghost exact: { active ≡ specs.count paths },
+    ghost paths_bound: { length paths ≤ max_paths },
+    ghost order_exact: { length order ≡ specs.waiting paths },
+    ghost order_bound: { length order ≤ max_paths },
+    ghost finished_exact: { length finished ≡ specs.finished paths },
+    ghost finished_bound: { length finished ≤ max_paths },
+    ghost index: { specs.Indexed specs.ticket paths order next },
+    ghost watch_index: { specs.Indexed specs.watch_ticket paths finished watch_next },
+    ghost by_path: { specs.sorted paths },
+    ghost by_ticket: { specs.sorted order },
+    ghost by_watch: { specs.sorted finished },
+}
+
+pub fn new(max: Option<usize>, max_paths: usize) -> Scheduler
+    ensures { result.active ≡ 0 }
+    ensures { result.paths ≡ [] }
+    ensures { result.order ≡ [] }
+    ensures { result.finished ≡ [] }
+    ensures { result.next ≡ 0 }
+    ensures { result.watch_next ≡ 0 }
+    ensures { result.overflowed ≡ false }
+    ensures { result.max_paths ≡ max_paths }
+    ensures { elim max [ None ↦ result.max + 1 ≡ 2 ^ usize_bits | Some limit ↦ result.max ≡ limit ] }
+{
+    Scheduler {
+        max: max.unwrap_or(usize::MAX),
+        max_paths,
+        active: 0,
+        next: 0,
+        watch_next: 0,
+        overflowed: false,
+        paths: BTreeMap::new(),
+        order: BTreeMap::new(),
+        finished: BTreeMap::new(),
+    }
+}
+
+pub fn overflowed(s: &Scheduler) -> bool
+    ensures { result ≡ s.now.overflowed }
+{
+    s.overflowed
+}
+
+pub fn needs_rescan(s: &Scheduler) -> bool
+    ensures {
+        result
+        ≡ (s.now.overflowed
+            && (ltb (length s.now.paths) s.now.max_paths || ltb 0 (length s.now.finished)))
+    }
+{
+    s.overflowed && (s.paths.len() < s.max_paths || s.finished.len() > 0)
+}
+
+pub fn clear_overflow(s: &mut Scheduler)
+    ensures { s.new ≡ record s.old { overflowed = false } }
+{
+    s.overflowed = false;
+}
+
+pub fn mark_overflow(s: &mut Scheduler)
+    ensures { s.new ≡ record s.old { overflowed = true } }
+{
+    s.overflowed = true;
+}
+
+// Constant-time admission gate for a caller that already knows the incoming path
+// is untracked. When tracked capacity is full and no finished watch can be evicted,
+// latch overflow without touching the BTreeMaps.
+pub fn reject_if_full(s: &mut Scheduler) -> bool
+    ensures { result ≡ (eqb (length s.old.paths) s.old.max_paths && eqb (length s.old.finished) 0) }
+    ensures { s.new ≡ record s.old { overflowed = s.old.overflowed || result } }
+{
+    if s.paths.len() == s.max_paths && s.finished.len() == 0 {
+        s.overflowed = true;
+        return true;
+    }
+    false
+}
+
+pub fn tracked(s: &Scheduler) -> usize
+    ensures { result ≡ length s.now.paths }
+    ensures bound { result ≤ s.now.max_paths }
+{
+    s.paths.len()
+}
+
+pub fn waiting(s: &Scheduler) -> usize
+    ensures { result ≡ length s.now.order }
+    ensures bound { result ≤ s.now.max_paths }
+{
+    s.order.len()
+}
+
+pub fn finished(s: &Scheduler) -> usize
+    ensures { result ≡ length s.now.finished }
+    ensures bound { result ≤ s.now.max_paths }
+{
+    s.finished.len()
+}
+
+fn get(paths: &BTreeMap<usize, Place>, path: usize) -> Option<Place>
+    ensures { result ≡ specs.at paths.now path }
+{
+    paths.get(&path).copied()
+}
+
+fn ticket(place: Option<Place>) -> Option<u64>
+    ensures { result ≡ specs.ticket place }
+{
+    match place {
+        Some(Place::Waiting(t)) => Some(t),
+        _ => None,
+    }
+}
+
+fn watch_ticket(place: Option<Place>) -> Option<u64>
+    ensures { result ≡ specs.watch_ticket place }
+{
+    match place {
+        Some(Place::Finished(t)) => Some(t),
+        _ => None,
+    }
+}
+
+fn reindex(order: &mut BTreeMap<u64, usize>, path: usize, old: Option<u64>, new: Option<u64>)
+    requires { specs.sorted order.old }
+    ensures sorted { specs.sorted order.new }
+    ensures changed { order.new ≡ specs.reindex order.old path old new }
+{
+    match (old, new) {
+        (None, Some(t)) => {
+            order.insert(t, path);
+        }
+        (Some(t), None) => {
+            order.remove(&t);
+        }
+        _ => {}
+    }
+}
+
+fn write(paths: &mut BTreeMap<usize, Place>, path: usize, old: Option<Place>, place: Option<Place>)
+    requires sorted { specs.sorted paths.old }
+    requires was { old ≡ specs.at paths.old path }
+    ensures sorted { specs.sorted paths.new }
+    ensures changed { paths.new ≡ specs.edit paths.old path place }
+{
+    match place {
+        Some(value) => {
+            paths.insert(path, value);
+        }
+        None => {
+            if old.is_some() {
+                paths.remove(&path);
+            }
+        }
+    }
+}
+
+fn active(place: Option<Place>) -> usize
+    ensures { result ≡ specs.active place }
+{
+    if matches!(place, Some(Place::Slot(_))) {
+        1
+    } else {
+        0
+    }
+}
+
+fn commit(s: &mut Scheduler, path: usize, old: Option<Place>, plan: Plan)
+    requires was { old ≡ specs.at s.old.paths path }
+    requires room { s.old.active + specs.active plan.place ≤ s.old.max + specs.active old }
+    requires path_room { length s.old.paths + specs.present plan.place ≤ s.old.max_paths + specs.present old }
+    requires fresh { specs.fresh (specs.ticket old) (specs.ticket plan.place) s.old.next plan.next }
+    requires watch_fresh {
+        specs.fresh (specs.watch_ticket old) (specs.watch_ticket plan.place) s.old.watch_next plan.watch_next
+    }
+    ensures { specs.applied s.old s.new path plan }
+    ensures usage { s.new.active + specs.active old ≡ s.old.active + specs.active plan.place }
+    ensures count { length s.new.paths + specs.present old ≡ length s.old.paths + specs.present plan.place }
+    ensures bounded {
+        (length s.new.paths ≤ s.new.max_paths)
+        × (length s.new.order ≤ s.new.max_paths)
+        × (length s.new.finished ≤ s.new.max_paths)
+    }
+{
+    write(&mut s.paths, path, old, plan.place);
+    reindex(&mut s.order, path, ticket(old), ticket(plan.place));
+    reindex(
+        &mut s.finished,
+        path,
+        watch_ticket(old),
+        watch_ticket(plan.place),
+    );
+    s.active = s.active - active(old) + active(plan.place);
+    s.next = plan.next;
+    s.watch_next = plan.watch_next;
+    s.overflowed = s.overflowed || plan.overflowed;
+}
+
+// An event has at most one immediate I/O effect. Run admit until empty
+// afterwards. Shutdown is delivered to every live handle without admitting.
+pub fn step(s: &mut Scheduler, path: usize, event: Event) -> Effects
+    ensures state { specs.step s.old s.new path event result }
+    ensures lifetime { specs.lifetime (specs.at s.old.paths path) event (specs.at s.new.paths path) result.action }
+    ensures bounded {
+        (length s.new.paths ≤ s.new.max_paths)
+        × (length s.new.order ≤ s.new.max_paths)
+        × (length s.new.finished ≤ s.new.max_paths)
+    }
+{
+    let old = get(&s.paths, path);
+    let full = s.paths.len() == s.max_paths;
+    let plan = decide(old, s.next, s.watch_next, full, event);
+    commit(s, path, old, plan);
+    Effects {
+        action: plan.action,
+        forget: plan.place.is_none(),
+    }
+}
+
+fn front(order: &BTreeMap<u64, usize>) -> Option<(u64, usize)>
+    ensures { specs.first order.now result }
+{
+    let (t, p) = order.first_key_value()?;
+    Some((*t, *p))
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Admission {
+    pub path: usize,
+    pub ticket: u64,
+}
+
+pub fn admit(s: &mut Scheduler) -> Option<Admission>
+    ensures { specs.admission s.old s.new result }
+    ensures progress { elim result [ None ↦ ⊤ | Some _ ↦ s.new.active ≡ s.old.active + 1 ] }
+    ensures bounded {
+        (length s.new.paths ≤ s.new.max_paths)
+        × (length s.new.order ≤ s.new.max_paths)
+        × (length s.new.finished ≤ s.new.max_paths)
+    }
+{
+    if s.active == s.max {
+        return None;
+    }
+    let (ticket, path) = front(&s.order)?;
+    let plan = Plan {
+        place: Some(Place::Slot(Next::Watch)),
+        action: Action::StartRead,
+        next: s.next,
+        watch_next: s.watch_next,
+        overflowed: false,
+    };
+    commit(s, path, Some(Place::Waiting(ticket)), plan);
+    Some(Admission { path, ticket })
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Eviction {
+    pub path: usize,
+    pub ticket: u64,
+}
+
+// When tracked capacity is full and a Finished watch exists, evict the oldest
+// Finished path (AbortWatch + forget) so incoming viewers are never locked out.
+pub fn evict_if_full(s: &mut Scheduler) -> Option<Eviction>
+    ensures { specs.eviction s.old s.new result }
+    ensures bounded {
+        (length s.new.paths ≤ s.new.max_paths)
+        × (length s.new.order ≤ s.new.max_paths)
+        × (length s.new.finished ≤ s.new.max_paths)
+    }
+{
+    if s.paths.len() < s.max_paths {
+        return None;
+    }
+    let (ticket, path) = front(&s.finished)?;
+    let plan = Plan {
+        place: None,
+        action: Action::AbortWatch,
+        next: s.next,
+        watch_next: s.watch_next,
+        overflowed: false,
+    };
+    commit(s, path, Some(Place::Finished(ticket)), plan);
+    Some(Eviction { path, ticket })
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Departing {
+    pub path: usize,
+    pub action: Action,
+}
+
+// Pull one shutdown effect at a time, including the aborts of finished
+// watches. No allocation proportional to the number of paths.
+pub fn drain(s: &mut Scheduler) -> Option<Departing>
+    ensures { specs.drain s.old s.new result }
+    ensures progress { elim result [ None ↦ ⊤ | Some _ ↦ length s.new.paths + 1 ≡ length s.old.paths ] }
+{
+    let path = *s.paths.first_key_value()?.0;
+    let effects = step(s, path, Event::Shutdown);
+    Some(Departing {
+        path,
+        action: effects.action,
+    })
+}
+
+fn main() -> u8 {
+    0
+}

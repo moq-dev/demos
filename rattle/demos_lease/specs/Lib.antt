@@ -1,0 +1,104 @@
+from Rattle.demos_lease.types use ExclusiveLease, Holder, LeaseCommand, MotionUpdate, Parked, Time
+from RattleGenerated.Prelude use
+    Bool, None, Option, Some, cond, false, leb, not, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌||◌, ◌≡◌
+
+abbrev pub nanos : Time → ℕ
+nanos t = t.us * 1000 + t.sub_us
+
+abbrev pub stop : LeaseCommand → Bool
+stop LeaseCommand.Estop = true
+stop _ = false
+
+abbrev pub idle_due : ExclusiveLease → Time → Holder → Bool
+idle_due lease now h = leb (nanos lease.idle) (nanos now - nanos h.changed)
+
+abbrev pub lapsed : ExclusiveLease → Time → Bool
+lapsed lease now = elim lease.holder [
+  | None ↦ false
+  | Some h ↦ idle_due lease now h || leb (nanos lease.watchdog) (nanos now - nanos h.heartbeat)
+]
+
+-- Idleness wins even if the watchdog also ran out. A takeover cancels parking.
+abbrev pub park : ExclusiveLease → Time → Option Parked
+park lease now = elim lease.holder [
+  | None ↦ None
+  | Some h ↦ cond (idle_due lease now h && not h.replaced) (Some h.sending) None
+]
+
+abbrev pub after_expiry : ExclusiveLease → Time → ExclusiveLease
+after_expiry lease now = cond (lapsed lease now) (record lease { holder = None }) lease
+
+abbrev pub present : ExclusiveLease → Bool
+present lease = elim lease.holder [ None ↦ false | Some _ ↦ true ]
+
+abbrev pub departure : ExclusiveLease → Bool → Bool → ExclusiveLease
+departure lease owner takeover =
+    cond owner
+      (record lease {
+        holder = elim lease.holder [
+          | None ↦ None
+          | Some h ↦ cond takeover (Some (record h { replaced = true })) None
+        ];
+      })
+      lease
+
+-- 'same' compares the opaque motion values. Only a stopped sender can have
+-- two blocked commands, the stop itself and the last motion ignored since it.
+abbrev pub repeats : LeaseCommand → LeaseCommand → Bool → Bool
+repeats LeaseCommand.Motion LeaseCommand.Motion same = same
+repeats LeaseCommand.Estop LeaseCommand.Estop _ = true
+repeats LeaseCommand.ResetEstop LeaseCommand.ResetEstop _ = true
+repeats LeaseCommand.Respawn LeaseCommand.Respawn _ = true
+repeats _ _ _ = false
+
+abbrev pub motion : LeaseCommand → Bool
+motion LeaseCommand.Motion = true
+motion _ = false
+
+abbrev pub blocked : Option Parked → LeaseCommand → Bool → Bool
+blocked None _ _ = false
+blocked (Some p) c same = repeats p.command c same || (motion c && p.ignored && same)
+
+abbrev pub ignored : Holder → LeaseCommand → Bool
+ignored h c = stop h.sending.command && motion c
+
+-- A stopped pilot still feeds the watchdog. Neither motion nor a repeated
+-- stop advances 'changed', and a repeated stop retains the ignored motion.
+abbrev pub refreshed : Holder → LeaseCommand → Bool → Time → Holder
+refreshed h c same now = record {
+  sending =
+      cond (ignored h c) (record h.sending { ignored = true })
+        (record { command = c; ignored = stop c && h.sending.ignored });
+  heartbeat = now;
+  changed = cond (ignored h c || repeats h.sending.command c same) h.changed now;
+  replaced = false;
+}
+
+abbrev pub applies : Option Holder → Bool → Option Parked → LeaseCommand → Bool → Bool
+applies None _ p c same = not (blocked p c same)
+applies (Some h) owner _ c _ = owner && not (ignored h c)
+
+abbrev pub next : Option Holder → Bool → Option Parked → LeaseCommand → Bool → Time → Option Holder
+next None _ p c same now = cond (blocked p c same) None (
+    Some (record {
+      sending = record { command = c; ignored = false };
+      heartbeat = now;
+      changed = now;
+      replaced = false;
+    }))
+next (Some h) owner _ c same now = cond owner (Some (refreshed h c same now)) (Some h)
+
+-- An idling owner's new parked record is visible to this very command.
+abbrev pub pending : ExclusiveLease → Time → Bool → Option Parked → Option Parked
+pending lease now owner p = cond (owner && lapsed lease now) (park lease now) p
+
+-- A live owner retains a repeated active value. Ignored motion always
+-- replaces the previous ignored value, even though it is never applied.
+abbrev pub update : Option Holder → Bool → LeaseCommand → Bool → Bool → MotionUpdate
+update None _ c _ applied =
+    cond applied (cond (motion c) MotionUpdate.Store MotionUpdate.Clear) MotionUpdate.Keep
+update (Some h) owner c same applied =
+    cond applied
+      (cond (repeats h.sending.command c same) MotionUpdate.Keep
+        (cond (motion c) MotionUpdate.Store MotionUpdate.Clear))
+      (cond (owner && motion c) MotionUpdate.Store MotionUpdate.Keep)

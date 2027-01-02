@@ -1,6 +1,8 @@
 import { type Instant, now } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
+import { drawYardOverlay, drawYardScan } from "./draw.ts";
+import type { FleetController } from "./fleet.ts";
 import { svg } from "./icons.ts";
 import type { FleetAgent } from "./schemas.ts";
 import bounds from "./yard_aerial.json";
@@ -30,12 +32,21 @@ export function interpolate(a: Position, b: Position, t: number): Position {
 	};
 }
 
+export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
+	const binary = atob(data);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
 // Decode the bundled bytes directly. An <image> URL would need the host to allow
 // data: or blob: in img-src. Keep the complete vector yard until decoding succeeds.
 async function underlay(drawing: SVGSVGElement) {
 	const aerial = new URL("./yard_aerial.webp?inline", import.meta.url);
 	if (aerial.protocol !== "data:") return;
-	const bytes = Uint8Array.fromBase64(aerial.pathname.split(",")[1]);
+	const encoded = aerial.pathname.split(",")[1];
+	if (!encoded) return;
+	const bytes = decodeBase64(encoded);
 	const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/webp" }));
 	try {
 		if (!drawing.isConnected) return;
@@ -93,19 +104,32 @@ function backdrop() {
 	return drawing;
 }
 
-type Motion = { from: Position; to: Position; start: Instant };
+type Motion = { from: Position; to: Position; current: Position; start: Instant; icon: HTMLElement | null };
 function sample({ from, to, start }: Motion, time: Instant) {
 	const fraction = (time.since(start).asMillis() * 30) / 1000;
 	return fraction >= 1 ? to : interpolate(from, to, fraction);
 }
 
-function place(marker: HTMLElement, position: Position) {
-	marker.style.left = `${position.left}%`;
-	marker.style.top = `${position.top}%`;
+const ASPECT = height / width;
+
+function place(
+	marker: HTMLElement,
+	icon: HTMLElement | null,
+	position: Position,
+	yardWidth: number,
+	yardHeight: number,
+) {
+	if (yardWidth > 0 && yardHeight > 0) {
+		const x = (position.left * yardWidth) / 100;
+		const y = (position.top * yardHeight) / 100;
+		marker.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+	} else {
+		marker.style.transform = `translate3d(${position.left}cqw, ${position.top * ASPECT}cqw, 0) translate(-50%, -50%)`;
+	}
+	if (icon) icon.style.transform = `rotate(${position.angle}rad)`;
 	marker.classList.toggle("upper", position.top > 80);
 	marker.classList.toggle("west", position.left < 12);
 	marker.classList.toggle("east", position.left > 88);
-	marker.style.setProperty("--angle", `${position.angle}rad`);
 }
 
 /** One frame callback for the moving markers, parked after the last 30 Hz interval. */
@@ -114,10 +138,43 @@ export class Yard {
 	readonly #motions = new Map<HTMLElement, Motion>();
 	#frames?: Effect;
 	#pending = false;
+	#yardWidth = 0;
+	#yardHeight = 0;
 
-	constructor(effect: Effect) {
+	constructor(effect: Effect, controller: FleetController) {
 		const drawing = backdrop();
-		this.element.append(drawing);
+		const scale = 12;
+		const sweep = create("canvas", {
+			className: "sweep",
+			width: width * scale,
+			height: height * scale,
+			hidden: true,
+			attributes: { "aria-hidden": "true" },
+		});
+		const route = create("canvas", {
+			className: "route",
+			width: width * scale,
+			height: height * scale,
+			hidden: true,
+			attributes: { "aria-hidden": "true" },
+		});
+		this.element.append(drawing, sweep, route);
+		const sweepCtx = sweep.getContext("2d");
+		const routeCtx = route.getContext("2d");
+		if (typeof ResizeObserver !== "undefined") {
+			const resize = new ResizeObserver((entries) => {
+				const entry = entries[entries.length - 1];
+				const box = entry.contentBoxSize?.[0];
+				const nextW = box ? box.inlineSize : entry.contentRect.width;
+				const nextH = box ? box.blockSize : entry.contentRect.height;
+				if (nextW === this.#yardWidth && nextH === this.#yardHeight) return;
+				this.#yardWidth = nextW;
+				this.#yardHeight = nextH;
+				for (const [marker, motion] of this.#motions) place(marker, motion.icon, motion.current, nextW, nextH);
+			});
+			resize.observe(this.element);
+			effect.cleanup(() => resize.disconnect());
+		}
 		let decodingStarted = false;
 		const visible = new Signal(false);
 		const observer = new IntersectionObserver((entries) => visible.set(entries[entries.length - 1].isIntersecting));
@@ -133,13 +190,32 @@ export class Yard {
 					// The vector map also works without WebP or bitmap support.
 				});
 			}
+			inner.run((frame) => {
+				const scan = frame.get(controller.scan);
+				sweep.hidden = !scan;
+				if (!scan || !sweepCtx) return;
+				sweepCtx.setTransform(scale, 0, 0, scale, -minX * scale, -minZ * scale);
+				sweepCtx.clearRect(minX, minZ, width, height);
+				drawYardScan(sweepCtx, scan);
+			});
+			inner.run((frame) => {
+				const overlay = frame.get(controller.overlay);
+				route.hidden = !overlay;
+				if (!overlay || !routeCtx) return;
+				routeCtx.setTransform(scale, 0, 0, scale, -minX * scale, -minZ * scale);
+				routeCtx.clearRect(minX, minZ, width, height);
+				drawYardOverlay(routeCtx, overlay);
+			});
 			this.#frames = inner;
 			inner.cleanup(() => {
+				sweep.hidden = true;
+				route.hidden = true;
 				this.#frames = undefined;
 				this.#pending = false;
 				for (const [marker, motion] of this.#motions) {
 					motion.from = motion.to;
-					place(marker, motion.to);
+					motion.current = motion.to;
+					place(marker, motion.icon, motion.to, this.#yardWidth, this.#yardHeight);
 				}
 			});
 		});
@@ -151,8 +227,9 @@ export class Yard {
 		if (last && last.to.left === to.left && last.to.top === to.top && last.to.angle === to.angle) return;
 		const start = now();
 		const from = last && this.#frames ? sample(last, start) : to;
-		this.#motions.set(marker, { from, to, start });
-		if (from === to) place(marker, to);
+		const icon = last ? last.icon : marker.querySelector<HTMLElement>(".icon");
+		this.#motions.set(marker, { from, to, current: from, start, icon });
+		if (from === to) place(marker, icon, to, this.#yardWidth, this.#yardHeight);
 		else this.#schedule();
 	}
 
@@ -170,7 +247,8 @@ export class Yard {
 			for (const [marker, motion] of this.#motions) {
 				if (motion.from === motion.to) continue;
 				const position = sample(motion, time);
-				place(marker, position);
+				motion.current = position;
+				place(marker, motion.icon, position, this.#yardWidth, this.#yardHeight);
 				if (position === motion.to) motion.from = motion.to;
 				else this.#schedule();
 			}

@@ -1,5 +1,6 @@
 import { create } from "@moq/demo-ui/dom";
 import { type Effect, Signal } from "@moq/signals";
+import { drawRadar, ring } from "./draw.ts";
 import type { FleetController } from "./fleet.ts";
 import { icon } from "./icons.ts";
 import { Yard } from "./map.ts";
@@ -16,7 +17,7 @@ export class MapView {
 	);
 
 	constructor(effect: Effect, controller: FleetController, compact: boolean) {
-		const yard = new Yard(effect);
+		const yard = new Yard(effect, controller);
 		const count = create("strong", { className: "count" });
 		const notice = create("span", { className: "notice" });
 		const close = create(
@@ -64,8 +65,8 @@ export class MapView {
 			const camera = create("span", { className: "availability" });
 			const button = create(
 				"button",
-				{ type: "button", dataset: { agent: id }, attributes: { "aria-label": `${kind} ${id}` } },
-				icon(kind),
+				{ type: "button", dataset: { agent: id } },
+				icon(kind, kind),
 				create("bdi", {}, id),
 				pill,
 				metric,
@@ -101,14 +102,46 @@ export class MapView {
 		const entries = new Map<string, ReturnType<typeof entry>>();
 		// On small touch maps use the closest centre within a 44 px target, even
 		// when another marker at a different altitude is painted on top.
-		yard.element.addEventListener(
+		// Track touch on pointerdown/touchstart because Safari/WebKit fires click as a plain MouseEvent without pointerType.
+		let touched = false;
+		effect.event(
+			yard.element,
+			"pointerdown",
+			(event) => {
+				touched = event.pointerType === "touch";
+			},
+			{ capture: true },
+		);
+		effect.event(
+			yard.element,
+			"touchstart",
+			() => {
+				touched = true;
+			},
+			{ capture: true, passive: true },
+		);
+		for (const type of ["pointercancel", "touchcancel"] as const) {
+			effect.event(
+				yard.element,
+				type,
+				() => {
+					touched = false;
+				},
+				{ capture: true },
+			);
+		}
+		effect.event(
+			yard.element,
 			"click",
 			(event) => {
-				if (event.pointerType !== "touch") return;
+				const touch = touched || ("pointerType" in event && event.pointerType === "touch");
+				touched = false;
+				if (!touch || event.detail === 0) return;
 				let nearest: HTMLButtonElement | undefined;
 				let radius = 22;
 				for (const { marker } of entries.values()) {
 					const rect = marker.getBoundingClientRect();
+					if (!rect.width && !rect.height) continue;
 					const distance = Math.hypot(
 						event.clientX - rect.left - rect.width / 2,
 						event.clientY - rect.top - rect.height / 2,
@@ -192,6 +225,15 @@ export class MapView {
 				}
 			update(count, `${pilots} live pilot${pilots === 1 ? "" : "s"}`);
 			update(notice, inner.get(controller.message));
+		});
+		// The ring follows the marker into the yard's margin, even at a wall.
+		const proximity = ring("proximity");
+		effect.run((inner) => {
+			const frame = inner.get(controller.overlay);
+			const marker = frame && entries.get(frame.agent)?.marker;
+			if (!frame || !marker) return proximity.remove();
+			if (proximity.parentElement !== marker) marker.append(proximity);
+			drawRadar(proximity, frame, true);
 		});
 	}
 }

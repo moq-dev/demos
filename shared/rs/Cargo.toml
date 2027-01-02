@@ -11,10 +11,13 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+demos_follower = { path = "../../rattle/demos_follower" }
+demos_lease = { path = "../../rattle/demos_lease" }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 kio = { version = "0.7.4", features = ["runtime"] }
 moq-net = { version = "0.22.6", features = ["async"] }
 moq-tokio = "0.22.6"
+slab = "0.4"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 tracing = "0.1"
 usage-rs = { version = "7.3.0", features = ["completions", "config"] }

@@ -1,10 +1,8 @@
 //! Bounded little-endian LiDAR transport. Only the payload crosses MoQ.
 use std::path::Path as Socket;
-use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use moq_mux::catalog::{self, Timebase};
-use moq_net::{Path, Timescale, Timestamp, frame, origin, track};
+use moq_net::Timestamp;
 use tokio::{
 	io::{AsyncRead, AsyncReadExt},
 	net::UnixStream,
@@ -17,7 +15,7 @@ const MAX: usize = HEADER + 1536 * STRIDE;
 pub struct Scan {
 	pub index: usize,
 	payload: Vec<u8>,
-	capture: Timestamp,
+	pub capture: Timestamp,
 }
 
 /// Validate before allocating point storage or publishing a simulator frame.
@@ -91,51 +89,10 @@ pub async fn connect(path: &Socket) -> Result<tokio::sync::mpsc::Receiver<Result
 	Ok(rx)
 }
 
-pub struct Lidar {
-	_route: origin::Route,
-	track: track::Producer,
-	pub demand: track::Demand,
-	pub active: bool,
-	newest: Option<Timestamp>,
-}
-
-impl Lidar {
-	pub fn new(publish: &origin::Producer, id: &str, catalog: &mut Option<catalog::Producer>) -> Result<Self> {
-		let route = publish.route(
-			Path::new(&format!("fleet/{id}/sensors"))?,
-			origin::RouteOptions::default(),
-		)?;
-		let mut broadcast = route.broadcast().clone();
-		if catalog.is_none() {
-			*catalog = Some(catalog::Producer::new(&mut broadcast, catalog::Config::default())?);
-		}
-		let info = track::Info::default()
-			.with_timescale(Timescale::MICRO)
-			.with_max_age(Duration::from_millis(250));
-		let track = broadcast.create_track("lidar", info).context("duplicate lidar track")?;
-		route.announce()?;
-		Ok(Self {
-			_route: route,
-			demand: track.demand(),
-			track,
-			active: false,
-			newest: None,
-		})
-	}
-
-	pub fn publish(&mut self, mut scan: Scan, timebase: &Timebase) -> Result<()> {
-		if !self.active || !self.demand.wanted() {
-			return Ok(());
-		}
-		let timestamp = timebase.shift(scan.capture)?;
-		if self.newest.is_some_and(|last| timestamp <= last) {
-			return Ok(());
-		}
-		self.newest = Some(timestamp);
-		let micros = u64::try_from(timestamp.as_micros()?)?;
-		scan.payload[2..10].copy_from_slice(&micros.to_le_bytes());
-		self.track.write_frame(frame::Frame::new(timestamp, scan.payload))?;
-		Ok(())
+impl Scan {
+	pub fn encode(mut self, micros: u64) -> Vec<u8> {
+		self.payload[2..10].copy_from_slice(&micros.to_le_bytes());
+		self.payload
 	}
 }
 

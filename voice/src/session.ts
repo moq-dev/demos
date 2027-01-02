@@ -6,7 +6,7 @@ import * as Publish from "@moq/publish";
 import { Clock, MediaClock, Net } from "@moq/publish";
 import { Derived, Effect, type Getter, type GetterInit, getter, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
-import { type AgentRecord, CallLog, Timeline } from "./call.ts";
+import { type AgentRecord, CallLog, pruneTimeline, Timeline } from "./call.ts";
 import { ReplyForwarder } from "./freeze.ts";
 import * as Voice from "./lib.ts";
 
@@ -32,6 +32,8 @@ const RTVI_TRACK = Voice.RTVI_TRACK;
 const TIMELINE_TRACK = Voice.TIMELINE_TRACK;
 const RTVI_VERSION = Voice.RTVI_VERSION;
 
+// How long to wait for POST /voice/token to mint a one-call ticket before failing out of "minting".
+const TOKEN_TIMEOUT_MS = 10_000;
 // How long to wait for the worker to announce our reply broadcast after we start publishing.
 const PICKUP_TIMEOUT_MS = 20_000;
 // A hangup this close to the limit is the limit: the agent stops at its own start time, which
@@ -43,6 +45,12 @@ const RECONNECT_GRACE_MS = 5_000;
 // How soon to read the status again after a read fails, doubling up to the max.
 const STATUS_RETRY_MS = 1_000;
 const STATUS_RETRY_MAX_MS = 30_000;
+// Bounded deduplication window for bot-output segment IDs: covers a full 5-minute call while
+// preventing a runaway or hostile peer from growing memory without bound.
+const MAX_SEGMENTS = 256;
+// Keep remembered timeline keys at least one MoQ window group behind live `records.offset` so a
+// reconnect replaying the open group's header never mistakes an older index for a producer restart.
+const TIMELINE_REPLAY_SLACK = 1024;
 // Keep the visual scale in line with the watcher's maximum lookahead.
 export const BUFFER_LEAD_WINDOW_SECS = 30;
 
@@ -76,15 +84,28 @@ function microphoneError(error?: unknown): Outcome {
 	return name === "NotFoundError" || name === "OverconstrainedError" ? "no_microphone" : "microphone";
 }
 
-// Ask before the bot check, so a refused prompt costs no token from the caller's rate limit.
-async function probeMicrophone(): Promise<Outcome | undefined> {
+// Fast-fail before Turnstile when the browser already knows microphone permission is denied.
+// `navigator.permissions.query({ name: "microphone" })` is absent or throws in some browsers;
+// never block a call when it is unavailable.
+async function microphoneDenied(query: Permissions["query"]): Promise<boolean> {
 	try {
-		const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-		for (const track of stream.getTracks()) track.stop();
-		return undefined;
-	} catch (err) {
-		return microphoneError(err);
+		const status = await query.call(navigator.permissions, { name: "microphone" as PermissionName });
+		return status?.state === "denied";
+	} catch {
+		return false;
 	}
+}
+
+// Wait for a newly created Microphone to become live or end before running the bot check,
+// so a refused prompt costs no Turnstile token and one call opens the microphone once.
+async function waitForMicrophone(call: Effect, microphone: Publish.Source.Microphone): Promise<Outcome | undefined> {
+	while (!call.abort.aborted) {
+		const state = microphone.out.state.peek();
+		if (state.kind === "live") return undefined;
+		if (state.kind === "ended") return microphoneError(state.reason === "error" ? state.error : undefined);
+		await call.race([microphone.out.state.changed()]);
+	}
+	return undefined;
 }
 
 function refusal(body: unknown): Outcome {
@@ -134,6 +155,13 @@ async function subscribeWhenReady(effect: Effect, broadcast: Watch.Net.Broadcast
 	return undefined;
 }
 
+let sessionReplyingReader: (session: VoiceSession) => Getter<boolean>;
+
+/** Internal: whether reply audio is actively playing (not stalled), for lip-sync parking. */
+export function sessionReplying(session: VoiceSession): Getter<boolean> {
+	return sessionReplyingReader(session);
+}
+
 /** Follow the agent's capacity immediately. Only start() requests microphone access. */
 export class VoiceSession {
 	readonly #props: VoiceSessionProps;
@@ -154,6 +182,7 @@ export class VoiceSession {
 	readonly #outcome = new Signal<Outcome | undefined>(undefined);
 	readonly #transcript = new Signal<Turn[]>([]);
 	readonly #voice = new Signal<AudioNode | undefined>(undefined);
+	readonly #replying = new Signal(false);
 	readonly #log = new Signal<CallLog | undefined>(undefined);
 	readonly #remaining = new Signal<number | undefined>(undefined);
 	readonly #freezeRemaining = new Signal<number | undefined>(undefined);
@@ -175,6 +204,10 @@ export class VoiceSession {
 	readonly configured: Getter<boolean>;
 	readonly connected: Getter<boolean>;
 	readonly #challenge: Getter<((signal: AbortSignal) => Promise<string>) | undefined>;
+
+	static {
+		sessionReplyingReader = (session) => session.#replying;
+	}
 
 	constructor(props: VoiceSessionProps) {
 		this.#props = props;
@@ -199,7 +232,8 @@ export class VoiceSession {
 			const active = effect.get(status.out.active);
 			if (!active) return;
 			effect.cleanup(() => this.#agent.set(undefined));
-			// A read can fail while the broadcast is still up. Retry until it goes away.
+			// A read can fail or reach clean EOF while the broadcast is still up. Clear stale capacity
+			// and retry with backoff until the broadcast goes away.
 			let consumer: Json.Snapshot.Consumer<unknown> | undefined;
 			effect.cleanup(() => consumer?.close());
 			effect.spawn(async () => {
@@ -209,7 +243,10 @@ export class VoiceSession {
 						for (;;) {
 							const next = await consumer.latest();
 							if (effect.abort.aborted) return;
-							if (!next) return this.#agent.set(undefined);
+							if (!next) {
+								this.#agent.set(undefined);
+								break;
+							}
 							this.#agent.set(Voice.parseAgentStatus(next.value));
 							backoff = STATUS_RETRY_MS;
 						}
@@ -251,9 +288,26 @@ export class VoiceSession {
 		const call = new Effect();
 		this.#call = call;
 		this.#state.set("checking");
-		const mic = await probeMicrophone();
+		const query = navigator.permissions?.query;
+		if (typeof query === "function") {
+			const denied = await call.race([microphoneDenied(query)]);
+			if (call.abort.aborted) return;
+			if (denied) return this.#finish("microphone");
+		}
+
+		const microphone = new Publish.Source.Microphone();
+		call.cleanup(() => microphone.close());
+		const mic = await waitForMicrophone(call, microphone);
 		if (call.abort.aborted) return;
 		if (mic) return this.#finish(mic);
+
+		// End the call immediately if the live microphone fails or is revoked during challenge,
+		// minting, dialing, or live playback.
+		call.run((effect) => {
+			const state = effect.get(microphone.out.state);
+			if (state.kind === "ended")
+				return this.#finish(microphoneError(state.reason === "error" ? state.error : undefined));
+		});
 
 		this.#state.set("challenge");
 		const widget = new AbortController();
@@ -269,26 +323,33 @@ export class VoiceSession {
 		}
 		if (call.abort.aborted) return;
 		this.#state.set("minting");
+		const done = new AbortController();
 		try {
+			const signal = Clock.timeoutSignal(Clock.Duration.millis(TOKEN_TIMEOUT_MS), {
+				signal: AbortSignal.any([call.abort, done.signal]),
+			});
 			const res = await fetch(getter(this.#props.tokenUrl).peek() ?? "/voice/token", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ challenge: token }),
-				signal: call.abort,
+				signal,
 			});
 			const body: unknown = await res.json().catch(() => undefined);
 			if (call.abort.aborted) return;
+			if (signal.aborted) throw signal.reason;
 			if (!res.ok) return this.#finish(refusal(body));
 			const ticket = Voice.parseTicket(body, project);
 			const latest = this.agent.peek();
 			const reason = unavailable(latest);
 			if (reason || !latest) return this.#finish(reason);
 			const url = Voice.callRelayUrl(relay, ticket);
-			this.#dial(call, url, ticket.id, latest.max_duration_secs);
+			this.#dial(call, url, ticket.id, latest.max_duration_secs, microphone);
 		} catch (error) {
 			if (call.abort.aborted) return;
 			console.error("voice: could not start call", error);
 			this.#finish("unavailable");
+		} finally {
+			done.abort();
 		}
 	}
 
@@ -318,10 +379,15 @@ export class VoiceSession {
 		this.#state.set("idle");
 	}
 
-	#dial(call: Effect, url: URL, id: Voice.SessionId, limit: number) {
+	#dial(call: Effect, url: URL, id: Voice.SessionId, limit: number, microphone: Publish.Source.Microphone) {
 		this.#state.set("dialing");
 		const log = new CallLog();
 		this.#log.set(log);
+		call.cleanup(() => this.#replying.set(false));
+		// Keep the per-call connection pooled (no private options): closing the handle returns the UI
+		// to idle immediately without blocking a fresh call (whose unique ?jwt= token gets its own pool
+		// entry), while @moq/net's 2 s pool linger plus 1 s session drain flush session-ending and
+		// route withdrawal over the wire.
 		const connection = new Net.Connection({ url });
 		call.cleanup(() => connection.close());
 		const link = borrow(connection);
@@ -335,7 +401,7 @@ export class VoiceSession {
 			this.#callConnection.set(undefined);
 			this.#media = undefined;
 		});
-		const { announced, encoder } = this.#publish(call, connection, id);
+		const { announced, encoder } = this.#publish(call, connection, id, microphone);
 		const cancelPickup = call.run((effect) => {
 			// Only a terminal error ends pickup. The relay can still redial after a transient failure.
 			if (effect.get(connection.error)) return this.#finish("unavailable");
@@ -388,16 +454,17 @@ export class VoiceSession {
 		call.watch(audio.buffered, (ranges) =>
 			log.buffer(ranges.map(({ start, end }) => ({ start: start.asMillis(), end: end.asMillis() }))),
 		);
-		call.watch(audio.stalled, (stalled) => log.replying(!stalled, MediaClock.now().asMillis()));
+		call.watch(audio.stalled, (stalled) => {
+			this.#replying.set(!stalled);
+			log.replying(!stalled, MediaClock.now().asMillis());
+		});
 		call.watch(audio.stats, (stats) => {
 			if (stats) log.audioStats(stats);
 		});
 		this.#listen(call, player, log, limit, cancelPickup);
 	}
 
-	#publish(call: Effect, connection: Net.Connection, id: Voice.SessionId) {
-		const microphone = new Publish.Source.Microphone();
-		call.cleanup(() => microphone.close());
+	#publish(call: Effect, connection: Net.Connection, id: Voice.SessionId, microphone: Publish.Source.Microphone) {
 		const source = call.computed((effect) => effect.get(microphone.out.source)?.audio);
 		const capture = new Publish.Audio.Capture({ source });
 		call.cleanup(() => capture.close());
@@ -412,9 +479,6 @@ export class VoiceSession {
 		const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, bandwidth: connection.allocator });
 		call.cleanup(() => encoder.close());
 		call.run((effect) => {
-			const state = effect.get(microphone.out.state);
-			if (state.kind === "ended")
-				return this.#finish(microphoneError(state.reason === "error" ? state.error : undefined));
 			if (effect.get(encoder.out.error)) return this.#finish("unavailable");
 			if (effect.get(encoder.out.catalog)) announce.set(true);
 		});
@@ -443,8 +507,10 @@ export class VoiceSession {
 			if (!track) throw new Error(`the track ${RTVI_TRACK} already exists`);
 			const producer = new Json.Stream.Producer<Message>({ track });
 			const at = Net.Time.Timestamp.unscaled(0n);
-			// Effects unwind in reverse registration order. Finish the log synchronously
-			// before releasing its broadcast and finally the call's connection.
+			// Effects unwind in reverse registration order. Finish the log synchronously before releasing
+			// its broadcast and finally the call's connection: Broadcast.Producer.close() keeps finished
+			// tracks readable while the pooled connection lingers and drains. Under WAN loss past that
+			// transport drain bound, broadcast withdrawal is the authoritative hangup signal.
 			effect.cleanup(() => {
 				try {
 					if (call.abort.aborted)
@@ -470,7 +536,7 @@ export class VoiceSession {
 		// Keep both tracks' replay cursors across reconnections.
 		let epoch: string | undefined;
 		let seq = -1;
-		const segments = new Set<unknown>();
+		const segments = new Set<string | number>();
 		const timeline = new Timeline();
 		call.run((effect) => {
 			const active = effect.get(player.broadcast.out.active);
@@ -502,6 +568,7 @@ export class VoiceSession {
 					effect.cleanup(() => records?.close());
 					for await (const { value } of records) {
 						if (effect.abort.aborted) return;
+						if (records.offset > TIMELINE_REPLAY_SLACK) pruneTimeline(timeline, records.offset - TIMELINE_REPLAY_SLACK);
 						if (!value || typeof value !== "object" || !("push" in value)) continue;
 						const record = value.push?.value;
 						if (!record || typeof record !== "object" || Array.isArray(record)) continue;
@@ -551,8 +618,16 @@ export class VoiceSession {
 							case "bot-output":
 								if (typeof text === "string") {
 									const id = data?.segment_id;
-									if (id !== undefined) {
-										if (segments.has(id)) continue;
+									if (typeof id === "string" || typeof id === "number") {
+										if (segments.has(id)) {
+											segments.delete(id);
+											segments.add(id);
+											continue;
+										}
+										if (segments.size >= MAX_SEGMENTS) {
+											const oldest = segments.values().next().value;
+											if (oldest !== undefined) segments.delete(oldest);
+										}
 										segments.add(id);
 									}
 									this.#say("ai", text, true);

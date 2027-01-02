@@ -1,0 +1,68 @@
+//! Each track has its own edges. Only the last stop parks the game.
+#[derive(Clone, Copy, Drop)]
+pub enum Track {
+    Idle,
+    Start,
+    Playing,
+    Stop,
+}
+
+impl Track {
+    pub fn active(self) -> bool
+        ensures { result ≡ specs.active self }
+    {
+        matches!(self, Track::Start | Track::Playing)
+    }
+
+    pub fn update(self, wanted: bool) -> Track
+        ensures active { specs.active result ≡ wanted }
+        ensures edge { result ≡ specs.edge (specs.active self) wanted }
+    {
+        match (self.active(), wanted) {
+            (false, false) => Track::Idle,
+            (false, true) => Track::Start,
+            (true, true) => Track::Playing,
+            (true, false) => Track::Stop,
+        }
+    }
+}
+
+pub fn playing(video: Track, audio: Track) -> bool
+    ensures { result ≡ (specs.active video || specs.active audio) }
+{
+    video.active() || audio.active()
+}
+
+// The next frame was already due when this one arrived.
+pub fn skipped(late: u128, period: u128) -> bool
+    ensures { result ≡ leb period late }
+{
+    late >= period
+}
+
+pub fn reanchor(audio: Track, skipped: bool) -> bool
+    ensures { result ≡ specs.reanchor audio skipped }
+{
+    matches!(audio, Track::Start) || (matches!(audio, Track::Playing) && skipped)
+}
+
+// The first gate to resolve can be a closed track. In that case keep
+// waiting on the other one without starting the frame timer.
+#[derive(Clone, Copy, Drop)]
+pub enum Wake {
+    Resume,
+    Wait,
+    End,
+}
+
+pub fn wake(ready: bool, another: bool) -> Wake
+    ensures { result ≡ specs.wake ready another }
+{
+    if ready {
+        Wake::Resume
+    } else if another {
+        Wake::Wait
+    } else {
+        Wake::End
+    }
+}

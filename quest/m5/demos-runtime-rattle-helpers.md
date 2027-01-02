@@ -26,10 +26,6 @@ Verification when executing:
 - kixel-ai/snek: [`kixel-ai/snek#930`](https://github.com/kixel-ai/snek/issues/930) (`mir2llvm` hosted Linux syscalls for event/signal/socket multiplexing) lands and is pinned in `snek.toml`. Check: `gh issue view 930 --repo kixel-ai/snek --json state` reports `CLOSED`.
 - moq-dev/moq: [`moq-dev/moq#15201`](https://github.com/moq-dev/moq/issues/15201) (published native Rattle MoQ client/origin/broadcast/track/demand runtime) lands and is consumable without Rust `moq-tokio`. Check: `gh issue view 15201 --repo moq-dev/moq --json state` reports `CLOSED`.
 
-## Required
-
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml` and `just check-rattle`
-
 ## Related
 
 - [Rewrite Fleet worker as a standalone native Rattle binary](/quest/m5/fleet-worker-native-rattle-bin.md) - consumes `rattle/demos_runtime`

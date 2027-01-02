@@ -77,6 +77,20 @@ describe("centroid", () => {
 			),
 		).toBe(0);
 	});
+
+	test("matches exact 10**(dB/20) weighting across finite and silent bins", () => {
+		const data = Float32Array.from({ length: 512 }, (_, i) =>
+			i % 7 === 0 ? Number.NEGATIVE_INFINITY : -10 - (i % 90),
+		);
+		let num = 0;
+		let den = 0;
+		for (let i = 2; i < data.length; i++) {
+			const mag = 10 ** (data[i] / 20);
+			num += i * mag;
+			den += mag;
+		}
+		expect(centroid(data, BIN)).toBeCloseTo((num / den) * BIN, 6);
+	});
 });
 
 test("every shape has a mouth file", () => {
@@ -189,7 +203,7 @@ test("a player that disconnected its audio graph first leaves the cat at rest", 
 
 /** Every frame the cat schedules, run by hand, with a switchable OS motion setting and a loud voice. */
 async function loopRig() {
-	const { hideTab } = await import("../../shared/test/test-dom.ts");
+	const { hideTab, scroll } = await import("../../shared/test/test-dom.ts");
 	const { stubGlobals } = await import("../../shared/test/test.ts");
 	const { Signal } = await import("@moq/signals");
 	const { mountCat } = await import("./cat.ts");
@@ -198,6 +212,10 @@ async function loopRig() {
 	const pending = new Map<number, FrameRequestCallback>();
 	let scheduled = 0;
 	let now = 1000;
+	let amplitude = 1;
+	let freqCalls = 0;
+	let timeDomainCalls = 0;
+	let peakBin = 20;
 	const reduce = Object.assign(new EventTarget(), { matches: false });
 	const globals = stubGlobals({
 		requestAnimationFrame(next: FrameRequestCallback) {
@@ -213,10 +231,22 @@ async function loopRig() {
 			frequencyBinCount = 512;
 			context = { sampleRate: 48_000 };
 			getFloatTimeDomainData(samples: Float32Array) {
-				samples.fill(1);
+				timeDomainCalls++;
+				samples.fill(amplitude);
+			}
+			// Smooths like the real node: once per read, on linear magnitudes.
+			#smoothing: number;
+			#magnitudes = new Float64Array(512);
+			constructor(_context: unknown, options: AnalyserOptions = {}) {
+				this.#smoothing = options.smoothingTimeConstant ?? 0.8;
 			}
 			getFloatFrequencyData(bins: Float32Array) {
-				bins.fill(-40);
+				freqCalls++;
+				for (let i = 0; i < bins.length; i++) {
+					const now = i === peakBin ? 0.1 : 0;
+					this.#magnitudes[i] = this.#smoothing * this.#magnitudes[i] + (1 - this.#smoothing) * now;
+					bins[i] = 20 * Math.log10(this.#magnitudes[i]);
+				}
 			}
 		},
 	});
@@ -231,6 +261,19 @@ async function loopRig() {
 		voice,
 		container,
 		hideTab,
+		scroll,
+		setAmplitude(value: number) {
+			amplitude = value;
+		},
+		setPeakBin(bin: number) {
+			peakBin = bin;
+		},
+		freqCalls: () => freqCalls,
+		timeDomainCalls: () => timeDomainCalls,
+		resetCounters() {
+			freqCalls = 0;
+			timeDomainCalls = 0;
+		},
 		node: { connect() {}, disconnect() {} } as unknown as AudioNode,
 		scheduled: () => scheduled,
 		mount(babble = false) {
@@ -238,6 +281,7 @@ async function loopRig() {
 			disposers.push(dispose);
 			return dispose;
 		},
+		svg: () => container.querySelector("svg") as unknown as Element,
 		/** Run the pending frame `ms` after the last one. */
 		step(ms = 100) {
 			now += ms;
@@ -413,4 +457,106 @@ test("an idle cat blinks on a timer without requesting any frames", async () => 
 	dispose();
 	await rig.advance(10000);
 	expect(rig.scheduled()).toBe(0);
+});
+
+test("FFT/centroid runs only on the 83 ms mouth step and adapts brightness at the same rate", async () => {
+	using rig = await loopRig();
+	rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	rig.resetCounters();
+	// 1 second at 60 Hz: 60 rAF frames, but only ~12 due mouth steps (>= 83 ms).
+	for (let i = 0; i < 60; i++) rig.step(1000 / 60);
+	expect(rig.timeDomainCalls()).toBe(60);
+	expect(rig.freqCalls()).toBeLessThanOrEqual(13);
+	expect(rig.freqCalls()).toBeGreaterThanOrEqual(11);
+	expect(rig.mouth()).toBe("big-d");
+
+	// A darker voice rounds the mouth to big-o on the very next mouth step.
+	rig.setPeakBin(12);
+	const reads = rig.freqCalls();
+	while (rig.freqCalls() === reads) rig.step(1000 / 60);
+	expect(rig.mouth()).toBe("big-o");
+});
+
+test("the mouth opens on the first frame after the loop starts or wakes", async () => {
+	using rig = await loopRig();
+	rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	rig.step(1000 / 60);
+	rig.step(1000 / 60);
+	expect(rig.mouth()).toBe("big-d");
+
+	rig.setAmplitude(0);
+	for (let i = 0; i < 120 && rig.pending.size; i++) rig.step(1000 / 60);
+	expect(rig.pending.size).toBe(0);
+	rig.setAmplitude(1);
+	await rig.advance(40);
+	rig.step(1000 / 60);
+	rig.step(1000 / 60);
+	expect(rig.mouth()).toBe("big-d");
+});
+
+test("a cat parks RAF at 0 Hz while AI audio is stalled or silent, and wakes quickly when speech returns", async () => {
+	using rig = await loopRig();
+	rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	rig.step();
+	rig.step();
+	expect(rig.mouth()).toBe("big-d");
+
+	// Detaching the voice (as stage.ts does when reply audio stalls) parks RAF and timers at 0 Hz once shut.
+	rig.voice.set(undefined);
+	await rig.settle();
+	let closing = 0;
+	while (rig.pending.size && closing < 60) {
+		rig.step(1000 / 60);
+		closing++;
+	}
+	expect(rig.pending.size).toBe(0);
+	expect(rig.mouth()).toBe("rest");
+	rig.resetCounters();
+	await rig.advance(5000);
+	expect(rig.pending.size).toBe(0);
+	expect(rig.timeDomainCalls()).toBe(0);
+
+	// Reattaching wakes RAF immediately.
+	rig.voice.set(rig.node);
+	await rig.settle();
+	expect(rig.pending.size).toBe(1);
+	rig.step();
+	rig.step();
+	expect(rig.mouth()).toBe("big-d");
+
+	// Audio-level silence waits through short pauses, then parks RAF at 0 Hz and wakes within 40 ms on speech.
+	rig.setAmplitude(0);
+	let silenceClose = 0;
+	while (rig.pending.size && silenceClose < 120) {
+		rig.step(1000 / 60);
+		silenceClose++;
+	}
+	expect(rig.pending.size).toBe(0);
+	expect(rig.mouth()).toBe("rest");
+	rig.setAmplitude(1);
+	await rig.advance(40);
+	expect(rig.pending.size).toBe(1);
+});
+
+test("an off-screen cat suspends RAF and blink timers, then resumes without a time jump", async () => {
+	using rig = await loopRig();
+	rig.mount(true);
+	expect(rig.pending.size).toBe(1);
+	rig.scroll(rig.svg(), false);
+	expect(rig.pending.size).toBe(0);
+	await rig.advance(10_000);
+	expect(rig.blinking()).toBe(false);
+	expect(rig.pending.size).toBe(0);
+
+	rig.scroll(rig.svg(), true);
+	expect(rig.pending.size).toBe(1);
+	expect(rig.blinking()).toBe(false);
+	await rig.advance(2500);
+	expect(rig.blinking()).toBe(true);
 });

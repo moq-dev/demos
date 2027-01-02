@@ -1,15 +1,15 @@
 //! The NES core, wrapping `tetanes-core`.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use tetanes_core::common::NesRegion;
 use tetanes_core::control_deck::{Config, ControlDeck, RamState};
 use tetanes_core::input::{FourPlayer, JoypadBtn, Player};
 use tetanes_core::video::VideoFilter;
 
-use super::{Button, Core};
+use super::{Button, Core, Held, VIDEO_COLOR};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 240;
@@ -85,17 +85,29 @@ impl Core for NesCore {
 	}
 
 	/// The region comes from the ROM: a PAL game run at the NTSC rate would play 20% fast.
+	///
+	/// Paced to the exact duration of the 48 kHz audio `tetanes-core`'s 20-bit fixed-point
+	/// `BandLimited` synthesizer emits per frame, rather than the nominal hardware period
+	/// (`16,639,264 ns` NTSC / `19,997,209 ns` PAL). Because `BandLimited::set_rate` truncates
+	/// `samples_per_cycle` downward (`28_121` NTSC, `30_272` PAL, `28_380` Dendy), pacing at the
+	/// nominal period drifts audio behind video by `-24` to `-29 ppm` (`-86` to `-104 ms/hr`);
+	/// matching the synthesizer's emitted sample period keeps A/V divergence under `1 ms/hr`
+	/// with zero resampling (`48 kHz` straight to Opus) while shifting game speed by `< 29 ppm`.
 	fn frame_duration(&self) -> Duration {
 		match self.deck.region() {
-			// 60.0988 Hz.
-			NesRegion::Ntsc | NesRegion::Auto => Duration::from_micros(16_639),
-			// 50.0070 Hz.
-			NesRegion::Pal | NesRegion::Dendy => Duration::from_micros(19_997),
+			// 29,780.5 CPU cycles/frame (rendering on) * 28,121 / (2^20 * 48,000 Hz) = 16,638,784.4 ns.
+			NesRegion::Ntsc | NesRegion::Auto => Duration::from_nanos(16_638_784),
+			// PAL: 33,247.5 * 30,272 = Dendy: 35,464 * 28,380 = 1,006,468,320 -> 19,996,728.9 ns.
+			NesRegion::Pal | NesRegion::Dendy => Duration::from_nanos(19_996_729),
 		}
 	}
 
 	fn audio_sample_rate(&self) -> u32 {
 		SAMPLE_RATE
+	}
+
+	fn audio_layout(&self) -> moq_audio::Layout {
+		moq_audio::Layout::Mono
 	}
 
 	fn controllers(&self) -> u8 {
@@ -116,29 +128,39 @@ impl Core for NesCore {
 		Ok(())
 	}
 
-	fn framebuffer(&mut self) -> Vec<u8> {
-		self.deck.frame_buffer().to_vec()
+	fn frame_i420(&mut self) -> Result<moq_video::I420> {
+		let rgba = self.deck.frame_buffer();
+		Ok(moq_video::I420::from_rgba(
+			rgba,
+			WIDTH * 4,
+			moq_video::Size::new(WIDTH, HEIGHT),
+			VIDEO_COLOR,
+		)?)
 	}
 
-	/// The APU is mono, so each sample plays on both sides.
-	fn audio_samples(&mut self) -> Vec<i16> {
-		let samples = self
-			.deck
-			.audio_samples()
-			.iter()
-			.flat_map(|sample| [(sample * f32::from(i16::MAX)) as i16; 2])
-			.collect();
+	/// The APU is natively 48 kHz mono `f32`; write owned LE PCM bytes directly without
+	/// an intermediate sample vector or mono-to-stereo duplication.
+	fn drain_audio(&mut self) -> Bytes {
+		let samples = self.deck.audio_samples();
+		let mut out = Vec::with_capacity(std::mem::size_of_val(samples));
+		for &s in samples {
+			out.extend_from_slice(&s.to_le_bytes());
+		}
 		self.deck.clear_audio_samples();
-		samples
+		Bytes::from(out)
 	}
 
-	fn set_buttons(&mut self, controller: u8, held: &BTreeSet<Button>) {
+	fn clear_audio(&mut self) {
+		self.deck.clear_audio_samples();
+	}
+
+	fn set_buttons(&mut self, controller: u8, held: Held) {
 		let Some(&player) = PLAYERS.get(usize::from(controller)) else {
 			return;
 		};
 		let joypad = self.deck.joypad_mut(player);
 		for button in Button::ALL {
-			joypad.set_button(button.to_joypad(), held.contains(&button));
+			joypad.set_button(button.to_joypad(), held.contains(button));
 		}
 	}
 }
@@ -194,25 +216,23 @@ mod tests {
 
 	/// Whether most of the screen is white rather than black.
 	fn white(core: &mut NesCore) -> bool {
-		let mut red: Vec<u8> = core
-			.framebuffer()
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.map(|pixel| pixel[0])
-			.collect();
-		red.sort_unstable();
-		red[red.len() / 2] > 128
+		let i420 = core.frame_i420().unwrap();
+		let mut luma: Vec<u8> = i420.y().to_vec();
+		luma.sort_unstable();
+		luma[luma.len() / 2] > 128
 	}
 
 	#[test]
 	fn describes_the_hardware() {
 		let mut core = NesCore::new(rom(false), None).unwrap();
 		assert_eq!((core.width(), core.height(), core.controllers()), (256, 240, 2));
-		assert_eq!(core.frame_duration(), Duration::from_micros(16_639));
+		assert_eq!(core.frame_duration(), Duration::from_nanos(16_638_784));
 		assert_eq!(core.audio_sample_rate(), 48_000);
+		assert_eq!(core.audio_layout(), moq_audio::Layout::Mono);
 		core.tick().unwrap();
-		assert_eq!(core.framebuffer().len(), 256 * 240 * 4);
+		let i420 = core.frame_i420().unwrap();
+		assert_eq!(i420.data().len(), 256 * 240 * 3 / 2);
+		assert_eq!(i420.color(), Some(VIDEO_COLOR));
 
 		for controllers in 1..=4 {
 			let core = NesCore::new(rom(false), Some(controllers)).unwrap();
@@ -228,7 +248,7 @@ mod tests {
 	fn a_controller_reaches_only_its_own_port() {
 		let mut core = NesCore::new(rom(false), Some(4)).unwrap();
 		let mut run = |controller: u8, held: &[Button]| {
-			core.set_buttons(controller, &held.iter().copied().collect());
+			core.set_buttons(controller, held.iter().copied().collect());
 			for _ in 0..5 {
 				core.tick().unwrap();
 			}
@@ -247,35 +267,42 @@ mod tests {
 	#[test]
 	fn opposite_directions_are_both_held() {
 		let mut core = NesCore::new(rom(false), None).unwrap();
-		core.set_buttons(0, &[Button::Left, Button::Right].into());
+		core.set_buttons(0, [Button::Left, Button::Right].into_iter().collect());
 		let joypad = core.deck.joypad(Player::One);
 		assert!(joypad.button(JoypadBtn::Left.into()) && joypad.button(JoypadBtn::Right.into()));
 	}
 
 	#[test]
-	fn audio_is_stereo_pcm_at_the_frame_rate() {
+	fn audio_is_mono_f32_pcm_at_the_frame_rate() {
 		for pal in [false, true] {
 			let mut core = NesCore::new(rom(pal), None).unwrap();
-			assert_eq!(core.frame_duration().as_micros(), if pal { 19_997 } else { 16_639 });
+			assert_eq!(
+				core.frame_duration(),
+				if pal {
+					Duration::from_nanos(19_996_729)
+				} else {
+					Duration::from_nanos(16_638_784)
+				}
+			);
 
 			// The first frame after power on is a short one.
 			core.tick().unwrap();
-			core.audio_samples();
+			core.clear_audio();
 
 			let mut samples = Vec::new();
 			for _ in 0..50 {
 				core.tick().unwrap();
-				samples.extend(core.audio_samples());
+				let bytes = core.drain_audio();
+				samples.extend(bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)));
 			}
-			assert!(samples.as_chunks::<2>().0.iter().all(|[left, right]| left == right));
 
 			let expected = core.frame_duration().as_secs_f64() * 50.0 * 48_000.0;
-			let frames = samples.len() as f64 / 2.0;
+			let frames = samples.len() as f64;
 			assert!((frames - expected).abs() < 5.0, "{frames} of {expected}");
 
-			let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
-			assert!((1_000..=30_000).contains(&peak), "peak {peak}");
-			assert!(core.audio_samples().is_empty());
+			let peak = samples.iter().map(|sample| sample.abs()).fold(0.0f32, f32::max);
+			assert!((0.03..=1.0).contains(&peak), "peak {peak}");
+			assert!(core.drain_audio().is_empty());
 		}
 	}
 

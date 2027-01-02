@@ -171,7 +171,7 @@ function App(props: {
 			<Show when={audioEnabled() && suspended().size > 0}>
 				<button
 					type="button"
-					class="relative z-[890] flex items-center gap-2 self-center rounded-full border border-white/30 bg-black/80 px-4 py-2 text-sm font-semibold text-white shadow-lg backdrop-blur-sm cursor-pointer hover:bg-gray-800"
+					class="relative z-[890] flex items-center gap-2 self-center rounded-full border border-white/30 bg-black/80 px-4 py-2 text-sm font-semibold text-white shadow-lg cursor-pointer hover:bg-gray-800"
 					onClick={resume}
 				>
 					<span class="icon-[mdi--volume-high] text-lg text-link-hue" />

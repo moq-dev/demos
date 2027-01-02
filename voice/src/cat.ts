@@ -49,6 +49,12 @@ function mouth(shape: Shape, mount: number): SVGGElement {
 // Mouths on twos at 24 fps.
 const MOUTH_MS = 83;
 const BLINK_MS = 120;
+// Wait through short inter-word pauses before parking RAF on a connected voice, then poll RMS
+// faster than half a mouth frame so speech resumes without visible lag.
+const SILENCE_HOLD_MS = 350;
+const SILENCE_POLL_MS = 40;
+// An analyser smooths once per spectrum read. This is the default 0.8 per 60 Hz frame, over a mouth step.
+const SMOOTHING = 0.8 ** (MOUTH_MS / (1000 / 60));
 // Below this, `pick` always rests.
 const REST = 0.08;
 
@@ -111,14 +117,30 @@ export function mountCat(
 	let usual = 0;
 	// The previous frame's time, or undefined when the loop starts or resumes.
 	let last: number | undefined;
-	let mouthAt = 0;
+	let mouthAt: number | undefined;
+	let silentFor = 0;
 	let stopBlink: (() => void) | undefined;
+	let stopPoll: (() => void) | undefined;
 	let frame = 0;
 	let disposed = false;
+	let visible = true;
+	let silent = false;
 	const reduce = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
 	let still = isStill();
 	let syllable = { open: 0, tone: 1, closeAt: 0, endAt: 0 };
 	let syllables = 0;
+
+	const cancelFrame = () => {
+		if (frame) cancelAnimationFrame(frame);
+		frame = 0;
+		last = undefined;
+		mouthAt = undefined;
+	};
+	const cancelPoll = () => {
+		stopPoll?.();
+		stopPoll = undefined;
+	};
+	const suspended = () => disposed || document.hidden || !visible;
 
 	// Schedule frames only while something can move. Safe to call any time.
 	const syncLoop = () => {
@@ -128,17 +150,42 @@ export function mountCat(
 			open = 0;
 			setShape("rest");
 		}
-		if (!disposed && !document.hidden && (!idle || open >= REST)) {
+		if (suspended()) {
+			cancelFrame();
+			cancelPoll();
+			return;
+		}
+		if (tap && silent && open < REST) {
+			open = 0;
+			setShape("rest");
+			cancelFrame();
+			stopPoll ??= effects.run((effect) => {
+				const poll = () => {
+					if (!tap || suspended()) return;
+					tap.analyser.getFloatTimeDomainData(tap.samples);
+					if (level(tap.samples) > 0) {
+						silent = false;
+						silentFor = 0;
+						cancelPoll();
+						syncLoop();
+						return;
+					}
+					effect.timer(poll, Duration.millis(SILENCE_POLL_MS));
+				};
+				effect.timer(poll, Duration.millis(SILENCE_POLL_MS));
+			});
+			return;
+		}
+		cancelPoll();
+		if (!idle || open >= REST) {
 			frame ||= requestAnimationFrame(tick);
 			return;
 		}
-		if (frame) cancelAnimationFrame(frame);
-		frame = 0;
-		last = undefined;
+		cancelFrame();
 	};
 	const syncStill = () => {
 		still = isStill();
-		if (still || document.hidden) {
+		if (still || suspended()) {
 			stopBlink?.();
 			stopBlink = undefined;
 			setBlink(false);
@@ -163,7 +210,7 @@ export function mountCat(
 		if (last === undefined) {
 			// Time spent stopped does not count.
 			last = now;
-			mouthAt = 0;
+			mouthAt = undefined;
 		}
 		const dt = now - last;
 		last = now;
@@ -187,26 +234,55 @@ export function mountCat(
 			target = now < syllable.closeAt ? syllable.open : 0;
 			tone = syllable.tone;
 		} else if (tap) {
-			const { analyser, samples, spectrum } = tap;
-			analyser.getFloatTimeDomainData(samples);
-			target = level(samples);
-			if (target > 0) {
-				analyser.getFloatFrequencyData(spectrum);
-				const hz = centroid(spectrum, analyser.context.sampleRate / analyser.fftSize);
-				bright = bright ? ease(bright, hz, 0.3, dt) : hz;
-				usual = usual ? ease(usual, hz, 0.02, dt) : hz;
-			}
-			if (usual) tone = bright / usual;
+			tap.analyser.getFloatTimeDomainData(tap.samples);
+			target = level(tap.samples);
 		}
 		open = follow(open, target, dt);
 
-		if (now - mouthAt >= MOUTH_MS) {
+		if (tap && target === 0 && open < REST) {
+			open = 0;
+			setShape("rest");
+			silentFor += dt;
+			if (silentFor >= SILENCE_HOLD_MS) {
+				silent = true;
+				syncLoop();
+				return;
+			}
+		} else {
+			silentFor = 0;
+		}
+
+		// The mouth has had no time to open on the frame that starts the loop, so wait for the next.
+		if (dt > 0 && (mouthAt === undefined || now - mouthAt >= MOUTH_MS)) {
+			const dtMouth = mouthAt === undefined ? dt : now - mouthAt;
 			mouthAt = now;
+			if (tap) {
+				if (target > 0) {
+					const { analyser, spectrum } = tap;
+					analyser.getFloatFrequencyData(spectrum);
+					const hz = centroid(spectrum, analyser.context.sampleRate / analyser.fftSize);
+					bright = bright ? ease(bright, hz, 0.3, dtMouth) : hz;
+					usual = usual ? ease(usual, hz, 0.02, dtMouth) : hz;
+				}
+				if (usual) tone = bright / usual;
+			}
 			setShape(pick(open, tone));
 		}
 
 		syncLoop();
 	};
+	if (typeof IntersectionObserver === "function") {
+		const observer = new IntersectionObserver((entries) => {
+			const entry = entries.at(-1);
+			if (!entry) return;
+			const next = entry.isIntersecting;
+			if (next === visible) return;
+			visible = next;
+			syncStill();
+		});
+		observer.observe(svg);
+		effects.cleanup(() => observer.disconnect());
+	}
 	document.addEventListener("motion", syncStill);
 	document.addEventListener("visibilitychange", syncStill);
 	reduce?.addEventListener("change", syncStill);
@@ -223,7 +299,7 @@ export function mountCat(
 	effects.run((effect) => {
 		const voice = effect.get(source);
 		if (!voice) return;
-		const analyser = new AnalyserNode(voice.context, { fftSize: 1024 });
+		const analyser = new AnalyserNode(voice.context, { fftSize: 1024, smoothingTimeConstant: SMOOTHING });
 		voice.connect(analyser);
 		const current = {
 			analyser,
@@ -231,9 +307,15 @@ export function mountCat(
 			spectrum: new Float32Array(analyser.frequencyBinCount),
 		};
 		tap = current;
+		silent = false;
+		silentFor = 0;
 		syncLoop();
 		effect.cleanup(() => {
-			if (tap === current) tap = undefined;
+			if (tap === current) {
+				tap = undefined;
+				silent = false;
+				silentFor = 0;
+			}
 			syncLoop();
 			// The player can disconnect all outputs before this signal update runs.
 			try {

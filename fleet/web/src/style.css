@@ -308,7 +308,9 @@ kbd.held {
 .yard {
 	position: relative;
 	container-type: inline-size;
-	margin: 4px 16px 16px;
+	/* Leave space for the selected marker and its radar at the yard boundary. */
+	--rim: clamp(16px, 3.5cqw, 23px);
+	margin: 4px var(--rim) var(--rim);
 	border-radius: 0 0 13px 13px;
 	background-color: var(--_bg);
 	background-image:
@@ -373,7 +375,10 @@ kbd.held {
 }
 .marker {
 	position: absolute;
+	left: 0;
+	top: 0;
 	transform: translate(-50%, -50%);
+	will-change: transform;
 	background: var(--_bg);
 	color: var(--kind);
 	border: 1.5px solid;
@@ -387,7 +392,7 @@ kbd.held {
 .marker .icon {
 	width: 72%;
 	height: 72%;
-	transform: rotate(var(--angle));
+	transform: rotate(0rad);
 }
 .marker .icon::before {
 	content: "";
@@ -408,19 +413,19 @@ kbd.held {
 	outline: 1.5px solid var(--_ink);
 	outline-offset: 2px;
 }
-.marker[aria-pressed="true"]::before {
+.marker[aria-pressed="true"] .icon::after {
 	content: "";
 	position: absolute;
 	width: 16cqw;
 	height: 8cqw;
 	bottom: 50%;
 	left: 50%;
-	transform-origin: 50% 100%;
-	transform: translateX(-50%) rotate(var(--angle));
+	transform: translateX(-50%);
 	background: linear-gradient(transparent, currentColor);
 	opacity: 0.5;
 	clip-path: polygon(0 0, 100% 0, 50% 100%);
 	pointer-events: none;
+	z-index: -1;
 }
 .marker:is(.agent--piloted, .agent--spectator) {
 	z-index: 2;
@@ -612,8 +617,8 @@ bdi {
 	justify-content: center;
 }
 :host([compact]) .yard {
-	margin: 12px;
-	width: min(140cqh - 34px, 100cqw - 92px);
+	margin: var(--rim);
+	width: min(140cqh - 2.8 * var(--rim), 100cqw - 68px - 2 * var(--rim));
 	border-radius: 8px;
 }
 :host([compact]) .summary {

@@ -106,11 +106,14 @@ fn run(case: Case) -> Result<Value> {
 		}
 		Case::Delta { frames } => {
 			let mut encoder = StateEncoder::default();
-			let frames = frames.into_iter().map(|frame| {
-				let bytes = encoder.encode(&frame.parse()?)?;
-				Ok(hex::encode(bytes))
-			});
-			json!(frames.collect::<Result<Vec<_>>>()?)
+			let results: Vec<Value> = frames
+				.into_iter()
+				.map(|frame| match frame.parse().and_then(|parsed| encoder.encode(&parsed)) {
+					Ok(bytes) => hex::encode(bytes).into(),
+					Err(_) => Value::Null,
+				})
+				.collect();
+			json!(results)
 		}
 	})
 }

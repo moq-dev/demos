@@ -23,6 +23,7 @@ Implementation guidance:
     - No slot can be acquired twice simultaneously, submitted/cancelled with a mismatched/reused/zero lease token, or reused after transitioning to `Failed`.
     - Teardown reports whether any slot remains `InFlight` (enforcing the bounded-wait leak-not-destroy safety invariant from `fleet-gpu-bridge-ipc-cleanup.md`).
 - **Transitional `mir2rs` integration, Nix filesets, and verification gates:**
+  - Before generating `rattle/gpu_bridge_core/generated/`, re-check [`kixel-ai/snek#994`](https://github.com/kixel-ai/snek/issues/994) (shared `rt.rs`/`simd.rs`) and [`kixel-ai/snek#998`](https://github.com/kixel-ai/snek/issues/998) (build-time/Nix `mir.rs` generation) to adopt them if shipped, and include `snek` MIR-interpreter `calls` / `interpreted` coverage without `no-interp-reason`.
   - Wire `shared/gpu-bridge/src/{protocol.rs,capacity.rs,source.rs,stream.rs}` to call `mir2rs`-generated `gpu_bridge_core`, keeping the Vulkan `moq-video` encoder, Unix socket server, threads, and C ABI shell unchanged until Wave 2's native Rattle staticlib cutover.
   - Update `fleet/build/default.nix` (`bridge` and `fleet-worker` filesets) so the generated `gpu_bridge_core` crate is available inside both Nix build sandboxes.
   - Update `shared/gpu-bridge/AGENTS.md` and `justfile` to cover `rattle/gpu_bridge_core`, and flag adding `rattle/gpu_bridge_core/` to root `AGENTS.md`'s `just gpu-bridge-gpu` / `just fleet-bridge-gpu` path trigger (requesting maintainer sign-off in that implementation PR) so edits under `rattle/gpu_bridge_core/` cannot bypass GPU verification gates.
@@ -37,9 +38,10 @@ Verification when executing:
 
 ## Required
 
-- [Bootstrap snek workspace and rewrite ExclusiveLease in native Rattle](/quest/m5/bootstrap-snek-workspace.md) - establishes root `snek.toml` and `just check-rattle`
+- [Harden Wave 1 Rattle proofs, enable MIR interpreter cross-checks, and contain generated Rust](/quest/m5/harden-rattle-wave1-proofs-and-builds.md) - establishes the proof, MIR-interpreter, and `mir2rs` hygiene bar before expanding Wave 1
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - deletes CARLA `ffi/carla.rs` and merges `shared/gpu-bridge` into the root workspace first
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - finalizes the post-CARLA IPC protocol, removes `Capacity::Probe`, and fixes teardown semantics before porting
+- [Optimize Fleet gpu-bridge and worker media/IPC hot paths](/quest/m2/fleet-bridge-and-worker-hot-path.md) - settles lazy slots and zero-copy IPC protocol details before porting `gpu_bridge_core` to Rattle
 
 ## Related
 

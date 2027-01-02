@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cargo, check, git, imports, npm, python, submodules } from "./published.ts";
+import { cargo, check, git, imports, npm, python, snek, submodules } from "./published.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -120,6 +120,7 @@ test("the repository passes, and one with each violation reports them all", asyn
 		".gitmodules": module("moq", "https://github.com/moq-dev/moq"),
 		"web/package.json": `{ "dependencies": { "@moq/net": "file:../moq/js/net" } }`,
 		"rs/Cargo.toml": `[dependencies]\nmoq-net = { path = "../moq/rs/moq-net" }`,
+		"snek.toml": `[external.alias]\npath = "../moq"`,
 		"web/index.ts": `import "${internal("net/src/index.ts")}";`,
 	})) {
 		mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -128,9 +129,9 @@ test("the repository passes, and one with each violation reports them all", asyn
 	await git(root, "init", "--quiet");
 	await git(root, "update-index", "--add", "--cacheinfo", `160000,${"c".repeat(40)},moq`);
 	const found = await check(root);
-	for (const file of [".gitmodules", "moq", "web/package.json", "rs/Cargo.toml", "web/index.ts"])
+	for (const file of [".gitmodules", "moq", "web/package.json", "rs/Cargo.toml", "snek.toml", "web/index.ts"])
 		expect(found.filter((line) => line.startsWith(`${file}:`))).toHaveLength(1);
-	expect(found).toHaveLength(5);
+	expect(found).toHaveLength(6);
 });
 
 test("npm rejects remote and patched moq, including nested overrides", () => {
@@ -211,4 +212,20 @@ moq = ["moq-rs>=0.22.1,<0.23"]
 moq = ["moq-rs>=0.22.1,<0.23"]`,
 		),
 	).toEqual([]);
+});
+
+test("Snek permits workspace crates and toolchain pins but refuses every external checkout", () => {
+	for (const text of [
+		'[external.net]\npath = "../moq/rattle/net"',
+		'external.alias.path = "vendor/net"',
+		`[external."a.b"]\ngit = "https://github.com/moq-dev/moq.git"\nrev = "${"a".repeat(40)}"\npath = "rattle/moq_net"`,
+		'external = { alias = { git = "https://example.org/fork", path = "net" } }',
+		'external = ["invalid"]',
+		"external = false",
+		"[external.unknown]",
+	])
+		expect(snek("snek.toml", text)).toHaveLength(1);
+	expect(snek("snek.toml", '[upstream.snek]\nurl = "https://github.com/kixel-ai/snek"')).toEqual([]);
+	expect(snek("rattle/demo/snek.toml", 'deps = ["demos_lease"]')).toEqual([]);
+	expect(() => snek("snek.toml", "[external.")).toThrow();
 });

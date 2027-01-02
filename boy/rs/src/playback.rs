@@ -2,33 +2,12 @@
 
 use std::time::Duration;
 
+use boy_core::Wake;
 use kio::clock;
 use moq_demos_common::DemandGate;
 use moq_net::track::Demand;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Track {
-	#[default]
-	Idle,
-	Start,
-	Playing,
-	Stop,
-}
-
-impl Track {
-	fn update(self, wanted: bool) -> Self {
-		match (self.active(), wanted) {
-			(false, false) => Self::Idle,
-			(false, true) => Self::Start,
-			(true, true) => Self::Playing,
-			(true, false) => Self::Stop,
-		}
-	}
-
-	pub fn active(self) -> bool {
-		matches!(self, Self::Start | Self::Playing)
-	}
-}
+pub use boy_core::Track;
 
 /// Paces emulated frames. Frames missed in a stall are skipped, so the game and
 /// its input never race to catch up.
@@ -48,7 +27,10 @@ impl Frames {
 	/// sample count, before this frame's samples land past the gap.
 	pub async fn tick(&mut self) -> bool {
 		let scheduled = self.interval.tick().await;
-		clock::now().saturating_duration_since(scheduled) >= self.interval.period()
+		boy_core::skipped(
+			clock::now().saturating_duration_since(scheduled).as_nanos(),
+			self.interval.period().as_nanos(),
+		)
 	}
 }
 
@@ -68,14 +50,15 @@ impl Playback {
 	pub async fn resume(&self) -> Option<Frames> {
 		let mut video = DemandGate::new([self.video.clone()]);
 		let mut audio = DemandGate::new([self.audio.clone()]);
-		let ready = tokio::select! {
-			v = video.wait() => v.is_ok() || audio.wait().await.is_ok(),
-			a = audio.wait() => a.is_ok() || video.wait().await.is_ok(),
+		let (ready, mut other) = tokio::select! {
+			v = video.wait() => (v.is_ok(), audio),
+			a = audio.wait() => (a.is_ok(), video),
 		};
-		if !ready {
-			return None;
+		let mut wake = boy_core::wake(ready, true);
+		if wake == Wake::Wait {
+			wake = boy_core::wake(other.wait().await.is_ok(), false);
 		}
-		Some(Frames::new(self.period))
+		(wake == Wake::Resume).then(|| Frames::new(self.period))
 	}
 
 	pub fn update(&self, video: &mut Track, audio: &mut Track) {

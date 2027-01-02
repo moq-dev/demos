@@ -53,7 +53,7 @@ export const demos: readonly Demo[] = [
 		package: "@moq/demo-fleet",
 		controls: [
 			"Pick a vehicle, then click its live view.",
-			"Drive with WASD, the arrow keys or a gamepad. Space brakes.",
+			"Drive with WASD, the arrow keys, touch controls or a gamepad. Space brakes.",
 			"Drones climb with Shift, descend with Space and turn with Q and E.",
 		],
 		facts: [
@@ -131,10 +131,5 @@ export const local: readonly Entry[] = [
 		title: "Stage",
 		summary: "A robot arm and a rover, simulated in MuJoCo and drawn on your GPU.",
 		source: "stage",
-	},
-	{
-		title: "Point Cloud",
-		summary: "A LiDAR and RGB-D warehouse, streamed as tiles for wherever you look.",
-		source: "pointcloud",
 	},
 ];

@@ -82,10 +82,15 @@ function agentMs(record: AgentRecord, field: string): number | undefined {
 	return typeof ns === "number" ? ns / 1e6 : undefined;
 }
 
-// Insert keeping `list` sorted by `key`. Records arrive in about time order, so scan from the back.
-// Returns where it went.
+// Insert keeping `list` sorted by `key`. Records arrive in about time order, so append in O(1)
+// when already in order and otherwise scan from the back. Returns where it went.
 function insert<T>(list: T[], item: T, key: (t: T) => number): number {
-	let i = list.length;
+	const n = list.length;
+	if (n === 0 || key(list[n - 1]) <= key(item)) {
+		list.push(item);
+		return n;
+	}
+	let i = n - 1;
 	while (i > 0 && key(list[i - 1]) > key(item)) i--;
 	list.splice(i, 0, item);
 	return i;
@@ -103,6 +108,27 @@ function first<T>(list: T[], matches: (item: T) => boolean): number {
 	return lo;
 }
 
+// Single-pass lead calculation over already-valid ranges sorted by `start` ascending.
+function sortedBufferLead(playhead: number, ranges: readonly BufferedRange[]): number {
+	let found = false;
+	let end = playhead;
+	for (let i = 0; i < ranges.length; i++) {
+		const range = ranges[i];
+		if (!found) {
+			if (range.start > playhead) return 0;
+			if (playhead < range.end) {
+				found = true;
+				end = range.end;
+			}
+		} else if (range.start <= end + BUFFER_LEAD_GAP_TOLERANCE_MS) {
+			if (range.end > end) end = range.end;
+		} else {
+			break;
+		}
+	}
+	return found ? Math.max(0, (end - playhead) / 1000) : 0;
+}
+
 /**
  * The seconds of reply audio buffered ahead of a playhead.
  *
@@ -114,39 +140,88 @@ export function calculateBufferLead(
 	ranges: readonly BufferedRange[],
 	playing = true,
 ): number {
-	if (!playing || playhead === undefined || !Number.isFinite(playhead)) return 0;
+	if (!playing || playhead === undefined || !Number.isFinite(playhead) || ranges.length === 0) return 0;
 
-	const valid = ranges.filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start);
+	// Fast path: single-pass O(R) with zero allocation when ranges are sorted by `start` ascending.
+	let prevStart = Number.NEGATIVE_INFINITY;
+	let sorted = true;
+	let found = false;
 	let end = playhead;
-	for (const range of valid) {
-		if (range.start <= playhead && playhead < range.end) end = Math.max(end, range.end);
-	}
-	if (end === playhead) return 0;
-
-	// A range may bridge to another one that was listed before it, so keep extending until no
-	// range touches the current end. `start === end` is contiguous media, not a gap.
-	let extended = true;
-	while (extended) {
-		extended = false;
-		for (const range of valid) {
-			if (range.start <= end + BUFFER_LEAD_GAP_TOLERANCE_MS && range.end > end) {
-				end = range.end;
-				extended = true;
+	let stopped = false;
+	for (let i = 0; i < ranges.length; i++) {
+		const range = ranges[i];
+		const { start, end: rEnd } = range;
+		if (!Number.isFinite(start) || !Number.isFinite(rEnd) || rEnd <= start) continue;
+		if (start < prevStart) {
+			sorted = false;
+			break;
+		}
+		prevStart = start;
+		if (stopped) continue;
+		if (!found) {
+			if (start > playhead) stopped = true;
+			else if (playhead < rEnd) {
+				found = true;
+				end = rEnd;
 			}
+		} else if (start <= end + BUFFER_LEAD_GAP_TOLERANCE_MS) {
+			if (rEnd > end) end = rEnd;
+		} else {
+			stopped = true;
 		}
 	}
-	return Math.max(0, (end - playhead) / 1000);
+	if (sorted) return found ? Math.max(0, (end - playhead) / 1000) : 0;
+
+	// Unsorted fallback: filter, sort once by `start` ascending, then single-pass O(R).
+	const valid: BufferedRange[] = [];
+	for (let i = 0; i < ranges.length; i++) {
+		const range = ranges[i];
+		if (Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start) valid.push(range);
+	}
+	valid.sort((a, b) => a.start - b.start);
+	return sortedBufferLead(playhead, valid);
 }
 
 // No word lasts this long; a longer span is a timing bug, and gets no underline.
 const MAX_WORD_MS = 10_000;
 
-// Each FRAME_MS of a word, the middle of the frame it should fall in.
-function slots(word: Word): number[] {
+// Number of FRAME_MS slots a word spans, or 0 for invalid spans.
+function slotCount(word: Word): number {
 	const span = word.end - word.start;
-	if (!(span >= 0 && span <= MAX_WORD_MS)) return [];
-	const count = Math.max(1, Math.round(span / FRAME_MS));
-	return Array.from({ length: count }, (_, i) => word.start + (i + 0.5) * FRAME_MS);
+	if (!(span >= 0 && span <= MAX_WORD_MS)) return 0;
+	return Math.max(1, Math.round(span / FRAME_MS));
+}
+
+// Module-internal friend accessors so `transcript.ts` and `session.ts` stay fast without widening
+// the published `@moq/demo-voice/embed` class surfaces.
+let timelinePruner: (timeline: Timeline, before: number) => void;
+let timelineCounter: (timeline: Timeline) => number;
+let callMicRewindReader: (log: CallLog) => number;
+let callReplyRewindReader: (log: CallLog) => number;
+
+/** Internal: drop remembered timeline records strictly below `before`. */
+export function pruneTimeline(timeline: Timeline, before: number) {
+	timelinePruner(timeline, before);
+}
+
+/** Internal: count of retained deduplication entries in `timeline` (for tests). */
+export function timelineSize(timeline: Timeline): number {
+	return timelineCounter(timeline);
+}
+
+/** Internal: monotonic rewind counter bumped on out-of-order mic arrivals. */
+export function callMicRewind(log: CallLog): number {
+	return callMicRewindReader(log);
+}
+
+/** Internal: monotonic rewind counter bumped on late/out-of-order reply frames, reclaims, or retires. */
+export function callReplyRewind(log: CallLog): number {
+	return callReplyRewindReader(log);
+}
+
+/** Internal: newest captured mic timestamp seen so far, if any. */
+export function callMicTail(log: CallLog): number | undefined {
+	return log.mic.at(-1)?.capture;
 }
 
 /**
@@ -158,6 +233,23 @@ function slots(word: Word): number[] {
  */
 export class Timeline {
 	#applied = new Map<number, string>();
+	#floor = 0;
+	#ordered = true;
+	#lastInserted = -1;
+
+	static {
+		timelinePruner = (timeline, before) => timeline.#prune(before);
+		timelineCounter = (timeline) => timeline.#applied.size;
+	}
+
+	#prune(before: number) {
+		if (before <= this.#floor) return;
+		this.#floor = before;
+		for (const i of this.#applied.keys()) {
+			if (i < before) this.#applied.delete(i);
+			else if (this.#ordered) break;
+		}
+	}
 
 	/** Whether the record at `index` is new and should be applied. */
 	accept(index: number, record: AgentRecord): boolean {
@@ -166,7 +258,15 @@ export class Timeline {
 		if (prior === key) return false;
 		if (prior !== undefined) {
 			for (const i of this.#applied.keys()) if (i >= index) this.#applied.delete(i);
+		} else if (index < this.#floor) {
+			// Below the pruned window floor: the producer restarted from an earlier index.
+			this.#applied.clear();
+			this.#floor = index;
+			this.#ordered = true;
+			this.#lastInserted = -1;
 		}
+		if (index < this.#lastInserted) this.#ordered = false;
+		else this.#lastInserted = index;
 		this.#applied.set(index, key);
 		return true;
 	}
@@ -195,6 +295,8 @@ export class CallLog {
 	#longest = 0;
 	// Freeze playback at a barge-in. A replacement can reuse that track's media times.
 	#retired = new Map<string, number>();
+	// Active (unretired) reply frames indexed by track so barge-in `retire` is O(track), not O(call).
+	#trackFrames = new Map<string, ReplyFrame[]>();
 	// A reconnect restates the window, so a word can come twice.
 	#seen = new Set<string>();
 	// The reply's media time only moves forward, across track changes too.
@@ -203,6 +305,14 @@ export class CallLog {
 	#playedCursor = 0;
 	// `reset()` marks a barge-in before the player reports its replacement playhead.
 	#leadReset = false;
+	// Incremented when an event can mutate a previously settled word (out-of-order frame, retire, reclaim).
+	#micRewindSeq = 0;
+	#replyRewindSeq = 0;
+
+	static {
+		callMicRewindReader = (log) => log.#micRewindSeq;
+		callReplyRewindReader = (log) => log.#replyRewindSeq;
+	}
 
 	// The fastest transit each way, each including the clock offset.
 	minUp?: number; // agent - local
@@ -230,6 +340,7 @@ export class CallLog {
 				if (capture === undefined || arrive === undefined) return;
 				const frame = { capture, arrive, reordered: false };
 				const at = insert(this.mic, frame, (f) => f.capture);
+				if (at < this.mic.length - 1) this.#micRewindSeq++;
 				for (let i = at + 1; i < this.mic.length && !frame.reordered; i++) {
 					frame.reordered = this.mic[i].arrive < arrive;
 				}
@@ -281,6 +392,7 @@ export class CallLog {
 				// The audio can beat its own record here, leaving a frame on the retired track's publish
 				// of the same media time; the newest publish sent before it arrived claims it.
 				// The first unambiguous match seeds the clock, so preserve media order.
+				let claimed = false;
 				for (let i = first(this.reply, (f) => f.media >= start); i < this.reply.length; i++) {
 					const frame = this.reply[i];
 					if (frame.media >= end) break;
@@ -289,16 +401,23 @@ export class CallLog {
 					// A replacement can reclaim an already skipped, discarded frame.
 					if (frame.discarded) this.#playedCursor = Math.min(this.#playedCursor, i);
 					this.#published(frame);
+					claimed = true;
 				}
+				if (claimed) this.#replyRewindSeq++;
 				return;
 			}
 			case "retire": {
 				if (typeof record.track !== "string") return;
 				if (this.#retired.has(record.track)) return;
 				this.#retired.set(record.track, this.#head ?? 0);
-				for (const frame of this.reply) {
-					if (frame.track === record.track) this.#discard(frame);
+				const frames = this.#trackFrames.get(record.track);
+				if (frames) {
+					for (const frame of frames) {
+						if (frame.track === record.track) this.#discard(frame);
+					}
+					this.#trackFrames.delete(record.track);
 				}
+				this.#replyRewindSeq++;
 				return;
 			}
 		}
@@ -326,12 +445,22 @@ export class CallLog {
 		}
 		if (!publish) return;
 		// A frame claimed from a retired track is not what that retirement discarded.
-		if (frame.track !== undefined && frame.track !== publish.track) frame.discarded = false;
+		const previousTrack = frame.track;
+		if (previousTrack !== undefined && previousTrack !== publish.track) frame.discarded = false;
 		frame.track = publish.track;
 		frame.published = publish.at;
 		const down = frame.arrive - publish.at;
 		if (holders === 1 && (this.minDown === undefined || down < this.minDown)) this.minDown = down;
-		if (this.#retired.has(publish.track)) this.#discard(frame);
+		if (this.#retired.has(publish.track)) {
+			this.#discard(frame);
+		} else if (previousTrack !== publish.track) {
+			let list = this.#trackFrames.get(publish.track);
+			if (!list) {
+				list = [];
+				this.#trackFrames.set(publish.track, list);
+			}
+			list.push(frame);
+		}
 	}
 
 	/** What a retired track still held never plays. */
@@ -345,6 +474,13 @@ export class CallLog {
 		this.#published(frame);
 		const index = insert(this.reply, frame, (f) => f.media);
 		this.#playedCursor = Math.min(this.#playedCursor, index);
+		if (
+			index < this.reply.length - 1 ||
+			(this.#head !== undefined && media < this.#head) ||
+			(frame.track === undefined && this.#retired.size > 0)
+		) {
+			this.#replyRewindSeq++;
+		}
 	}
 
 	/** A stats update can cover several frames, or just a stall with no new frame. */
@@ -360,7 +496,13 @@ export class CallLog {
 
 	/** The reply media the player holds, which runs ahead of the arrivals its decoder has reached. */
 	buffer(ranges: readonly BufferedRange[]) {
-		this.buffered = ranges.map(({ start, end }) => ({ start, end }));
+		const valid: BufferedRange[] = [];
+		for (let i = 0; i < ranges.length; i++) {
+			const { start, end } = ranges[i];
+			if (Number.isFinite(start) && Number.isFinite(end) && end > start) valid.push({ start, end });
+		}
+		valid.sort((a, b) => a.start - b.start);
+		this.buffered = valid;
 	}
 
 	/** Seconds of contiguous reply audio buffered ahead of the current playhead. */
@@ -392,13 +534,18 @@ export class CallLog {
 
 	/** Your word's frames, one per FRAME_MS, as the agent received them. */
 	sent(word: Word): Packet[] {
-		return slots(word).map((t) => {
+		const count = slotCount(word);
+		if (count === 0) return [];
+		const out = new Array<Packet>(count);
+		for (let k = 0; k < count; k++) {
+			const t = word.start + (k + 0.5) * FRAME_MS;
 			// The frame whose 20 ms holds this slot's middle.
 			const i = first(this.mic, (f) => f.capture > t - FRAME_MS);
 			const frame = this.mic[i];
-			if (!frame || frame.capture > t) return "flight";
-			return frame.reordered ? "reordered" : "delivered";
-		});
+			if (!frame || frame.capture > t) out[k] = "flight";
+			else out[k] = frame.reordered ? "reordered" : "delivered";
+		}
+		return out;
 	}
 
 	/** Whether reply audio is currently playing. */
@@ -430,25 +577,44 @@ export class CallLog {
 
 	/** The agent's word's frames, one per FRAME_MS, as they reached you. */
 	heard(word: Word): Packet[] {
-		return slots(word).map((t) => {
+		const count = slotCount(word);
+		if (count === 0) return [];
+		const out = new Array<Packet>(count);
+		const retired = word.track === undefined ? undefined : this.#retired.get(word.track);
+		const buffered = this.buffered;
+		for (let k = 0; k < count; k++) {
+			const t = word.start + (k + 0.5) * FRAME_MS;
+			let packet: Packet | undefined;
 			for (let i = first(this.reply, (f) => f.media > t - FRAME_MS); i < this.reply.length; i++) {
 				const frame = this.reply[i];
 				if (frame.media > t) break;
 				// A frame can beat the record of the track that carries it.
 				if (frame.track !== undefined && word.track !== undefined && frame.track !== word.track) continue;
-				if (frame.discarded) return "interrupted";
-				if (frame.late) return "lost";
-				return frame.played ? "delivered" : "buffered";
+				if (frame.discarded) packet = "interrupted";
+				else if (frame.late) packet = "lost";
+				else packet = frame.played ? "delivered" : "buffered";
+				break;
 			}
-			// Between arrival samples, estimate delivery from playback. Aggregate skips don't say
-			// which frames were lost, and a later track's playhead cannot advance a retired one.
-			const retired = word.track === undefined ? undefined : this.#retired.get(word.track);
-			if (retired !== undefined) return t < retired ? "delivered" : "interrupted";
-			if (this.#head !== undefined && t < this.#head) return "delivered";
-			// The decoder reports a frame only once playback nears it; the player holds it before that.
-			if (this.buffered.some((r) => t >= r.start && t < r.end)) return "buffered";
-			return "flight";
-		});
+			if (packet === undefined) {
+				// Between arrival samples, estimate delivery from playback. Aggregate skips don't say
+				// which frames were lost, and a later track's playhead cannot advance a retired one.
+				if (retired !== undefined) packet = t < retired ? "delivered" : "interrupted";
+				else if (this.#head !== undefined && t < this.#head) packet = "delivered";
+				else {
+					// The decoder reports a frame only once playback nears it; the player holds it before that.
+					packet = "flight";
+					for (let b = 0; b < buffered.length; b++) {
+						const r = buffered[b];
+						if (t >= r.start && t < r.end) {
+							packet = "buffered";
+							break;
+						}
+					}
+				}
+			}
+			out[k] = packet;
+		}
+		return out;
 	}
 }
 
@@ -464,6 +630,172 @@ function norm(text: string): string {
 // leave words out.
 const SKIP = 4;
 
+// Single shared matching step used by both stateless `align()` and incremental `Aligner`.
+function matchAt(
+	key: string,
+	nextKey: string | undefined,
+	timedNorms: readonly string[],
+	next: number,
+): { index: number; usedLookahead: boolean } | undefined {
+	if (!key) return undefined;
+	const nTimed = timedNorms.length;
+	for (let i = next; i < nTimed; i++) {
+		if (timedNorms[i] !== key) continue;
+		// Further ahead, a common word alone could skip a stretch; the next word matching too means
+		// the two sides have met again.
+		const lookahead = i >= next + SKIP;
+		if (lookahead && (nextKey === undefined || i + 1 >= nTimed || timedNorms[i + 1] !== nextKey)) continue;
+		return { index: i, usedLookahead: lookahead };
+	}
+	return undefined;
+}
+
+type AlignedEntry = {
+	norm: string;
+	word?: Word;
+	nextAfter: number;
+	usedLookahead: boolean;
+};
+
+/**
+ * Resumable, incremental matcher sharing the exact same rule as {@link align}.
+ *
+ * Unmatched tokens past their `SKIP` window are indexed by their 2-word lookahead bigram so an
+ * untimed filler early in a call does not force later appends to rescan from that token, while
+ * any newly appended matching bigram still rewinds and produces the exact full-recompute result.
+ */
+export class Aligner {
+	#entries: AlignedEntry[] = [];
+	#timed?: readonly Word[];
+	#timedNorms: string[] = [];
+	#frontier = 0;
+	#unmatchedLog: { k: number; bigram: string }[] = [];
+	#unmatchedBigrams = new Map<string, number[]>();
+	#dirty = true;
+
+	get length(): number {
+		return this.#entries.length;
+	}
+
+	push(text: string) {
+		this.#entries.push({ norm: norm(text), nextAfter: 0, usedLookahead: false });
+		this.#dirty = true;
+	}
+
+	truncate(length: number) {
+		if (length >= this.#entries.length) return;
+		this.#entries.length = length;
+		if (this.#frontier > length) this.#frontier = length;
+		// The new tail's match or lookahead bigram may have depended on the popped next token.
+		if (this.#frontier > 0 && this.#frontier === length) {
+			const tail = this.#entries[length - 1];
+			if (tail.usedLookahead || (tail.norm && !tail.word)) this.#frontier--;
+		}
+		this.#popUnmatchedFrom(this.#frontier);
+		this.#dirty = true;
+	}
+
+	reset() {
+		this.#entries.length = 0;
+		this.#timed = undefined;
+		this.#timedNorms.length = 0;
+		this.#frontier = 0;
+		this.#unmatchedLog.length = 0;
+		this.#unmatchedBigrams.clear();
+		this.#dirty = true;
+	}
+
+	#popUnmatchedFrom(fromK: number) {
+		while (this.#unmatchedLog.length > 0 && this.#unmatchedLog[this.#unmatchedLog.length - 1].k >= fromK) {
+			const entry = this.#unmatchedLog.pop();
+			if (!entry) break;
+			const stack = this.#unmatchedBigrams.get(entry.bigram);
+			if (stack) {
+				stack.pop();
+				if (stack.length === 0) this.#unmatchedBigrams.delete(entry.bigram);
+			}
+		}
+	}
+
+	#recordUnmatched(k: number, bigram: string) {
+		this.#unmatchedLog.push({ k, bigram });
+		let stack = this.#unmatchedBigrams.get(bigram);
+		if (!stack) {
+			stack = [];
+			this.#unmatchedBigrams.set(bigram, stack);
+		}
+		stack.push(k);
+	}
+
+	/** Advance alignment and return the number of token positions inspected (used in tests). */
+	align(timed: readonly Word[], onChange: (index: number, word: Word | undefined) => void): number {
+		if (!this.#dirty && timed === this.#timed && timed.length === this.#timedNorms.length) return 0;
+		if (timed !== this.#timed || timed.length < this.#timedNorms.length) {
+			this.#timed = timed;
+			this.#timedNorms = timed.map((w) => norm(w.text));
+			this.#frontier = 0;
+			this.#unmatchedLog.length = 0;
+			this.#unmatchedBigrams.clear();
+		} else if (timed.length > this.#timedNorms.length) {
+			const oldLen = this.#timedNorms.length;
+			for (let i = oldLen; i < timed.length; i++) this.#timedNorms.push(norm(timed[i].text));
+			// Only newly completed timed bigrams can satisfy a previously skipped unmatched token.
+			if (this.#unmatchedBigrams.size > 0) {
+				for (let i = Math.max(0, oldLen - 1); i < timed.length - 1; i++) {
+					const stack = this.#unmatchedBigrams.get(`${this.#timedNorms[i]}\0${this.#timedNorms[i + 1]}`);
+					if (stack && stack.length > 0 && stack[0] < this.#frontier) {
+						this.#frontier = stack[0];
+					}
+				}
+			}
+		}
+
+		this.#popUnmatchedFrom(this.#frontier);
+		const entries = this.#entries;
+		const nTokens = entries.length;
+		const start = this.#frontier;
+		if (start >= nTokens) {
+			this.#dirty = false;
+			return 0;
+		}
+
+		const timedNorms = this.#timedNorms;
+		const nTimed = timedNorms.length;
+		let next = start > 0 ? entries[start - 1].nextAfter : 0;
+		let nextFrontier = start;
+		let advancing = true;
+
+		for (let k = start; k < nTokens; k++) {
+			const entry = entries[k];
+			const nextKey = k + 1 < nTokens ? entries[k + 1].norm : undefined;
+			const nextBefore = next;
+			const hit = matchAt(entry.norm, nextKey, timedNorms, next);
+			const matchedWord = hit ? timed[hit.index] : undefined;
+			const usedLookahead = hit ? hit.usedLookahead : false;
+			if (hit) next = hit.index + 1;
+			if (entry.word !== matchedWord) {
+				entry.word = matchedWord;
+				onChange(k, matchedWord);
+			}
+			entry.nextAfter = next;
+			entry.usedLookahead = usedLookahead;
+			if (advancing) {
+				if (!entry.norm || hit !== undefined) {
+					nextFrontier = k + 1;
+				} else if (nextKey !== undefined && nextBefore + SKIP <= nTimed) {
+					this.#recordUnmatched(k, `${entry.norm}\0${nextKey}`);
+					nextFrontier = k + 1;
+				} else {
+					advancing = false;
+				}
+			}
+		}
+		this.#frontier = nextFrontier;
+		this.#dirty = false;
+		return nTokens - start;
+	}
+}
+
 /**
  * Pair each transcript word with the timed word it is, in order. The transcript shows what was
  * said; `voice.json` leaves out any word it could not time, so a word without a match is undefined.
@@ -473,15 +805,9 @@ export function align(texts: string[], words: Word[]): (Word | undefined)[] {
 	const timed = words.map((w) => norm(w.text));
 	let next = 0;
 	return keys.map((key, k) => {
-		if (!key) return undefined;
-		for (let i = next; i < timed.length; i++) {
-			if (timed[i] !== key) continue;
-			// Further ahead, a common word alone could skip a stretch; the next word matching too means
-			// the two sides have met again.
-			if (i >= next + SKIP && (k + 1 >= keys.length || timed[i + 1] !== keys[k + 1])) continue;
-			next = i + 1;
-			return words[i];
-		}
-		return undefined;
+		const hit = matchAt(key, k + 1 < keys.length ? keys[k + 1] : undefined, timed, next);
+		if (!hit) return undefined;
+		next = hit.index + 1;
+		return words[hit.index];
 	});
 }

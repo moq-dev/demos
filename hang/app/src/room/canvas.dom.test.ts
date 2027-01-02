@@ -84,6 +84,71 @@ test("a lost context reports the outage until one is restored, even after a rest
 	expect(canvas.context.peek()).toBeDefined();
 });
 
+test("canvas rect is cached across relative/page reads and DPR changes reuse last observed size", async () => {
+	const previous = Settings.render.scale.peek();
+	const observer = globalThis.ResizeObserver;
+	let disconnects = 0;
+	let observes = 0;
+	const callbacks = new Map<Element, ResizeObserverCallback>();
+	globalThis.ResizeObserver = class {
+		readonly callback: ResizeObserverCallback;
+		constructor(callback: ResizeObserverCallback) {
+			this.callback = callback;
+		}
+		observe(el: Element) {
+			observes++;
+			callbacks.set(el, this.callback);
+		}
+		unobserve() {}
+		disconnect() {
+			disconnects++;
+		}
+	};
+
+	const element = document.createElement("canvas");
+	element.getContext = (() => gl) as unknown as typeof element.getContext;
+	let rect = new DOMRect(10, 20, 400, 200);
+	let reads = 0;
+	element.getBoundingClientRect = () => {
+		reads++;
+		return rect;
+	};
+	Settings.render.scale.set(1);
+	canvas = new Canvas(element);
+	try {
+		const entry = { contentBoxSize: [{ inlineSize: 400, blockSize: 200 }] } as unknown as ResizeObserverEntry;
+		callbacks.get(element)?.([entry], {} as ResizeObserver);
+		await yieldNow();
+		const readsAfterResize = reads;
+
+		const bounds = new Bounds(new Vector(20, 10), new Vector(80, 40));
+		for (let i = 0; i < 50; i++) {
+			expect(canvas.relative(210, 120)).toEqual(new Vector(200, 100));
+			expect(canvas.page(bounds)).toEqual(new DOMRect(30, 30, 80, 40));
+		}
+		expect(reads).toBe(readsAfterResize);
+
+		// Scrolling refreshes the cached rect without needing a ResizeObserver tick.
+		rect = new DOMRect(10, -30, 400, 200);
+		window.dispatchEvent(new Event("scroll"));
+		expect(canvas.page(bounds).top).toBe(-20);
+		expect(reads).toBe(readsAfterResize + 1);
+
+		// Changing DPR resizes from stored (inlineSize, blockSize) without disconnecting ResizeObserver.
+		const observesBefore = observes;
+		const disconnectsBefore = disconnects;
+		Settings.render.scale.set(2);
+		await yieldNow();
+		expect(element.width).toBe(800);
+		expect(element.height).toBe(400);
+		expect(observes).toBe(observesBefore);
+		expect(disconnects).toBe(disconnectsBefore);
+	} finally {
+		globalThis.ResizeObserver = observer;
+		Settings.render.scale.set(previous);
+	}
+});
+
 test("the default backing store initializes the projection, and a DPR-only resize remeasures the room", async () => {
 	const previous = Settings.render.scale.peek();
 	const observer = globalThis.ResizeObserver;
@@ -145,6 +210,7 @@ test("the default backing store initializes the projection, and a DPR-only resiz
 		expect(canvas.page(collapsed).bottom).toBe(120);
 		expect(collapsed.size.y).toBe(0);
 		rect = new DOMRect(10, 20, 0, 0);
+		window.dispatchEvent(new Event("resize"));
 		expect(canvas.relative(45, 60)).toEqual(new Vector(0, 0));
 		expect(canvas.page(bounds).height).toBe(0);
 	} finally {
@@ -233,5 +299,116 @@ test("failure in the last tile renderer releases the whole partially built scene
 	} finally {
 		space.close();
 		logged.mockRestore();
+	}
+});
+
+test("GLContext disables hardware MSAA and Canvas parks rAF when static in grid/speaker until invalidated", async () => {
+	const element = document.createElement("canvas");
+	let requestedAttrs: WebGLContextAttributes | undefined;
+	element.getContext = ((_type: string, attrs?: WebGLContextAttributes) => {
+		requestedAttrs = attrs;
+		return gl;
+	}) as unknown as typeof element.getContext;
+
+	const realRaf = globalThis.requestAnimationFrame;
+	const realCancel = globalThis.cancelAnimationFrame;
+	const queued = new Map<number, FrameRequestCallback>();
+	let nextId = 1;
+	globalThis.requestAnimationFrame = (cb) => {
+		const id = nextId++;
+		queued.set(id, cb);
+		return id;
+	};
+	globalThis.cancelAnimationFrame = (id) => {
+		queued.delete(id);
+	};
+
+	const initialLayout = Settings.layout.peek();
+	try {
+		Settings.layout.set("grid");
+		canvas = new Canvas(element);
+		expect(requestedAttrs?.antialias).toBe(false);
+
+		let keepAnimating = false;
+		let draws = 0;
+		canvas.visible.set(true);
+		canvas.scene.set(() => {
+			draws++;
+			return keepAnimating;
+		});
+		await yieldNow();
+
+		// Initial draw is scheduled once.
+		expect(queued.size).toBe(1);
+		const flush = () => {
+			const entries = [...queued.entries()];
+			queued.clear();
+			for (const [, cb] of entries) cb(1000);
+		};
+
+		// Static grid scene draws once and parks rAF (0 pending callbacks).
+		flush();
+		expect(draws).toBe(1);
+		expect(queued.size).toBe(0);
+
+		// Multiple invalidations coalesce into a single rAF, draw once, and re-park.
+		canvas.invalidate();
+		canvas.invalidate();
+		canvas.invalidate();
+		expect(queued.size).toBe(1);
+		flush();
+		expect(draws).toBe(2);
+		expect(queued.size).toBe(0);
+
+		// Active transition (scene returns true) keeps rAF running until it settles.
+		keepAnimating = true;
+		canvas.invalidate();
+		flush();
+		expect(draws).toBe(3);
+		expect(queued.size).toBe(1);
+		keepAnimating = false;
+		flush();
+		expect(draws).toBe(4);
+		expect(queued.size).toBe(0);
+
+		// Spatial layout keeps rAF running for the animated background, even after a transient draw error.
+		Settings.layout.set("spatial");
+		await yieldNow();
+		expect(queued.size).toBe(1);
+		flush();
+		expect(queued.size).toBe(1);
+
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			canvas.scene.set(() => {
+				throw new Error("transient");
+			});
+			await yieldNow();
+			flush();
+			expect(logged).toHaveBeenCalledTimes(1);
+			expect(queued.size).toBe(1);
+		} finally {
+			logged.mockRestore();
+		}
+
+		canvas.scene.set(() => {
+			draws++;
+			return keepAnimating;
+		});
+		Settings.layout.set("grid");
+		await yieldNow();
+		flush();
+		expect(queued.size).toBe(0);
+
+		// Hiding cancels any queued rAF.
+		canvas.invalidate();
+		expect(queued.size).toBe(1);
+		canvas.visible.set(false);
+		await yieldNow();
+		expect(queued.size).toBe(0);
+	} finally {
+		Settings.layout.set(initialLayout);
+		globalThis.requestAnimationFrame = realRaf;
+		globalThis.cancelAnimationFrame = realCancel;
 	}
 });
