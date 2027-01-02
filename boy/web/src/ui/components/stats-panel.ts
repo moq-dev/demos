@@ -44,8 +44,14 @@ function volume(parent: Effect, { game }: CardState): HTMLElement {
 	return DOM.create("div", { className: "boy__volume" }, label, slider);
 }
 
+function setText(node: Text, value: string): void {
+	if (node.data !== value) node.data = value;
+}
+
 function location(parent: Effect, { game }: CardState): HTMLElement {
+	const valueText = document.createTextNode("");
 	const value = DOM.create("div", { className: "boy__location-value" });
+	value.appendChild(valueText);
 	const root = DOM.create(
 		"div",
 		{ className: "boy__location" },
@@ -57,7 +63,7 @@ function location(parent: Effect, { game }: CardState): HTMLElement {
 	parent.run((effect) => {
 		const text = effect.get(loc);
 		root.hidden = !text;
-		value.textContent = text ?? "";
+		setText(valueText, text ?? "");
 	});
 
 	return root;
@@ -76,10 +82,12 @@ function buffer(parent: Effect, { game }: CardState): HTMLElement {
 	return DOM.create("label", { className: "boy__jitter" }, label, slider);
 }
 
-function statRow(label: string): { row: HTMLElement; value: HTMLElement } {
+function statRow(label: string): { row: HTMLElement; text: Text } {
+	const text = document.createTextNode("");
 	const value = DOM.create("span", {});
+	value.appendChild(text);
 	const row = DOM.create("div", { className: "boy__stats-entry" }, DOM.create("span", {}, label), value);
-	return { row, value };
+	return { row, text };
 }
 
 function formatStat(secs: number, wall: number): string {
@@ -88,16 +96,13 @@ function formatStat(secs: number, wall: number): string {
 }
 
 function encoding(parent: Effect, { game }: CardState): HTMLElement {
+	const headerText = document.createTextNode("");
 	const header = DOM.create("div", { className: "boy__stats-header" });
+	header.appendChild(headerText);
 	const emulation = statRow("Emulation");
 	const video = statRow("Video");
 	const audio = statRow("Audio");
 	const root = DOM.create("div", { className: "boy__stats-list" }, header, emulation.row, video.row, audio.row);
-
-	let prevWall = -1;
-	let prevEmu = -1;
-	let prevVid = -1;
-	let prevAud = -1;
 
 	const stats = parent.computed((effect) => effect.get(game.status)?.stats);
 	parent.run((effect) => {
@@ -106,22 +111,10 @@ function encoding(parent: Effect, { game }: CardState): HTMLElement {
 		if (!current) return;
 
 		const wall = current.wall_secs;
-		if (wall !== prevWall) {
-			header.textContent = `Uptime (${wall}s)`;
-		}
-		if (wall !== prevWall || current.emulation_secs !== prevEmu) {
-			emulation.value.textContent = formatStat(current.emulation_secs, wall);
-			prevEmu = current.emulation_secs;
-		}
-		if (wall !== prevWall || current.video_secs !== prevVid) {
-			video.value.textContent = formatStat(current.video_secs, wall);
-			prevVid = current.video_secs;
-		}
-		if (wall !== prevWall || current.audio_secs !== prevAud) {
-			audio.value.textContent = formatStat(current.audio_secs, wall);
-			prevAud = current.audio_secs;
-		}
-		prevWall = wall;
+		setText(headerText, `Uptime (${wall}s)`);
+		setText(emulation.text, formatStat(current.emulation_secs, wall));
+		setText(video.text, formatStat(current.video_secs, wall));
+		setText(audio.text, formatStat(current.audio_secs, wall));
 	});
 
 	return root;
@@ -129,8 +122,8 @@ function encoding(parent: Effect, { game }: CardState): HTMLElement {
 
 interface LatencyRow {
 	row: HTMLElement;
-	label: HTMLElement;
-	value: HTMLElement;
+	labelText: Text;
+	valueText: Text;
 }
 
 function sameLatency(a: readonly LatencyEntry[], b: readonly LatencyEntry[]): boolean {
@@ -166,15 +159,19 @@ function latency(parent: Effect, { game, players }: CardState): HTMLElement {
 		for (let i = 0; i < next.length; i++) {
 			let slot = rows[i];
 			if (!slot) {
+				const labelText = document.createTextNode("");
 				const label = DOM.create("span", {});
+				label.appendChild(labelText);
+				const valueText = document.createTextNode("");
 				const value = DOM.create("span", {});
+				value.appendChild(valueText);
 				const row = DOM.create("div", { className: "boy__latency-entry" }, label, value);
-				slot = { row, label, value };
+				slot = { row, labelText, valueText };
 				rows.push(slot);
 				root.appendChild(row);
 			}
-			slot.label.textContent = next[i].label;
-			slot.value.textContent = `${next[i].ms}ms`;
+			setText(slot.labelText, next[i].label);
+			setText(slot.valueText, `${next[i].ms}ms`);
 		}
 		while (rows.length > next.length) {
 			const removed = rows.pop();

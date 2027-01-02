@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { stubGlobals } from "../../../shared/test/test.ts";
-import { GAMEPAD_BUTTONS, Gamepads, type PadLike } from "./gamepad.ts";
+import { GAMEPAD_BUTTONS, GamepadMask, Gamepads, type PadLike } from "./gamepad.ts";
 
 function pad(pressed: number[], { axes = [0, 0], mapping = "standard", index = 0 }: Partial<PadLike> = {}): PadLike {
 	return { index, mapping, axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })) };
@@ -56,13 +56,11 @@ test("a browser or page without gamepads holds nothing", () => {
 	expect(new Gamepads().poll().size).toBe(0);
 });
 
-test("pollMask returns the exact 8-bit bitmask and handles unplugging and high pad indices", () => {
-	const pads = new Gamepads();
+test("GamepadMask returns the exact 8-bit bitmask and handles unplugging and high pad indices", () => {
+	const pads = new GamepadMask();
 	const bit = (name: (typeof GAMEPAD_BUTTONS)[number]) => 1 << GAMEPAD_BUTTONS.indexOf(name);
-	expect(pads.pollMask([pad([0, 9]), pad([1, 12], { index: 35 })])).toBe(
-		bit("b") | bit("start") | bit("a") | bit("up"),
-	);
+	expect(pads.poll([pad([0, 9]), pad([1, 12], { index: 35 })])).toBe(bit("b") | bit("start") | bit("a") | bit("up"));
 	// Unplugging the high-index pad drops its centered state cleanly.
-	expect(pads.pollMask([pad([])])).toBe(0);
-	expect(pads.pollMask([pad([1], { index: 35, axes: [0, 1], mapping: "" })])).toBe(0);
+	expect(pads.poll([pad([])])).toBe(0);
+	expect(pads.poll([pad([1], { index: 35, axes: [0, 1], mapping: "" })])).toBe(0);
 });

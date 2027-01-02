@@ -17,7 +17,10 @@ export interface PadLike {
 /** How far a stick leaves center before it counts as a direction. */
 const STICK = 0.5;
 
-/** Console buttons in bit order (bits 0..7) returned by {@link Gamepads.pollMask}. */
+/**
+ * Package-internal bit order (bits 0..7) used by {@link GamepadMask}.
+ * Not exported from `@moq/demo-boy/embed`.
+ */
 export const GAMEPAD_BUTTONS = ["up", "down", "left", "right", "b", "a", "select", "start"] as const;
 
 const BIT_UP = 1 << 0;
@@ -64,8 +67,11 @@ function stickMask(pad: PadLike): number {
 	return mask;
 }
 
-/** Reads every connected pad as one controller. */
-export class Gamepads {
+/**
+ * Package-internal zero-allocation gamepad poller returning an 8-bit bitmask matching
+ * {@link GAMEPAD_BUTTONS}. Not part of the public `@moq/demo-boy/embed` surface.
+ */
+export class GamepadMask {
 	// The pads seen with the stick at rest. A pedal or throttle resting at full travel never is, so
 	// it can't hold a direction forever. Pads 0..30 use a 31-bit bitmask to avoid per-rAF Sets.
 	#centeredMask = 0;
@@ -75,7 +81,7 @@ export class Gamepads {
 	 * The buttons held right now on any pad, as an 8-bit bitmask matching {@link GAMEPAD_BUTTONS}.
 	 * Allocates nothing in steady state (0..30 pad indices).
 	 */
-	pollMask(pads: readonly (PadLike | null)[] = connectedGamepads()): number {
+	poll(pads: readonly (PadLike | null)[] = connectedGamepads()): number {
 		let held = 0;
 		let connectedMask = 0;
 		let connectedHigh: Set<number> | undefined;
@@ -125,10 +131,15 @@ export class Gamepads {
 		}
 		return held;
 	}
+}
+
+/** Reads every connected pad as one controller. */
+export class Gamepads {
+	#mask = new GamepadMask();
 
 	/** The buttons held right now on any pad. */
 	poll(pads: readonly (PadLike | null)[] = connectedGamepads()): Set<string> {
-		const mask = this.pollMask(pads);
+		const mask = this.#mask.poll(pads);
 		const held = new Set<string>();
 		for (let bit = 0; bit < GAMEPAD_BUTTONS.length; bit++) {
 			if (mask & (1 << bit)) held.add(GAMEPAD_BUTTONS[bit]);

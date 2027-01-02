@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use tetanes_core::common::NesRegion;
 use tetanes_core::control_deck::{Config, ControlDeck, RamState};
 use tetanes_core::input::{FourPlayer, JoypadBtn, Player};
@@ -137,11 +138,16 @@ impl Core for NesCore {
 		)?)
 	}
 
-	/// The APU is natively 48 kHz mono `f32`; copy directly without mono-to-stereo duplication.
-	fn drain_audio(&mut self, out: &mut Vec<f32>) {
-		out.clear();
-		out.extend_from_slice(self.deck.audio_samples());
+	/// The APU is natively 48 kHz mono `f32`; write owned LE PCM bytes directly without
+	/// an intermediate sample vector or mono-to-stereo duplication.
+	fn drain_audio(&mut self) -> Bytes {
+		let samples = self.deck.audio_samples();
+		let mut out = Vec::with_capacity(std::mem::size_of_val(samples));
+		for &s in samples {
+			out.extend_from_slice(&s.to_le_bytes());
+		}
 		self.deck.clear_audio_samples();
+		Bytes::from(out)
 	}
 
 	fn clear_audio(&mut self) {
@@ -284,11 +290,10 @@ mod tests {
 			core.clear_audio();
 
 			let mut samples = Vec::new();
-			let mut frame = Vec::new();
 			for _ in 0..50 {
 				core.tick().unwrap();
-				core.drain_audio(&mut frame);
-				samples.extend_from_slice(&frame);
+				let bytes = core.drain_audio();
+				samples.extend(bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)));
 			}
 
 			let expected = core.frame_duration().as_secs_f64() * 50.0 * 48_000.0;
@@ -297,8 +302,7 @@ mod tests {
 
 			let peak = samples.iter().map(|sample| sample.abs()).fold(0.0f32, f32::max);
 			assert!((0.03..=1.0).contains(&peak), "peak {peak}");
-			core.drain_audio(&mut frame);
-			assert!(frame.is_empty());
+			assert!(core.drain_audio().is_empty());
 		}
 	}
 

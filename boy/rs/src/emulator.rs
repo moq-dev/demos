@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use boy_core::{Batch, Crowd};
+use bytes::Bytes;
 use kio::clock::Instant;
 
 use crate::status::Status;
@@ -99,9 +100,9 @@ pub trait Core: Send {
 	fn tick(&mut self) -> Result<()>;
 	/// Convert the current frame directly to planar I420 in [`VIDEO_COLOR`].
 	fn frame_i420(&mut self) -> Result<moq_video::I420>;
-	/// Drain the audio produced since the last call into `out` as interleaved `f32` PCM
-	/// in `[-1.0, 1.0]` matching [`audio_layout`](Self::audio_layout).
-	fn drain_audio(&mut self, out: &mut Vec<f32>);
+	/// Drain the audio produced since the last call as owned little-endian interleaved
+	/// `f32` PCM bytes in `[-1.0, 1.0]` matching [`audio_layout`](Self::audio_layout).
+	fn drain_audio(&mut self) -> Bytes;
 	/// Discard pending audio samples without allocating or converting.
 	fn clear_audio(&mut self);
 	/// Hold exactly these buttons on a controller, counted from 0.
@@ -214,9 +215,9 @@ impl Emulator {
 		self.core.frame_i420()
 	}
 
-	/// Drain accumulated audio into `out` as interleaved `f32` PCM.
-	pub fn drain_audio(&mut self, out: &mut Vec<f32>) {
-		self.core.drain_audio(out);
+	/// Drain accumulated audio as owned little-endian interleaved `f32` PCM bytes.
+	pub fn drain_audio(&mut self) -> Bytes {
+		self.core.drain_audio()
 	}
 
 	/// Discard accumulated audio without allocating or converting.

@@ -5,7 +5,7 @@ import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import { type Effect, Signal } from "@moq/signals";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
-import { GAMEPAD_BUTTONS, Gamepads } from "../../gamepad.ts";
+import { GAMEPAD_BUTTONS, GamepadMask } from "../../gamepad.ts";
 import { type CardState, cardState } from "../state.ts";
 import { controls } from "./controls.ts";
 import { DETAILS_ID, statsPanel } from "./stats-panel.ts";
@@ -148,7 +148,7 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 	parent.run((effect) => {
 		if (!effect.get(game.active)) return;
 
-		const pads = new Gamepads();
+		const pads = new GamepadMask();
 		let last = 0;
 		const play = (next: number) => {
 			const diff = last ^ next;
@@ -165,7 +165,7 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 		// Another window's game may be using the same pad, or another player on this page.
 		pollGamepads(effect, {
 			within: scope,
-			onPoll: (connected) => play(pads.pollMask(connected)),
+			onPoll: (connected) => play(pads.poll(connected)),
 			onStop: () => play(0),
 		});
 	});

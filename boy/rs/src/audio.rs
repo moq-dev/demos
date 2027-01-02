@@ -30,8 +30,9 @@ impl AudioEncoder {
 		input_sample_rate: u32,
 		layout: moq_audio::Layout,
 	) -> Result<Self> {
-		// Native interleaved `f32` avoids integer quantization and lets `moq-audio` borrow
-		// the aligned byte slice directly without allocating a second conversion buffer.
+		// Native interleaved `f32` avoids integer quantization and passes owned PCM bytes
+		// straight into `moq_audio::Frame`; `moq-audio 0.22.11`'s `Producer::write` still
+		// retains one internal `Vec<f32>` copy before Opus framing.
 		let input = moq_audio::encode::Input::new(input_sample_rate, layout);
 		let mut options = moq_audio::encode::Options::default();
 		options.track = Some("audio".to_string());
@@ -76,23 +77,16 @@ impl AudioEncoder {
 		Ok(())
 	}
 
-	/// Push interleaved `f32` PCM captured at `elapsed` (since the emulator started,
-	/// shared with the video clock).
+	/// Push owned little-endian interleaved `f32` PCM bytes captured at `elapsed`
+	/// (since the emulator started, shared with the video clock).
 	///
 	/// Drops the track on failure so a broken audio encoder stops rather than failing at 60 Hz.
-	pub fn push_samples(&mut self, samples: &[f32], elapsed: Duration) -> Result<()> {
+	pub fn push_pcm(&mut self, data: Bytes, elapsed: Duration) -> Result<()> {
 		let Some(producer) = &mut self.producer else {
 			return Ok(());
 		};
 		let res = (|| -> Result<()> {
-			let mut data = Vec::with_capacity(std::mem::size_of_val(samples));
-			for &sample in samples {
-				data.extend_from_slice(&sample.to_le_bytes());
-			}
-			let frame = moq_audio::Frame::new(
-				moq_net::Timestamp::from_micros(elapsed.as_micros() as u64)?,
-				Bytes::from(data),
-			);
+			let frame = moq_audio::Frame::new(moq_net::Timestamp::from_micros(elapsed.as_micros() as u64)?, data);
 			producer.write(&frame)?;
 			Ok(())
 		})();
@@ -100,6 +94,16 @@ impl AudioEncoder {
 			self.producer = None;
 		}
 		res
+	}
+
+	/// Convenience wrapper for tests that have an `f32` slice on hand.
+	#[cfg(test)]
+	pub fn push_samples(&mut self, samples: &[f32], elapsed: Duration) -> Result<()> {
+		let mut data = Vec::with_capacity(std::mem::size_of_val(samples));
+		for &sample in samples {
+			data.extend_from_slice(&sample.to_le_bytes());
+		}
+		self.push_pcm(Bytes::from(data), elapsed)
 	}
 }
 

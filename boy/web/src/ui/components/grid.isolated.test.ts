@@ -11,7 +11,8 @@ class FakeNode extends EventTarget {
 	parentNode: FakeNode | null = null;
 	children: FakeNode[] = [];
 	className = "";
-	textContent = "";
+	#data = "";
+	dataWrites = 0;
 	hidden = false;
 	dataset: Record<string, string> = {};
 	readonly properties = new Map<string, string>();
@@ -25,9 +26,35 @@ class FakeNode extends EventTarget {
 		},
 	};
 
-	constructor(tag = "") {
+	constructor(tag = "", data = "") {
 		super();
 		this.tag = tag;
+		this.#data = data;
+	}
+
+	get data(): string {
+		return this.#data;
+	}
+
+	set data(value: string) {
+		this.dataWrites++;
+		this.#data = value;
+	}
+
+	get textContent(): string {
+		if (this.tag === "") return this.#data;
+		return this.children.map((child) => child.textContent).join("");
+	}
+
+	set textContent(value: string) {
+		if (this.tag === "") {
+			this.data = value;
+			return;
+		}
+		// Match real DOM: setting textContent on an element replaces its children with a fresh Text node.
+		for (const child of this.children) child.parentNode = null;
+		this.children = [];
+		if (value !== "") this.appendChild(new FakeNode("", value));
 	}
 
 	/** Refuses the canvas a context, so the game renders nothing. */
@@ -51,7 +78,7 @@ class FakeNode extends EventTarget {
 
 	append(...nodes: (FakeNode | string)[]) {
 		for (const node of nodes) {
-			this.appendChild(typeof node === "string" ? Object.assign(new FakeNode(), { textContent: node }) : node);
+			this.appendChild(typeof node === "string" ? new FakeNode("", node) : node);
 		}
 	}
 
@@ -109,7 +136,7 @@ function stubDom(navigator: object = {}) {
 		document: Object.assign(new EventTarget(), {
 			hasFocus: () => true,
 			createElement: (tag: string) => new FakeNode(tag),
-			createTextNode: (textContent: string) => Object.assign(new FakeNode(), { textContent }),
+			createTextNode: (textContent: string) => new FakeNode("", textContent),
 		}),
 	});
 	const frame = () => {
@@ -442,7 +469,7 @@ test("1 Hz stats ticks update stats text in place without tearing down stats, la
 				],
 				one: [],
 			},
-			stats: { emulation_secs: wall, video_secs: wall, audio_secs: wall, wall_secs: wall },
+			stats: { emulation_secs: wall, video_secs: wall, audio_secs: 0, wall_secs: wall },
 			location: "Dallas, TX",
 		});
 
@@ -450,15 +477,20 @@ test("1 Hz stats ticks update stats text in place without tearing down stats, la
 		await settle();
 
 		const statsHeader = element.find("boy__stats-header")[0];
+		const statsHeaderText = statsHeader.children[0];
 		const statsEntries = element.find("boy__stats-entry");
+		const statsValueTexts = statsEntries.map((entry) => entry.children[1].children[0]);
 		const latencyEntries = element.find("boy__latency-entry");
+		const latencyValueTexts = latencyEntries.map((entry) => entry.children[1].children[0]);
 		const playerRows = element.find("boy__player");
 		const inputsBox = element.find("boy__inputs")[0];
 		expect(statsHeader.textContent).toBe("Uptime (10s)");
 		expect(statsEntries).toHaveLength(3);
+		expect(statsValueTexts[2].data).toBe("0s (0%)");
 		expect(latencyEntries).toHaveLength(2);
 		expect(playerRows).toHaveLength(1);
 
+		const audioWritesBefore = statsValueTexts[2].dataWrites;
 		let inputsReplaceCount = 0;
 		const origReplace = inputsBox.replaceChildren.bind(inputsBox);
 		inputsBox.replaceChildren = (...nodes: FakeNode[]) => {
@@ -466,16 +498,20 @@ test("1 Hz stats ticks update stats text in place without tearing down stats, la
 			origReplace(...nodes);
 		};
 
-		// Tick stats at 1 Hz without changing players, holds, or latency values.
+		// Tick stats at 1 Hz without changing players, holds, muted audio, or latency values.
 		for (let wall = 11; wall <= 15; wall++) {
 			game.status.set(makeStatus(wall));
 			await settle();
 		}
 
 		expect(statsHeader.textContent).toBe("Uptime (15s)");
+		expect(statsHeader.children[0]).toBe(statsHeaderText);
 		expect(element.find("boy__stats-header")[0]).toBe(statsHeader);
 		expect(element.find("boy__stats-entry")).toEqual(statsEntries);
+		expect(statsEntries.map((entry) => entry.children[1].children[0])).toEqual(statsValueTexts);
+		expect(statsValueTexts[2].dataWrites).toBe(audioWritesBefore);
 		expect(element.find("boy__latency-entry")).toEqual(latencyEntries);
+		expect(latencyEntries.map((entry) => entry.children[1].children[0])).toEqual(latencyValueTexts);
 		expect(element.find("boy__player")).toEqual(playerRows);
 		expect(inputsReplaceCount).toBe(0);
 	} finally {

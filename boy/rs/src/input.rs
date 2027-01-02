@@ -7,6 +7,8 @@
 //! coalesces updates between frames, with no queue for a parked emulator.
 
 use boy_core::{Batch, Buttons, Command, Queue, Stages};
+use serde::Deserialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,6 +18,12 @@ use crate::emulator::{Button, Held};
 
 /// Fallback per-viewer command pace when no emulator frame loop is ticking `take()`.
 const DEFAULT_PACE: Duration = Duration::from_millis(16);
+
+/// Maximum JSON snapshot/delta frames decoded per viewer per emulator frame.
+///
+/// Allows a normal same-frame burst (e.g. button release + reset vote) without loss while
+/// capping per-viewer JSON decode and size-check work under a delta or group flood.
+const MAX_DECODES_PER_FRAME: usize = 4;
 
 /// A single timestamp entry from the viewer.
 #[derive(serde::Deserialize, Debug)]
@@ -60,6 +68,7 @@ pub struct Inputs {
 	queue: Arc<Mutex<Queue>>,
 	frame: tokio::sync::watch::Sender<u64>,
 	pace: Duration,
+	decoded: Arc<AtomicU64>,
 }
 
 impl Default for Inputs {
@@ -75,7 +84,13 @@ impl Inputs {
 			queue: Arc::new(Mutex::new(Queue::new())),
 			frame,
 			pace,
+			decoded: Arc::new(AtomicU64::new(0)),
 		}
+	}
+
+	#[cfg(test)]
+	pub(crate) fn decoded_frames(&self) -> u64 {
+		self.decoded.load(Ordering::Relaxed)
 	}
 
 	pub fn resume(&self) {
@@ -138,27 +153,128 @@ impl ViewerHandler for Inputs {
 		// Limit both individual frames and the reconstructed merge-patch document.
 		let mut config = moq_json::snapshot::consumer::Config::default();
 		config.max_size = Some(boy_core::max_command());
-		let mut commands = moq_json::snapshot::Consumer::<serde_json::Value>::new(broadcast.track("command")?, config);
+		let subscription = moq_net::track::Subscription::default()
+			.with_ranges([moq_net::track::Range::from(moq_net::track::Start::LATEST)]);
+		let mut ordered = broadcast.track("command")?.subscribe(subscription).await?.ordered();
+		let mut decoder = moq_json::snapshot::Decoder::<serde_json::Value>::new(config);
+		let mut group: Option<moq_net::group::Consumer> = None;
+		let mut frames_read = 0usize;
 		let mut frame_rx = self.frame.subscribe();
-		while let Some(command) = commands.latest().await? {
-			frame_rx.borrow_and_update();
-			// Skip JSON deserialization while parked, and ignore unknown commands for
-			// forward compatibility.
-			if self.accepting()
-				&& let Ok(command) = serde_json::from_value(command.value)
-			{
-				self.record(viewer, command);
+		let mut budget = MAX_DECODES_PER_FRAME;
+		let mut throttled = false;
+
+		loop {
+			if frame_rx.has_changed().unwrap_or(false) {
+				frame_rx.borrow_and_update();
+				budget = MAX_DECODES_PER_FRAME;
 			}
-			// Bound per-viewer command work to at most one decode per emulator frame
-			// (or `pace` if no frame loop is ticking `take()`), so a spamming viewer
-			// cannot spin a Tokio worker or contend on the input mutex.
-			tokio::select! {
-				res = frame_rx.changed() => {
-					if res.is_err() {
-						break;
+			if budget == 0 {
+				// Bound per-viewer JSON decode and merge-patch size checks to at most
+				// MAX_DECODES_PER_FRAME per emulator tick (or `pace` if no loop calls `take()`).
+				tokio::select! {
+					res = frame_rx.changed() => {
+						if res.is_err() {
+							break;
+						}
+					}
+					_ = kio::clock::sleep(self.pace) => {}
+				}
+				frame_rx.borrow_and_update();
+				budget = MAX_DECODES_PER_FRAME;
+				throttled = true;
+			}
+
+			// When recovering from a throttled flood, skip any superseded groups already queued
+			// so a spamming viewer cannot build lag behind live.
+			if throttled {
+				throttled = false;
+				while let std::task::Poll::Ready(res) = ordered.poll_next_group(&kio::Waiter::noop()) {
+					match res? {
+						Some(newer) => {
+							group = Some(newer);
+							frames_read = 0;
+						}
+						None => return Ok(()),
 					}
 				}
-				_ = kio::clock::sleep(self.pace) => {}
+			}
+
+			let Some(current) = group.as_mut() else {
+				match ordered.next_group().await? {
+					Some(next) => {
+						group = Some(next);
+						frames_read = 0;
+						continue;
+					}
+					None => break,
+				}
+			};
+
+			// Prefer an already-ready frame in the current group so same-frame sequences like
+			// button release + reset are both preserved, while still superseding stalled frames
+			// whenever a newer group arrives.
+			enum Event {
+				Frame(moq_net::Result<Option<moq_net::frame::Frame>>),
+				Group(moq_net::Result<Option<moq_net::group::Consumer>>),
+			}
+			let event = tokio::select! {
+				biased;
+				res = current.read_frame() => Event::Frame(res),
+				res = ordered.next_group() => Event::Group(res),
+			};
+
+			match event {
+				Event::Group(res) => match res? {
+					Some(newer) => {
+						group = Some(newer);
+						frames_read = 0;
+					}
+					None => break,
+				},
+				Event::Frame(Ok(Some(frame))) => {
+					if frame_rx.has_changed().unwrap_or(false) {
+						frame_rx.borrow_and_update();
+						budget = MAX_DECODES_PER_FRAME;
+					}
+					budget -= 1;
+					self.decoded.fetch_add(1, Ordering::Relaxed);
+					let applied = match frames_read {
+						0 => decoder.snapshot(&frame.payload),
+						_ => decoder.delta(&frame.payload),
+					};
+					if let Err(err) = applied {
+						tracing::warn!(
+							viewer = %viewer.id,
+							error = ?err,
+							"command snapshot frame refused; waiting for a newer group"
+						);
+						group = None;
+						frames_read = 0;
+						continue;
+					}
+					frames_read += 1;
+					// Skip deserialization while parked, and ignore unknown commands for
+					// forward compatibility.
+					if self.accepting()
+						&& let Some(value) = decoder.value()
+						&& let Ok(command) = RawCommand::deserialize(value)
+					{
+						self.record(viewer, command);
+					}
+				}
+				Event::Frame(Ok(None)) => {
+					group = None;
+					frames_read = 0;
+				}
+				Event::Frame(Err(err)) => {
+					tracing::warn!(
+						viewer = %viewer.id,
+						error = ?err,
+						"command snapshot group lost; waiting for a newer one"
+					);
+					group = None;
+					frames_read = 0;
+				}
 			}
 		}
 		Ok(())
@@ -608,32 +724,101 @@ mod tests {
 	}
 
 	#[tokio::test(start_paused = true)]
-	async fn flooding_viewer_is_coalesced_per_frame_without_losing_final_state() {
+	async fn flooding_viewer_is_paced_at_frame_boundary_and_converges_on_rollover() {
 		let (origin, inputs) = setup();
 		let mut spammer = Viewer::new(&origin, "spammer");
 		kio::clock::sleep(Duration::from_millis(20)).await;
+		let before = inputs.decoded_frames();
 
-		// Flood 200 commands within one frame without advancing the clock or calling take().
+		// Flood 200 deltas inside a single group without advancing the clock or calling take().
 		for seq in 0..200u32 {
-			let button = if seq == 199 { "start" } else { "a" };
+			spammer.send(&format!(
+				r#"{{"type":"buttons","buttons":["a"],"seq":{seq},"sent_ms":1}}"#
+			));
+		}
+		for _ in 0..16 {
+			tokio::task::yield_now().await;
+		}
+		let decoded_in_one_frame = inputs.decoded_frames() - before;
+		assert!(
+			decoded_in_one_frame <= MAX_DECODES_PER_FRAME as u64,
+			"expected at most {MAX_DECODES_PER_FRAME} JSON decodes before next emulator tick, got {decoded_in_one_frame}"
+		);
+
+		// Push past moq-json's 256-frame group rollover so a newer snapshot group exists.
+		for seq in 200..260u32 {
+			let button = if seq == 259 { "start" } else { "a" };
 			spammer.send(&format!(
 				r#"{{"type":"buttons","buttons":["{button}"],"seq":{seq},"sent_ms":1}}"#
 			));
 		}
+		for _ in 0..16 {
+			tokio::task::yield_now().await;
+		}
+		assert!(
+			inputs.decoded_frames() - before <= MAX_DECODES_PER_FRAME as u64,
+			"flood across group rollover must remain bounded before next tick"
+		);
 
-		// Frame 1 takes whatever landed first; frame 2 wakes the reader to pull the final coalesced state.
+		// Next emulator ticks wake the reader, skip the superseded group, and land on the final state.
 		let mut final_echo = None;
 		let mut final_buttons = Vec::new();
 		for _ in 0..4 {
-			if let Some((_, change)) = inputs.take().pop_first()
+			let mut batch = inputs.take();
+			if let Some((_, change)) = batch.pop_first()
 				&& let Some(buttons) = change.buttons
 			{
 				final_echo = buttons.echo;
 				final_buttons = Held(buttons.mask).buttons();
 			}
-			tokio::task::yield_now().await;
+			for _ in 0..8 {
+				tokio::task::yield_now().await;
+			}
 		}
 		assert_eq!(final_buttons, vec![Button::Start]);
-		assert_eq!(final_echo.map(|e| e.seq), Some(199));
+		assert_eq!(final_echo.map(|e| e.seq), Some(259));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn button_release_followed_by_reset_preserves_both_in_same_frame() {
+		use crate::emulator::{Emulator, ResetVotes};
+		use crate::status::Status;
+		let (origin, inputs) = setup();
+		let mut emu = Emulator::for_test(2);
+		let mut status = Status::new(&emu, crate::stats::Stats::new().report(), None);
+
+		let mut alice = Viewer::new(&origin, "alice");
+		let mut bob = Viewer::new(&origin, "bob");
+		kio::clock::sleep(Duration::from_millis(20)).await;
+
+		// Alice holds A on controller 0; Bob joins controller 1 so Alice's reset vote alone won't pass.
+		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
+		bob.send(r#"{"type":"buttons","buttons":[],"controller":1}"#);
+		for _ in 0..4 {
+			let batch = inputs.take();
+			emu.apply(batch, kio::clock::now(), Duration::ZERO, Duration::ZERO, &mut status)
+				.unwrap();
+			kio::clock::sleep(Duration::from_millis(20)).await;
+		}
+		assert_eq!(status.buttons, vec![Button::A]);
+
+		// Within the same frame (no sleep or take() between sends), Alice releases A and votes to reset.
+		alice.send(r#"{"type":"buttons","buttons":[]}"#);
+		alice.send(r#"{"type":"reset"}"#);
+		for _ in 0..8 {
+			tokio::task::yield_now().await;
+		}
+
+		let batch = recv_batch(&inputs).await;
+		let (reset_passed, _) = emu
+			.apply(batch, kio::clock::now(), Duration::ZERO, Duration::ZERO, &mut status)
+			.unwrap();
+		assert!(!reset_passed);
+		assert!(
+			status.buttons.is_empty(),
+			"button release before same-frame reset must not be lost: {:?}",
+			status.buttons
+		);
+		assert_eq!(status.reset, Some(ResetVotes { votes: 1, needed: 2 }));
 	}
 }

@@ -6,14 +6,25 @@
 
 import type { Effect } from "@moq/signals";
 
-/** The connected pads, or none where the browser or the embedding page offers no gamepads. */
-export function connectedGamepads(): Gamepad[] {
+function fillConnectedGamepads(out: Gamepad[]): Gamepad[] {
+	out.length = 0;
 	try {
-		return [...(navigator.getGamepads?.() ?? [])].filter((pad) => pad?.connected) as Gamepad[];
+		const raw = navigator.getGamepads?.();
+		if (raw) {
+			for (let i = 0; i < raw.length; i++) {
+				const pad = raw[i];
+				if (pad?.connected) out.push(pad);
+			}
+		}
 	} catch {
 		// An iframe without the gamepad permission throws.
-		return [];
 	}
+	return out;
+}
+
+/** The connected pads, or none where the browser or the embedding page offers no gamepads. */
+export function connectedGamepads(): Gamepad[] {
+	return fillConnectedGamepads([]);
 }
 
 /** Options for {@link pollGamepads}. */
@@ -47,10 +58,11 @@ export function pollGamepads(effect: Effect, { within, onPoll, onStop }: Gamepad
 		frame = undefined;
 		onStop();
 	};
+	const pads: Gamepad[] = [];
 	const poll = () => {
 		if (!aimed()) return stop();
 		if (frame !== undefined) cancelAnimationFrame(frame);
-		const pads = connectedGamepads();
+		fillConnectedGamepads(pads);
 		frame = pads.length ? requestAnimationFrame(poll) : undefined;
 		onPoll(pads);
 	};

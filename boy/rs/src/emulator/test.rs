@@ -51,8 +51,8 @@ impl Core for FakeCore {
 		let size = moq_video::Size::new(16, 16);
 		Ok(moq_video::I420::new(size, vec![0x80; moq_video::I420::len(size)?])?.with_color(VIDEO_COLOR))
 	}
-	fn drain_audio(&mut self, out: &mut Vec<f32>) {
-		out.clear();
+	fn drain_audio(&mut self) -> Bytes {
+		Bytes::new()
 	}
 	fn clear_audio(&mut self) {}
 	fn set_buttons(&mut self, controller: u8, held: Held) {
@@ -424,12 +424,12 @@ fn measure_audio_frames(core: &mut dyn Core, frames: u64) -> u64 {
 		core.clear_audio();
 	}
 	let mut audio_frames = 0u64;
-	let mut buf = Vec::new();
+	let frame_bytes = channels * std::mem::size_of::<f32>();
 	for _ in 0..frames {
 		core.tick().unwrap();
-		core.drain_audio(&mut buf);
-		assert_eq!(buf.len() % channels, 0);
-		audio_frames += (buf.len() / channels) as u64;
+		let pcm = core.drain_audio();
+		assert_eq!(pcm.len() % frame_bytes, 0);
+		audio_frames += (pcm.len() / frame_bytes) as u64;
 	}
 	audio_frames
 }
@@ -552,7 +552,6 @@ async fn audio_encoder_tracks_emulator_clocks_and_resumes_cleanly_after_mute() {
 		let channels = core.audio_layout().channels() as usize;
 		let expected_frame_samples =
 			(period.as_secs_f64() * f64::from(core.audio_sample_rate())).round() as usize * channels;
-		let mut buf = Vec::new();
 		let mut first_us = None;
 		let mut last_us = None;
 		let mut frame_idx = 0u32;
@@ -560,9 +559,9 @@ async fn audio_encoder_tracks_emulator_clocks_and_resumes_cleanly_after_mute() {
 		// Phase 1: 60 frames unmuted.
 		for _ in 0..60 {
 			core.tick().unwrap();
-			core.drain_audio(&mut buf);
+			let pcm = core.drain_audio();
 			let elapsed = period * frame_idx;
-			encoder.push_samples(&buf, elapsed).unwrap();
+			encoder.push_pcm(pcm, elapsed).unwrap();
 			frame_idx += 1;
 			while let std::task::Poll::Ready(Ok(Some(read))) = reader.poll_read(&kio::Waiter::noop()) {
 				if let moq_mux::container::Read::Frame { frame, .. } = read {
@@ -613,16 +612,16 @@ async fn audio_encoder_tracks_emulator_clocks_and_resumes_cleanly_after_mute() {
 		let mut resumed_last_us = None;
 		for resumed_frame in 0..30 {
 			core.tick().unwrap();
-			core.drain_audio(&mut buf);
+			let pcm = core.drain_audio();
+			let sample_count = pcm.len() / std::mem::size_of::<f32>();
 			if resumed_frame == 0 {
 				assert!(
-					buf.len().abs_diff(expected_frame_samples) <= channels * 4,
-					"{label}: first frame after unmute emitted {} samples, expected ~{expected_frame_samples} (stale burst?)",
-					buf.len()
+					sample_count.abs_diff(expected_frame_samples) <= channels * 4,
+					"{label}: first frame after unmute emitted {sample_count} samples, expected ~{expected_frame_samples} (stale burst?)"
 				);
 			}
 			let elapsed = period * frame_idx;
-			encoder.push_samples(&buf, elapsed).unwrap();
+			encoder.push_pcm(pcm, elapsed).unwrap();
 			frame_idx += 1;
 			while let std::task::Poll::Ready(Ok(Some(read))) = reader.poll_read(&kio::Waiter::noop()) {
 				if let moq_mux::container::Read::Frame { frame, .. } = read {

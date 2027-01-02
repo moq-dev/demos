@@ -36,11 +36,31 @@ function pressed(index = 0): Pad {
 
 test("only connected pads are listed, and none where the page may not read them", () => {
 	const pads = stubPads(restingPad(2), { ...restingPad(1), connected: false });
-	expect(connectedGamepads().map((pad) => pad.index)).toEqual([2]);
+	const first = connectedGamepads();
+	const second = connectedGamepads();
+	expect(first.map((pad) => pad.index)).toEqual([2]);
+	expect(first).not.toBe(second);
 	pads.denied = true;
 	expect(connectedGamepads()).toEqual([]);
 	Reflect.deleteProperty(navigator, "getGamepads");
 	expect(connectedGamepads()).toEqual([]);
+});
+
+test("pollGamepads reuses its pad array buffer across animation frames", () => {
+	const frames = stubFrames();
+	stubPads(restingPad(0));
+	const effect = new Effect();
+	onTestFinished(() => effect.close());
+	const seen: (readonly Gamepad[])[] = [];
+	pollGamepads(effect, {
+		onPoll: (pads) => seen.push(pads),
+		onStop: () => {},
+	});
+	frames.run();
+	frames.run();
+	expect(seen).toHaveLength(3);
+	expect(seen[1]).toBe(seen[0]);
+	expect(seen[2]).toBe(seen[0]);
 });
 
 test("one pad leaving lets go of only its own input", () => {

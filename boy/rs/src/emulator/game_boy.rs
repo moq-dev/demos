@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::Result;
 use boytacean::gb::{AudioProvider, GameBoy, GameBoyMode};
 use boytacean::pad::PadKey;
+use bytes::Bytes;
 
 use super::{Button, Core, Held, VIDEO_COLOR};
 
@@ -119,14 +120,16 @@ impl Core for GameBoyCore {
 		)?)
 	}
 
-	fn drain_audio(&mut self, out: &mut Vec<f32>) {
-		out.clear();
+	fn drain_audio(&mut self) -> Bytes {
 		let buf = self.gb.audio_buffer();
-		out.reserve(buf.len());
+		let mut out = Vec::with_capacity(buf.len() * std::mem::size_of::<f32>());
 		let (head, tail) = buf.as_slices();
-		out.extend(head.iter().map(|&s| (f32::from(s) * AUDIO_SCALE).clamp(-1.0, 1.0)));
-		out.extend(tail.iter().map(|&s| (f32::from(s) * AUDIO_SCALE).clamp(-1.0, 1.0)));
+		for &s in head.iter().chain(tail.iter()) {
+			let sample = (f32::from(s) * AUDIO_SCALE).clamp(-1.0, 1.0);
+			out.extend_from_slice(&sample.to_le_bytes());
+		}
 		self.gb.clear_audio_buffer();
+		Bytes::from(out)
 	}
 
 	fn clear_audio(&mut self) {
@@ -178,19 +181,29 @@ mod tests {
 		}
 		core.clear_audio();
 		core.tick().unwrap();
-		let mut samples = Vec::new();
-		core.drain_audio(&mut samples);
+		let bytes = core.drain_audio();
+		let samples: Vec<f32> = bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|&b| f32::from_le_bytes(b))
+			.collect();
 		let peak = samples.iter().map(|sample| sample.abs()).fold(0.0f32, f32::max);
 		// One of four channels swings by 15 of the web player's 100 full scale.
 		assert!((0.10..=0.20).contains(&peak), "peak {peak}");
 
 		// All four channels at full volume fit, and anything louder clamps to [-1.0, 1.0].
 		core.gb.apu().audio_buffer_mut().extend([60, -60, 101, -101]);
-		core.drain_audio(&mut samples);
+		let bytes = core.drain_audio();
+		let samples: Vec<f32> = bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|&b| f32::from_le_bytes(b))
+			.collect();
 		for (&actual, expected) in samples.iter().zip([0.6f32, -0.6, 1.0, -1.0]) {
 			assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
 		}
-		core.drain_audio(&mut samples);
-		assert!(samples.is_empty());
+		assert!(core.drain_audio().is_empty());
 	}
 }

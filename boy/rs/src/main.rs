@@ -176,7 +176,6 @@ async fn run_emulator(
 	);
 	let mut game_stats = stats::Stats::new();
 
-	let mut audio_buf = Vec::new();
 	while let Some(mut frames) = playback.resume().await {
 		game_stats.reset_tick();
 		let mut status = status::Status::new(&emu, game_stats.report(), location.clone());
@@ -256,9 +255,9 @@ async fn run_emulator(
 			// Always clear or drain the console's samples so muted frames never accumulate
 			// or allocate.
 			if audio.active() {
-				emu.drain_audio(&mut audio_buf);
-				if !audio_buf.is_empty()
-					&& let Err(e) = audio_encoder.push_samples(&audio_buf, elapsed)
+				let pcm = emu.drain_audio();
+				if !pcm.is_empty()
+					&& let Err(e) = audio_encoder.push_pcm(pcm, elapsed)
 				{
 					tracing::error!(error = %e, "audio encode failed; stopping encoder");
 				}

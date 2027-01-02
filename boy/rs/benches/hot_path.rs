@@ -148,12 +148,22 @@ fn setup_nes() -> NesCore {
 	core
 }
 
-#[bench(setup = setup_gb)]
+fn advance_gb(core: &mut GameBoyCore) {
+	core.tick().unwrap();
+	core.clear_audio();
+}
+
+fn advance_nes(core: &mut NesCore) {
+	core.tick().unwrap();
+	core.clear_audio();
+}
+
+#[bench(setup = setup_gb, before = advance_gb)]
 fn gb_frame_to_i420(core: &mut GameBoyCore) -> moq_video::Surface {
 	moq_video::Surface::I420(core.frame_i420().unwrap())
 }
 
-#[bench(setup = setup_nes)]
+#[bench(setup = setup_nes, before = advance_nes)]
 fn nes_frame_to_i420(core: &mut NesCore) -> moq_video::Surface {
 	moq_video::Surface::I420(core.frame_i420().unwrap())
 }
@@ -230,7 +240,6 @@ struct AudioState<C: Core> {
 	core: C,
 	encoder: AudioEncoder,
 	_broadcast: moq_net::broadcast::Producer,
-	buf: Vec<f32>,
 	frame: u64,
 }
 
@@ -249,7 +258,6 @@ fn setup_gb_audio() -> AudioState<GameBoyCore> {
 		core,
 		encoder,
 		_broadcast: broadcast,
-		buf: Vec::with_capacity(2048),
 		frame: 0,
 	}
 }
@@ -269,7 +277,6 @@ fn setup_nes_audio() -> AudioState<NesCore> {
 		core,
 		encoder,
 		_broadcast: broadcast,
-		buf: Vec::with_capacity(1024),
 		frame: 0,
 	}
 }
@@ -277,10 +284,10 @@ fn setup_nes_audio() -> AudioState<NesCore> {
 #[bench(setup = setup_gb_audio)]
 fn gb_audio_active(state: &mut AudioState<GameBoyCore>) {
 	state.core.tick().unwrap();
-	state.core.drain_audio(&mut state.buf);
+	let pcm = state.core.drain_audio();
 	let elapsed = state.core.frame_duration() * state.frame as u32;
 	state.frame += 1;
-	state.encoder.push_samples(&state.buf, elapsed).unwrap();
+	state.encoder.push_pcm(pcm, elapsed).unwrap();
 }
 
 #[bench(setup = setup_gb)]
@@ -292,10 +299,10 @@ fn gb_audio_muted(core: &mut GameBoyCore) {
 #[bench(setup = setup_nes_audio)]
 fn nes_audio_active(state: &mut AudioState<NesCore>) {
 	state.core.tick().unwrap();
-	state.core.drain_audio(&mut state.buf);
+	let pcm = state.core.drain_audio();
 	let elapsed = state.core.frame_duration() * state.frame as u32;
 	state.frame += 1;
-	state.encoder.push_samples(&state.buf, elapsed).unwrap();
+	state.encoder.push_pcm(pcm, elapsed).unwrap();
 }
 
 #[bench(setup = setup_nes)]
@@ -387,6 +394,36 @@ fn status_update_single_viewer_of_32(state: &mut StatusBench) {
 			&mut state.status,
 		)
 		.unwrap();
+}
+
+#[bench(setup = setup_status_32_viewers)]
+fn status_publish_dirty_32_viewers(state: &mut StatusBench) {
+	state.tick = state.tick.wrapping_add(1);
+	let mut queue = Queue::new();
+	queue.resume();
+	queue.record(
+		"viewer-00".into(),
+		Command::Buttons(Buttons {
+			controller: 0,
+			mask: (1 << (state.tick % 8)) as u8,
+			timestamps: boy_core::stages(vec![("rendered".into(), 100.0 + state.tick as f64)]),
+			echo: Some(boy_core::Echo {
+				seq: state.tick as u32,
+				sent_ms: 1000 + state.tick,
+			}),
+		}),
+	);
+	state
+		.emu
+		.apply(
+			queue.take(),
+			kio::clock::now(),
+			Duration::from_millis(200 + state.tick),
+			Duration::from_millis(2),
+			&mut state.status,
+		)
+		.unwrap();
+	state.publisher.publish(&state.status);
 }
 
 struct CrowdBench {
