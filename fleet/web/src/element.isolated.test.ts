@@ -416,7 +416,7 @@ test("a gamepad connected before the stage mounted, or while the tab was hidden,
 	const frames = stubFrames();
 	const first = restingPad();
 	const pads = stubPads(first);
-	const { command } = await pilot();
+	const { command, find } = await pilot();
 	expect(frames.run()).toBe(1);
 	first.axes[1] = -1;
 	frames.run();
@@ -429,6 +429,8 @@ test("a gamepad connected before the stage mounted, or while the tab was hidden,
 	pads.plug(second, false);
 	expect(frames.pending).toBe(0);
 	hideTab(false);
+	await settle();
+	find(".agent").click();
 	await settle();
 	expect(frames.run()).toBe(1);
 	second.axes[1] = -0.5;
@@ -462,8 +464,9 @@ for (const [why, leave] of [
 		frames.run();
 		expect(await command()).toMatchObject({ throttle: 1 });
 		leave(pads, pad, find("canvas"));
-		// No frame has run since.
-		expect(await command()).toMatchObject({ throttle: 0 });
+		// No frame has run since. Hiding the tab parks the whole embed and drops the claim.
+		if (why === "hiding the tab") expect(await command()).toBeUndefined();
+		else expect(await command()).toMatchObject({ throttle: 0 });
 		expect(frames.pending).toBe(0);
 	});
 }
@@ -967,6 +970,8 @@ test("the map coalesces frames and parks when unchanged, hidden, offscreen or pa
 	await move(5);
 	expect(pending.size).toBe(0);
 	hideTab(false);
+	await settle();
+	scroll(find(".yard"), true);
 	await move(6);
 	expect(pending.size).toBe(1);
 	scroll(find(".yard"), false);
@@ -1040,10 +1045,10 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	const lidar = route("car-1", "sensors").createTrack("lidar")?.demand().wanted;
 	const track = route("robot-04", "sensors").createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
 	const robot = track?.demand().wanted;
-	// Drive the real MoQ decoder. Shader compilation and rendering run in the GPU smoke.
-	Object.assign(find(".cloud"), {
-		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
-	});
+	const getContext = spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+		() => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }) as never,
+	);
+	onTestFinished(() => getContext.mockRestore());
 	const live = claims(origin, "robot-04");
 	const car = agent("car-1", {}, "sd_fallback");
 	await publish(car);
@@ -1063,10 +1068,11 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	find('[data-agent="robot-04"]').click();
 	await settle();
 	expect(wanted()).toEqual([false, false, false, true]);
+	expect(find(".cloud").dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
 	hideTab(true);
 	await settle();
 	expect(wanted()).toEqual([false, false, false, false]);
-	expect(find(".cloud").dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
+	expect(el.shadowRoot?.querySelector(".cloud")).toBeNull();
 	hideTab(false);
 	await settle();
 	expect(wanted()).toEqual([false, false, false, true]);
@@ -1241,9 +1247,19 @@ test("RGB, projected scans and radar subscribe independently and park on hide, s
 	await toggle("projection");
 	expect(wanted()).toEqual([true, false, true]);
 	await toggle("projection");
+	// A transient hover preview at tab hide must not overwrite the focused car's layers.
+	find('[data-agent="robot-04"]').dispatchEvent(
+		new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }),
+	);
+	await settle();
 	hideTab(true);
 	await settle();
-	expect(wanted().slice(1)).toEqual([false, false]);
+	expect(wanted()).toEqual([false, false, false]);
+	// A quick show/hide before status arrives must not wipe the saved selection.
+	hideTab(false);
+	hideTab(true);
+	await settle();
+	expect(wanted()).toEqual([false, false, false]);
 	hideTab(false);
 	await settle();
 	expect(wanted()).toEqual([true, true, true]);
@@ -1261,6 +1277,45 @@ test("RGB, projected scans and radar subscribe independently and park on hide, s
 	el.remove();
 	await settle();
 	expect(robotRadar?.demand().wanted.peek()).toBe(false);
+});
+
+test("a full fleet stays parked when the tab starts hidden and resumes when shown", async () => {
+	onTestFinished(() => hideTab(false));
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const route = origin.route(Moq.Path.from("fleet/status"));
+	const status = route.broadcast.createTrack("status", { timescale: Moq.Time.Timescale.MICRO });
+	if (!status) throw new Error("duplicate status track");
+	const producer = new Json.Snapshot.Producer<FleetStatus>({ track: status, deltas: false });
+	producer.update(
+		{
+			version: 1,
+			seq: 1,
+			timestamp_us: 1,
+			parked: false,
+			capacity: { hd_active: 0, hd_max: null, sd_active: 0, sd_max: null, degraded: false },
+			agents: [agent("car-1")],
+		},
+		Moq.Time.Timestamp.fromMicros(1),
+	);
+	const camera = origin.route(Moq.Path.from("fleet/car-1/front.hang")).broadcast;
+	const rgb = camera.createTrack("catalog.json")?.demand().wanted;
+
+	hideTab(true);
+	const el = new MoqFleet();
+	el.connection = connection;
+	document.body.append(el);
+	onTestFinished(() => el.remove());
+	await settle();
+	expect(el.shadowRoot?.querySelector(".board")).toBeNull();
+	expect(status.demand().wanted.peek()).toBe(false);
+	expect(rgb?.peek()).toBe(false);
+
+	hideTab(false);
+	await settle();
+	expect(el.shadowRoot?.querySelector(".board")).not.toBeNull();
+	expect(status.demand().wanted.peek()).toBe(true);
+	expect(rgb?.peek()).toBe(true);
 });
 
 test("yard 44 px nearest-marker touch assist works on Safari-style plain MouseEvent clicks", async () => {

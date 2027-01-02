@@ -2,7 +2,7 @@ import { Attr, EMBED_ATTRIBUTES, EmbedElement } from "@moq/demo-ui/embed";
 import * as Moq from "@moq/net";
 import type { Stage } from "./embed.ts";
 import css from "./style.css?inline";
-import { mount } from "./view.ts";
+import { mount, type StageSelection } from "./view.ts";
 
 const attributes = { broadcast: Attr.path("stage/bay") };
 
@@ -11,6 +11,7 @@ export default class MoqStage extends EmbedElement<typeof attributes> {
 	static observedAttributes = [...EMBED_ATTRIBUTES, ...Object.keys(attributes)];
 
 	#stage?: Stage;
+	#selection?: StageSelection;
 	get stage() {
 		return this.#stage;
 	}
@@ -22,11 +23,11 @@ export default class MoqStage extends EmbedElement<typeof attributes> {
 			layout: "compact-default",
 			connect: (enabled) => new Moq.Connection({ enabled }),
 			play: (embed) => {
-				const view = mount(embed, this.values.broadcast);
+				const view = mount(embed, this.values.broadcast, this.#selection);
 				this.#stage = view.stage;
 				return () => {
 					this.#stage = undefined;
-					view.close();
+					this.#selection = view.close();
 				};
 			},
 		});

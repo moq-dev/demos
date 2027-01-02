@@ -18,9 +18,11 @@ function live(section: { renditions: Record<string, { enabled?: boolean }> } | u
 	return section !== undefined && Object.values(section.renditions).some((rendition) => rendition.enabled !== false);
 }
 
+type MintEntry = { promise: Promise<Minted>; expires?: Clock.Wall };
+
 // The tokens per room, kept past the button's unmount (leaving the room) so reopening shows the identity OBS was
-// already given; a mint in flight is shared rather than repeated.
-const minting = new Map<string, Promise<Minted>>();
+// already given; a mint in flight is shared rather than repeated, and expired entries are evicted.
+const minting = new Map<string, MintEntry>();
 
 async function mint(room: string): Promise<Minted> {
 	// Counted from before the request, so the tokens are retired no later than the Worker's signed expiry.
@@ -36,21 +38,41 @@ function expired(expires: Clock.Wall): boolean {
 	return expires.le(Clock.wall());
 }
 
+function evictExpired() {
+	for (const [room, entry] of minting) {
+		if (entry.expires && expired(entry.expires)) minting.delete(room);
+	}
+}
+
 // The room's tokens while they last, minting new ones once they expire or a mint failed.
 async function tokens(room: string): Promise<Minted> {
+	evictExpired();
 	const cached = minting.get(room);
 	if (cached !== undefined) {
-		const minted = await cached.catch(() => undefined);
+		const minted = await cached.promise.catch(() => undefined);
 		if (minted && !expired(minted.expires)) return minted;
-		if (minting.get(room) !== cached) return tokens(room);
+		if (minting.get(room) === cached) minting.delete(room);
+		if (minting.has(room)) return tokens(room);
 	}
 
-	const next = mint(room);
-	minting.set(room, next);
-	next.catch(() => {
-		if (minting.get(room) === next) minting.delete(room);
-	});
-	return next;
+	const promise = mint(room);
+	const entry: MintEntry = { promise };
+	minting.set(room, entry);
+	promise.then(
+		(minted) => {
+			entry.expires = minted.expires;
+			// Evict proactively when the token expires so abandoned rooms do not linger in memory.
+			void Clock.sleep(minted.expires.since(Clock.wall()), { ref: false })
+				.then(() => {
+					if (minting.get(room) === entry && expired(minted.expires)) minting.delete(room);
+				})
+				.catch(() => {});
+		},
+		() => {
+			if (minting.get(room) === entry) minting.delete(room);
+		},
+	);
+	return promise;
 }
 
 /** A button opening the settings and commands to stream into or out of the room from OBS or the CLI. */
@@ -303,20 +325,27 @@ function Details(props: {
 
 function Copy(props: { label: string; value: string }): JSX.Element {
 	const [copied, setCopied] = createSignal<"copied" | "failed" | undefined>(undefined);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	onCleanup(() => clearTimeout(timer));
+	let pending: Effect | undefined;
+	let disposed = false;
+	onCleanup(() => {
+		disposed = true;
+		pending?.close();
+	});
 
 	const copy = async () => {
 		try {
 			await navigator.clipboard.writeText(props.value);
+			if (disposed) return;
 			setCopied("copied");
 		} catch (err) {
+			if (disposed) return;
 			// Denied permission or an insecure context; say so instead of claiming success.
 			console.error("Failed to copy", err);
 			setCopied("failed");
 		}
-		clearTimeout(timer);
-		timer = setTimeout(() => setCopied(undefined), 2000);
+		pending?.close();
+		pending = new Effect();
+		pending.timer(() => setCopied(undefined), Clock.Duration.secs(2));
 	};
 
 	return (
