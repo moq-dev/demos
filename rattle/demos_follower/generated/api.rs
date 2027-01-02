@@ -31,12 +31,20 @@ pub fn admit(s: &mut Scheduler) -> Option<Admission> {
     unsafe { { let it: T24_Option = mir::f2_admit(core::ptr::from_mut(a0).cast::<u8>()); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Admission__from_mir(rt::field::<_, T25_Admission>(&it, 1, const { rt::pick_layout(4, 8, 8) }))) } } }
 }
 
+/// `demos_follower::evict_if_full`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn evict_if_full(s: &mut Scheduler) -> Option<Eviction> {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { { let it: T24_Option = mir::f3_evict_if_full(core::ptr::from_mut(a0).cast::<u8>()); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Eviction__from_mir(rt::field::<_, T25_Admission>(&it, 1, const { rt::pick_layout(4, 8, 8) }))) } } }
+}
+
 /// `demos_follower::drain`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
 pub fn drain(s: &mut Scheduler) -> Option<Departing> {
     let (a0,) = (s,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { { let it: T26_Option = mir::f3_drain(core::ptr::from_mut(a0).cast::<u8>()); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Departing__from_mir(rt::field::<_, T27_Departing>(&it, 1, 0))) } } }
+    unsafe { { let it: T28_Option = mir::f4_drain(core::ptr::from_mut(a0).cast::<u8>()); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Departing__from_mir(rt::field::<_, T29_Departing>(&it, 1, 0))) } } }
 }
 
 /// `demos_follower::overflowed`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -44,7 +52,7 @@ pub fn drain(s: &mut Scheduler) -> Option<Departing> {
 pub fn overflowed(s: &Scheduler) -> bool {
     let (a0,) = (s,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f4_overflowed(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+    unsafe { mir::f5_overflowed(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
 }
 
 /// `demos_follower::needs_rescan`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -52,7 +60,7 @@ pub fn overflowed(s: &Scheduler) -> bool {
 pub fn needs_rescan(s: &Scheduler) -> bool {
     let (a0,) = (s,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f5_needs_rescan(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+    unsafe { mir::f6_needs_rescan(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
 }
 
 /// `demos_follower::clear_overflow`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -60,7 +68,23 @@ pub fn needs_rescan(s: &Scheduler) -> bool {
 pub fn clear_overflow(s: &mut Scheduler) -> () {
     let (a0,) = (s,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f6_clear_overflow(core::ptr::from_mut(a0).cast::<u8>()) }
+    unsafe { mir::f7_clear_overflow(core::ptr::from_mut(a0).cast::<u8>()) }
+}
+
+/// `demos_follower::mark_overflow`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn mark_overflow(s: &mut Scheduler) -> () {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f8_mark_overflow(core::ptr::from_mut(a0).cast::<u8>()) }
+}
+
+/// `demos_follower::reject_if_full`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn reject_if_full(s: &mut Scheduler) -> bool {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f9_reject_if_full(core::ptr::from_mut(a0).cast::<u8>()) }
 }
 
 /// `demos_follower::tracked`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -68,7 +92,7 @@ pub fn clear_overflow(s: &mut Scheduler) -> () {
 pub fn tracked(s: &Scheduler) -> usize {
     let (a0,) = (s,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f7_tracked(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+    unsafe { mir::f10_tracked(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
 }
 
 /// `demos_follower::waiting`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -76,7 +100,15 @@ pub fn tracked(s: &Scheduler) -> usize {
 pub fn waiting(s: &Scheduler) -> usize {
     let (a0,) = (s,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f8_waiting(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+    unsafe { mir::f11_waiting(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+}
+
+/// `demos_follower::finished`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn finished(s: &Scheduler) -> usize {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f12_finished(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
 }
 
 /// `demos_follower::Scheduler`. Only translated code makes one, so it has the invariant that Rattle proved.
@@ -87,7 +119,7 @@ impl Drop for Scheduler {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f9_drop(self.0.get().cast()) }
+        unsafe { mir::f13_drop(self.0.get().cast()) }
     }
 }
 
@@ -201,6 +233,40 @@ unsafe fn Admission__from_mir(it: mir::T25_Admission) -> Admission {
     }
 }
 
+/// `demos_follower::Eviction`. It has no invariant, so any value will do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct Eviction {
+    pub path: usize,
+    pub ticket: u64,
+}
+
+// MIR and Rust use each other's addresses of one.
+const _: () = {
+    rt::check_layout::<Eviction>(const { rt::pick_layout(12, 16, 16) }, const { rt::pick_layout(4, 8, 8) });
+    assert!(core::mem::offset_of!(Eviction, path) == 0);
+    assert!(core::mem::offset_of!(Eviction, ticket) == const { rt::pick_layout(4, 8, 8) });
+};
+
+/// # Safety
+/// Only MIR may have the result, which owns what this did.
+#[inline]
+unsafe fn Eviction__into_mir(it: Eviction) -> mir::T25_Admission {
+    match it {
+        Eviction { path: f0, ticket: f1 } => T25_Admission { f0: f0, f1: f1 },
+    }
+}
+
+/// # Safety
+/// The value has to be MIR's, which may not use it again.
+#[inline]
+unsafe fn Eviction__from_mir(it: mir::T25_Admission) -> Eviction {
+    match 0 {
+        0 => Eviction { path: it.f0, ticket: it.f1 },
+        _ => rt::unreachable(),
+    }
+}
+
 /// `demos_follower::Departing`. It has no invariant, so any value will do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Departing {
@@ -211,16 +277,16 @@ pub struct Departing {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Departing__into_mir(it: Departing) -> mir::T27_Departing {
+unsafe fn Departing__into_mir(it: Departing) -> mir::T29_Departing {
     match it {
-        Departing { path: f0, action: f1 } => T27_Departing { f0: f0, f1: Action__into_mir(f1) },
+        Departing { path: f0, action: f1 } => T29_Departing { f0: f0, f1: Action__into_mir(f1) },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Departing__from_mir(it: mir::T27_Departing) -> Departing {
+unsafe fn Departing__from_mir(it: mir::T29_Departing) -> Departing {
     match 0 {
         0 => Departing { path: it.f0, action: Action__from_mir(it.f1) },
         _ => rt::unreachable(),

@@ -4,8 +4,10 @@ use demos_follower::{
 	Action::{AbortWatch, CancelSlot, Idle, StartRead, StartWatch},
 	Admission,
 	Event::{Absent, Present, Rebind, TaskEnded, WatchChanged},
+	Eviction,
 	Reason::{Disconnected, Replaced},
-	admit, clear_overflow, drain, needs_rescan, new, overflowed, step, tracked, waiting,
+	admit, clear_overflow, drain, evict_if_full, finished, mark_overflow, needs_rescan, new, overflowed,
+	reject_if_full, step, tracked, waiting,
 };
 
 #[test]
@@ -37,6 +39,7 @@ fn arrivals_keep_their_tickets_until_they_leave() {
 	}
 	assert_eq!(tracked(&s), N);
 	assert_eq!(waiting(&s), N);
+	assert_eq!(finished(&s), 0);
 	assert!(!overflowed(&s));
 	for path in 0..N {
 		if path % 3 == 0 {
@@ -62,6 +65,7 @@ fn arrivals_keep_their_tickets_until_they_leave() {
 	}
 	assert_eq!(tracked(&s), 0);
 	assert_eq!(waiting(&s), 0);
+	assert_eq!(finished(&s), 0);
 	assert_eq!(admit(&mut s), None);
 	assert_eq!(drain(&mut s), None);
 }
@@ -74,9 +78,11 @@ fn watches_and_tasks_end_exactly_once() {
 		assert_eq!(admit(&mut s).unwrap().path, path);
 		assert_eq!(step(&mut s, path, TaskEnded).action, StartWatch);
 	}
+	assert_eq!(finished(&s), 4);
 	assert_eq!(step(&mut s, 0, Present).action, AbortWatch);
 	assert_eq!(step(&mut s, 1, WatchChanged(true)).action, Idle);
 	assert!(step(&mut s, 2, WatchChanged(false)).forget);
+	assert_eq!(finished(&s), 1);
 	assert_eq!(admit(&mut s).unwrap().path, 0);
 	assert_eq!(admit(&mut s).unwrap().path, 1);
 	assert_eq!(step(&mut s, 1, Present).action, CancelSlot(Replaced));
@@ -93,12 +99,14 @@ fn excess_paths_are_rejected_and_latch_overflow() {
 	const MAX_PATHS: usize = 8;
 	let mut s = new(Some(2), MAX_PATHS);
 	for path in 0..MAX_PATHS {
+		assert!(!reject_if_full(&mut s));
 		let fx = step(&mut s, path, Present);
 		assert_eq!(fx.action, Idle);
 		assert!(!fx.forget);
 	}
 	assert_eq!(tracked(&s), MAX_PATHS);
 	assert_eq!(waiting(&s), MAX_PATHS);
+	assert_eq!(finished(&s), 0);
 	assert!(!overflowed(&s));
 	assert!(!needs_rescan(&s));
 
@@ -110,8 +118,12 @@ fn excess_paths_are_rejected_and_latch_overflow() {
 	assert_eq!(tracked(&s), MAX_PATHS);
 	assert_eq!(waiting(&s), MAX_PATHS - 1);
 
-	// A flood of excess announcements is rejected without growing paths or order,
-	// and without burning tickets.
+	// Constant-time rejection when full with zero finished watches.
+	assert!(reject_if_full(&mut s));
+	assert!(overflowed(&s));
+	assert_eq!(evict_if_full(&mut s), None);
+
+	// Direct step flood also rejects without growing paths/order or burning tickets.
 	for flood in MAX_PATHS..MAX_PATHS + 10_000 {
 		let fx = step(&mut s, flood, Present);
 		assert_eq!(fx.action, Idle);
@@ -120,7 +132,7 @@ fn excess_paths_are_rejected_and_latch_overflow() {
 		assert_eq!(waiting(&s), MAX_PATHS - 1);
 	}
 	assert!(overflowed(&s));
-	assert!(!needs_rescan(&s), "still full so no slot is open for rescan");
+	assert!(!needs_rescan(&s), "still full with no finished watches");
 
 	// Once a tracked path leaves, needs_rescan becomes true until cleared.
 	assert!(step(&mut s, 1, Absent).forget);
@@ -131,7 +143,7 @@ fn excess_paths_are_rejected_and_latch_overflow() {
 	assert!(!overflowed(&s));
 	assert!(!needs_rescan(&s));
 
-	// Ticket counter was not burned by the 10k rejected announcements: next ticket is MAX_PATHS.
+	// Ticket counter was not burned by rejected announcements: next ticket is MAX_PATHS.
 	let reopened = step(&mut s, 999, Rebind);
 	assert_eq!(reopened.action, Idle);
 	assert!(!reopened.forget);
@@ -150,15 +162,48 @@ fn excess_paths_are_rejected_and_latch_overflow() {
 }
 
 #[test]
+fn evict_if_full_reclaims_oldest_finished_watch_fifo() {
+	let mut s = new(Some(2), 3);
+	for path in [10, 20, 30] {
+		step(&mut s, path, Present);
+	}
+	// Finish 20 before 10, then finish 30: finish order is 20 -> 10 -> 30.
+	assert_eq!(admit(&mut s).unwrap().path, 10);
+	assert_eq!(admit(&mut s).unwrap().path, 20);
+	assert_eq!(step(&mut s, 20, TaskEnded).action, StartWatch);
+	assert_eq!(admit(&mut s).unwrap().path, 30);
+	assert_eq!(step(&mut s, 10, TaskEnded).action, StartWatch);
+	assert_eq!(step(&mut s, 30, TaskEnded).action, StartWatch);
+	assert_eq!(finished(&s), 3);
+
+	// Full with finished watches: reject_if_full is false, evict_if_full reclaims oldest (20).
+	assert!(!reject_if_full(&mut s));
+	assert_eq!(evict_if_full(&mut s), Some(Eviction { path: 20, ticket: 0 }));
+	assert_eq!(tracked(&s), 2);
+	assert_eq!(finished(&s), 2);
+	// Not full now: evict_if_full does nothing until full again.
+	assert_eq!(evict_if_full(&mut s), None);
+
+	// Fill again and verify needs_rescan fires when overflowed with an idle active slot and finished watches.
+	step(&mut s, 40, Present);
+	mark_overflow(&mut s);
+	assert!(needs_rescan(&s), "idle slot + finished watches should trigger rescan");
+	assert_eq!(evict_if_full(&mut s), Some(Eviction { path: 10, ticket: 1 }));
+}
+
+#[test]
 fn zero_max_paths_rejects_everything_without_rescan_loop() {
 	let mut s = new(Some(4), 0);
+	assert!(reject_if_full(&mut s));
 	let fx = step(&mut s, 0, Present);
 	assert_eq!(fx.action, Idle);
 	assert!(fx.forget);
 	assert_eq!(tracked(&s), 0);
 	assert_eq!(waiting(&s), 0);
+	assert_eq!(finished(&s), 0);
 	assert!(overflowed(&s));
 	assert!(!needs_rescan(&s));
+	assert_eq!(evict_if_full(&mut s), None);
 }
 
 #[test]
@@ -210,7 +255,7 @@ fn random_sequences_match_bounded_reference_model() {
 	enum Place {
 		Slot(Slot),
 		Waiting(u64),
-		Finished,
+		Finished(u64),
 	}
 
 	let mut seed: u64 = 0x5eed_cafe_1234_5678;
@@ -234,12 +279,14 @@ fn random_sequences_match_bounded_reference_model() {
 		let max = max_viewers.unwrap_or(usize::MAX);
 		let mut paths: HashMap<usize, Place> = HashMap::new();
 		let mut order: BTreeMap<u64, usize> = BTreeMap::new();
+		let mut watches: BTreeMap<u64, usize> = BTreeMap::new();
 		let mut active = 0usize;
 		let mut ticket = 0u64;
+		let mut watch_ticket = 0u64;
 		let mut overflowed_model = false;
 
 		for _ in 0..8_000 {
-			let kind = next_u64() % 10;
+			let kind = next_u64() % 13;
 			match kind {
 				0..=6 => {
 					let path = (next_u64() as usize) % (max_paths + 4).max(4);
@@ -264,7 +311,7 @@ fn random_sequences_match_bounded_reference_model() {
 							(Some(Place::Slot(nxt)), act, false)
 						}
 						(Present, Some(Place::Waiting(t))) => (Some(Place::Waiting(t)), Idle, false),
-						(Present, Some(Place::Finished)) => {
+						(Present, Some(Place::Finished(_))) => {
 							let t = ticket;
 							ticket += 1;
 							(Some(Place::Waiting(t)), AbortWatch, false)
@@ -293,9 +340,15 @@ fn random_sequences_match_bounded_reference_model() {
 							};
 							(None, act, false)
 						}
-						(Absent | demos_follower::Event::Shutdown, Some(Place::Finished)) => (None, AbortWatch, false),
+						(Absent | demos_follower::Event::Shutdown, Some(Place::Finished(_))) => {
+							(None, AbortWatch, false)
+						}
 						(Absent | demos_follower::Event::Shutdown, _) => (None, Idle, false),
-						(TaskEnded, Some(Place::Slot(Slot::Watch))) => (Some(Place::Finished), StartWatch, false),
+						(TaskEnded, Some(Place::Slot(Slot::Watch))) => {
+							let w = watch_ticket;
+							watch_ticket += 1;
+							(Some(Place::Finished(w)), StartWatch, false)
+						}
 						(TaskEnded, Some(Place::Slot(Slot::Free))) => (None, Idle, false),
 						(TaskEnded, Some(Place::Slot(Slot::Wait))) => {
 							let t = ticket;
@@ -305,12 +358,12 @@ fn random_sequences_match_bounded_reference_model() {
 						(TaskEnded, Some(Place::Slot(Slot::Read))) => {
 							(Some(Place::Slot(Slot::Watch)), StartRead, false)
 						}
-						(WatchChanged(true), Some(Place::Finished)) => {
+						(WatchChanged(true), Some(Place::Finished(_))) => {
 							let t = ticket;
 							ticket += 1;
 							(Some(Place::Waiting(t)), Idle, false)
 						}
-						(WatchChanged(false), Some(Place::Finished)) => (None, Idle, false),
+						(WatchChanged(false), Some(Place::Finished(_))) => (None, Idle, false),
 						(_, other) => (other, Idle, false),
 					};
 					if let Some(Place::Waiting(t)) = old
@@ -322,6 +375,16 @@ fn random_sequences_match_bounded_reference_model() {
 						&& !matches!(old, Some(Place::Waiting(_)))
 					{
 						assert!(order.insert(t, path).is_none());
+					}
+					if let Some(Place::Finished(w)) = old
+						&& !matches!(new_place, Some(Place::Finished(_)))
+					{
+						assert_eq!(watches.remove(&w), Some(path));
+					}
+					if let Some(Place::Finished(w)) = new_place
+						&& !matches!(old, Some(Place::Finished(_)))
+					{
+						assert!(watches.insert(w, path).is_none());
 					}
 					if matches!(old, Some(Place::Slot(_))) {
 						active -= 1;
@@ -357,19 +420,47 @@ fn random_sequences_match_bounded_reference_model() {
 					};
 					assert_eq!(got, exp);
 				}
-				_ => {
+				9 => {
+					let got = evict_if_full(&mut s);
+					let exp = if paths.len() < max_paths {
+						None
+					} else if let Some((&w, &p)) = watches.first_key_value() {
+						watches.remove(&w);
+						assert!(matches!(paths.remove(&p), Some(Place::Finished(wt)) if wt == w));
+						Some(Eviction { path: p, ticket: w })
+					} else {
+						None
+					};
+					assert_eq!(got, exp);
+				}
+				10 => {
+					let got = reject_if_full(&mut s);
+					let exp = paths.len() == max_paths && watches.is_empty();
+					overflowed_model |= exp;
+					assert_eq!(got, exp);
+				}
+				11 => {
 					clear_overflow(&mut s);
 					overflowed_model = false;
+				}
+				_ => {
+					mark_overflow(&mut s);
+					overflowed_model = true;
 				}
 			}
 
 			assert_eq!(tracked(&s), paths.len());
 			assert_eq!(waiting(&s), order.len());
+			assert_eq!(finished(&s), watches.len());
 			assert!(tracked(&s) <= max_paths);
 			assert!(waiting(&s) <= max_paths);
+			assert!(finished(&s) <= max_paths);
 			assert!(active <= max);
 			assert_eq!(overflowed(&s), overflowed_model);
-			assert_eq!(needs_rescan(&s), overflowed_model && paths.len() < max_paths);
+			assert_eq!(
+				needs_rescan(&s),
+				overflowed_model && (paths.len() < max_paths || (!watches.is_empty() && active < max))
+			);
 		}
 
 		// Drain clears every remaining tracked path cleanly.
@@ -378,7 +469,7 @@ fn random_sequences_match_bounded_reference_model() {
 			let old = paths.remove(&end.path).unwrap();
 			let exp_action = match old {
 				Place::Slot(Slot::Watch) => CancelSlot(Disconnected),
-				Place::Finished => AbortWatch,
+				Place::Finished(_) => AbortWatch,
 				_ => Idle,
 			};
 			assert_eq!(end.action, exp_action);
@@ -387,6 +478,7 @@ fn random_sequences_match_bounded_reference_model() {
 		assert!(paths.is_empty());
 		assert_eq!(tracked(&s), 0);
 		assert_eq!(waiting(&s), 0);
+		assert_eq!(finished(&s), 0);
 		assert!(drained <= max_paths);
 	}
 }

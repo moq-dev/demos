@@ -1,956 +1,968 @@
-1365 demos_follower::new
-- - - - - - 0 1 2 3 4 5 -
-1380 demos_follower::step
-- - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 0 18 -
-1423 demos_follower::admit
-- - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 3 6 7 8 9 9 10 11 9 9 12 13 9 9 14 9 9 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 -
-1491 demos_follower::drain
+1368 demos_follower::new
+- - - - - - - 0 1 2 3 4 5 6 -
+1385 demos_follower::step
+- - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 0 19 -
+1430 demos_follower::admit
+- - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 3 6 7 8 9 9 10 11 9 9 12 13 9 9 14 9 9 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
+1500 demos_follower::evict_if_full
+- - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 4 7 8 9 10 10 11 12 10 10 13 14 10 10 15 10 10 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 -
+1568 demos_follower::drain
 - - - - - - - - - - - - - - - 0 1 2 3 3 4 5 3 3 6 7 3 3 8 3 3 9 10 11 12 13 14 15 16 17 -
-1534 demos_follower::overflowed
+1611 demos_follower::overflowed
 - - 0 1 -
-1541 demos_follower::needs_rescan
-- - - - - - - 0 1 2 3 3 4 3 5 6 7 8 9 9 10 9 11 12 1 13 0 14 -
-1572 demos_follower::clear_overflow
+1618 demos_follower::needs_rescan
+- - - - - - - - - - - - - 0 1 2 3 3 4 3 5 6 7 8 9 10 11 11 12 11 13 6 14 15 16 17 17 18 17 19 20 21 22 22 23 22 5 24 25 1 26 0 27 -
+1674 demos_follower::clear_overflow
 - 0 1 -
-1578 demos_follower::tracked
+1680 demos_follower::mark_overflow
+- 0 1 -
+1686 demos_follower::reject_if_full
+- - - - - - - - - 0 1 2 3 4 5 6 6 7 6 8 9 10 11 11 12 11 13 14 1 0 15 16 -
+1721 demos_follower::tracked
 - - - 0 1 2 -
-1587 demos_follower::waiting
+1730 demos_follower::waiting
 - - - 0 1 2 -
-1596 demos_follower::Scheduler::impl-Drop::drop
-- - - - 0 1 2 3 4 -
-1608 core::option::impl-Option-T-2::unwrap_or
+1739 demos_follower::finished
+- - - 0 1 2 -
+1748 demos_follower::Scheduler::impl-Drop::drop
+- - - - 0 1 2 3 4 5 6 -
+1762 core::option::impl-Option-T-2::unwrap_or
 - - - - - - - - - - 0 0 0 1 2 3 4 5 5 6 7 8 9 5 5 10 5 5 11 5 5 12 13 14 12 15 16 0 - -
-1651 std::collections::btree_map::impl-BTreeMap-K-V::new
+1805 std::collections::btree_map::impl-BTreeMap-K-V::new
 - - - - - 0 1 2 3 -
-1663 demos_follower::get
+1817 demos_follower::get
 - - - - - 0 0 0 1 2 3 4 5 0 - -
-1682 std::collections::btree_map::impl-BTreeMap-K-V::len
+1836 std::collections::btree_map::impl-BTreeMap-K-V::len
 - - - - 0 1 2 -
-1692 demos_follower::decide
-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 5 6 7 7 8 9 9 10 11 12 12 13 12 12 14 12 12 15 16 17 18 15 19 20 20 21 20 20 22 20 20 23 20 20 24 25 26 9 9 9 9 27 28 29 30 9 9 31 9 9 7 7 32 33 34 35 36 32 37 38 39 40 7 7 41 7 7 5 5 42 43 44 45 45 46 47 47 48 49 49 50 51 52 53 54 49 49 55 49 49 47 47 56 47 47 45 45 57 58 59 60 61 57 62 63 64 65 45 45 66 45 45 43 67 42 5 5 68 69 70 71 72 72 73 74 74 75 76 77 78 78 79 78 78 80 78 78 81 82 83 84 81 85 86 86 87 86 86 88 86 86 89 90 91 92 93 89 94 75 74 74 95 96 97 98 95 74 74 74 74 72 72 72 72 99 100 99 70 5 5 101 102 103 103 104 105 105 106 107 107 108 109 110 111 112 113 114 108 107 107 115 116 117 118 115 107 107 119 120 121 122 123 119 107 107 124 125 126 127 128 129 130 131 124 107 107 107 107 105 105 105 105 103 103 103 103 132 133 132 101 5 5 134 135 136 137 138 138 138 138 139 138 138 140 141 141 141 141 142 141 141 143 144 136 145 146 147 145 135 148 149 150 151 152 153 149 154 155 148 5 5 156 5 5 157 158 0 - -
-2049 demos_follower::commit
-- - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 23 24 23 25 21 26 27 27 28 27 20 29 30 19 31 18 32 33 -
-2114 core::option::impl-Option-T::is_none
+1846 demos_follower::decide
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 5 6 7 7 8 9 9 10 11 12 12 13 12 12 14 12 12 15 16 17 18 15 19 20 20 21 20 20 22 20 20 23 20 20 24 25 26 9 9 9 9 27 28 29 30 9 9 31 9 9 7 7 32 33 34 35 36 32 37 38 39 40 7 7 41 7 7 5 5 42 43 44 45 45 46 47 47 48 49 49 50 51 52 53 54 49 49 55 49 49 47 47 56 47 47 45 45 57 58 59 60 61 57 62 63 64 65 45 45 66 45 45 43 67 42 5 5 68 69 70 71 72 72 73 74 74 75 76 77 78 78 79 78 78 80 78 78 81 82 83 84 81 85 86 86 87 86 86 88 86 86 89 90 91 92 93 89 94 75 74 74 95 96 97 98 95 74 74 74 74 72 72 72 72 99 100 99 70 5 5 101 102 103 103 104 105 105 106 107 107 108 109 110 108 107 107 111 112 113 114 111 107 107 115 116 117 118 119 115 107 107 120 121 122 123 124 125 126 127 120 107 107 107 107 105 105 105 105 103 103 103 103 128 129 128 101 5 5 130 131 132 133 134 134 134 134 135 134 134 136 137 137 137 137 138 137 137 139 140 132 141 142 143 141 131 144 145 146 147 148 149 145 150 151 144 5 5 152 5 5 153 154 0 - -
+2197 demos_follower::commit
+- - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 30 31 30 32 28 33 34 34 35 34 27 36 37 26 38 25 39 40 -
+2275 core::option::impl-Option-T::is_none
 - - - - 0 1 1 2 1 1 3 1 1 4 1 1 5 -
-2134 demos_follower::front
+2295 demos_follower::front
 - - - - - - - - - - - - 0 1 2 2 3 4 2 2 5 6 2 2 7 2 2 8 9 10 11 12 13 14 -
-2171 std::collections::btree_map::impl-BTreeMap-K-V::first_key_value
+2332 std::collections::btree_map::impl-BTreeMap-K-V::first_key_value
 - - - - 0 1 2 -
-2181 std::collections::btree_map::impl-Drop-for-BTreeMap-K-V::drop
+2342 std::collections::btree_map::impl-Drop-for-BTreeMap-K-V::drop
 - - - - 0 1 2 -
-2191 std::collections::btree_map::impl-Drop-for-BTreeMap-K-V::drop
+2352 std::collections::btree_map::impl-Drop-for-BTreeMap-K-V::drop
 - - - - 0 1 2 -
-2201 core::mem::drop
+2362 core::mem::drop
 - - - - - 0 0 0 1 2 3 4 0 - -
-2218 core::option::Option::impl-Drop::drop
+2379 core::option::Option::impl-Drop::drop
 - - - - - 0 1 1 2 1 1 3 4 5 1 1 6 1 1 - -
-2242 std::collections::btree_map::raw::impl-RawMap-K-V::new
+2403 std::collections::btree_map::raw::impl-RawMap-K-V::new
 - - - - - 0 1 2 3 4 -
-2255 std::collections::btree_map::impl-BTreeMap-K-V::get
+2416 std::collections::btree_map::impl-BTreeMap-K-V::get
 - - - - 0 1 2 -
-2265 core::option::impl-Option-T-5::copied
+2426 core::option::impl-Option-T-5::copied
 - - - - - - 0 1 1 2 3 4 1 1 5 1 1 6 1 1 7 -
-2290 std::collections::btree_map::raw::impl-RawMap-K-V::len
+2451 std::collections::btree_map::raw::impl-RawMap-K-V::len
 - - 0 1 -
-2297 demos_follower::enqueue
+2458 demos_follower::enqueue
 - - - - - - - - - - 0 1 2 3 4 5 1 6 7 8 9 10 11 -
-2323 demos_follower::write
+2484 demos_follower::finish_watch
+- - - - - - - - - - 0 1 2 3 4 5 1 6 7 8 9 10 11 -
+2510 demos_follower::write
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 5 6 7 8 9 5 5 10 11 12 13 14 15 12 5 5 16 5 5 17 1 0 - -
-2372 demos_follower::ticket
+2559 demos_follower::ticket
 - - - - - 0 0 0 1 2 3 4 5 5 5 5 6 5 5 7 8 8 8 8 9 8 8 10 11 12 3 13 14 15 13 2 16 0 - -
-2414 demos_follower::reindex
+2601 demos_follower::reindex
 - - - - - - - - - - - - 0 0 0 1 2 3 4 5 5 6 7 8 8 8 8 9 8 8 10 11 12 13 6 5 5 14 15 15 15 16 17 17 17 17 18 17 17 19 20 21 22 23 15 24 14 5 5 5 5 25 26 25 3 0 27 -
-2484 demos_follower::active
+2671 demos_follower::watch_ticket
+- - - - - 0 0 0 1 2 3 4 5 5 5 5 6 5 5 7 8 8 8 8 9 8 8 10 11 12 3 13 14 15 13 2 16 0 - -
+2713 demos_follower::active
 - - - - - 0 0 0 1 2 3 4 5 5 5 5 6 5 5 7 8 8 8 8 9 8 8 10 11 3 12 13 14 12 2 15 16 15 17 15 18 0 - -
-2530 std::collections::btree_map::impl-BTreeMap-K-V::first_key_value
+2759 std::collections::btree_map::impl-BTreeMap-K-V::first_key_value
 - - - - 0 1 2 -
-2540 std::collections::btree_map::leaves::impl-RawMap-K-V::first_key_value
+2769 std::collections::btree_map::leaves::impl-RawMap-K-V::first_key_value
 - - - - - - - - 0 1 2 3 4 5 3 6 7 8 -
-2561 std::collections::btree_map::sorted::impl-Drop-for-Sorted-K-V::drop
+2790 std::collections::btree_map::sorted::impl-Drop-for-Sorted-K-V::drop
 - - - - 0 1 2 -
-2571 std::collections::btree_map::sorted::impl-Drop-for-Sorted-K-V::drop
+2800 std::collections::btree_map::sorted::impl-Drop-for-Sorted-K-V::drop
 - - - - 0 1 2 -
-2588 core::ops::impl-Drop-for-T::drop
+2817 core::ops::impl-Drop-for-T::drop
 - - 0 -
-2588 std::collections::btree_map::block::impl-Drop-for-Block-K-V::drop
+2817 std::collections::btree_map::block::impl-Drop-for-Block-K-V::drop
 - - 0 -
-2588 core::slot::impl-Drop-for-Slot-T::drop
+2817 core::slot::impl-Drop-for-Slot-T::drop
 - - 0 -
-2595 std::collections::btree_map::node::impl-Node-K-V::new
+2824 std::collections::btree_map::node::impl-Node-K-V::new
 - - - - 0 1 2 3 -
-2606 std::collections::btree_map::search::NO_TREND
+2835 std::collections::btree_map::search::NO_TREND
 - - - 0 1 -
-2614 std::collections::btree_map::raw::impl-RawMap-K-V-2::get
+2843 std::collections::btree_map::raw::impl-RawMap-K-V-2::get
 - - - - - - - - - 0 1 2 2 3 4 2 2 5 6 2 2 7 2 2 8 9 10 -
-2644 std::collections::btree_map::impl-BTreeMap-K-V-2::insert
+2873 std::collections::btree_map::impl-BTreeMap-K-V-2::insert
 - - - - 0 1 2 -
-2654 core::option::impl-Option-T::is_some
+2883 core::option::impl-Option-T::is_some
 - - - - 0 1 1 2 1 1 3 1 1 4 1 1 5 -
-2674 std::collections::btree_map::impl-BTreeMap-K-V-2::remove
+2903 std::collections::btree_map::impl-BTreeMap-K-V-2::remove
 - - - - 0 1 2 -
-2684 std::collections::btree_map::impl-BTreeMap-K-V-2::insert
+2913 std::collections::btree_map::impl-BTreeMap-K-V-2::insert
 - - - - 0 1 2 -
-2694 std::collections::btree_map::impl-BTreeMap-K-V-2::remove
+2923 std::collections::btree_map::impl-BTreeMap-K-V-2::remove
 - - - - 0 1 2 -
-2704 std::collections::btree_map::leaves::impl-RawMap-K-V::first_key_value
+2933 std::collections::btree_map::leaves::impl-RawMap-K-V::first_key_value
 - - - - - - - - 0 1 2 3 4 5 3 6 7 8 -
-2726 std::collections::btree_map::leaves::end_leaf
+2955 std::collections::btree_map::leaves::end_leaf
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 6 12 6 2 1 13 14 -
-2760 std::collections::btree_map::row::impl-Row-K-V-2::is_empty
+2989 std::collections::btree_map::row::impl-Row-K-V-2::is_empty
 - - - - 0 1 2 -
-2770 std::collections::btree_map::row::impl-Row-K-V-2::at
+2999 std::collections::btree_map::row::impl-Row-K-V-2::at
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 -
-2823 std::collections::btree_map::raw::impl-Drop-for-RawMap-K-V::drop
+3052 std::collections::btree_map::raw::impl-Drop-for-RawMap-K-V::drop
 - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 6 8 9 10 11 11 12 11 13 9 14 15 15 16 15 8 17 18 19 20 2 1 21 22 23 -
-2872 std::collections::btree_map::raw::impl-Drop-for-RawMap-K-V::drop
+3101 std::collections::btree_map::raw::impl-Drop-for-RawMap-K-V::drop
 - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 6 8 9 10 11 11 12 11 13 9 14 15 15 16 15 8 17 18 19 20 2 1 21 22 23 -
-2922 std::collections::btree_map::row::impl-Row-K-V::new
+3151 std::collections::btree_map::row::impl-Row-K-V::new
 - - - - 0 1 2 -
-2933 alloc::vec::impl-Vec-T::new
+3162 alloc::vec::impl-Vec-T::new
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-2953 std::collections::btree_map::methods::impl-RawMap-K-V-2::get_key_value
+3182 std::collections::btree_map::methods::impl-RawMap-K-V-2::get_key_value
 - - - - 0 1 2 -
-2963 std::collections::btree_map::raw::impl-RawMap-K-V-3::insert
+3192 std::collections::btree_map::raw::impl-RawMap-K-V-3::insert
 - - - - - - 0 1 2 3 4 5 -
-2978 std::collections::btree_map::raw::impl-RawMap-K-V-3::remove
+3207 std::collections::btree_map::raw::impl-RawMap-K-V-3::remove
 - - - - - - - - - - - 0 0 0 1 2 3 4 4 5 6 4 4 7 8 4 4 9 4 4 10 11 12 0 13 14 -
-3017 std::collections::btree_map::raw::impl-RawMap-K-V-3::insert
+3246 std::collections::btree_map::raw::impl-RawMap-K-V-3::insert
 - - - - - - 0 1 2 3 4 5 -
-3032 std::collections::btree_map::raw::impl-RawMap-K-V-3::remove
+3261 std::collections::btree_map::raw::impl-RawMap-K-V-3::remove
 - - - - - - - - - - - 0 0 0 1 2 3 4 4 5 6 4 4 7 8 4 4 9 4 4 10 11 12 0 13 14 -
-3071 std::collections::btree_map::row::impl-Row-K-V-2::at
+3300 std::collections::btree_map::row::impl-Row-K-V-2::at
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 -
-3125 alloc::vec::impl-Vec-T-A-2::len
+3354 alloc::vec::impl-Vec-T-A-2::len
 - - - - - 0 1 2 3 -
-3138 std::collections::btree_map::leaves::end_index
+3367 std::collections::btree_map::leaves::end_index
 - - - 0 1 0 2 0 3 -
-3153 alloc::vec::at
+3382 alloc::vec::at
 - - - - - - - 0 1 2 3 4 5 -
-3153 alloc::vec::at_mut
+3382 alloc::vec::at_mut
 - - - - - - - 0 1 2 3 4 5 -
-3170 std::collections::btree_map::row::impl-Row-K-V-2::len
+3399 std::collections::btree_map::row::impl-Row-K-V-2::len
 - - - - 0 1 2 -
-3180 std::collections::btree_map::block::impl-Block-K-V-2::slots
+3409 std::collections::btree_map::block::impl-Block-K-V-2::slots
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-3253 core::slot::impl-Slot-T::get
+3482 core::slot::impl-Slot-T::get
 - - - 0 1 -
-3253 core::slot::impl-Slot-T::get_mut
+3482 core::slot::impl-Slot-T::get_mut
 - - - 0 1 -
-3253 std::borrow::impl-Borrow-q-T-for-T::borrow
+3482 std::borrow::impl-Borrow-q-T-for-T::borrow
 - - - 0 1 -
-3262 core::mem::needs_drop
+3491 core::mem::needs_drop
 - - - - 0 1 2 -
-3272 core::mem::needs_drop
+3501 core::mem::needs_drop
 - - - - 0 1 2 -
-3282 std::collections::btree_map::node::impl-Node-K-V-3::clear
+3511 std::collections::btree_map::node::impl-Node-K-V-3::clear
 - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 24 24 25 26 27 28 28 28 28 29 28 28 30 31 32 33 24 34 23 22 35 13 36 13 6 5 37 38 39 40 41 42 43 -
-3368 std::collections::btree_map::node::impl-Drop-for-Node-K-V::drop
+3597 std::collections::btree_map::node::impl-Drop-for-Node-K-V::drop
 - - - - 0 1 2 3 4 -
-3380 std::collections::btree_map::node::impl-Node-K-V-3::clear
+3609 std::collections::btree_map::node::impl-Node-K-V-3::clear
 - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 24 24 25 26 27 28 28 28 28 29 28 28 30 31 32 33 24 34 23 22 35 13 36 13 6 5 37 38 39 40 41 42 43 -
-3466 std::collections::btree_map::node::impl-Drop-for-Node-K-V::drop
+3695 std::collections::btree_map::node::impl-Drop-for-Node-K-V::drop
 - - - - 0 1 2 3 4 -
-3479 std::collections::btree_map::block::impl-Block-K-V::empty
+3708 std::collections::btree_map::block::impl-Block-K-V::empty
 - - - - - - 0 1 2 3 4 -
-3494 alloc::vec::buffer::dangling_address
+3723 alloc::vec::buffer::dangling_address
 - - - - - 0 1 2 3 2 4 2 5 -
-3510 std::collections::btree_map::by_key::impl-RawMap-K-V::get_by
+3739 std::collections::btree_map::by_key::impl-RawMap-K-V::get_by
 - - - - - 0 1 2 3 -
-3522 std::collections::btree_map::by_key::impl-RawMap-K-V-2::insert_by
+3751 std::collections::btree_map::by_key::impl-RawMap-K-V-2::insert_by
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 12 13 14 15 16 17 18 19 20 21 22 12 12 23 24 12 12 25 12 12 26 27 28 29 30 31 32 33 34 35 36 37 38 39 32 40 41 42 43 44 45 46 47 0 - -
-3625 std::collections::btree_map::methods::impl-RawMap-K-V-3::remove_entry
+3854 std::collections::btree_map::methods::impl-RawMap-K-V-3::remove_entry
 - - - - 0 1 2 3 -
-3636 std::collections::btree_map::by_key::impl-RawMap-K-V-2::insert_by
+3865 std::collections::btree_map::by_key::impl-RawMap-K-V-2::insert_by
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 12 13 14 15 16 17 18 19 20 21 22 12 12 23 24 12 12 25 12 12 26 27 28 29 30 31 32 33 34 35 36 37 38 39 32 40 41 42 43 44 45 46 47 0 - -
-3739 std::collections::btree_map::methods::impl-RawMap-K-V-3::remove_entry
+3968 std::collections::btree_map::methods::impl-RawMap-K-V-3::remove_entry
 - - - - 0 1 2 3 -
-3750 std::collections::btree_map::block::impl-Block-K-V-2::slots
+3979 std::collections::btree_map::block::impl-Block-K-V-2::slots
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-3817 alloc::vec::slot
+4046 alloc::vec::slot
 - - - - - - - - 0 1 2 3 4 5 6 -
-3835 std::collections::btree_map::block::alignment
+4064 std::collections::btree_map::block::alignment
 - - - - 0 1 2 1 3 1 4 -
-3849 std::collections::btree_map::block::usable
+4078 std::collections::btree_map::block::usable
 - - - - - - - 0 1 2 3 4 4 5 4 6 7 7 8 7 9 10 1 0 11 12 -
-3878 std::collections::btree_map::block::distance_by
+4107 std::collections::btree_map::block::distance_by
 - - - - - 0 1 2 3 1 4 5 -
-3895 core::slice::from_raw_parts
+4124 core::slice::from_raw_parts
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-3919 core::ops::impl-Drop-for-T::drops_nothing
+4148 core::ops::impl-Drop-for-T::drops_nothing
 - - - 0 1 -
-3919 core::slot::impl-Drop-for-Slot-T::drops_nothing
+4148 core::slot::impl-Drop-for-Slot-T::drops_nothing
 - - - 0 1 -
-3929 core::ops::Drop::drops_nothing
+4158 core::ops::Drop::drops_nothing
 - - - 0 1 -
-3938 alloc::vec::impl-DerefSliceMut-for-Vec-T-A::deref_mut
+4167 alloc::vec::impl-DerefSliceMut-for-Vec-T-A::deref_mut
 - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 -
-3977 core::slice::impl-RefSlice-a-T-3::len
+4206 core::slice::impl-RefSlice-a-T-3::len
 - - - 0 1 -
-3985 std::collections::btree_map::row::impl-Row-K-V::pop_first
+4214 std::collections::btree_map::row::impl-Row-K-V::pop_first
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 -
-4080 core::ops::impl-Drop-for-A-B::drop
+4309 core::ops::impl-Drop-for-A-B::drop
 - - - - 0 1 2 3 4 -
-4092 std::collections::btree_map::row::impl-Drop-for-Row-K-V::drop
+4321 std::collections::btree_map::row::impl-Drop-for-Row-K-V::drop
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 1 1 2 3 4 5 6 7 4 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 36 37 36 38 34 39 40 40 41 40 33 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 50 68 50 48 47 69 32 31 70 71 1 72 73 74 -
-4230 alloc::vec::impl-Vec-T-A-2::truncate
+4459 alloc::vec::impl-Vec-T-A-2::truncate
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 5 8 9 10 11 10 12 13 14 13 15 16 17 18 19 20 21 22 23 24 20 25 20 18 17 26 -
-4281 alloc::vec::impl-Drop-for-Vec-T-A::drop
+4510 alloc::vec::impl-Drop-for-Vec-T-A::drop
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 4 4 5 6 7 8 9 10 11 12 13 14 15 4 16 17 18 -
-4323 std::collections::btree_map::row::impl-Row-K-V::pop_first
+4552 std::collections::btree_map::row::impl-Row-K-V::pop_first
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 -
-4418 core::ops::impl-Drop-for-A-B::drop
+4647 core::ops::impl-Drop-for-A-B::drop
 - - - - 0 1 2 3 4 -
-4430 std::collections::btree_map::row::impl-Drop-for-Row-K-V::drop
+4659 std::collections::btree_map::row::impl-Drop-for-Row-K-V::drop
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 1 1 2 3 4 5 6 7 4 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 36 37 36 38 34 39 40 40 41 40 33 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 50 68 50 48 47 69 32 31 70 71 1 72 73 74 -
-4568 alloc::vec::impl-Vec-T-A-2::truncate
+4797 alloc::vec::impl-Vec-T-A-2::truncate
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 5 8 9 10 11 10 12 13 14 13 15 16 17 18 19 20 21 22 23 24 20 25 20 18 17 26 -
-4619 alloc::vec::impl-Drop-for-Vec-T-A::drop
+4848 alloc::vec::impl-Drop-for-Vec-T-A::drop
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 4 4 5 6 7 8 9 10 11 12 13 14 15 4 16 17 18 -
-4661 std::collections::btree_map::by_key::look_up
+4890 std::collections::btree_map::by_key::look_up
 - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 9 10 11 6 6 12 13 6 6 14 6 6 15 16 17 18 19 20 18 21 22 23 2 1 - -
-4717 std::collections::btree_map::by_key::find_mut
+4946 std::collections::btree_map::by_key::find_mut
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 10 11 12 13 14 15 16 17 18 10 10 19 20 10 10 21 10 10 22 23 24 25 26 27 22 28 29 30 31 32 3 2 - -
-4790 std::collections::btree_map::row::impl-Row-K-V-2::at_mut
+5019 std::collections::btree_map::row::impl-Row-K-V-2::at_mut
 - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 -
-4847 core::mem::replace
+5076 core::mem::replace
 - - - - - - - 0 1 2 3 4 5 6 -
-4864 std::collections::btree_map::search::impl-Trend::after
+5093 std::collections::btree_map::search::impl-Trend::after
 - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 -
-4890 std::collections::btree_map::by_position::impl-RawMap-K-V::insert_at
+5119 std::collections::btree_map::by_position::impl-RawMap-K-V::insert_at
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 8 11 12 13 14 15 -
-4924 std::collections::btree_map::row::impl-Row-K-V-2::insert
+5153 std::collections::btree_map::row::impl-Row-K-V-2::insert
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 8 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 -
-5001 std::collections::btree_map::raw::one_more
+5230 std::collections::btree_map::raw::one_more
 - - - - - - 0 1 2 3 4 2 5 6 -
-5018 std::collections::btree_map::by_key::impl-RawMap-K-V-2::remove_by
+5247 std::collections::btree_map::by_key::impl-RawMap-K-V-2::remove_by
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 18 18 18 19 18 18 20 21 16 22 23 15 24 25 26 27 28 29 30 31 32 32 33 32 34 35 35 36 35 37 38 39 40 41 42 43 31 30 44 45 46 47 -
-5115 std::collections::btree_map::by_key::find_mut
+5344 std::collections::btree_map::by_key::find_mut
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 10 11 12 13 14 15 16 17 18 10 10 19 20 10 10 21 10 10 22 23 24 25 26 27 22 28 29 30 31 32 3 2 - -
-5188 std::collections::btree_map::row::impl-Row-K-V-2::at_mut
+5417 std::collections::btree_map::row::impl-Row-K-V-2::at_mut
 - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 -
-5245 core::mem::replace
+5474 core::mem::replace
 - - - - - - - 0 1 2 3 4 5 6 -
-5262 std::collections::btree_map::by_position::impl-RawMap-K-V::insert_at
+5491 std::collections::btree_map::by_position::impl-RawMap-K-V::insert_at
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 8 11 12 13 14 15 -
-5296 std::collections::btree_map::row::impl-Row-K-V-2::insert
+5525 std::collections::btree_map::row::impl-Row-K-V-2::insert
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 8 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 -
-5373 std::collections::btree_map::by_key::impl-RawMap-K-V-2::remove_by
+5602 std::collections::btree_map::by_key::impl-RawMap-K-V-2::remove_by
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 18 18 18 19 18 18 20 21 16 22 23 15 24 25 26 27 28 29 30 31 32 32 33 32 34 35 35 36 35 37 38 39 40 41 42 43 31 30 44 45 46 47 -
-5470 std::collections::btree_map::block::has_shortcut
+5699 std::collections::btree_map::block::has_shortcut
 - - - - - - - 0 1 2 3 3 4 3 5 6 6 7 6 8 9 9 10 9 11 12 12 13 12 14 15 1 16 0 17 -
-5508 std::collections::btree_map::block::distance
+5737 std::collections::btree_map::block::distance
 - - - - - - - - - - 0 1 2 1 3 1 4 5 6 7 8 9 10 -
-5535 core::slice::from_raw_parts_mut
+5764 core::slice::from_raw_parts_mut
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-5557 std::collections::btree_map::block::impl-Block-K-V::slots_mut_by
+5786 std::collections::btree_map::block::impl-Block-K-V::slots_mut_by
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-5623 core::slot::impl-Slot-T-2::take
+5852 core::slot::impl-Slot-T-2::take
 - - - - 0 1 2 -
-5633 core::slot::impl-Slot-T-2::take
+5862 core::slot::impl-Slot-T-2::take
 - - - - 0 1 2 -
-5643 std::collections::btree_map::block::impl-Block-K-V::move_start
+5872 std::collections::btree_map::block::impl-Block-K-V::move_start
 - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 -
-5670 std::collections::btree_map::block::impl-Block-K-V::shortcut
+5899 std::collections::btree_map::block::impl-Block-K-V::shortcut
 - - - - - - 0 1 2 3 4 -
-5684 demos_follower::Place::impl-Drop::drop
+5913 demos_follower::Place::impl-Drop::drop
 - - - 0 1 1 2 1 1 3 1 1 4 1 1 5 1 1 - -
-5707 core::mem::replace
+5936 core::mem::replace
 - - - - - - - 0 1 2 3 4 5 6 -
-5724 std::collections::btree_map::block::impl-Block-K-V::slots_mut
+5953 std::collections::btree_map::block::impl-Block-K-V::slots_mut
 - - - - - - 0 1 2 3 4 -
-5739 core::slot::impl-Slot-T-2::clear
+5968 core::slot::impl-Slot-T-2::clear
 - - - - - 0 1 2 3 -
-5751 core::slot::impl-Slot-T-2::clear
+5980 core::slot::impl-Slot-T-2::clear
 - - - - - 0 1 2 3 -
-5763 std::collections::btree_map::block::impl-Block-K-V::free
+5992 std::collections::btree_map::block::impl-Block-K-V::free
 - - - - - - - - - - - - - - - - - - - - 0 1 2 3 2 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 -
-5809 alloc::vec::buffer::deallocate_in
+6038 alloc::vec::buffer::deallocate_in
 - - - - - - - 0 1 2 1 3 4 5 6 7 8 -
-5829 std::collections::btree_map::block::impl-Block-K-V::slots_mut_by
+6058 std::collections::btree_map::block::impl-Block-K-V::slots_mut_by
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-5895 core::slot::impl-Slot-T-2::take
+6124 core::slot::impl-Slot-T-2::take
 - - - - 0 1 2 -
-5905 std::collections::btree_map::block::impl-Block-K-V::move_start
+6134 std::collections::btree_map::block::impl-Block-K-V::move_start
 - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 -
-5932 std::collections::btree_map::block::impl-Block-K-V::shortcut
+6161 std::collections::btree_map::block::impl-Block-K-V::shortcut
 - - - - - - 0 1 2 3 4 -
-5946 std::collections::btree_map::block::impl-Block-K-V::slots_mut
+6175 std::collections::btree_map::block::impl-Block-K-V::slots_mut
 - - - - - - 0 1 2 3 4 -
-5960 std::collections::btree_map::block::impl-Block-K-V::free
+6189 std::collections::btree_map::block::impl-Block-K-V::free
 - - - - - - - - - - - - - - - - - - - - 0 1 2 3 2 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 -
-6005 std::collections::btree_map::search::search_by
+6234 std::collections::btree_map::search::search_by
 - - - - - - - 0 1 2 3 4 5 -
-6021 std::collections::btree_map::position::impl-Path::root
+6250 std::collections::btree_map::position::impl-Path::root
 - - - 0 1 -
-6029 std::collections::btree_map::search::search_along
+6258 std::collections::btree_map::search::search_along
 - - - - - - - 0 1 2 3 4 5 -
-6045 std::collections::btree_map::position::impl-Path::after
+6274 std::collections::btree_map::position::impl-Path::after
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-6065 std::collections::btree_map::position::impl-Path::to_child
+6294 std::collections::btree_map::position::impl-Path::to_child
 - - - - - - - 0 1 2 3 4 5 -
-6081 std::collections::btree_map::editing::impl-Node-K-V-2::insert_at
+6310 std::collections::btree_map::editing::impl-Node-K-V-2::insert_at
 - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 9 16 17 18 19 20 21 22 23 24 25 23 26 27 28 29 30 -
-6145 std::collections::btree_map::node::impl-Node-K-V::is_too_full
+6374 std::collections::btree_map::node::impl-Node-K-V::is_too_full
 - - - - - 0 1 2 3 -
-6157 std::collections::btree_map::editing::cut_for
+6386 std::collections::btree_map::editing::cut_for
 - - - - - - - - - 0 1 2 3 4 5 3 6 7 8 9 7 10 7 11 -
-6184 std::collections::btree_map::node::impl-Node-K-V::grow
+6413 std::collections::btree_map::node::impl-Node-K-V::grow
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 4 7 8 9 10 11 12 13 14 15 16 17 18 -
-6224 std::collections::btree_map::editing::after_split
+6453 std::collections::btree_map::editing::after_split
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 6 9 10 11 12 13 14 15 -
-6258 std::collections::btree_map::room::try_open
+6487 std::collections::btree_map::room::try_open
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 5 6 5 7 3 8 9 10 10 11 10 2 12 13 13 14 13 15 16 17 18 19 20 1 0 21 22 23 24 25 26 -
-6314 alloc::alloc::out_of_memory
+6543 alloc::alloc::out_of_memory
 - - 0 -
-6320 core::slot::impl-Slot-T::put
+6549 core::slot::impl-Slot-T::put
 - - - - 0 1 2 3 -
-6331 core::slot::impl-Slot-T::put
+6560 core::slot::impl-Slot-T::put
 - - - - 0 1 2 3 -
-6343 std::collections::btree_map::leaves::impl-Node-K-V::least_in_leaf
+6572 std::collections::btree_map::leaves::impl-Node-K-V::least_in_leaf
 - - - - - - 0 1 2 3 4 3 5 3 6 -
-6361 std::collections::btree_map::by_key::find_mut
+6590 std::collections::btree_map::by_key::find_mut
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 10 11 12 13 14 15 16 17 18 10 10 19 20 10 10 21 10 10 22 23 24 25 26 27 22 28 29 30 31 32 3 2 - -
-6434 std::collections::btree_map::raw::one_fewer
+6663 std::collections::btree_map::raw::one_fewer
 - - - - 0 1 2 1 3 1 4 -
-6448 std::collections::btree_map::row::impl-Row-K-V-2::remove
+6677 std::collections::btree_map::row::impl-Row-K-V-2::remove
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 -
-6526 std::collections::btree_map::by_position::impl-RawMap-K-V-2::remove_at
+6755 std::collections::btree_map::by_position::impl-RawMap-K-V-2::remove_at
 - - - - - - - 0 1 2 3 4 5 6 -
-6543 std::collections::btree_map::search::search_along
+6772 std::collections::btree_map::search::search_along
 - - - - - - - 0 1 2 3 4 5 -
-6559 std::collections::btree_map::editing::impl-Node-K-V-2::insert_at
+6788 std::collections::btree_map::editing::impl-Node-K-V-2::insert_at
 - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 9 16 17 18 19 20 21 22 23 24 25 23 26 27 28 29 30 -
-6622 std::collections::btree_map::node::impl-Node-K-V::grow
+6851 std::collections::btree_map::node::impl-Node-K-V::grow
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 4 7 8 9 10 11 12 13 14 15 16 17 18 -
-6662 std::collections::btree_map::room::try_open
+6891 std::collections::btree_map::room::try_open
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 5 6 5 7 3 8 9 10 10 11 10 2 12 13 13 14 13 15 16 17 18 19 20 1 0 21 22 23 24 25 26 -
-6718 core::slot::impl-Slot-T::put
+6947 core::slot::impl-Slot-T::put
 - - - - 0 1 2 3 -
-6729 std::collections::btree_map::by_key::find_mut
+6958 std::collections::btree_map::by_key::find_mut
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 10 11 12 13 14 15 16 17 18 10 10 19 20 10 10 21 10 10 22 23 24 25 26 27 22 28 29 30 31 32 3 2 - -
-6802 std::collections::btree_map::row::impl-Row-K-V-2::remove
+7031 std::collections::btree_map::row::impl-Row-K-V-2::remove
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 -
-6880 std::collections::btree_map::by_position::impl-RawMap-K-V-2::remove_at
+7109 std::collections::btree_map::by_position::impl-RawMap-K-V-2::remove_at
 - - - - - - - 0 1 2 3 4 5 6 -
-6897 std::collections::btree_map::block::padding
+7126 std::collections::btree_map::block::padding
 - - - - - - - - 0 1 2 3 2 4 5 6 7 8 -
-6918 core::slice::from_raw_parts_mut
+7147 core::slice::from_raw_parts_mut
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-6940 core::slice::from_raw_parts_mut
+7169 core::slice::from_raw_parts_mut
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-6962 std::collections::btree_map::block::shortcut
+7191 std::collections::btree_map::block::shortcut
 - - - - - 0 1 2 3 2 4 5 -
-6977 std::collections::btree_map::block::block_size
+7206 std::collections::btree_map::block::block_size
 - - - - - - - 0 1 2 3 4 5 -
-6993 alloc::alloc::deallocate_bytes
+7222 alloc::alloc::deallocate_bytes
 - - - - - 0 1 2 3 -
-7005 alloc::alloc::impl-Allocator-for-Global::deallocate
+7234 alloc::alloc::impl-Allocator-for-Global::deallocate
 - - - - - 0 1 2 3 -
-7017 core::slice::from_raw_parts_mut
+7246 core::slice::from_raw_parts_mut
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-7039 std::collections::btree_map::row::impl-Row-K-V-2::keys
+7268 std::collections::btree_map::row::impl-Row-K-V-2::keys
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 9 9 10 11 12 13 14 15 16 17 18 19 20 21 9 22 23 24 25 -
-7093 std::collections::btree_map::search::search
+7322 std::collections::btree_map::search::search
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 1 7 8 9 10 11 12 12 13 12 14 10 15 16 17 17 18 17 19 20 20 21 20 9 22 23 24 25 26 8 7 27 28 29 30 30 31 30 32 33 34 34 35 34 36 37 38 39 40 41 41 42 41 43 43 43 44 45 46 47 48 49 50 50 51 52 53 50 50 54 55 56 50 50 57 50 50 43 28 27 58 59 60 61 62 -
-7217 std::collections::btree_map::search::follow
+7446 std::collections::btree_map::search::follow
 - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 4 10 11 12 12 13 12 3 14 15 15 16 15 17 18 19 20 19 21 19 22 23 24 25 26 27 28 28 29 30 31 31 32 31 33 34 29 28 28 35 36 37 35 28 28 38 39 40 41 41 42 41 43 44 38 28 28 28 28 45 46 45 26 47 2 1 48 49 50 51 52 -
-7327 std::collections::btree_map::position::impl-Position::split
+7556 std::collections::btree_map::position::impl-Position::split
 - - - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-7349 core::cmp::impl-usize::min
+7578 core::cmp::impl-usize::min
 - - - 0 1 -
-7357 std::collections::btree_map::row::impl-Row-K-V-2::insert_seldom
+7586 std::collections::btree_map::row::impl-Row-K-V-2::insert_seldom
 - - - - - - 0 1 2 3 4 -
-7371 core::num::unsigned::arithmetic::impl-usize::wrapping_add
+7600 core::num::unsigned::arithmetic::impl-usize::wrapping_add
 - - - 0 1 -
-7379 std::collections::btree_map::position::impl-Position::first
+7608 std::collections::btree_map::position::impl-Position::first
 - - - 0 1 -
-7387 std::collections::btree_map::position::impl-Position::join
+7616 std::collections::btree_map::position::impl-Position::join
 - - - - - - - - 0 1 2 3 4 5 6 -
-7405 std::collections::btree_map::node::impl-Node-K-V::split_child
+7634 std::collections::btree_map::node::impl-Node-K-V::split_child
 - - - - - - - - - - - - - - - - - 0 1 2 2 2 3 4 5 6 7 8 9 9 9 9 10 9 9 11 12 2 13 1 14 0 15 16 17 18 19 20 21 22 23 -
-7460 std::collections::btree_map::position::impl-Node-K-V::first_leaf
+7689 std::collections::btree_map::position::impl-Node-K-V::first_leaf
 - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 10 10 10 11 10 10 12 13 14 15 16 17 18 7 19 6 5 4 20 21 -
-7506 std::collections::btree_map::position::impl-Path::is_longest
+7735 std::collections::btree_map::position::impl-Path::is_longest
 - - - - 0 1 2 -
-7517 core::mem::replace
+7746 core::mem::replace
 - - - - - - - 0 1 2 3 4 5 6 -
-7535 core::mem::replace
+7764 core::mem::replace
 - - - - - - - 0 1 2 3 4 5 6 -
-7553 alloc::vec::impl-Vec-T-A::push
+7782 alloc::vec::impl-Vec-T-A::push
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 5 13 14 15 16 17 18 19 -
-7593 std::collections::btree_map::shifting::is_light
+7822 std::collections::btree_map::shifting::is_light
 - - - - - - 0 1 2 3 4 -
-7607 std::collections::btree_map::room::try_reserve
+7836 std::collections::btree_map::room::try_reserve
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 7 9 10 11 12 13 14 15 -
-7642 std::collections::btree_map::room::try_shift
+7871 std::collections::btree_map::room::try_shift
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 11 12 11 13 14 15 16 17 18 19 20 20 21 20 22 9 8 23 24 25 26 27 28 29 7 30 31 32 33 34 33 35 33 36 37 38 39 40 41 42 43 44 43 31 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 -
-7769 std::collections::btree_map::search::search_along
+7998 std::collections::btree_map::search::search_along
 - - - - - - - 0 1 2 3 4 5 -
-7785 std::collections::btree_map::room::close
+8014 std::collections::btree_map::room::close
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 11 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 -
-7858 std::collections::btree_map::editing::impl-Node-K-V::remove_at
+8087 std::collections::btree_map::editing::impl-Node-K-V::remove_at
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 6 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 11 24 25 25 26 27 25 28 29 30 31 32 33 34 35 -
-7932 std::collections::btree_map::raw::lose_one
+8161 std::collections::btree_map::raw::lose_one
 - - - - - - 0 1 2 3 4 5 -
-7947 std::collections::btree_map::row::impl-Row-K-V-2::keys
+8176 std::collections::btree_map::row::impl-Row-K-V-2::keys
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 9 9 10 11 12 13 14 15 16 17 18 19 20 21 9 22 23 24 25 -
-8001 std::collections::btree_map::search::follow
+8230 std::collections::btree_map::search::follow
 - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 4 10 11 12 12 13 12 3 14 15 15 16 15 17 18 19 20 19 21 19 22 23 24 25 26 27 28 28 29 30 31 31 32 31 33 34 29 28 28 35 36 37 35 28 28 38 39 40 41 41 42 41 43 44 38 28 28 28 28 45 46 45 26 47 2 1 48 49 50 51 52 -
-8111 std::collections::btree_map::row::impl-Row-K-V-2::insert_seldom
+8340 std::collections::btree_map::row::impl-Row-K-V-2::insert_seldom
 - - - - - - 0 1 2 3 4 -
-8125 std::collections::btree_map::node::impl-Node-K-V::split_child
+8354 std::collections::btree_map::node::impl-Node-K-V::split_child
 - - - - - - - - - - - - - - - - - 0 1 2 2 2 3 4 5 6 7 8 9 9 9 9 10 9 9 11 12 2 13 1 14 0 15 16 17 18 19 20 21 22 23 -
-8179 std::collections::btree_map::shifting::is_light
+8408 std::collections::btree_map::shifting::is_light
 - - - - - - 0 1 2 3 4 -
-8193 std::collections::btree_map::room::try_reserve
+8422 std::collections::btree_map::room::try_reserve
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 7 9 10 11 12 13 14 15 -
-8228 std::collections::btree_map::room::try_shift
+8457 std::collections::btree_map::room::try_shift
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 11 12 11 13 14 15 16 17 18 19 20 20 21 20 22 9 8 23 24 25 26 27 28 29 7 30 31 32 33 34 33 35 33 36 37 38 39 40 41 42 43 44 43 31 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 -
-8355 std::collections::btree_map::search::search_along
+8584 std::collections::btree_map::search::search_along
 - - - - - - - 0 1 2 3 4 5 -
-8371 std::collections::btree_map::room::close
+8600 std::collections::btree_map::room::close
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 11 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 -
-8444 std::collections::btree_map::editing::impl-Node-K-V::remove_at
+8673 std::collections::btree_map::editing::impl-Node-K-V::remove_at
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 6 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 11 24 25 25 26 27 25 28 29 30 31 32 33 34 35 -
-8518 std::collections::btree_map::raw::lose_one
+8747 std::collections::btree_map::raw::lose_one
 - - - - - - 0 1 2 3 4 5 -
-8536 alloc::alloc::give_back
+8765 alloc::alloc::give_back
 - - - - 0 1 2 1 3 4 -
-8550 core::slice::impl-RefSlice-a-T::split_at
+8779 core::slice::impl-RefSlice-a-T::split_at
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 -
-8550 core::slice::impl-MutSlice-a-T::split_at_mut
+8779 core::slice::impl-MutSlice-a-T::split_at_mut
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 -
-8582 core::slice::slots::values
+8811 core::slice::slots::values
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 -
-8608 std::collections::btree_map::search::is_like_number
+8837 std::collections::btree_map::search::is_like_number
 - - - - - - - - - - 0 1 2 3 4 4 5 4 6 7 8 9 9 10 9 11 12 13 13 14 13 15 16 1 17 0 18 -
-8648 std::collections::btree_map::search::narrow
+8877 std::collections::btree_map::search::narrow
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 10 10 11 10 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 5 32 33 34 35 33 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 39 51 39 37 36 33 4 52 53 54 55 56 57 57 58 59 57 57 60 61 57 57 62 63 64 57 57 65 57 57 - -
-8776 std::collections::btree_map::search::is_like_text
+9005 std::collections::btree_map::search::is_like_text
 - - - - - - - - 0 1 2 3 4 4 5 4 6 7 8 8 9 8 10 11 11 12 11 13 14 1 15 0 16 -
-8812 std::collections::btree_map::search::is_spread
+9041 std::collections::btree_map::search::is_spread
 - - - - - - - 0 1 2 3 3 4 3 5 6 7 8 9 9 10 9 11 6 12 13 13 14 13 5 15 16 1 17 0 18 -
-8851 std::collections::btree_map::search::scan
+9080 std::collections::btree_map::search::scan
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 9 6 6 10 11 6 6 12 6 6 13 14 15 16 17 18 19 20 20 21 22 23 20 20 24 25 20 20 26 20 20 27 28 29 29 29 30 31 32 33 34 35 36 36 37 38 39 36 36 40 41 42 36 36 43 36 36 29 - -
-8952 std::collections::btree_map::search::is_plain
+9181 std::collections::btree_map::search::is_plain
 - - - - - - - 0 1 2 3 4 4 5 4 6 7 8 8 9 8 10 11 1 12 0 13 -
-8982 std::collections::btree_map::search::probe
+9211 std::collections::btree_map::search::probe
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-9004 core::cmp::impl-Ordering::is_lt
+9233 core::cmp::impl-Ordering::is_lt
 - - - - 0 1 1 2 1 1 3 1 1 4 -
-9021 std::collections::btree_map::search::stride
+9250 std::collections::btree_map::search::stride
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 14 17 18 19 12 20 4 21 4 1 0 22 23 24 -
-9072 std::collections::btree_map::search::halve
+9301 std::collections::btree_map::search::halve
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 19 23 24 25 24 26 7 27 7 5 4 28 29 -
-9133 std::collections::btree_map::search::probe
+9362 std::collections::btree_map::search::probe
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-9155 std::collections::btree_map::search::search
+9384 std::collections::btree_map::search::search
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 1 7 8 9 10 11 12 12 13 12 14 10 15 16 17 17 18 17 19 20 20 21 20 9 22 23 24 25 26 8 7 27 28 29 30 30 31 30 32 33 34 34 35 34 36 37 38 39 40 41 41 42 41 43 43 43 44 45 46 47 48 49 50 50 51 52 53 50 50 54 55 56 50 50 57 50 50 43 28 27 58 59 60 61 62 -
-9279 std::collections::btree_map::node::impl-Node-K-V::split
+9508 std::collections::btree_map::node::impl-Node-K-V::split
 - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 3 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 -
-9324 alloc::vec::editing::impl-Vec-T-A::insert
+9553 alloc::vec::editing::impl-Vec-T-A::insert
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 3 10 11 12 -
-9353 std::collections::btree_map::position::impl-Node-K-V::child
+9582 std::collections::btree_map::position::impl-Node-K-V::child
 - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 3 10 11 12 12 13 12 2 14 15 1 0 16 17 18 19 20 21 -
-9399 alloc::vec::buffer::doubled
+9628 alloc::vec::buffer::doubled
 - - - - - 0 1 2 3 -
-9412 alloc::vec::buffer::grow_to
+9641 alloc::vec::buffer::grow_to
 - - - - - - - - - - - - - 0 1 2 2 2 3 4 5 6 7 8 9 10 11 12 2 13 -
-9445 core::mem::size_of
+9674 core::mem::size_of
 - - - 0 1 -
-9453 core::mem::size_of
+9682 core::mem::size_of
 - - - 0 1 -
-9461 std::collections::btree_map::room::try_make_room
+9690 std::collections::btree_map::room::try_make_room
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 3 3 4 5 6 7 8 9 9 10 9 11 12 13 13 14 13 15 16 16 16 16 17 16 16 18 18 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 26 38 39 40 41 39 42 43 18 3 2 1 44 45 46 47 48 48 49 48 48 50 51 52 48 48 53 54 48 48 55 48 48 56 57 58 59 60 61 62 63 64 63 65 66 67 68 69 70 71 72 73 74 -
-9613 std::collections::btree_map::room::opens_front
+9842 std::collections::btree_map::room::opens_front
 - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 6 8 9 10 11 11 12 11 13 14 15 16 16 17 16 18 14 19 20 20 21 20 13 22 23 3 2 24 25 26 1 27 28 29 30 30 31 30 32 33 34 34 35 34 36 37 37 38 37 39 40 40 41 40 42 43 28 27 44 45 -
-9705 std::collections::btree_map::room::open_front
+9934 std::collections::btree_map::room::open_front
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-9769 std::collections::btree_map::room::is_two_sided
+9998 std::collections::btree_map::room::is_two_sided
 - - - - - - - - 0 1 2 3 1 4 5 6 7 8 8 9 8 10 11 11 12 11 13 14 5 15 4 16 -
-9804 std::collections::btree_map::shifting::open
+10033 std::collections::btree_map::shifting::open
 - - - - - - - - - - - - - - - - - - - 0 1 2 3 3 4 3 5 6 6 7 6 8 9 10 11 12 13 14 14 15 14 16 17 18 19 20 21 22 23 24 2 1 25 26 27 27 28 27 29 30 30 31 30 32 33 26 34 25 35 36 37 38 39 40 41 42 -
-9883 std::collections::btree_map::search::follow
+10112 std::collections::btree_map::search::follow
 - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 4 10 11 12 12 13 12 3 14 15 15 16 15 17 18 19 20 19 21 19 22 23 24 25 26 27 28 28 29 30 31 31 32 31 33 34 29 28 28 35 36 37 35 28 28 38 39 40 41 41 42 41 43 44 38 28 28 28 28 45 46 45 26 47 2 1 48 49 50 51 52 -
-9993 std::collections::btree_map::room::is_near_front
+10222 std::collections::btree_map::room::is_near_front
 - - - - - - - - 0 1 2 3 4 1 5 6 7 8 8 9 8 10 11 11 12 11 13 14 6 15 5 16 -
-10028 std::collections::btree_map::shifting::close
+10257 std::collections::btree_map::shifting::close
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 3 4 3 5 6 7 8 8 9 8 10 6 11 12 12 13 12 5 14 15 1 16 0 17 18 19 19 20 19 21 22 22 23 22 24 25 26 27 28 29 30 30 31 30 32 33 34 35 36 37 38 39 40 18 17 41 42 43 43 44 43 45 46 46 47 46 48 49 42 50 41 51 52 53 54 55 56 57 58 -
-10136 std::collections::btree_map::shifting::raise
+10365 std::collections::btree_map::shifting::raise
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 4 20 4 2 1 21 -
-10181 core::process::abort
+10410 core::process::abort
 - 0 -
-10187 alloc::vec::impl-Vec-T-A-2::as_mut_slice
+10416 alloc::vec::impl-Vec-T-A-2::as_mut_slice
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-10208 core::slice::checked_index_mut
+10437 core::slice::checked_index_mut
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 5 13 14 15 16 17 -
-10244 std::collections::btree_map::node::impl-Node-K-V-2::mend
+10473 std::collections::btree_map::node::impl-Node-K-V-2::mend
 - - - - - - 0 1 2 3 4 2 5 -
-10260 std::collections::btree_map::node::take_own
+10489 std::collections::btree_map::node::take_own
 - - - - - - - - - - - - - 0 1 2 3 4 5 6 3 7 8 9 10 11 12 13 14 -
-10292 std::collections::btree_map::node::impl-Node-K-V-2::shrink
+10521 std::collections::btree_map::node::impl-Node-K-V-2::shrink
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 3 10 11 12 13 13 14 13 2 15 1 0 16 17 18 19 20 21 22 23 -
-10342 core::slice::impl-RefSlice-a-T::split_at
+10571 core::slice::impl-RefSlice-a-T::split_at
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 -
-10342 core::slice::impl-MutSlice-a-T::split_at_mut
+10571 core::slice::impl-MutSlice-a-T::split_at_mut
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 -
-10374 core::slice::slots::values
+10603 core::slice::slots::values
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 -
-10400 std::collections::btree_map::search::probe
+10629 std::collections::btree_map::search::probe
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-10422 std::collections::btree_map::search::search
+10651 std::collections::btree_map::search::search
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 1 7 8 9 10 11 12 12 13 12 14 10 15 16 17 17 18 17 19 20 20 21 20 9 22 23 24 25 26 8 7 27 28 29 30 30 31 30 32 33 34 34 35 34 36 37 38 39 40 41 41 42 41 43 43 43 44 45 46 47 48 49 50 50 51 52 53 50 50 54 55 56 50 50 57 50 50 43 28 27 58 59 60 61 62 -
-10546 std::collections::btree_map::node::impl-Node-K-V::split
+10775 std::collections::btree_map::node::impl-Node-K-V::split
 - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 3 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 -
-10590 core::mem::size_of
+10819 core::mem::size_of
 - - - 0 1 -
-10598 std::collections::btree_map::room::try_make_room
+10827 std::collections::btree_map::room::try_make_room
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 3 3 4 5 6 7 8 9 9 10 9 11 12 13 13 14 13 15 16 16 16 16 17 16 16 18 18 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 26 38 39 40 41 39 42 43 18 3 2 1 44 45 46 47 48 48 49 48 48 50 51 52 48 48 53 54 48 48 55 48 48 56 57 58 59 60 61 62 63 64 63 65 66 67 68 69 70 71 72 73 74 -
-10750 std::collections::btree_map::room::opens_front
+10979 std::collections::btree_map::room::opens_front
 - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 6 8 9 10 11 11 12 11 13 14 15 16 16 17 16 18 14 19 20 20 21 20 13 22 23 3 2 24 25 26 1 27 28 29 30 30 31 30 32 33 34 34 35 34 36 37 37 38 37 39 40 40 41 40 42 43 28 27 44 45 -
-10842 std::collections::btree_map::room::open_front
+11071 std::collections::btree_map::room::open_front
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-10906 std::collections::btree_map::room::is_two_sided
+11135 std::collections::btree_map::room::is_two_sided
 - - - - - - - - 0 1 2 3 1 4 5 6 7 8 8 9 8 10 11 11 12 11 13 14 5 15 4 16 -
-10941 std::collections::btree_map::shifting::open
+11170 std::collections::btree_map::shifting::open
 - - - - - - - - - - - - - - - - - - - 0 1 2 3 3 4 3 5 6 6 7 6 8 9 10 11 12 13 14 14 15 14 16 17 18 19 20 21 22 23 24 2 1 25 26 27 27 28 27 29 30 30 31 30 32 33 26 34 25 35 36 37 38 39 40 41 42 -
-11020 std::collections::btree_map::search::follow
+11249 std::collections::btree_map::search::follow
 - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 4 10 11 12 12 13 12 3 14 15 15 16 15 17 18 19 20 19 21 19 22 23 24 25 26 27 28 28 29 30 31 31 32 31 33 34 29 28 28 35 36 37 35 28 28 38 39 40 41 41 42 41 43 44 38 28 28 28 28 45 46 45 26 47 2 1 48 49 50 51 52 -
-11130 std::collections::btree_map::room::is_near_front
+11359 std::collections::btree_map::room::is_near_front
 - - - - - - - - 0 1 2 3 4 1 5 6 7 8 8 9 8 10 11 11 12 11 13 14 6 15 5 16 -
-11165 std::collections::btree_map::shifting::close
+11394 std::collections::btree_map::shifting::close
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 3 4 3 5 6 7 8 8 9 8 10 6 11 12 12 13 12 5 14 15 1 16 0 17 18 19 19 20 19 21 22 22 23 22 24 25 26 27 28 29 30 30 31 30 32 33 34 35 36 37 38 39 40 18 17 41 42 43 43 44 43 45 46 46 47 46 48 49 42 50 41 51 52 53 54 55 56 57 58 -
-11273 std::collections::btree_map::shifting::raise
+11502 std::collections::btree_map::shifting::raise
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 4 20 4 2 1 21 -
-11318 std::collections::btree_map::node::impl-Node-K-V-2::mend
+11547 std::collections::btree_map::node::impl-Node-K-V-2::mend
 - - - - - - 0 1 2 3 4 2 5 -
-11334 std::collections::btree_map::node::take_own
+11563 std::collections::btree_map::node::take_own
 - - - - - - - - - - - - - 0 1 2 3 4 5 6 3 7 8 9 10 11 12 13 14 -
-11366 std::collections::btree_map::node::impl-Node-K-V-2::shrink
+11595 std::collections::btree_map::node::impl-Node-K-V-2::shrink
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 3 10 11 12 13 13 14 13 2 15 1 0 16 17 18 19 20 21 22 23 -
-11415 global::extern-deallocate
+11644 global::extern-deallocate
 - - - - - 0 1 2 3 -
-11427 core::slice::element
+11656 core::slice::element
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-11450 core::mem::align_of
+11679 core::mem::align_of
 - - - 0 1 -
-11458 std::collections::btree_map::search::has_pointer
+11687 std::collections::btree_map::search::has_pointer
 - - - - - - - - - 0 1 2 3 4 5 5 6 5 7 8 9 10 10 11 10 12 13 1 14 0 15 -
-11492 std::collections::btree_map::search::quarter
+11721 std::collections::btree_map::search::quarter
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 -
-11528 std::collections::btree_map::search::pick
+11757 std::collections::btree_map::search::pick
 - - - - - - - - 0 1 2 3 4 5 6 5 7 5 8 -
-11550 std::collections::ord_key::impl-Sought-K-for-Query-Q::against
+11779 std::collections::ord_key::impl-Sought-K-for-Query-Q::against
 - - - - 0 1 2 -
-11560 core::cmp::impl-Ordering::is_gt
+11789 core::cmp::impl-Ordering::is_gt
 - - - - 0 1 1 2 1 1 3 1 1 4 -
-11577 core::cmp::impl-Ordering::is_eq
+11806 core::cmp::impl-Ordering::is_eq
 - - - - 0 1 1 2 1 1 3 1 1 4 -
-11594 std::collections::ord_key::impl-Sought-K-for-Key-K-O::against
+11823 std::collections::ord_key::impl-Sought-K-for-Key-K-O::against
 - - - - - 0 1 2 3 -
-11606 std::collections::btree_map::search::narrow
+11835 std::collections::btree_map::search::narrow
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 10 10 11 10 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 5 32 33 34 35 33 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 39 51 39 37 36 33 4 52 53 54 55 56 57 57 58 59 57 57 60 61 57 57 62 63 64 57 57 65 57 57 - -
-11734 std::collections::btree_map::search::scan
+11963 std::collections::btree_map::search::scan
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 9 6 6 10 11 6 6 12 6 6 13 14 15 16 17 18 19 20 20 21 22 23 20 20 24 25 20 20 26 20 20 27 28 29 29 29 30 31 32 33 34 35 36 36 37 38 39 36 36 40 41 42 36 36 43 36 36 29 - -
-11835 std::collections::btree_map::search::stride
+12064 std::collections::btree_map::search::stride
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 14 17 18 19 12 20 4 21 4 1 0 22 23 24 -
-11886 std::collections::btree_map::search::halve
+12115 std::collections::btree_map::search::halve
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 19 23 24 25 24 26 7 27 7 5 4 28 29 -
-11947 std::collections::btree_map::node::room_after
+12176 std::collections::btree_map::node::room_after
 - - - - - 0 1 2 1 3 4 1 5 -
-11963 std::collections::btree_map::row::impl-Row-K-V-2::split_off
+12192 std::collections::btree_map::row::impl-Row-K-V-2::split_off
 - - - - - - - 0 0 0 1 2 3 4 5 6 0 7 -
-11985 std::collections::btree_map::node::tail
+12214 std::collections::btree_map::node::tail
 - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 4 7 8 9 10 11 12 0 13 -
-12017 std::collections::btree_map::row::impl-Row-K-V-2::pop_last
+12246 std::collections::btree_map::row::impl-Row-K-V-2::pop_last
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 -
-12090 core::option::unchecked::impl-Option-T::unwrap_unchecked
+12319 core::option::unchecked::impl-Option-T::unwrap_unchecked
 - - - - - - 0 1 1 2 3 1 1 4 5 1 1 6 1 1 7 -
-12117 core::panicking::abort
+12346 core::panicking::abort
 - - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 1 0 14 -
-12156 alloc::vec::shifting::impl-Vec-T-A::insert_at
+12385 alloc::vec::shifting::impl-Vec-T-A::insert_at
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 -
-12194 alloc::vec::buffer::least_capacity
+12423 alloc::vec::buffer::least_capacity
 - - - - - 0 1 2 1 3 4 5 4 6 4 1 7 -
-12214 core::cmp::impl-usize::max
+12443 core::cmp::impl-usize::max
 - - - 0 1 -
-12222 alloc::vec::buffer::resize_or_abort
+12451 alloc::vec::buffer::resize_or_abort
 - - - - - - - 0 1 2 2 3 4 2 2 5 6 2 2 7 2 2 8 -
-12248 core::mem::size_of
+12477 core::mem::size_of
 - - - 0 1 -
-12256 std::collections::btree_map::room::step_for
+12485 std::collections::btree_map::room::step_for
 - - - - - - - - - - - - - - 0 1 2 3 3 4 3 5 6 6 7 6 8 9 1 10 11 12 12 13 12 14 15 10 16 17 18 18 19 18 20 21 16 22 23 24 24 25 24 26 27 22 28 29 30 30 31 30 32 33 33 34 33 35 36 28 37 38 39 39 40 39 41 42 42 43 42 44 45 37 46 47 48 48 49 48 50 51 51 52 51 53 54 46 55 56 57 55 0 58 -
-12363 std::collections::btree_map::block::impl-Block-K-V::try_new
+12592 std::collections::btree_map::block::impl-Block-K-V::try_new
 - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 7 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 22 26 27 28 29 -
-12425 std::collections::btree_map::room::capacity_for
+12654 std::collections::btree_map::room::capacity_for
 - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 13 14 13 15 8 16 17 18 18 19 18 7 20 6 21 22 22 23 22 5 24 25 4 3 26 2 27 28 -
-12483 std::collections::btree_map::room::relocate
+12712 std::collections::btree_map::room::relocate
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 3 7 8 9 10 9 11 12 13 14 15 16 17 18 19 16 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 27 50 51 52 1 0 53 -
-12589 std::collections::btree_map::room::is_heavy
+12818 std::collections::btree_map::room::is_heavy
 - - - - 0 1 2 -
-12599 std::collections::btree_map::shifting::lower
+12828 std::collections::btree_map::shifting::lower
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 4 20 4 2 1 21 -
-12644 std::collections::btree_map::shifting::raise_chunks
+12873 std::collections::btree_map::shifting::raise_chunks
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 12 26 12 9 8 27 28 29 30 31 32 33 -
-12707 std::collections::btree_map::shifting::raise_chunks
+12936 std::collections::btree_map::shifting::raise_chunks
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 12 26 12 9 8 27 28 29 30 31 32 33 -
-12770 std::collections::btree_map::shifting::lower_chunks
+12999 std::collections::btree_map::shifting::lower_chunks
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 14 28 14 12 11 29 30 31 32 33 -
-12833 std::collections::btree_map::shifting::lower_chunks
+13062 std::collections::btree_map::shifting::lower_chunks
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 14 28 14 12 11 29 30 31 32 33 -
-12896 std::collections::btree_map::shifting::carry
+13125 std::collections::btree_map::shifting::carry
 - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 2 12 13 14 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 15 30 31 32 33 34 35 36 37 38 39 40 41 42 43 -
-12971 std::collections::btree_map::shifting::carry
+13200 std::collections::btree_map::shifting::carry
 - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 2 12 13 14 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 15 30 31 32 33 34 35 36 37 38 39 40 41 42 43 -
-13050 core::slice::impl-MutSlice-a-T-3::index_mut
+13279 core::slice::impl-MutSlice-a-T-3::index_mut
 - - - - - 0 1 2 3 -
-13063 std::collections::btree_map::node::impl-Node-K-V-2::is_sparse
+13292 std::collections::btree_map::node::impl-Node-K-V-2::is_sparse
 - - - - - - - - - - - 0 1 2 3 4 5 5 6 5 7 8 9 10 11 12 12 13 12 14 15 1 16 0 17 -
-13101 std::collections::btree_map::node::impl-Node-K-V-2::refill
+13330 std::collections::btree_map::node::impl-Node-K-V-2::refill
 - - - - - - - - - - - - 0 1 2 1 3 1 4 5 6 7 8 9 10 11 12 12 13 12 14 10 15 15 16 15 9 17 18 8 19 7 20 21 22 23 -
-13150 std::collections::btree_map::row::impl-Row-K-V-2::remove_seldom
+13379 std::collections::btree_map::row::impl-Row-K-V-2::remove_seldom
 - - - - 0 1 2 -
-13160 std::collections::btree_map::node::impl-Node-K-V-2::pop_last
+13389 std::collections::btree_map::node::impl-Node-K-V-2::pop_last
 - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 3 7 8 9 10 11 12 13 14 14 15 16 14 14 17 18 14 14 19 14 14 20 21 22 23 21 24 25 -
-13218 std::collections::btree_map::row::impl-Row-K-V-2::replace
+13447 std::collections::btree_map::row::impl-Row-K-V-2::replace
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-13280 alloc::vec::editing::impl-Vec-T-A::swap_remove
+13509 alloc::vec::editing::impl-Vec-T-A::swap_remove
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 3 10 11 12 13 14 15 16 14 17 18 19 -
-13321 core::slice::element
+13550 core::slice::element
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-13341 std::collections::ord_key::impl-Sought-K-for-Key-K-O::against
+13570 std::collections::ord_key::impl-Sought-K-for-Key-K-O::against
 - - - - - 0 1 2 3 -
-13353 std::collections::btree_map::search::is_like_number
+13582 std::collections::btree_map::search::is_like_number
 - - - - - - - - - - 0 1 2 3 4 4 5 4 6 7 8 9 9 10 9 11 12 13 13 14 13 15 16 1 17 0 18 -
-13393 std::collections::btree_map::search::narrow
+13622 std::collections::btree_map::search::narrow
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 10 10 11 10 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 5 32 33 34 35 33 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 39 51 39 37 36 33 4 52 53 54 55 56 57 57 58 59 57 57 60 61 57 57 62 63 64 57 57 65 57 57 - -
-13521 std::collections::btree_map::search::is_like_text
+13750 std::collections::btree_map::search::is_like_text
 - - - - - - - - 0 1 2 3 4 4 5 4 6 7 8 8 9 8 10 11 11 12 11 13 14 1 15 0 16 -
-13557 std::collections::btree_map::search::is_spread
+13786 std::collections::btree_map::search::is_spread
 - - - - - - - 0 1 2 3 3 4 3 5 6 7 8 9 9 10 9 11 6 12 13 13 14 13 5 15 16 1 17 0 18 -
-13596 std::collections::btree_map::search::scan
+13825 std::collections::btree_map::search::scan
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 9 6 6 10 11 6 6 12 6 6 13 14 15 16 17 18 19 20 20 21 22 23 20 20 24 25 20 20 26 20 20 27 28 29 29 29 30 31 32 33 34 35 36 36 37 38 39 36 36 40 41 42 36 36 43 36 36 29 - -
-13697 std::collections::btree_map::search::is_plain
+13926 std::collections::btree_map::search::is_plain
 - - - - - - - 0 1 2 3 4 4 5 4 6 7 8 8 9 8 10 11 1 12 0 13 -
-13727 std::collections::btree_map::search::stride
+13956 std::collections::btree_map::search::stride
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 14 17 18 19 12 20 4 21 4 1 0 22 23 24 -
-13778 std::collections::btree_map::search::halve
+14007 std::collections::btree_map::search::halve
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 19 23 24 25 24 26 7 27 7 5 4 28 29 -
-13839 std::collections::btree_map::row::impl-Row-K-V-2::split_off
+14068 std::collections::btree_map::row::impl-Row-K-V-2::split_off
 - - - - - - - 0 0 0 1 2 3 4 5 6 0 7 -
-13860 std::collections::btree_map::row::impl-Row-K-V-2::pop_last
+14089 std::collections::btree_map::row::impl-Row-K-V-2::pop_last
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 -
-13933 core::option::unchecked::impl-Option-T::unwrap_unchecked
+14162 core::option::unchecked::impl-Option-T::unwrap_unchecked
 - - - - - - 0 1 1 2 3 1 1 4 5 1 1 6 1 1 7 -
-13960 core::mem::size_of
+14189 core::mem::size_of
 - - - 0 1 -
-13968 std::collections::btree_map::block::impl-Block-K-V::try_new
+14197 std::collections::btree_map::block::impl-Block-K-V::try_new
 - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 7 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 22 26 27 28 29 -
-14030 std::collections::btree_map::room::relocate
+14259 std::collections::btree_map::room::relocate
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 3 7 8 9 10 9 11 12 13 14 15 16 17 18 19 16 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 27 50 51 52 1 0 53 -
-14136 std::collections::btree_map::room::is_heavy
+14365 std::collections::btree_map::room::is_heavy
 - - - - 0 1 2 -
-14146 std::collections::btree_map::shifting::lower
+14375 std::collections::btree_map::shifting::lower
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 4 20 4 2 1 21 -
-14191 std::collections::btree_map::shifting::raise_chunks
+14420 std::collections::btree_map::shifting::raise_chunks
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 12 26 12 9 8 27 28 29 30 31 32 33 -
-14254 std::collections::btree_map::search::probe
+14483 std::collections::btree_map::search::probe
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-14276 std::collections::btree_map::search::search
+14505 std::collections::btree_map::search::search
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 1 7 8 9 10 11 12 12 13 12 14 10 15 16 17 17 18 17 19 20 20 21 20 9 22 23 24 25 26 8 7 27 28 29 30 30 31 30 32 33 34 34 35 34 36 37 38 39 40 41 41 42 41 43 43 43 44 45 46 47 48 49 50 50 51 52 53 50 50 54 55 56 50 50 57 50 50 43 28 27 58 59 60 61 62 -
-14400 std::collections::btree_map::shifting::lower_chunks
+14629 std::collections::btree_map::shifting::lower_chunks
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 14 28 14 12 11 29 30 31 32 33 -
-14463 std::collections::btree_map::shifting::carry
+14692 std::collections::btree_map::shifting::carry
 - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 2 12 13 14 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 15 30 31 32 33 34 35 36 37 38 39 40 41 42 43 -
-14538 std::collections::btree_map::node::impl-Node-K-V-2::refill
+14767 std::collections::btree_map::node::impl-Node-K-V-2::refill
 - - - - - - - - - - - - 0 1 2 1 3 1 4 5 6 7 8 9 10 11 12 12 13 12 14 10 15 15 16 15 9 17 18 8 19 7 20 21 22 23 -
-14587 std::collections::btree_map::row::impl-Row-K-V-2::remove_seldom
+14816 std::collections::btree_map::row::impl-Row-K-V-2::remove_seldom
 - - - - 0 1 2 -
-14597 std::collections::btree_map::node::impl-Node-K-V-2::pop_last
+14826 std::collections::btree_map::node::impl-Node-K-V-2::pop_last
 - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 3 7 8 9 10 11 12 13 14 14 15 16 14 14 17 18 14 14 19 14 14 20 21 22 23 21 24 25 -
-14655 std::collections::btree_map::row::impl-Row-K-V-2::replace
+14884 std::collections::btree_map::row::impl-Row-K-V-2::replace
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 -
-14719 heap::alloc::impl-Allocator-for-Heap::deallocate
+14948 heap::alloc::impl-Allocator-for-Heap::deallocate
 - - -
-14724 core::mem::size_of
+14953 core::mem::size_of
 - - - 0 1 -
-14735 core::mem::size_of
+14964 core::mem::size_of
 - - - 0 1 -
-14743 std::collections::ord_key::against
+14972 std::collections::ord_key::against
 - - - - - 0 1 2 3 -
-14755 std::collections::ord_key::impl-Order-K-for-ByOrd::compare
+14984 std::collections::ord_key::impl-Order-K-for-ByOrd::compare
 - - - 0 1 -
-14763 std::collections::btree_map::search::quarter
+14992 std::collections::btree_map::search::quarter
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 -
-14799 std::collections::btree_map::search::pick
+15028 std::collections::btree_map::search::pick
 - - - - - - - - 0 1 2 3 4 5 6 5 7 5 8 -
-14821 std::collections::btree_map::row::impl-Row-K-V-2::with_capacity
+15050 std::collections::btree_map::row::impl-Row-K-V-2::with_capacity
 - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 0 9 -
-14847 std::collections::btree_map::row::impl-Row-K-V-2::move_tail
+15076 std::collections::btree_map::row::impl-Row-K-V-2::move_tail
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 -
-14950 alloc::vec::impl-Vec-T::with_capacity
+15179 alloc::vec::impl-Vec-T::with_capacity
 - - - - - - 0 1 2 3 4 -
-14965 alloc::vec::editing::impl-Vec-T-A::move_tail
+15194 alloc::vec::editing::impl-Vec-T-A::move_tail
 - - - - 0 1 2 3 -
-14976 core::hint::unreachable_unchecked
+15205 core::hint::unreachable_unchecked
 - - - - 0 1 2 -
-14986 core::panicking::aborting_caller
+15215 core::panicking::aborting_caller
 - - - 0 1 -
-14994 core::panicking::impl-Location::text
+15223 core::panicking::impl-Location::text
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 9 9 9 10 9 9 11 12 13 13 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 13 56 7 6 57 58 0 59 -
-15116 core::panicking::impl-LocationText::as_bytes
+15345 core::panicking::impl-LocationText::as_bytes
 - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 8 8 9 10 11 12 13 14 15 8 16 17 18 7 19 20 21 22 23 24 7 25 26 27 28 29 30 31 -
-15174 core::panicking::abort_at
+15403 core::panicking::abort_at
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 18 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 18 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 107 108 107 109 110 111 112 112 113 112 114 114 114 115 116 117 118 119 120 114 121 105 104 122 0 123 -
-15398 alloc::vec::buffer::make_room
+15627 alloc::vec::buffer::make_room
 - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 4 11 -
-15425 core::ptr::copy
+15654 core::ptr::copy
 - - - - 0 1 2 3 -
-15436 alloc::vec::buffer::resize
+15665 alloc::vec::buffer::resize
 - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 7 11 12 13 14 15 16 17 18 15 12 3 19 20 21 22 23 20 24 25 26 27 -
-15493 std::collections::btree_map::room::rounded
+15722 std::collections::btree_map::room::rounded
 - - - - - - - 0 1 2 3 4 5 -
-15509 std::collections::btree_map::block::is_possible
+15738 std::collections::btree_map::block::is_possible
 - - - - - - - - - - - - - - - - - - - - 0 1 2 2 2 3 4 5 6 7 8 8 8 8 9 8 8 10 11 11 11 11 12 11 11 13 14 2 15 1 16 0 17 18 19 18 20 21 18 22 23 24 25 26 26 27 26 28 29 30 30 31 30 32 33 34 35 35 36 35 37 38 24 39 23 40 -
-15598 alloc::alloc::try_allocate_bytes
+15827 alloc::alloc::try_allocate_bytes
 - - - - - - - - 0 1 2 3 4 4 5 6 4 4 7 4 4 8 4 4 9 -
-15626 std::collections::btree_map::room::slide
+15855 std::collections::btree_map::room::slide
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 -
-15662 std::collections::btree_map::room::transfer
+15891 std::collections::btree_map::room::transfer
 - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 2 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 3 2 1 0 31 -
-15728 std::collections::btree_map::room::transfer
+15957 std::collections::btree_map::room::transfer
 - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 2 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 3 2 1 0 31 -
-15794 std::collections::btree_map::shifting::take
+16023 std::collections::btree_map::shifting::take
 - - - - - - - 0 1 2 3 4 5 -
-15810 std::collections::btree_map::shifting::put
+16039 std::collections::btree_map::shifting::put
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-15830 std::collections::btree_map::shifting::take
+16059 std::collections::btree_map::shifting::take
 - - - - - - - 0 1 2 3 4 5 -
-15846 std::collections::btree_map::shifting::put
+16075 std::collections::btree_map::shifting::put
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-15866 std::collections::btree_map::shifting::take
+16095 std::collections::btree_map::shifting::take
 - - - - - - - 0 1 2 3 4 5 -
-15882 std::collections::btree_map::shifting::put
+16111 std::collections::btree_map::shifting::put
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-15902 std::collections::btree_map::shifting::carry_across
+16131 std::collections::btree_map::shifting::carry_across
 - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 2 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 3 2 1 0 31 -
-15968 std::collections::btree_map::shifting::take
+16197 std::collections::btree_map::shifting::take
 - - - - - - - 0 1 2 3 4 5 -
-15984 std::collections::btree_map::shifting::put
+16213 std::collections::btree_map::shifting::put
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-16004 core::slice::impl-MutSlice-a-T::split_at_mut
+16233 core::slice::impl-MutSlice-a-T::split_at_mut
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 -
-16036 std::collections::btree_map::shifting::carry_across
+16265 std::collections::btree_map::shifting::carry_across
 - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 2 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 3 2 1 0 31 -
-16103 core::slice::element
+16332 core::slice::element
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-16123 std::collections::btree_map::node::impl-Node-K-V-2::merge_children
+16352 std::collections::btree_map::node::impl-Node-K-V-2::merge_children
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 -
-16152 alloc::vec::impl-Vec-T-A::remove_last
+16381 alloc::vec::impl-Vec-T-A::remove_last
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 -
-16178 alloc::vec::impl-Vec-T-A::replace
+16407 alloc::vec::impl-Vec-T-A::replace
 - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 -
-16201 std::collections::ord_key::impl-Order-K-for-ByOrd::compare
+16430 std::collections::ord_key::impl-Order-K-for-ByOrd::compare
 - - - 0 1 -
-16209 core::mem::align_of
+16438 core::mem::align_of
 - - - 0 1 -
-16217 std::collections::btree_map::search::has_pointer
+16446 std::collections::btree_map::search::has_pointer
 - - - - - - - - - 0 1 2 3 4 5 5 6 5 7 8 9 10 10 11 10 12 13 1 14 0 15 -
-16251 std::collections::btree_map::search::quarter
+16480 std::collections::btree_map::search::quarter
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 -
-16287 std::collections::btree_map::search::pick
+16516 std::collections::btree_map::search::pick
 - - - - - - - - 0 1 2 3 4 5 6 5 7 5 8 -
-16309 std::collections::btree_map::row::impl-Row-K-V-2::with_capacity
+16538 std::collections::btree_map::row::impl-Row-K-V-2::with_capacity
 - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 0 9 -
-16335 std::collections::btree_map::row::impl-Row-K-V-2::move_tail
+16564 std::collections::btree_map::row::impl-Row-K-V-2::move_tail
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 -
-16437 std::collections::btree_map::room::slide
+16666 std::collections::btree_map::room::slide
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 -
-16473 std::collections::btree_map::room::transfer
+16702 std::collections::btree_map::room::transfer
 - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 2 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 3 2 1 0 31 -
-16539 std::collections::btree_map::shifting::take
+16768 std::collections::btree_map::shifting::take
 - - - - - - - 0 1 2 3 4 5 -
-16555 std::collections::btree_map::shifting::put
+16784 std::collections::btree_map::shifting::put
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-16575 std::collections::ord_key::impl-Sought-K-for-Query-Q::against
+16804 std::collections::ord_key::impl-Sought-K-for-Query-Q::against
 - - - - 0 1 2 -
-16585 std::collections::btree_map::search::narrow
+16814 std::collections::btree_map::search::narrow
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 7 8 7 9 10 10 11 10 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 5 32 33 34 35 33 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 39 51 39 37 36 33 4 52 53 54 55 56 57 57 58 59 57 57 60 61 57 57 62 63 64 57 57 65 57 57 - -
-16713 std::collections::btree_map::search::scan
+16942 std::collections::btree_map::search::scan
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 6 7 8 9 6 6 10 11 6 6 12 6 6 13 14 15 16 17 18 19 20 20 21 22 23 20 20 24 25 20 20 26 20 20 27 28 29 29 29 30 31 32 33 34 35 36 36 37 38 39 36 36 40 41 42 36 36 43 36 36 29 - -
-16814 std::collections::btree_map::search::stride
+17043 std::collections::btree_map::search::stride
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 14 17 18 19 12 20 4 21 4 1 0 22 23 24 -
-16865 std::collections::btree_map::search::halve
+17094 std::collections::btree_map::search::halve
 - - - - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 19 23 24 25 24 26 7 27 7 5 4 28 29 -
-16926 std::collections::btree_map::shifting::take
+17155 std::collections::btree_map::shifting::take
 - - - - - - - 0 1 2 3 4 5 -
-16942 std::collections::btree_map::shifting::put
+17171 std::collections::btree_map::shifting::put
 - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-16962 std::collections::btree_map::shifting::carry_across
+17191 std::collections::btree_map::shifting::carry_across
 - - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 2 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 3 2 1 0 31 -
-17028 std::collections::btree_map::node::impl-Node-K-V-2::merge_children
+17257 std::collections::btree_map::node::impl-Node-K-V-2::merge_children
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 -
-17053 core::mem::replace
+17282 core::mem::replace
 - - - - - - - 0 1 2 3 4 5 6 -
-17070 std::collections::ord_key::impl-OrdQuery-for-q-T::cmp_at
+17299 std::collections::ord_key::impl-OrdQuery-for-q-T::cmp_at
 - - - 0 1 -
-17078 core::cmp::scalars::impl-Ord-for-usize::cmp
+17307 core::cmp::scalars::impl-Ord-for-usize::cmp
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 6 9 10 11 10 12 10 13 -
-17110 std::collections::btree_map::room::checked
+17339 std::collections::btree_map::room::checked
 - - - - - - 0 1 2 3 4 2 5 6 -
-17127 std::collections::btree_map::block::impl-Block-K-V::new
+17356 std::collections::btree_map::block::impl-Block-K-V::new
 - - - - - - - - 0 1 2 3 4 5 6 4 7 8 -
-17148 std::collections::btree_map::room::reserve
+17377 std::collections::btree_map::room::reserve
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 6 9 -
-17172 alloc::alloc::allocate
+17401 alloc::alloc::allocate
 - - - - - 0 1 2 3 4 -
-17186 alloc::vec::shifting::impl-Vec-T-A::move_tail_to
+17415 alloc::vec::shifting::impl-Vec-T-A::move_tail_to
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 -
-17225 core::panicking::bytes_of
+17454 core::panicking::bytes_of
 - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 11 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 11 28 10 29 10 8 7 30 0 31 -
-17293 core::slice::impl-RefSlice-a-T::split_at
+17522 core::slice::impl-RefSlice-a-T::split_at
 - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 -
-17325 core::panicking::append
+17554 core::panicking::append
 - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 8 9 8 10 11 12 13 14 15 16 16 17 16 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 4 35 3 2 1 36 37 -
-17390 core::panicking::append_number
+17619 core::panicking::append_number
 - - - - - - - - - - - - - - - - - - - - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 9 10 11 11 12 11 13 14 15 16 16 17 16 18 14 19 20 20 21 20 13 22 23 24 25 26 27 28 29 30 9 31 8 7 6 32 33 34 35 36 36 36 37 38 39 40 41 42 43 44 45 46 47 36 0 48 -
-17489 core::str::impl-RefStr-a::as_bytes
+17718 core::str::impl-RefStr-a::as_bytes
 - - - - - - - 0 0 0 1 2 3 4 5 6 7 8 0 - -
-17524 core::panicking::report
+17753 core::panicking::report
 - - - - - 0 1 2 3 4 -
-17537 alloc::vec::buffer::larger_capacity
+17766 alloc::vec::buffer::larger_capacity
 - - - - - - - - - 0 1 2 3 4 4 4 4 5 4 4 6 7 1 8 9 0 10 11 12 13 14 -
-17571 alloc::alloc::impl-Allocator-for-Global::allocate
+17800 alloc::alloc::impl-Allocator-for-Global::allocate
 - - - - - 0 1 2 3 -
-17583 alloc::alloc::impl-Allocator-for-Global::reallocate
+17812 alloc::alloc::impl-Allocator-for-Global::reallocate
 - - - - - 0 1 2 3 -
-17595 core::num::unsigned::arithmetic::impl-usize::checked_mul
+17824 core::num::unsigned::arithmetic::impl-usize::checked_mul
 - - - - - - 0 1 2 3 4 3 5 3 6 -
-17613 alloc::alloc::take
+17842 alloc::alloc::take
 - - - - - - - 0 1 2 3 4 5 1 6 7 -
-17632 std::collections::btree_map::room::slide_column
+17861 std::collections::btree_map::room::slide_column
 - - - - - - 0 1 2 3 4 -
-17646 std::collections::btree_map::room::slide_column
+17875 std::collections::btree_map::room::slide_column
 - - - - - - 0 1 2 3 4 -
-17660 std::collections::btree_map::room::move_column
+17889 std::collections::btree_map::room::move_column
 - - - - - - - 0 1 2 3 4 5 6 7 -
-17678 std::collections::btree_map::room::move_column
+17907 std::collections::btree_map::room::move_column
 - - - - - - - 0 1 2 3 4 5 6 7 -
-17696 core::slice::arrays::chunk_at_mut
+17925 core::slice::arrays::chunk_at_mut
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 0 17 -
-17736 std::collections::btree_map::shifting::take_all
+17965 std::collections::btree_map::shifting::take_all
 - - - - 0 1 2 -
-17746 core::ops::impl-Drop-for-T-N::drop
+17975 core::ops::impl-Drop-for-T-N::drop
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 9 10 11 12 13 14 15 16 17 18 19 20 11 21 11 9 8 22 -
-17792 core::slice::arrays::chunk_at_mut
+18021 core::slice::arrays::chunk_at_mut
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 0 17 -
-17832 std::collections::btree_map::shifting::take_all
+18061 std::collections::btree_map::shifting::take_all
 - - - - 0 1 2 -
-17842 core::ops::impl-Drop-for-T-N::drop
+18071 core::ops::impl-Drop-for-T-N::drop
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 9 10 11 12 13 14 15 16 17 18 19 20 11 21 11 9 8 22 -
-17888 core::slice::arrays::chunk_at_mut
+18117 core::slice::arrays::chunk_at_mut
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 0 17 -
-17928 std::collections::btree_map::shifting::take_all
+18157 std::collections::btree_map::shifting::take_all
 - - - - 0 1 2 -
-17938 core::ops::impl-Drop-for-T-N::drop
+18167 core::ops::impl-Drop-for-T-N::drop
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 9 10 11 12 13 14 15 16 17 18 19 20 11 21 11 9 8 22 -
-17984 core::slice::slots::move_from
+18213 core::slice::slots::move_from
 - - - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-18006 core::slice::arrays::chunk_at_mut
+18235 core::slice::arrays::chunk_at_mut
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 0 17 -
-18046 std::collections::btree_map::shifting::take_all
+18275 std::collections::btree_map::shifting::take_all
 - - - - 0 1 2 -
-18056 core::ops::impl-Drop-for-T-N::drop
+18285 core::ops::impl-Drop-for-T-N::drop
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 9 10 11 12 13 14 15 16 17 18 19 20 11 21 11 9 8 22 -
-18102 core::slice::element
+18331 core::slice::element
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-18122 core::slice::slots::move_from
+18351 core::slice::slots::move_from
 - - - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-18145 alloc::vec::editing::impl-Vec-T-A::remove
+18374 alloc::vec::editing::impl-Vec-T-A::remove
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 3 10 11 12 -
-18173 std::collections::btree_map::node::impl-Node-K-V-2::merge
+18402 std::collections::btree_map::node::impl-Node-K-V-2::merge
 - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 1 0 21 -
-18222 core::cmp::scalars::impl-Ord-for-u64::cmp
+18451 core::cmp::scalars::impl-Ord-for-u64::cmp
 - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 6 9 10 11 10 12 10 13 -
-18257 core::mem::size_of
+18486 core::mem::size_of
 - - - 0 1 -
-18268 core::mem::size_of
+18497 core::mem::size_of
 - - - 0 1 -
-18276 std::collections::btree_map::block::impl-Block-K-V::new
+18505 std::collections::btree_map::block::impl-Block-K-V::new
 - - - - - - - - 0 1 2 3 4 5 6 4 7 8 -
-18297 std::collections::btree_map::room::reserve
+18526 std::collections::btree_map::room::reserve
 - - - - - - - - - 0 1 2 3 4 5 6 7 8 6 9 -
-18320 std::collections::btree_map::room::slide_column
+18549 std::collections::btree_map::room::slide_column
 - - - - - - 0 1 2 3 4 -
-18334 std::collections::btree_map::room::move_column
+18563 std::collections::btree_map::room::move_column
 - - - - - - - 0 1 2 3 4 5 6 7 -
-18352 core::slice::arrays::chunk_at_mut
+18581 core::slice::arrays::chunk_at_mut
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 0 17 -
-18392 std::collections::btree_map::shifting::take_all
+18621 std::collections::btree_map::shifting::take_all
 - - - - 0 1 2 -
-18402 core::ops::impl-Drop-for-T-N::drop
+18631 core::ops::impl-Drop-for-T-N::drop
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 9 10 11 12 13 14 15 16 17 18 19 20 11 21 11 9 8 22 -
-18448 std::collections::ord_key::against
+18677 std::collections::ord_key::against
 - - - - - 0 1 2 3 -
-18460 std::collections::btree_map::search::quarter
+18689 std::collections::btree_map::search::quarter
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 -
-18496 std::collections::btree_map::search::pick
+18725 std::collections::btree_map::search::pick
 - - - - - - - - 0 1 2 3 4 5 6 5 7 5 8 -
-18518 core::slice::arrays::chunk_at_mut
+18747 core::slice::arrays::chunk_at_mut
 - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 0 17 -
-18558 std::collections::btree_map::shifting::take_all
+18787 std::collections::btree_map::shifting::take_all
 - - - - 0 1 2 -
-18568 core::ops::impl-Drop-for-T-N::drop
+18797 core::ops::impl-Drop-for-T-N::drop
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 6 8 9 10 11 12 13 14 15 16 17 18 19 20 11 21 11 9 8 22 -
-18614 core::slice::slots::move_from
+18843 core::slice::slots::move_from
 - - - - - - - - - - 0 1 2 3 4 5 6 7 8 -
-18636 std::collections::btree_map::node::impl-Node-K-V-2::merge
+18865 std::collections::btree_map::node::impl-Node-K-V-2::merge
 - - - - - - - - - - - - - - - - - - 0 0 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 1 0 21 -
-18686 alloc::alloc::checked_size
+18915 alloc::alloc::checked_size
 - - - - - - 0 1 2 3 4 2 5 6 7 -
-18704 alloc::alloc::allocate_bytes
+18933 alloc::alloc::allocate_bytes
 - - - - - - - - - 0 1 2 3 4 4 5 6 4 4 7 8 4 4 9 4 4 10 -
-18735 core::ptr::copy_nonoverlapping
+18964 core::ptr::copy_nonoverlapping
 - - - - - 0 1 2 3 -
-18747 core::num::bits::impl-u64-3::to_le_bytes
+18976 core::num::bits::impl-u64-3::to_le_bytes
 - - - - - - - - 0 0 0 1 2 3 4 5 6 7 6 8 6 0 9 -
-18773 core::slice::element
+19002 core::slice::element
 - - - - - - - - - 0 1 2 3 4 5 6 7 -
-18793 core::num::unsigned::arithmetic::impl-usize::checked_add
+19022 core::num::unsigned::arithmetic::impl-usize::checked_add
 - - - - - - 0 1 2 3 2 4 5 2 6 -
-18811 core::num::unsigned::arithmetic::impl-usize::saturating_add
+19040 core::num::unsigned::arithmetic::impl-usize::saturating_add
 - - - 0 1 -
-18819 alloc::alloc::resize
+19048 alloc::alloc::resize
 - - - - - 0 1 2 3 1 4 5 -
-18834 global::extern-allocate
+19063 global::extern-allocate
 - - - - - 0 1 2 3 -
-18846 core::slice::slots::move_within
+19075 core::slice::slots::move_within
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 -
-18878 core::slice::slots::move_within
+19107 core::slice::slots::move_within
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 -
-18915 core::slice::views::to_mut_array
+19144 core::slice::views::to_mut_array
 - - - - 0 1 2 -
-18929 alloc::vec::shifting::impl-Vec-T-A::remove_at
+19158 alloc::vec::shifting::impl-Vec-T-A::remove_at
 - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 -
-18966 std::collections::btree_map::row::impl-Row-K-V-2::append
+19195 std::collections::btree_map::row::impl-Row-K-V-2::append
 - - - - 0 1 2 3 -
-18978 alloc::vec::editing::impl-Vec-T-A::append
+19207 alloc::vec::editing::impl-Vec-T-A::append
 - - - - 0 1 2 3 -
-18989 core::slice::slots::move_within
+19218 core::slice::slots::move_within
 - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 -
-19021 std::collections::ord_key::impl-OrdQuery-for-q-T::cmp_at
+19250 std::collections::ord_key::impl-OrdQuery-for-q-T::cmp_at
 - - - 0 1 -
-19029 std::collections::btree_map::row::impl-Row-K-V-2::append
+19258 std::collections::btree_map::row::impl-Row-K-V-2::append
 - - - - 0 1 2 3 -
-19041 alloc::alloc::max_count
+19270 alloc::alloc::max_count
 - - - - - - - 0 1 2 3 4 5 4 6 4 7 -
-19061 core::slice::loading::store_u64
+19290 core::slice::loading::store_u64
 - - - - - - 0 1 2 3 4 5 -
-19076 core::num::bits::impl-u64::scatter
+19305 core::num::bits::impl-u64::scatter
 - - - - - - - - - - - - - - - - - - - 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 -
-19115 global::extern-reallocate
+19344 global::extern-reallocate
 - - - - - 0 1 2 3 -
-19127 heap::alloc::impl-Allocator-for-Heap::allocate
+19356 heap::alloc::impl-Allocator-for-Heap::allocate
 - - - -
-19133 heap::alloc::impl-Allocator-for-Heap::reallocate
+19362 heap::alloc::impl-Allocator-for-Heap::reallocate
 - - - -

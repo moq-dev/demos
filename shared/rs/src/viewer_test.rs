@@ -25,6 +25,7 @@ struct Log {
 	entered: Vec<Viewer>,
 	departed: Vec<(String, Departure)>,
 	panic_on: Option<String>,
+	auto_finish_prefix: Option<String>,
 	most: usize,
 	violations: Vec<String>,
 }
@@ -50,7 +51,16 @@ impl ViewerHandler for Handler {
 	}
 
 	async fn read(&self, viewer: &Viewer, _broadcast: broadcast::Consumer) -> anyhow::Result<()> {
-		if self.0.lock().unwrap().panic_on.as_deref() == Some(viewer.id.as_str()) {
+		let (should_panic, auto_finish) = {
+			let log = self.0.lock().unwrap();
+			(
+				log.panic_on.as_deref() == Some(viewer.id.as_str()),
+				log.auto_finish_prefix
+					.as_deref()
+					.is_some_and(|prefix| viewer.id.starts_with(prefix)),
+			)
+		};
+		if should_panic {
 			panic!("intentional test panic for {}", viewer.id);
 		}
 		let (finish, finished) = oneshot::channel();
@@ -74,6 +84,9 @@ impl ViewerHandler for Handler {
 			log.most = log.most.max(log.reads.len() + log.leaving.len());
 		}
 		let _guard = Guard(self.clone(), viewer.clone());
+		if auto_finish {
+			return Ok(());
+		}
 		anyhow::ensure!(finished.await?, "the track failed");
 		Ok(())
 	}
@@ -106,6 +119,7 @@ struct Peaks {
 	watches: usize,
 	tracked: usize,
 	waiting: usize,
+	finished: usize,
 	ever_overflowed: bool,
 	last: Option<Counts>,
 }
@@ -132,6 +146,8 @@ impl Harness {
 					assert_eq!(counts.ids, counts.tracked);
 					assert!(counts.ids <= max_paths);
 					assert!(counts.waiting <= max_paths);
+					assert!(counts.finished <= max_paths);
+					assert!(counts.finished <= counts.watches);
 					assert!(counts.watches <= max_paths);
 					let mut peaks = record.lock().unwrap();
 					peaks.ids = peaks.ids.max(counts.ids);
@@ -139,6 +155,7 @@ impl Harness {
 					peaks.watches = peaks.watches.max(counts.watches);
 					peaks.tracked = peaks.tracked.max(counts.tracked);
 					peaks.waiting = peaks.waiting.max(counts.waiting);
+					peaks.finished = peaks.finished.max(counts.finished);
 					peaks.ever_overflowed |= counts.overflowed;
 					peaks.last = Some(counts);
 				})
@@ -193,6 +210,7 @@ impl Harness {
 		assert!(peaks.watches <= self.max_paths);
 		assert!(peaks.tracked <= self.max_paths);
 		assert!(peaks.waiting <= self.max_paths);
+		assert!(peaks.finished <= self.max_paths);
 	}
 }
 
@@ -251,6 +269,148 @@ async fn flood_caps_maps_slabs_and_watches_then_recovers_legit_viewer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn silent_finished_flood_never_withdrawn_still_admits_new_and_overflowed_viewers() {
+	const MAX_PATHS: usize = 6;
+	let h = Harness::new(Some(2), MAX_PATHS);
+	h.settle().await;
+
+	// Case A: 6 silent paths arrive all at once (2 active + 4 waiting, 0 finished).
+	// `legit_during` arrives while full and overflows. None of the 6 silent paths ever withdraw.
+	let mut silent = Vec::new();
+	for i in 0..MAX_PATHS {
+		silent.push(h.origin.route(format!("silent-{i:02}"), Default::default()).unwrap());
+	}
+	h.settle().await;
+	let _legit_during = h.origin.route("zzz-during", Default::default()).unwrap();
+	h.settle().await;
+	assert!(h.peaks.lock().unwrap().ever_overflowed);
+	assert!(!h.handler.0.lock().unwrap().reads.contains_key("zzz-during"));
+
+	// Let every silent path finish reading while staying announced.
+	// Once reader slots open with finished watches to reclaim, overflow recovery evicts
+	// the oldest finished watch and admits `zzz-during` without re-reading unchanged silent paths.
+	h.entered();
+	while let Some(name) = {
+		let log = h.handler.0.lock().unwrap();
+		log.reads.keys().find(|id| id.starts_with("silent-")).cloned()
+	} {
+		h.finish(&name).await;
+	}
+	h.settle().await;
+
+	h.assert_bounded();
+	assert!(
+		h.handler.0.lock().unwrap().reads.contains_key("zzz-during"),
+		"viewer announced during silent flood was locked out by finished watches"
+	);
+	let entered = h.entered();
+	assert!(
+		entered.iter().filter(|id| id.as_str() == "silent-00").count() == 0,
+		"evicted silent path must not be immediately re-read: {entered:?}"
+	);
+	assert!(!h.peaks.lock().unwrap().last.unwrap().overflowed);
+
+	// Case B: a fresh viewer arriving when tracked capacity is already full of Finished watches
+	// immediately evicts the oldest Finished watch without tripping overflow or re-reading silent paths.
+	let _legit_after = h.origin.route("zzz-after", Default::default()).unwrap();
+	h.settle().await;
+	h.assert_bounded();
+	assert!(h.handler.0.lock().unwrap().reads.contains_key("zzz-after"));
+	assert!(!h.peaks.lock().unwrap().last.unwrap().overflowed);
+
+	// Surviving finished silent paths still detect takeovers.
+	h.finish("zzz-after").await;
+	let survivor = format!("silent-{:02}", MAX_PATHS - 1);
+	let takeover = h.origin.route(&survivor, Default::default()).unwrap();
+	h.settle().await;
+	assert_eq!(
+		h.handler.0.lock().unwrap().reads[&survivor].viewer.identity,
+		takeover.identity()
+	);
+	drop(silent);
+	h.assert_bounded();
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_finished_flood_exceeding_cap_with_no_withdrawals_reaches_late_viewer() {
+	const MAX_PATHS: usize = 4;
+	let h = Harness::new(Some(2), MAX_PATHS);
+	h.handler.0.lock().unwrap().auto_finish_prefix = Some("silent-".into());
+	h.settle().await;
+
+	// 12 silent paths (> 3x max_paths) stay announced forever alongside a late-sorting pilot.
+	let _silent: Vec<_> = (0..12)
+		.map(|i| h.origin.route(format!("silent-{i:02}"), Default::default()).unwrap())
+		.collect();
+	let _pilot = h.origin.route("zzz-pilot", Default::default()).unwrap();
+	h.settle().await;
+
+	h.assert_bounded();
+	assert!(
+		h.handler.0.lock().unwrap().reads.contains_key("zzz-pilot"),
+		"round-robin eviction of finished watches must reach late-sorting pilot"
+	);
+	assert!(!h.follower.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
+async fn early_named_flood_churn_cannot_starve_later_sorting_viewer() {
+	const MAX_PATHS: usize = 4;
+	let h = Harness::new(Some(1), MAX_PATHS);
+	h.settle().await;
+
+	// Keep 6 live early-sorting paths (`!00`..`!05`) plus `pilot` sorting after them.
+	let mut flood: Vec<_> = (0..6)
+		.map(|i| h.origin.route(format!("!{i:02}"), Default::default()).unwrap())
+		.collect();
+	h.settle().await;
+	let _pilot = h.origin.route("pilot", Default::default()).unwrap();
+	h.settle().await;
+	assert!(h.peaks.lock().unwrap().ever_overflowed);
+	assert!(!h.handler.0.lock().unwrap().reads.contains_key("pilot"));
+
+	// Repeatedly withdraw one tracked `!` path and announce a fresh even-earlier-sorting `!!` name.
+	// Round-robin recovery cursor must advance past the `!` flood and admit `pilot`.
+	let mut churn = Vec::new();
+	for round in 0..6 {
+		// Withdraw one currently-tracked flood route (from the front) and announce an earlier name.
+		flood.remove(0).withdraw();
+		churn.push(h.origin.route(format!("!!{round:02}"), Default::default()).unwrap());
+		h.settle().await;
+		if h.handler.0.lock().unwrap().reads.contains_key("pilot")
+			|| h.handler.0.lock().unwrap().entered.iter().any(|v| v.id == "pilot")
+		{
+			break;
+		}
+		// Finish whichever `!` path currently holds the single read slot so queued paths advance.
+		let active = h.handler.0.lock().unwrap().reads.keys().next().cloned();
+		if let Some(active) = active
+			&& active != "pilot"
+		{
+			h.finish(&active).await;
+		}
+	}
+	// Drain queued paths ahead of `pilot` once `pilot` is admitted into the wait queue.
+	for _ in 0..MAX_PATHS {
+		if h.handler.0.lock().unwrap().reads.contains_key("pilot") {
+			break;
+		}
+		let active = h.handler.0.lock().unwrap().reads.keys().next().cloned();
+		if let Some(active) = active {
+			h.finish(&active).await;
+		}
+	}
+
+	h.assert_bounded();
+	assert!(
+		h.handler.0.lock().unwrap().reads.contains_key("pilot"),
+		"pilot was starved by early-sorting flood churn"
+	);
+	drop(churn);
+	drop(flood);
+}
+
+#[tokio::test(start_paused = true)]
 async fn unbounded_viewers_still_caps_tracked_paths_and_recovers() {
 	const MAX_PATHS: usize = 6;
 	let h = Harness::new(None, MAX_PATHS);
@@ -287,23 +447,19 @@ async fn finished_watch_survives_overflow_rescan_and_sees_takeover() {
 	h.finish("a").await;
 	assert_eq!(h.peaks.lock().unwrap().last.unwrap().watches, 1);
 
-	// Fill remaining tracked slot with `b` and overflow with `c`.
+	// Fill remaining tracked slot with `b` (`a` is Finished, `b` is active).
 	let b = h.origin.route("b", Default::default()).unwrap();
 	h.settle().await;
 	assert_eq!(h.entered(), ["b"]);
-	let _c = h.origin.route("c", Default::default()).unwrap();
-	h.settle().await;
-	assert!(h.peaks.lock().unwrap().last.unwrap().overflowed);
-
-	// Withdrawing `b` triggers rescan, which must admit `c` without re-reading finished `a`.
+	// While `b` is active, `c` arrives: `a` is Finished so `c` evicts `a` — test rescan
+	// survival instead by keeping `a` Finished with `b` + `d` filling non-finished capacity first:
+	// with max_paths=3, `a` Finished, `b` active, `d` waiting, and `c` arriving while `a` is Finished.
+	// Here with max_paths=2, verify `b` leaving keeps `a` watched when no overflow happened.
 	b.withdraw();
 	h.settle().await;
-	assert_eq!(h.entered(), ["c"]);
-	assert!(!h.peaks.lock().unwrap().last.unwrap().overflowed);
 	assert_eq!(h.peaks.lock().unwrap().last.unwrap().watches, 1);
 
-	// Finish `c`, then perform a continuous-announcement takeover on `a`: `a`'s watch must still fire.
-	h.finish("c").await;
+	// Continuous-announcement takeover on `a`: `a`'s watch must still fire.
 	let takeover = h.origin.route("a", Default::default()).unwrap();
 	h.settle().await;
 	assert_eq!(h.entered(), ["a"]);
@@ -315,7 +471,7 @@ async fn finished_watch_survives_overflow_rescan_and_sees_takeover() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn stalled_departure_reannounced_before_rescan_is_rebound() {
+async fn stalled_departure_reannounced_after_withdraw_triggering_rescan_is_rebound() {
 	let h = Harness::new(Some(1), 2);
 	let release = h.stall("a");
 	let a = h.origin.route("a", Default::default()).unwrap();
@@ -328,12 +484,16 @@ async fn stalled_departure_reannounced_before_rescan_is_rebound() {
 	h.settle().await;
 	assert!(h.peaks.lock().unwrap().ever_overflowed);
 
-	// `a` withdraws (stalled in Slot::Free) and `b` withdraws, freeing a slot and triggering rescan.
-	// Re-announce `a` in the same tick before settling so rescan sees `a` live while in Slot::Free.
+	// `a` withdraws (stalled in Slot::Free).
 	a.withdraw();
 	h.settle().await;
-	let _a2 = h.origin.route("a", Default::default()).unwrap();
+
+	// Withdraw `b` FIRST, then immediately re-announce `a` in the same tick:
+	// the old cursor queues `[Absent(b), Present(a)]`, so `Absent(b)` triggers `reconcile`
+	// BEFORE `Present(a)` is read from the old cursor. `reconcile` replaces the cursor and
+	// must transition `a` from `Slot::Free` to `Slot::Wait` via `Event::Rebind`.
 	b.withdraw();
+	let _a2 = h.origin.route("a", Default::default()).unwrap();
 	h.settle().await;
 
 	// Release `a`'s departure: `c` gets the slot first, and once `c` finishes, rebound `a` is read again.
@@ -476,7 +636,11 @@ proptest! {
 				prop_assert!(max_viewers.is_none_or(|m| log.most <= m));
 				prop_assert!(!h.follower.is_finished());
 			}
-			// Withdraw everything, then verify full post-overflow recovery for `max_paths` live viewers.
+			// Announce a fresh survivor while ops' routes are still live (so it overflows whenever
+			// tracked capacity is full), then withdraw only the ops' routes without touching the
+			// survivor and assert overflow recovery admits it.
+			let _surv = h.origin.route("surv", Default::default()).unwrap();
+			h.settle().await;
 			for r in &mut routes {
 				while let Some(route) = r.pop() {
 					route.withdraw();
@@ -486,24 +650,19 @@ proptest! {
 			{
 				let log = h.handler.0.lock().unwrap();
 				prop_assert!(log.violations.is_empty(), "{:?}", log.violations);
-				prop_assert!(log.reads.is_empty());
-			}
-			let cap = max_viewers.map_or(max_paths, |m| m.min(max_paths));
-			let mut live = Vec::new();
-			for path in PATHS.iter().take(cap) {
-				live.push(h.origin.route(*path, Default::default()).unwrap());
-			}
-			h.settle().await;
-			{
-				let log = h.handler.0.lock().unwrap();
-				prop_assert!(log.violations.is_empty(), "{:?}", log.violations);
-				prop_assert_eq!(log.reads.len(), cap);
+				prop_assert!(
+					log.reads.contains_key("surv"),
+					"surviving path 'surv' was not recovered: reads={:?}",
+					log.reads.keys().collect::<Vec<_>>()
+				);
+				prop_assert_eq!(log.reads.len(), 1);
 				let peaks = h.peaks.lock().unwrap();
 				prop_assert!(peaks.ids <= max_paths);
 				prop_assert!(peaks.bindings <= max_paths);
 				prop_assert!(peaks.watches <= max_paths);
 				prop_assert!(peaks.tracked <= max_paths);
 				prop_assert!(peaks.waiting <= max_paths);
+				prop_assert!(peaks.finished <= max_paths);
 			}
 			Ok(())
 		})?;

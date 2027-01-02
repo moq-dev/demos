@@ -464,6 +464,54 @@ async fn announcement_flood_recovers_legitimate_viewer_once_capacity_frees() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn silent_finished_flood_does_not_starve_legitimate_viewer() {
+	let crowd = Crowd::new(4);
+	crowd.settle().await;
+
+	// Announce 260 silent paths (exceeding the 256-path cap for max_viewers=4) and never withdraw them.
+	let _silent: Vec<_> = (0..260)
+		.map(|n| {
+			crowd
+				.origin
+				.route(format!("silent-{n:03}"), Default::default())
+				.unwrap()
+		})
+		.collect();
+	crowd.settle().await;
+	let _legit = crowd.origin.route("zzz-legit", Default::default()).unwrap();
+	crowd.settle().await;
+
+	// Finish silent reads while leaving all 260 silent routes announced.
+	for _ in 0..300 {
+		if crowd.handler.0.lock().unwrap().reads.contains_key("zzz-legit") {
+			break;
+		}
+		let active: Vec<String> = crowd
+			.handler
+			.0
+			.lock()
+			.unwrap()
+			.reads
+			.keys()
+			.filter(|id| id.starts_with("silent-"))
+			.cloned()
+			.collect();
+		assert!(!active.is_empty(), "stalled before admitting zzz-legit");
+		for id in active {
+			crowd.finish(&id).await;
+		}
+	}
+
+	let log = crowd.handler.0.lock().unwrap();
+	assert!(log.violations.is_empty(), "{:?}", log.violations);
+	assert!(
+		log.reads.contains_key("zzz-legit"),
+		"legitimate viewer was locked out by finished silent routes"
+	);
+	assert!(!crowd.follower.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
 async fn unbounded_viewers_flood_caps_tasks_and_recovers_legitimate_viewer() {
 	let (origin, driver) = origin::Producer::new(Default::default());
 	tokio::spawn(moq_net::clock::run(driver));

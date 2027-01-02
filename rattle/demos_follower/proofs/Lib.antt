@@ -4,8 +4,10 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub mod Table
 use Rattle.demos_follower.crate.needs as needs
 from Rattle.demos_follower.crate.proofs.Table use
-    changed, edit_absent_none, order_length, partition, preserve, recount, relength
-from Rattle.demos_follower.specs use at, ticket, waiting
+    changed, edit_absent_none, index_length, partition, preserve, recount, refinished, relength,
+    rewaiting, ticket_none, ticket_some, watch_none, watch_some
+from Rattle.demos_follower.specs use
+    at, finished, has_ticket, ticket, waiting, watch_ticket, watching
 from RattleGenerated.Prelude use None, inl, inr, length, ◌≤◌
 from std.Path use ap, refl, sym, ◌≡◌
 
@@ -39,27 +41,45 @@ commit-invariant_of-s known =
     let ord : length known.borrow-reindex.new ≡ waiting known.borrow-write.new =
       rw (new_paths, known.reindex.ensures.changed, known.ticket.ensures.value,
           known.ticket-2.ensures.value)
-        (order_length s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
-          plan.next (ticket before) (ticket plan.place) inv.order_exact (ap ticket (sym was)) refl
+        (index_length ticket s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
+          plan.next waiting has_ticket (rewaiting s.paths p plan.place) ticket_none ticket_some
+          (ticket before) (ticket plan.place) inv.order_exact (ap ticket (sym was)) refl
           known.requires.fresh) in
+    let fin : length known.borrow-reindex-2.new ≡ finished known.borrow-write.new =
+      rw (new_paths, known.reindex-2.ensures.changed, known.watch_ticket.ensures.value,
+          known.watch_ticket-2.ensures.value)
+        (index_length watch_ticket s.paths s.finished s.watch_next inv.by_path inv.by_watch
+          inv.watch_index p plan.place plan.watch_next finished watching
+          (refinished s.paths p plan.place) watch_none watch_some (watch_ticket before)
+          (watch_ticket plan.place) inv.finished_exact (ap watch_ticket (sym was)) refl
+          known.requires.watch_fresh) in
     let part = partition known.borrow-write.new in
     let bounded : length known.borrow-write.new ≤ s.max_paths =
       grind only (known.requires.path_room, new_paths, len, was) in
     record {
       by_path = known.write.ensures.sorted;
       by_ticket = known.reindex.ensures.sorted;
+      by_watch = known.reindex-2.ensures.sorted;
       bound = grind only (known.requires.room, old, new, inv.exact, some, was);
       exact = grind only (new_paths, old, new, inv.exact, some, now, was);
       paths_bound = bounded;
       order_exact = ord;
       order_bound = omega (ord, part, bounded);
-      finished_bound = omega (part, bounded);
+      finished_exact = fin;
+      finished_bound = omega (fin, part, bounded);
       index =
           rw (new_paths, known.reindex.ensures.changed, known.ticket.ensures.value,
               known.ticket-2.ensures.value)
-            (preserve s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
+            (preserve ticket s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
               plan.next (ticket before) (ticket plan.place) (ap ticket (sym was)) refl
               known.requires.fresh);
+      watch_index =
+          rw (new_paths, known.reindex-2.ensures.changed, known.watch_ticket.ensures.value,
+              known.watch_ticket-2.ensures.value)
+            (preserve watch_ticket s.paths s.finished s.watch_next inv.by_path inv.by_watch
+              inv.watch_index p plan.place plan.watch_next (watch_ticket before)
+              (watch_ticket plan.place) (ap watch_ticket (sym was)) refl
+              known.requires.watch_fresh);
     }
 
 pub commit-returns {𝓁} : needs.commit-returns-goal {𝓁}
@@ -68,9 +88,10 @@ commit-returns known =
       changed known.args.s.old.paths known.args.path known.args.plan.place
         known.ranges.s-invariant.by_path in
     rw (known.end-s, known.write.ensures.changed, known.reindex.ensures.changed,
-        known.ticket.ensures.value, known.ticket-2.ensures.value, known.requires.was)
-      (refl, refl, refl, grind, refl, grind only (change known.args.path),
-        λ q ne. grind only (change q, ne), refl)
+        known.reindex-2.ensures.changed, known.ticket.ensures.value, known.ticket-2.ensures.value,
+        known.watch_ticket.ensures.value, known.watch_ticket-2.ensures.value, known.requires.was)
+      (refl, refl, refl, refl, grind, refl, grind only (change known.args.path),
+        λ q ne. grind only (change q, ne), refl, refl)
 
 pub commit-overflow_sub-active {𝓁} : needs.commit-overflow_sub-active-goal {𝓁}
 commit-overflow_sub-active known = grind only (known.active.ensures.value,
@@ -99,10 +120,19 @@ commit-returns-clause-bounded known =
     let ord : length known.borrow-reindex.new ≡ waiting known.borrow-write.new =
       rw (new_paths, known.reindex.ensures.changed, known.ticket.ensures.value,
           known.ticket-2.ensures.value)
-        (order_length s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
-          plan.next (ticket before) (ticket plan.place) inv.order_exact (ap ticket (sym was)) refl
+        (index_length ticket s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
+          plan.next waiting has_ticket (rewaiting s.paths p plan.place) ticket_none ticket_some
+          (ticket before) (ticket plan.place) inv.order_exact (ap ticket (sym was)) refl
           known.requires.fresh) in
+    let fin : length known.borrow-reindex-2.new ≡ finished known.borrow-write.new =
+      rw (new_paths, known.reindex-2.ensures.changed, known.watch_ticket.ensures.value,
+          known.watch_ticket-2.ensures.value)
+        (index_length watch_ticket s.paths s.finished s.watch_next inv.by_path inv.by_watch
+          inv.watch_index p plan.place plan.watch_next finished watching
+          (refinished s.paths p plan.place) watch_none watch_some (watch_ticket before)
+          (watch_ticket plan.place) inv.finished_exact (ap watch_ticket (sym was)) refl
+          known.requires.watch_fresh) in
     let part = partition known.borrow-write.new in
     let bounded : length known.borrow-write.new ≤ s.max_paths =
       grind only (known.requires.path_room, new_paths, len, was) in
-    rw known.end-s (bounded, omega (ord, part, bounded))
+    rw known.end-s (bounded, omega (ord, part, bounded), omega (fin, part, bounded))

@@ -22,7 +22,7 @@ the v1 appliance build.
 
 Use [`ViewerFollower`](rs/src/viewer.rs) on a viewer prefix and [`DemandGate`](rs/src/demand.rs) on the output tracks that should wake a producer. For exclusive control, scope the follower to one agent, key [`ExclusiveLease`](rs/src/lease.rs) by the resolved viewer, and call `expire` on simulation ticks. `accept` also expires a lapsed lease, so when its `AcceptResult` reports `expired`, release the agent before forwarding the command, which was only accepted if `applied`. Motion during an emergency stop feeds the watchdog but never postpones idle handback. Pass only sanitized motion values to `Motion`. Exclude timestamps and sequence numbers so heartbeats cannot prevent idle handback.
 
-`max_viewers` bounds concurrent reads. A viewer whose `read` returns gives up its slot, even while still announced, and queues again once another publisher takes over its path.
+`max_viewers` bounds concurrent reads, while total tracked paths (active readers, waiting queue entries, and finished-path watches) are capped at `1024` for `None` or `max(256, 4 * max_viewers)` for `Some(_)`. A viewer whose `read` returns gives up its slot, even while still announced, and queues again once another publisher takes over its path. At the tracked-path cap, the oldest finished watch is evicted first; when every entry is active or waiting, excess announcements are rejected in O(1) and recovered round-robin once capacity frees or an active slot opens with finished watches to reclaim.
 
 Lease readers should read the `control` track in order with `moq_json::snapshot::Consumer::next` and `Config.delay` set to 250 ms, matching the publisher's maximum age. Reading only the latest snapshot can skip a one-shot command followed closely by a heartbeat.
 
