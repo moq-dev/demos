@@ -19,7 +19,7 @@ Implementation guidance:
   - In `smoke.ts:164-193`: assert `response.ok` before `response.json()`, attach error handling to the background `collect` IIFE, and verify completing a muted join after clicking `"Join call"` (`:183-186`).
   - In `hang/app/test/watch-relay.ts:11, 74-77`: split functional confinement assertions (sibling-room isolation, grant inspection, `moq-lite-06` publish downgrade) onto a normal-lifetime token, and mint a dedicated short-lived token right before testing `SessionCode.Expired` (eliminating the 4–5 s CI load race); race `viewer.auth.grant.changed()` against `viewer.closed` so premature session closure fails immediately with the real error instead of hitting `local.ts`'s 20 s timeout.
 - **Re-sign on auth/expiry retry & fix `WebLayout` / spectator UX (`hang/app/src/`):**
-  - `join.ts:82-88` & `join.test.ts`: treat `Moq.Errors.Session` (`Expired` / `Unauthorized`) in `Join.retry()` as requiring a fresh token (`rejoin()` / waking `Relay.renew`) instead of redialing with the rejected token; add a deterministic test in `join.test.ts`.
+  - `join.ts:82-88` & `join.test.ts`: when `Join.retry()` sees `Moq.Errors.Session` (`Expired` / `Unauthorized`), trigger a forced re-sign inside the current attempt that installs a fresh token while keeping the live room and active capture devices intact (falling back to `rejoin()` only if the forced re-sign itself is refused, since `rejoin()` calls `stopCapture()` and returns to Prejoin, and waking `Relay.renew` alone skips tokens younger than half-lifetime); add a deterministic test in `join.test.ts`.
   - `layout/web.tsx:7` & `sup.tsx:86-94`: add `relative` to `WebLayout`'s outer container so the fixed `<canvas class="room-canvas bg-black">` (`index.tsx:72`) never paints over `<header>`/`<footer>` during `?watch` connect/error or `<WebGLUnsupported>`; include the room name and a `"Join call"` link on watch errors (`sup.tsx:89-91`).
   - `room/debug.ts:484, 606, 608`: treat `0 ms` RTT and `0 bps` downlink as valid readings (matching `shared/ui/src/stats.ts` from PR `#185`).
   - `room/gesture.ts:44-46, 346-365`, `controls.tsx:50`, `settings.tsx:169-196`: stop showing `"grab"`/`"not-allowed"` drag cursors on remote tiles when `!local` (disable spatial tile dragging for spectators, keeping zoom/pan, or make local-only drag uniform without Remote Control lock checks), and expose `Pixel Ratio` to spectators without exposing profile/Remote Control settings.
@@ -29,8 +29,11 @@ Implementation guidance:
 Verification when executing:
 - Run `just ci`, `just hang-smoke`, and `just hang-test-media`.
 
+## Required
+
+- [Coalesce Hang WebGL2 uploads, park idle rAF, and fix compositor starvation](/quest/m2/hang-webgl-upload-and-compositor-starvation.md) - resolves `#207`'s SwiftShader `"Toggle microphone"` click timeout before enabling `--watch` in `deploy-hang.yml`'s preview-URL deploy gate
+
 ## Related
 
 - [#184](https://github.com/moq-dev/demos/issues/184) - post-rollout live audience walkthrough for `?watch`
 - [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - later replaces manual `room.suspended` tracking with `player.out.state.audioBlocked`
-- [Coalesce Hang WebGL2 uploads, park idle rAF, and fix compositor starvation](/quest/m2/hang-webgl-upload-and-compositor-starvation.md) - sibling Hang compositor quest
