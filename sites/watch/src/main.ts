@@ -4,7 +4,7 @@
 //   ?relay=<url>          Relay server URL (default: the relay this site was built for)
 //   ?jwt=<token>          Appended to the relay URL as ?jwt=<token>
 import { Duration, sleep, type Wall } from "@moq/clock";
-import { assets } from "@moq/watch";
+import * as Watch from "@moq/watch";
 import "@moq/watch/element";
 import "@moq/watch/ui";
 
@@ -15,7 +15,7 @@ import * as Try from "../../lib/try";
 const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.kixel.ai";
 
 // Load the worklets the build emits to /assets/ rather than blob: URLs.
-assets("/assets/");
+Watch.assets("/assets/");
 
 const broadcast = Broadcast.parse(location.pathname);
 if (broadcast) {
@@ -34,85 +34,107 @@ if (broadcast) {
 async function mount(broadcast: Broadcast.Broadcast) {
 	Message.loading("Loading broadcast…");
 	const baseParams = new URLSearchParams(location.search);
+	const relay = Broadcast.relay(broadcast, baseParams, DEFAULT_RELAY);
+	if (!relay) throw new Error("Invalid relay configuration.");
+
 	const api = import.meta.env.PUBLIC_API_URL;
-	const controller = new AbortController();
-	const cancel = () => controller.abort();
-	window.addEventListener("pagehide", cancel, { once: true });
-
-	const params = new URLSearchParams(baseParams);
+	const needsTry = Try.needsWatchToken(broadcast, baseParams);
 	let minted: Try.TryWatch | undefined;
-	try {
-		if (Try.needsWatchToken(broadcast, baseParams)) {
-			minted = await Try.retry(() => Try.watchToken(api, broadcast, controller.signal), {
-				signal: controller.signal,
-			});
-			params.set("jwt", minted.watchToken);
-		}
-	} catch (error) {
-		window.removeEventListener("pagehide", cancel);
-		throw error;
+	if (needsTry) {
+		minted = await Try.withPageLifecycle((signal) => Try.watchToken(api, broadcast, signal));
+		if (!minted) return;
 	}
 
-	const relay = Broadcast.relay(broadcast, params, DEFAULT_RELAY);
-	if (!relay) {
-		window.removeEventListener("pagehide", cancel);
-		throw new Error("Invalid relay configuration.");
-	}
-
-	const watch = document.createElement("moq-watch");
-	watch.setAttribute("url", relay.toString());
+	const watch = document.createElement("moq-watch") as HTMLElement & { connection?: Watch.Net.Connection };
 	watch.setAttribute("name", broadcast.name);
 	watch.appendChild(document.createElement("canvas"));
+
+	let connection: Watch.Net.Connection | undefined;
+	let tokens: Watch.Signals.Signal<readonly string[]> | undefined;
+	if (minted) {
+		// Lend a Connection with a JWT-free URL and reactive tokens so renewal happens in band
+		// without changing the connection key or dropping a healthy session.
+		tokens = new Watch.Signals.Signal<readonly string[]>([minted.watchToken]);
+		connection = new Watch.Net.Connection({ url: relay, tokens });
+		watch.connection = connection;
+	} else {
+		watch.setAttribute("url", relay.toString());
+	}
 
 	const ui = document.createElement("moq-watch-ui");
 	ui.appendChild(watch);
 
 	document.body.replaceChildren(ui);
 
-	if (minted) {
-		void renewLoop(watch, api, broadcast, baseParams, minted.expiresAt, controller.signal);
-	} else {
-		window.removeEventListener("pagehide", cancel);
+	if (minted && connection && tokens) {
+		startRenewal(watch, connection, tokens, api, broadcast, minted.expiresAt);
 	}
 }
 
-async function renewLoop(
+function startRenewal(
 	watch: HTMLElement,
+	connection: Watch.Net.Connection,
+	tokens: Watch.Signals.Signal<readonly string[]>,
 	api: string,
 	broadcast: Broadcast.Broadcast,
-	baseParams: URLSearchParams,
-	expiresAt: Wall,
-	signal: AbortSignal,
-): Promise<void> {
-	let nextExpiry = expiresAt;
-	while (!signal.aborted && watch.isConnected) {
-		try {
-			await sleep(Try.renewalDelay(nextExpiry), { signal, ref: false });
-		} catch {
-			return;
-		}
-		if (signal.aborted || !watch.isConnected) return;
-		try {
-			const fresh = await Try.retry(() => Try.watchToken(api, broadcast, signal), { signal });
-			if (signal.aborted || !watch.isConnected) return;
-			const nextParams = new URLSearchParams(baseParams);
-			nextParams.set("jwt", fresh.watchToken);
-			const nextRelay = Broadcast.relay(broadcast, nextParams, DEFAULT_RELAY);
-			if (nextRelay) watch.setAttribute("url", nextRelay.toString());
-			nextExpiry = fresh.expiresAt;
-		} catch (error) {
-			if (signal.aborted || !watch.isConnected) return;
-			if (!Try.isRetryable(error)) {
-				console.error("Failed to renew watch token:", error);
-				return;
-			}
+	initialExpiry: Wall,
+): void {
+	let nextExpiry = initialExpiry;
+	let active: AbortController | undefined;
+	let stopped = false;
+
+	const run = async (signal: AbortSignal): Promise<void> => {
+		while (!signal.aborted && !stopped && watch.isConnected) {
 			try {
-				await sleep(Duration.secs(5), { signal, ref: false });
+				await sleep(Try.renewalDelay(nextExpiry), { signal, ref: false });
 			} catch {
 				return;
 			}
+			if (signal.aborted || stopped || !watch.isConnected) return;
+			try {
+				const fresh = await Try.retry(() => Try.watchToken(api, broadcast, signal), { signal });
+				if (signal.aborted || stopped || !watch.isConnected) return;
+				tokens.set([fresh.watchToken]);
+				nextExpiry = fresh.expiresAt;
+			} catch (error) {
+				if (signal.aborted || stopped || !watch.isConnected) return;
+				if (!Try.isRetryable(error)) {
+					console.error("Failed to renew watch token:", error);
+					return;
+				}
+				try {
+					await sleep(Duration.secs(5), { signal, ref: false });
+				} catch {
+					return;
+				}
+			}
 		}
-	}
+	};
+
+	const launch = () => {
+		if (stopped || !watch.isConnected) return;
+		active?.abort();
+		active = new AbortController();
+		void run(active.signal);
+	};
+
+	const onPageShow = (event: Event) => {
+		if ("persisted" in event && (event as PageTransitionEvent).persisted) launch();
+	};
+	const onPageHide = (event: Event) => {
+		active?.abort();
+		active = undefined;
+		if (!("persisted" in event && (event as PageTransitionEvent).persisted)) {
+			stopped = true;
+			connection.close();
+			window.removeEventListener("pagehide", onPageHide);
+			window.removeEventListener("pageshow", onPageShow);
+		}
+	};
+
+	window.addEventListener("pagehide", onPageHide);
+	window.addEventListener("pageshow", onPageShow);
+	launch();
 }
 
 // Nothing in the path to watch, so say what one looks like.

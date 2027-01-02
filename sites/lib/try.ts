@@ -132,3 +132,33 @@ export async function retry<T>(
 export function renewalDelay(expiresAt: Wall, at = wall()): Duration {
 	return expiresAt.since(at).div(2).max(Duration.millis(100));
 }
+
+/**
+ * Run an initial try-token request with bounded retries, pausing across persisted bfcache
+ * `pagehide`/`pageshow` transitions and returning `undefined` on a non-persisted unload.
+ */
+export async function withPageLifecycle<T>(
+	operation: (signal: AbortSignal) => Promise<T>,
+	view: Pick<Window, "addEventListener" | "removeEventListener"> = window,
+): Promise<T | undefined> {
+	for (;;) {
+		const controller = new AbortController();
+		let persisted = false;
+		const onPageHide = (event: Event) => {
+			persisted = "persisted" in event && Boolean((event as PageTransitionEvent).persisted);
+			controller.abort();
+		};
+		view.addEventListener("pagehide", onPageHide, { once: true });
+		try {
+			return await retry(() => operation(controller.signal), { signal: controller.signal });
+		} catch (error) {
+			if (!controller.signal.aborted) throw error;
+			if (!persisted) return undefined;
+		} finally {
+			view.removeEventListener("pagehide", onPageHide);
+		}
+		await new Promise<void>((resolve) => {
+			view.addEventListener("pageshow", () => resolve(), { once: true });
+		});
+	}
+}

@@ -35,27 +35,41 @@ if (featured && relay) {
 		enabled.set(pageActive && (wantBadges || featuredActive));
 	};
 
+	// Private connection so disabling closes the socket immediately on hide/pagehide (no 2s linger).
+	const connection = new Connection({ url: new URL(relay), enabled, share: false });
+
+	// Register show listeners BEFORE showLive so `enabled` turns true before `showLive` opens a
+	// fresh `announced()` watch (a disabled connection reports synced immediately).
 	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden) {
+			pageActive = true;
+			syncEnabled();
+		}
+	});
+	window.addEventListener("pageshow", () => {
 		pageActive = !document.hidden;
-		syncEnabled();
+		if (pageActive) syncEnabled();
+	});
+
+	if (wantBadges) showLive(connection);
+
+	// Register hide listeners AFTER showLive so `showLive` closes its `announced()` watch in the
+	// microtask checkpoint before `enabled` turns false and retracts routes.
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) {
+			pageActive = false;
+			syncEnabled();
+		}
 	});
 	// A page kept for the back/forward cache is still visible when left; drop the socket immediately.
 	window.addEventListener("pagehide", () => {
 		pageActive = false;
 		syncEnabled();
 	});
-	window.addEventListener("pageshow", () => {
-		pageActive = !document.hidden;
-		syncEnabled();
-	});
 	new MutationObserver(syncEnabled).observe(featured, {
 		attributes: true,
 		attributeFilter: ["paused"],
 	});
-
-	// Private connection so disabling closes the socket immediately on hide/pagehide (no 2s linger).
-	const connection = new Connection({ url: new URL(relay), enabled, share: false });
-	if (wantBadges) showLive(connection);
 
 	featured.connection = connection;
 	// Otherwise it waits behind its play button.

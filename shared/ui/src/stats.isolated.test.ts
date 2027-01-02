@@ -408,6 +408,20 @@ test("audioOnly uses neutral defaults and supports custom audioLabels", async ()
 });
 
 test("open HUD shares one getComputedStyle read per tick, reuses label nodes, and coalesces read/draw", async () => {
+	const callbacks: ResizeObserverCallback[] = [];
+	const OrigRO = globalThis.ResizeObserver;
+	globalThis.ResizeObserver = class {
+		constructor(cb: ResizeObserverCallback) {
+			callbacks.push(cb);
+		}
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	} as unknown as typeof ResizeObserver;
+	onTestFinished(() => {
+		globalThis.ResizeObserver = OrigRO;
+	});
+
 	const { button, element, video, stats, advance } = await mount();
 	stats.mockResolvedValue({ packetsLost: 1 });
 	button.click();
@@ -449,14 +463,27 @@ test("open HUD shares one getComputedStyle read per tick, reuses label nodes, an
 			},
 		});
 	}
-	// Four ticks (1 second) with link.sample unset: 1 getComputedStyle per tick across 3 graphs = 4 total.
+	for (const cb of callbacks) {
+		cb(
+			[
+				{
+					contentBoxSize: [{ inlineSize: 120, blockSize: 32 }],
+					contentRect: { width: 120, height: 32 },
+				} as unknown as ResizeObserverEntry,
+			],
+			{} as ResizeObserver,
+		);
+	}
+	rectCalls = 0;
+	styleCalls = 0;
+	// Four ticks (1 second) with link.sample unset: 1 getComputedStyle per tick across 3 graphs = 4 total, 0 forced rects.
 	for (let i = 0; i < 4; i++) {
 		video.bytes += 10_000;
 		video.frames += 15;
 		await advance(250);
 	}
 	expect(styleCalls).toBe(4);
+	expect(rectCalls).toBe(0);
 	// Persistent text and <b> nodes are never replaced.
 	expect([...labelSpan.childNodes]).toEqual(initialChildren);
-	expect(rectCalls).toBeGreaterThanOrEqual(0);
 });
