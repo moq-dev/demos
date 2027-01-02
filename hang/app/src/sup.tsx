@@ -89,9 +89,17 @@ export function Sup(props: { canvas: Canvas; room: string; watch?: boolean }): J
 					<WebLayout>
 						<Show when={error()} fallback={<p>Connecting…</p>}>
 							{(reason) => (
-								<Banner action="Retry" onAction={rejoin}>
-									Can't watch this room. {reason()}
-								</Banner>
+								<div class="flex flex-col items-center gap-4">
+									<Banner action="Retry" onAction={rejoin}>
+										Can't watch <span class="wrap-anywhere">@{props.room}</span>. {reason()}
+									</Banner>
+									<a
+										href={`/@${encodeURIComponent(props.room)}`}
+										class="rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black! no-underline hover:bg-green-200"
+									>
+										Join call
+									</a>
+								</div>
 							)}
 						</Show>
 					</WebLayout>
@@ -155,12 +163,7 @@ function App(props: {
 
 	const audioEnabled = solid(Settings.audio.enabled);
 	const suspended = solid(room.suspended);
-	const resume = () => {
-		// Start every context in the same user gesture, even if one resume stays pending.
-		for (const context of suspended()) {
-			void context.resume().catch((error) => console.warn("Could not resume remote audio", error));
-		}
-	};
+	const blocked = () => audioEnabled() && suspended().size > 0;
 
 	return (
 		<AppLayout watching={!props.local} connection={room.connection} retry={props.retry}>
@@ -168,16 +171,19 @@ function App(props: {
 			{props.local && (
 				<moq-publish-support class="relative z-[890] self-center rounded-xl bg-black/90" prop:show="error" />
 			)}
-			<Show when={audioEnabled() && suspended().size > 0}>
-				<button
-					type="button"
-					class="relative z-[890] flex items-center gap-2 self-center rounded-full border border-white/30 bg-black/80 px-4 py-2 text-sm font-semibold text-white shadow-lg cursor-pointer hover:bg-gray-800"
-					onClick={resume}
-				>
-					<span class="icon-[mdi--volume-high] text-lg text-link-hue" />
-					Tap to enable sound
-				</button>
-			</Show>
+			{/* Mounted even while empty, since a screen reader only announces changes to a region it already knows. */}
+			<div role="status" class={blocked() ? "relative z-[890] self-center" : "sr-only"}>
+				<Show when={blocked()}>
+					<button
+						type="button"
+						class="flex items-center gap-2 rounded-full border border-white/30 bg-black/80 px-4 py-2 text-sm font-semibold text-white shadow-lg cursor-pointer hover:bg-gray-800"
+						onClick={() => room.resumeAudio()}
+					>
+						<span class="icon-[mdi--volume-high] text-lg text-link-hue" />
+						Tap to enable sound
+					</button>
+				</Show>
+			</div>
 			{/* The canvas draws the peers, so list them for screen readers. WebKit drops a list's role without a marker. */}
 			<ul class="sr-only list-disc" aria-label="Others in this hang">
 				{/* Keyed by identity, so a rename updates its entry in place. */}

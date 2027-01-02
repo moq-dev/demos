@@ -58,6 +58,25 @@ test("watch and join grants cannot be interchanged and an older Worker cannot tr
 	await expect(Api.join("a", signal)).rejects.toThrow("Invalid room response");
 });
 
+test("an older Worker's HTML fallback or invalid JSON fails with a clear upgrade message", async () => {
+	const signal = new AbortController().signal;
+	fetched.mockResolvedValueOnce(
+		new Response("<!DOCTYPE html><html><body>hang</body></html>", {
+			status: 200,
+			headers: { "content-type": "text/html; charset=utf-8" },
+		}),
+	);
+	await expect(Api.watch("a", signal)).rejects.toThrow("unavailable on the current server version");
+
+	fetched.mockResolvedValueOnce(new Response("ok", { status: 200, headers: { "content-type": "text/plain" } }));
+	await expect(Api.join("a", signal)).rejects.toThrow("unavailable on the current server version");
+
+	fetched.mockResolvedValueOnce(
+		new Response("{not-json", { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }),
+	);
+	await expect(Api.external("a")).rejects.toThrow("unreadable response");
+});
+
 test("both endpoints check their response and tolerate added fields", async () => {
 	const signal = new AbortController().signal;
 	const grant = { relay: "https://relay.example/hang/a", lifetime: 600, path: "guest/a", token: "jwt" };

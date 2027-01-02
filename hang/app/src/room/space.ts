@@ -46,6 +46,7 @@ export class Space {
 	#hovering: Broadcast | undefined = undefined;
 	#stack = new Gesture.Stack();
 	#gesture: Gesture.Gesture<Broadcast>;
+	readonly #canDrag: boolean;
 	// Where the mouse is over the canvas, in room coordinates, streamed to peers each frame.
 	#pointer?: Point;
 
@@ -62,13 +63,15 @@ export class Space {
 
 	#signals = new Effect();
 
-	constructor(canvas: Canvas) {
+	constructor(canvas: Canvas, options?: { canDrag?: boolean }) {
 		this.canvas = canvas;
+		this.#canDrag = options?.canDrag ?? true;
 		this.#gesture = new Gesture.Gesture({
 			ordered: this.ordered,
 			joined: this.lookup,
 			viewport: canvas.viewport,
 			stack: this.#stack,
+			canDrag: this.#canDrag,
 		});
 
 		this.#signals.run(this.#runRenderers.bind(this));
@@ -280,6 +283,7 @@ export class Space {
 	}
 
 	#onMouseDown(e: MouseEvent) {
+		if (!this.#canDrag) return;
 		const broadcast = this.#gesture.down(this.canvas.relative(e.clientX, e.clientY));
 		if (broadcast) document.body.style.cursor = Gesture.locked(broadcast) ? "not-allowed" : "grabbing";
 	}
@@ -316,7 +320,7 @@ export class Space {
 		const broadcast = this.#gesture.at(mouse);
 		if (broadcast) {
 			this.#hover(broadcast);
-			if (!Gesture.locked(broadcast)) document.body.style.cursor = "grab";
+			document.body.style.cursor = this.#canDrag && !Gesture.locked(broadcast) ? "grab" : "default";
 		} else {
 			this.#hover(undefined);
 			document.body.style.cursor = "default";
@@ -512,6 +516,7 @@ export class Space {
 
 		// Move it from the main list to the rip list.
 		this.ordered.update((prev) => prev.filter((b) => b !== broadcast));
+		this.#activity.forget(broadcast);
 		if (this.#speaker.peek() === broadcast) this.#speaker.set(undefined);
 		if (Settings.layout.peek() !== "spatial") {
 			broadcast.close();
@@ -790,6 +795,8 @@ export class Space {
 			broadcast.close();
 		}
 
+		this.#activity.update(undefined);
+		this.#speaker.set(undefined);
 		this.#rip = [];
 		this.ordered.set([]);
 		this.lookup.clear();

@@ -633,9 +633,7 @@ export class Debug {
 			const delay = source.delay.peek().asMillis();
 			const rtt = source.connection.probe.peek()?.rtt;
 			const buffer = `buf ${formatMillis(delay)}`;
-			// A round trip of zero is one nobody measured.
-			const measured = rtt && !rtt.isZero();
-			setText(live, measured ? `${buffer} · ~${formatMillis(delay + rtt.asMillis() / 2)} live` : buffer);
+			setText(live, rtt !== undefined ? `${buffer} · ~${formatMillis(delay + rtt.asMillis() / 2)} live` : buffer);
 		};
 		measure();
 		// Most telling first, since a small tile keeps only the rows that fit.
@@ -773,10 +771,10 @@ export class NetworkDebug {
 		effect.interval(() => {
 			const probe = this.#connection.probe.peek();
 			const roundTrip = probe?.rtt;
-			rtt.push(roundTrip && !roundTrip.isZero() ? roundTrip.asMillis() : undefined);
+			rtt.push(roundTrip?.asMillis());
 
 			const recv = probe?.estimatedRecvRate;
-			estimate.textContent = `downlink ${recv ? formatBitrate(recv) : "-"}`;
+			estimate.textContent = `downlink ${recv !== undefined ? formatBitrate(recv) : "-"}`;
 			const wanted = this.#connection.viewers.peek()?.target.peek();
 			target.textContent = `PROBE target ${wanted ? formatBitrate(wanted) : "-"}`;
 			effect.spawn(count);

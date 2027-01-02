@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import * as Clock from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import { Bounds, Vector } from "./geometry";
-import { grid, layout, pixels, stage } from "./layout";
+import { grid, layout, pixels, Speaker, stage } from "./layout";
 
 test("a missing or obsolete session preference starts in Spatial", () => {
 	expect(layout(null)).toBe("spatial");
@@ -54,5 +56,24 @@ test("degenerate aspect ratios still yield finite square slots", () => {
 		expect(bounds.size.x).toBeGreaterThan(0);
 		expect(bounds.size.x).toBe(bounds.size.y);
 		expect(area.contains(bounds.middle())).toBe(true);
+	}
+});
+
+test("Speaker.forget clears a departing candidate so its hold timer resets", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		const speaker = new Speaker<string>();
+		expect(speaker.update("alice")).toBeUndefined();
+		await clock.advance(Clock.Duration.millis(200));
+		speaker.forget("alice");
+		// Re-appearing after forget must serve a full 350 ms window rather than 150 ms.
+		expect(speaker.update("alice")).toBeUndefined();
+		await clock.advance(Clock.Duration.millis(200));
+		expect(speaker.update("alice")).toBeUndefined();
+		await clock.advance(Clock.Duration.millis(150));
+		expect(speaker.update("alice")).toBe("alice");
+	} finally {
+		installed.close();
 	}
 });

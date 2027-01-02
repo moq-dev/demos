@@ -239,3 +239,56 @@ test("the control stays in the window and above the toolbars, wherever its tile 
 	area.height = 560;
 	expect(await at(large)).toEqual([600, 528, "left"]);
 });
+
+test("unmuting a peer or raising its slider resumes a suspended AudioContext in the same click", async () => {
+	class FakeAudioContext {
+		state: AudioContextState = "suspended";
+		resumes = 0;
+		resume() {
+			this.resumes++;
+			this.state = "running";
+			return Promise.resolve();
+		}
+	}
+	const prev = globalThis.AudioContext;
+	Object.assign(globalThis, { AudioContext: FakeAudioContext });
+	try {
+		const context = new FakeAudioContext();
+		audio.muted.set(true);
+		const broadcast = {
+			path: "guest/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed/camera.hang",
+			visible,
+			overlay: (_effect: unknown, _root: HTMLElement, update: typeof place) => {
+				place = update;
+				return () => {};
+			},
+		};
+		control = new Volume(
+			broadcast as unknown as Broadcast,
+			{
+				...audio,
+				user: { name },
+				audio: { root: new Signal({ context }), context: new Signal(context) },
+			} as unknown as WatchBroadcast,
+		);
+		await settle();
+
+		button().click();
+		expect(audio.muted.peek()).toBe(false);
+		expect(context.resumes).toBe(1);
+
+		// Muting does not call resume.
+		context.state = "suspended";
+		button().click();
+		expect(audio.muted.peek()).toBe(true);
+		expect(context.resumes).toBe(1);
+
+		// Raising the slider from 0 unmutes and resumes in the same gesture.
+		slider().value = "0.6";
+		await fire(slider(), new Event("input", { bubbles: true }));
+		expect(audio.muted.peek()).toBe(false);
+		expect(context.resumes).toBe(2);
+	} finally {
+		Object.assign(globalThis, { AudioContext: prev });
+	}
+});
