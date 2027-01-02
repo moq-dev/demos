@@ -224,7 +224,7 @@ export function mountTeleop(root: ParentNode, canvas: HTMLCanvasElement, stage: 
 	);
 	canvas.addEventListener("keyup", (event) => teleop.releaseKey(event.code), { signal });
 	canvas.addEventListener("blur", () => teleop.neutral(), { signal });
-	// A full-page stage keeps playing in a hidden tab, but nobody is watching the robot.
+	// Release any held lease if the page hides while mounted.
 	document.addEventListener("visibilitychange", () => document.hidden && teleop.release(), { signal });
 
 	// Each draw places the gizmo at the tool's current pose. `refresh` covers a scene at rest.
