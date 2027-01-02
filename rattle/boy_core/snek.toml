@@ -1,5 +1,4 @@
 [rs]
-no-interp-reason = "The transitions take typed state and opaque maps. Boy tests replay them through the console and MoQ adapters."
 exports = [
     "boy_core::playback::impl-Track::active",
     "boy_core::playback::impl-Track::update",
@@ -37,4 +36,7 @@ exports = [
     "boy_core::anarchy::impl-Crowd::union",
     "boy_core::anarchy::impl-Crowd::player",
     "boy_core::anarchy::impl-Crowd::players",
+    "boy_core::cases::boy_cases",
 ]
+interpreted = ["boy_core::cases::boy_cases"]
+calls = "boy_core::recorded"

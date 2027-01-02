@@ -1,0 +1,241 @@
+//! Interpreter cross-check driver for demos_lease.
+use crate::{
+    ExclusiveLease, LeaseCommand, MotionUpdate, Parked, accept, estopped, expire, left, new, pilot,
+};
+
+fn fold(hash: u64, word: u64) -> u64 {
+    (hash ^ word).wrapping_mul(0x100000001b3)
+}
+
+fn command_from(n: u8) -> LeaseCommand {
+    match n % 4 {
+        0 => LeaseCommand::Motion,
+        1 => LeaseCommand::Estop,
+        2 => LeaseCommand::ResetEstop,
+        _ => LeaseCommand::Respawn,
+    }
+}
+
+fn command_tag(c: LeaseCommand) -> u64 {
+    match c {
+        LeaseCommand::Motion => 1,
+        LeaseCommand::Estop => 2,
+        LeaseCommand::ResetEstop => 3,
+        LeaseCommand::Respawn => 4,
+    }
+}
+
+fn motion_tag(m: MotionUpdate) -> u64 {
+    match m {
+        MotionUpdate::Keep => 1,
+        MotionUpdate::Clear => 2,
+        MotionUpdate::Store => 3,
+    }
+}
+
+fn fold_parked(mut hash: u64, p: Option<Parked>) -> u64 {
+    match p {
+        None => fold(hash, 0),
+        Some(pk) => {
+            hash = fold(hash, command_tag(pk.command));
+            fold(hash, if pk.ignored { 1 } else { 0 })
+        }
+    }
+}
+
+fn step_ns(code: u8) -> u128 {
+    match code {
+        0 => 0,
+        1 => 1,
+        2 => 250_000_000,
+        3 => 999_999_999,
+        4 => 1_000_000_000,
+        5 => 10_000_000_000,
+        6 => 29_999_999_999,
+        _ => 30_000_000_000,
+    }
+}
+
+pub fn lease_cases(bytes: &[u8]) -> u64 {
+    let mut lease: ExclusiveLease = new(1_000_000_000, 30_000_000_000);
+    let mut parked: Option<Parked> = None;
+    let mut now: u128 = 0;
+    let mut hash: u64 = 0xcbf29ce484222325;
+
+    for byte in bytes {
+        let b = *byte;
+        now = now.saturating_add(step_ns(b >> 5));
+        let op = b & 31;
+        if op < 16 {
+            let owner = (op & 1) != 0;
+            let same = (op & 2) != 0;
+            let cmd = command_from(op >> 2);
+            let res = accept(&mut lease, owner, parked, cmd, same, now);
+            if res.expiry.expired {
+                if let Some(pk) = res.expiry.park {
+                    parked = Some(pk);
+                }
+            }
+            if res.applied && !owner {
+                parked = None;
+            }
+            hash = fold(hash, if res.applied { 1 } else { 0 });
+            hash = fold(hash, if res.expiry.expired { 1 } else { 0 });
+            hash = fold(hash, motion_tag(res.motion));
+            hash = fold_parked(hash, res.expiry.park);
+        } else if op < 20 {
+            let res = expire(&mut lease, now);
+            if let Some(pk) = res.park {
+                parked = Some(pk);
+            }
+            hash = fold(hash, if res.expired { 1 } else { 0 });
+            hash = fold_parked(hash, res.park);
+        } else if op < 24 {
+            let owner = (op & 1) != 0;
+            let takeover = (op & 2) != 0;
+            if left(&mut lease, owner, takeover) {
+                parked = None;
+                hash = fold(hash, 101);
+            } else {
+                hash = fold(hash, 100);
+            }
+        } else if op < 28 {
+            let watchdog = step_ns(op & 3);
+            let idle = step_ns(((op & 3).wrapping_add(4)) & 7);
+            lease = new(watchdog, idle);
+            parked = None;
+            now = 0;
+            hash = fold(hash, 200u64.wrapping_add(op as u64));
+        } else {
+            let cmd = command_from(op & 3);
+            let same = (b & 32) != 0;
+            let res = accept(&mut lease, false, parked, cmd, same, now);
+            hash = fold(hash, if res.applied { 1 } else { 0 });
+            hash = fold(hash, motion_tag(res.motion));
+        }
+        hash = fold(hash, if pilot(lease) { 1 } else { 0 });
+        hash = fold(hash, if estopped(lease) { 2 } else { 0 });
+    }
+    hash
+}
+
+fn push_bool(out: &mut String, v: bool) {
+    out.push_str(if v { "true" } else { "false" });
+}
+
+fn push_line(out: &mut String, name: &str, result: &str) {
+    out.push_str("{\"call\":\"");
+    out.push_str(name);
+    out.push_str("\",\"result\":");
+    out.push_str(result);
+    out.push_str("}\n");
+}
+
+pub fn recorded_calls() -> String {
+    let mut out = String::new();
+    let mut lease = new(1_000_000_000, 30_000_000_000);
+    push_line(&mut out, "new", "{\"object\":\"lease\"}");
+
+    let p0 = pilot(lease);
+    push_line(&mut out, "pilot", if p0 { "true" } else { "false" });
+
+    let e0 = estopped(lease);
+    push_line(&mut out, "estopped", if e0 { "true" } else { "false" });
+
+    let r1 = accept(&mut lease, false, None, LeaseCommand::Estop, false, 100);
+    let mut s1 = String::from("{\"applied\":");
+    push_bool(&mut s1, r1.applied);
+    s1.push_str(",\"expired\":");
+    push_bool(&mut s1, r1.expiry.expired);
+    s1.push('}');
+    push_line(&mut out, "accept", &s1);
+
+    let p1 = pilot(lease);
+    push_line(&mut out, "pilot", if p1 { "true" } else { "false" });
+    let e1 = estopped(lease);
+    push_line(&mut out, "estopped", if e1 { "true" } else { "false" });
+
+    // Estop blocks motion and freezes changed.
+    let r2 = accept(
+        &mut lease,
+        true,
+        None,
+        LeaseCommand::Motion,
+        false,
+        500_000_000,
+    );
+    let mut s2 = String::from("{\"applied\":");
+    push_bool(&mut s2, r2.applied);
+    s2.push_str(",\"expired\":");
+    push_bool(&mut s2, r2.expiry.expired);
+    s2.push('}');
+    push_line(&mut out, "accept", &s2);
+
+    // Non-owner rejected while active.
+    let r3 = accept(
+        &mut lease,
+        false,
+        None,
+        LeaseCommand::Respawn,
+        false,
+        600_000_000,
+    );
+    push_line(
+        &mut out,
+        "accept",
+        if r3.applied { "true" } else { "false" },
+    );
+
+    // Idle expiry clears estop and pilot, parks Stop + ignored Motion.
+    let ex1 = expire(&mut lease, 30_000_000_100);
+    let mut sx = String::from("{\"expired\":");
+    push_bool(&mut sx, ex1.expired);
+    sx.push_str(",\"parked\":");
+    push_bool(&mut sx, ex1.park.is_some());
+    sx.push('}');
+    push_line(&mut out, "expire", &sx);
+
+    // Expiry is idempotent.
+    let ex2 = expire(&mut lease, 30_000_000_100);
+    push_line(
+        &mut out,
+        "expire",
+        if ex2.expired { "true" } else { "false" },
+    );
+
+    // Repeated idled command never reclaims.
+    let r4 = accept(
+        &mut lease,
+        false,
+        ex1.park,
+        LeaseCommand::Motion,
+        true,
+        31_000_000_100,
+    );
+    push_line(
+        &mut out,
+        "accept",
+        if r4.applied { "true" } else { "false" },
+    );
+
+    // Fresh command reclaims; takeover keeps lease, disconnect ends it.
+    let r5 = accept(
+        &mut lease,
+        false,
+        ex1.park,
+        LeaseCommand::Respawn,
+        false,
+        31_000_000_200,
+    );
+    push_line(
+        &mut out,
+        "accept",
+        if r5.applied { "true" } else { "false" },
+    );
+    let l1 = left(&mut lease, true, true);
+    push_line(&mut out, "left", if l1 { "true" } else { "false" });
+    let l2 = left(&mut lease, true, false);
+    push_line(&mut out, "left", if l2 { "true" } else { "false" });
+
+    out
+}

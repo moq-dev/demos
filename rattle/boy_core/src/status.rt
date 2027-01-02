@@ -55,6 +55,7 @@ fn stage(
 ) -> Option<u128>
     ensures count { length out.new ≡ length out.old + specs.count stamp }
     ensures first { result ≡ specs.oldest oldest stamp }
+    ensures appended { out.new ≡ out.old ++ specs.stage_entry label elapsed stamp }
 {
     if let Some(ts) = stamp {
         out.push(component(label, elapsed.saturating_sub(ts)));
@@ -69,6 +70,16 @@ fn stage(
 pub fn breakdown(encode: u128, elapsed: u128, stamps: Stages) -> Vec<Component>
     ensures bounded { length result ≤ 5 }
     ensures nonempty { 1 ≤ length result }
+    ensures exact { result ≡ specs.breakdown encode elapsed stamps }
+    ensures ordered { specs.ordered_labels result }
+    ensures input_latency {
+        (ts : ℕ) → specs.oldest_stage stamps ≡ Some ts
+        → specs.has_last result (specs.component specs.Label.Input (elapsed - ts))
+    }
+    ensures no_input_without_stages {
+        specs.oldest_stage stamps ≡ None
+        → result ≡ [ specs.component specs.Label.Encode encode ]
+    }
 {
     let mut out = Vec::with_capacity(5);
     out.push(component(Label::Encode, encode));

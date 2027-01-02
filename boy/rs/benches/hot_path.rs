@@ -433,7 +433,7 @@ struct CrowdBench {
 }
 
 fn setup_crowd_32() -> CrowdBench {
-	let mut crowd = Crowd::new(2);
+	let mut crowd = Crowd::new(std::num::NonZeroU8::new(2).unwrap());
 	let mut queue = Queue::new();
 	queue.resume();
 	for i in 0..32u32 {

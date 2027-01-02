@@ -1,0 +1,16 @@
+{"call":"new","result":{"object":"scheduler"}}
+{"call":"step","result":1}
+{"call":"step","result":1}
+{"call":"tracked","result":16}
+{"call":"waiting","result":16}
+{"call":"finished","result":0}
+{"call":"reject_if_full","result":true}
+{"call":"overflowed","result":true}
+{"call":"needs_rescan","result":false}
+{"call":"clear_overflow","result":null}
+{"call":"mark_overflow","result":null}
+{"call":"admit","result":true}
+{"call":"step","result":3}
+{"call":"evict_if_full","result":true}
+{"call":"drain","result":true}
+{"call":"tracked","result":14}

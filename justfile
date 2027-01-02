@@ -164,6 +164,7 @@ check-rattle:
     esac
     programs=$(snek list)
     while read -r crate; do
+        rm -rf ".tmp/generated/$crate"
         snek rs emit "$crate"
         diff -ru "rattle/$crate/generated" ".tmp/generated/$crate"
     done <<< "$programs"
@@ -177,6 +178,7 @@ prove:
     snek prove --write
     programs=$(snek list)
     while read -r crate; do
+        rm -rf "rattle/$crate/generated"
         snek rs emit "$crate" --out "rattle/$crate/generated"
     done <<< "$programs"
 

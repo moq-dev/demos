@@ -3,6 +3,8 @@
 #![total]
 #![never_panics]
 
+pub mod cases;
+
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Drop)]
@@ -526,6 +528,13 @@ pub fn drain(s: &mut Scheduler) -> Option<Departing>
         path,
         action: effects.action,
     })
+}
+
+#[partial]
+#[unconfined]
+fn recorded() {
+    use std::io::Write;
+    let _ = std::io::stdout().write_all(cases::recorded_calls().as_bytes());
 }
 
 fn main() -> u8 {
