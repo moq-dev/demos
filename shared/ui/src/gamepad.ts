@@ -31,7 +31,10 @@ export function connectedGamepads(): Gamepad[] {
 export interface GamepadOptions {
 	/** Poll only while this element contains its root's focus. Unset, anywhere on the page outside a child frame counts. */
 	within?: HTMLElement;
-	/** Takes the connected pads every frame, and an empty list once the last one disconnects. */
+	/**
+	 * Takes the connected pads every frame, and an empty list once the last one disconnects.
+	 * The array is borrowed for the duration of the callback and reused across frames; copy it if retained.
+	 */
 	onPoll: (pads: readonly Gamepad[]) => void;
 	/** Let go of whatever the pads hold: focus left, the tab was hidden, or the effect closed. */
 	onStop: () => void;

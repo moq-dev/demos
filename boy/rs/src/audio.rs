@@ -4,7 +4,7 @@
 //! [`moq_audio::encode::Clock::Samples`]: it resamples from the console's
 //! declared APU rate to 48 kHz when they differ, encodes Opus, and advances
 //! PTS by emitted sample count from an anchor rather than dynamically
-//! resampling to the host clock. `push_samples` passes the shared emulator
+//! resampling to the host clock. `push_pcm` passes the shared emulator
 //! clock as that anchor on start and after `reanchor` (pause/resume or a
 //! stalled tick), so A/V sync depends on declaring each core's true output
 //! rate and pacing frames accurately.

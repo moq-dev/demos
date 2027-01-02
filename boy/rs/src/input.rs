@@ -8,7 +8,7 @@
 
 use boy_core::{Batch, Buttons, Command, Queue, Stages};
 use serde::Deserialize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -62,13 +62,17 @@ enum RawCommand {
 /// A viewer's broadcast path under the game's viewer prefix, which keys its buttons and latency.
 pub type ViewerId = String;
 
-/// The lock only guards a batch swap or one viewer edit, never an await.
+/// The lock only guards a batch swap or one viewer's coalesced per-frame commit, never an await.
 #[derive(Clone)]
 pub struct Inputs {
 	queue: Arc<Mutex<Queue>>,
+	accepting: Arc<AtomicBool>,
 	frame: tokio::sync::watch::Sender<u64>,
+	lifecycle: tokio::sync::watch::Sender<u64>,
 	pace: Duration,
 	decoded: Arc<AtomicU64>,
+	#[cfg(test)]
+	queue_locks: Arc<AtomicU64>,
 }
 
 impl Default for Inputs {
@@ -80,11 +84,16 @@ impl Default for Inputs {
 impl Inputs {
 	pub fn with_pace(pace: Duration) -> Self {
 		let (frame, _) = tokio::sync::watch::channel(0);
+		let (lifecycle, _) = tokio::sync::watch::channel(0);
 		Self {
 			queue: Arc::new(Mutex::new(Queue::new())),
+			accepting: Arc::new(AtomicBool::new(false)),
 			frame,
+			lifecycle,
 			pace,
 			decoded: Arc::new(AtomicU64::new(0)),
+			#[cfg(test)]
+			queue_locks: Arc::new(AtomicU64::new(0)),
 		}
 	}
 
@@ -93,13 +102,22 @@ impl Inputs {
 		self.decoded.load(Ordering::Relaxed)
 	}
 
+	#[cfg(test)]
+	pub(crate) fn queue_locks(&self) -> u64 {
+		self.queue_locks.load(Ordering::Relaxed)
+	}
+
 	pub fn resume(&self) {
 		self.queue.lock().unwrap().resume();
+		self.accepting.store(true, Ordering::Release);
+		self.lifecycle.send_modify(|seq| *seq = seq.wrapping_add(1));
 		self.frame.send_modify(|seq| *seq = seq.wrapping_add(1));
 	}
 
 	pub fn park(&self) {
+		self.accepting.store(false, Ordering::Release);
 		self.queue.lock().unwrap().park();
+		self.lifecycle.send_modify(|seq| *seq = seq.wrapping_add(1));
 	}
 
 	pub fn take(&self) -> Batch {
@@ -109,34 +127,59 @@ impl Inputs {
 	}
 
 	fn accepting(&self) -> bool {
-		self.queue.lock().unwrap().accepting()
+		self.accepting.load(Ordering::Acquire)
 	}
 
-	fn record(&self, viewer: &Publisher, command: RawCommand) {
+	fn record_coalesced(&self, viewer: &Publisher, buttons: Option<Buttons>, reset: bool) {
+		if buttons.is_none() && !reset {
+			return;
+		}
+		#[cfg(test)]
+		self.queue_locks.fetch_add(1, Ordering::Relaxed);
 		let mut queue = self.queue.lock().unwrap();
 		if !queue.accepting() {
 			return;
 		}
-		let command = match command {
-			RawCommand::Buttons {
-				controller,
-				buttons,
-				timestamps,
-				seq,
-				sent_ms,
-			} => Command::Buttons(Buttons {
-				controller,
-				mask: buttons.into_iter().collect::<Held>().0,
-				timestamps: stages(timestamps),
-				echo: boy_core::echo(seq, sent_ms),
-			}),
-			RawCommand::Reset {} => Command::Reset,
-		};
-		queue.record(viewer.id.clone(), command);
+		if let Some(buttons) = buttons {
+			queue.record(viewer.id.clone(), Command::Buttons(buttons));
+		}
+		if reset {
+			queue.record(viewer.id.clone(), Command::Reset);
+		}
+	}
+
+	#[cfg(test)]
+	fn record(&self, viewer: &Publisher, command: RawCommand) {
+		let mut buttons = None;
+		let mut reset = false;
+		apply_raw_command(command, &mut buttons, &mut reset);
+		self.record_coalesced(viewer, buttons, reset);
 	}
 
 	pub async fn follow(&self, viewers: &moq_net::origin::Consumer) -> anyhow::Result<()> {
 		ViewerFollower::default().run(viewers, self.clone()).await
+	}
+}
+
+fn apply_raw_command(command: RawCommand, pending_buttons: &mut Option<Buttons>, pending_reset: &mut bool) {
+	match command {
+		RawCommand::Buttons {
+			controller,
+			buttons,
+			timestamps,
+			seq,
+			sent_ms,
+		} => {
+			*pending_buttons = Some(Buttons {
+				controller,
+				mask: buttons.into_iter().collect::<Held>().0,
+				timestamps: stages(timestamps),
+				echo: boy_core::echo(seq, sent_ms),
+			});
+		}
+		RawCommand::Reset {} => {
+			*pending_reset = true;
+		}
 	}
 }
 
@@ -160,18 +203,57 @@ impl ViewerHandler for Inputs {
 		let mut group: Option<moq_net::group::Consumer> = None;
 		let mut frames_read = 0usize;
 		let mut frame_rx = self.frame.subscribe();
+		let mut lifecycle_rx = self.lifecycle.subscribe();
 		let mut budget = MAX_DECODES_PER_FRAME;
 		let mut throttled = false;
+		// While parked (or until the parked backlog drains to `Poll::Pending` after `resume()`),
+		// keep reconstructing snapshot deltas so future live deltas stay valid, without
+		// dispatching any parked commands into gameplay.
+		let mut discard_parked = !self.accepting();
+		// Coalesce decoded commands locally so this viewer acquires the shared input queue
+		// mutex at most once per emulator frame even under bursts or floods.
+		let mut pending_buttons: Option<Buttons> = None;
+		let mut pending_reset = false;
+
+		let flush = |pending_buttons: &mut Option<Buttons>, pending_reset: &mut bool, discard: bool| {
+			if !discard && self.accepting() {
+				self.record_coalesced(viewer, pending_buttons.take(), std::mem::take(pending_reset));
+			} else {
+				*pending_buttons = None;
+				*pending_reset = false;
+			}
+		};
 
 		loop {
+			if lifecycle_rx.has_changed().unwrap_or(false) {
+				lifecycle_rx.borrow_and_update();
+				pending_buttons = None;
+				pending_reset = false;
+				discard_parked = true;
+			}
+			if !self.accepting() {
+				pending_buttons = None;
+				pending_reset = false;
+				discard_parked = true;
+			}
 			if frame_rx.has_changed().unwrap_or(false) {
 				frame_rx.borrow_and_update();
 				budget = MAX_DECODES_PER_FRAME;
 			}
+
 			if budget == 0 {
+				flush(&mut pending_buttons, &mut pending_reset, discard_parked);
 				// Bound per-viewer JSON decode and merge-patch size checks to at most
 				// MAX_DECODES_PER_FRAME per emulator tick (or `pace` if no loop calls `take()`).
 				tokio::select! {
+					res = lifecycle_rx.changed() => {
+						if res.is_err() {
+							break;
+						}
+						pending_buttons = None;
+						pending_reset = false;
+						discard_parked = true;
+					}
 					res = frame_rx.changed() => {
 						if res.is_err() {
 							break;
@@ -184,9 +266,9 @@ impl ViewerHandler for Inputs {
 				throttled = true;
 			}
 
-			// When recovering from a throttled flood, skip any superseded groups already queued
-			// so a spamming viewer cannot build lag behind live.
-			if throttled {
+			// When recovering from a throttled flood or draining a parked backlog, skip any
+			// superseded groups already queued so a spamming viewer cannot build lag behind live.
+			if throttled || discard_parked {
 				throttled = false;
 				while let std::task::Poll::Ready(res) = ordered.poll_next_group(&kio::Waiter::noop()) {
 					match res? {
@@ -194,44 +276,102 @@ impl ViewerHandler for Inputs {
 							group = Some(newer);
 							frames_read = 0;
 						}
-						None => return Ok(()),
+						None => {
+							flush(&mut pending_buttons, &mut pending_reset, discard_parked);
+							return Ok(());
+						}
 					}
 				}
 			}
 
-			let Some(current) = group.as_mut() else {
-				match ordered.next_group().await? {
-					Some(next) => {
-						group = Some(next);
-						frames_read = 0;
+			// Drain any immediately-ready frame before awaiting so we coalesce everything
+			// buffered for this tick into one queue commit and detect the end of a parked backlog.
+			let ready_frame = if let Some(current) = group.as_mut() {
+				match current.poll_read_frame(&kio::Waiter::noop()) {
+					std::task::Poll::Ready(res) => Some(res),
+					std::task::Poll::Pending => None,
+				}
+			} else {
+				None
+			};
+
+			let frame = if let Some(res) = ready_frame {
+				res
+			} else {
+				// Nothing immediately buffered in the current group; check for a ready next group
+				// only when we have no active group, otherwise flush and await live arrival.
+				if group.is_none()
+					&& let std::task::Poll::Ready(res) = ordered.poll_next_group(&kio::Waiter::noop())
+				{
+					match res? {
+						Some(next) => {
+							group = Some(next);
+							frames_read = 0;
+							continue;
+						}
+						None => {
+							flush(&mut pending_buttons, &mut pending_reset, discard_parked);
+							break;
+						}
+					}
+				}
+
+				if discard_parked && self.accepting() {
+					// Parked backlog has drained to `Poll::Pending`; live commands may now dispatch.
+					discard_parked = false;
+				}
+				flush(&mut pending_buttons, &mut pending_reset, discard_parked);
+
+				enum Event {
+					Lifecycle(Result<(), tokio::sync::watch::error::RecvError>),
+					Frame(moq_net::Result<Option<moq_net::frame::Frame>>),
+					Group(moq_net::Result<Option<moq_net::group::Consumer>>),
+				}
+				let event = if let Some(current) = group.as_mut() {
+					tokio::select! {
+						biased;
+						res = lifecycle_rx.changed() => Event::Lifecycle(res),
+						res = current.read_frame() => Event::Frame(res),
+						res = ordered.next_group() => Event::Group(res),
+					}
+				} else {
+					tokio::select! {
+						biased;
+						res = lifecycle_rx.changed() => Event::Lifecycle(res),
+						res = ordered.next_group() => Event::Group(res),
+					}
+				};
+
+				match event {
+					Event::Lifecycle(res) => {
+						if res.is_err() {
+							break;
+						}
+						pending_buttons = None;
+						pending_reset = false;
+						discard_parked = true;
 						continue;
 					}
-					None => break,
+					Event::Group(res) => match res? {
+						Some(newer) => {
+							group = Some(newer);
+							frames_read = 0;
+							continue;
+						}
+						None => break,
+					},
+					Event::Frame(res) => res,
 				}
 			};
 
-			// Prefer an already-ready frame in the current group so same-frame sequences like
-			// button release + reset are both preserved, while still superseding stalled frames
-			// whenever a newer group arrives.
-			enum Event {
-				Frame(moq_net::Result<Option<moq_net::frame::Frame>>),
-				Group(moq_net::Result<Option<moq_net::group::Consumer>>),
-			}
-			let event = tokio::select! {
-				biased;
-				res = current.read_frame() => Event::Frame(res),
-				res = ordered.next_group() => Event::Group(res),
-			};
-
-			match event {
-				Event::Group(res) => match res? {
-					Some(newer) => {
-						group = Some(newer);
-						frames_read = 0;
+			match frame {
+				Ok(Some(frame)) => {
+					if lifecycle_rx.has_changed().unwrap_or(false) {
+						lifecycle_rx.borrow_and_update();
+						pending_buttons = None;
+						pending_reset = false;
+						discard_parked = true;
 					}
-					None => break,
-				},
-				Event::Frame(Ok(Some(frame))) => {
 					if frame_rx.has_changed().unwrap_or(false) {
 						frame_rx.borrow_and_update();
 						budget = MAX_DECODES_PER_FRAME;
@@ -253,20 +393,21 @@ impl ViewerHandler for Inputs {
 						continue;
 					}
 					frames_read += 1;
-					// Skip deserialization while parked, and ignore unknown commands for
-					// forward compatibility.
-					if self.accepting()
+					// Skip deserialization while parked or draining parked backlog, and ignore
+					// unknown commands for forward compatibility.
+					if !discard_parked
+						&& self.accepting()
 						&& let Some(value) = decoder.value()
 						&& let Ok(command) = RawCommand::deserialize(value)
 					{
-						self.record(viewer, command);
+						apply_raw_command(command, &mut pending_buttons, &mut pending_reset);
 					}
 				}
-				Event::Frame(Ok(None)) => {
+				Ok(None) => {
 					group = None;
 					frames_read = 0;
 				}
-				Event::Frame(Err(err)) => {
+				Err(err) => {
 					tracing::warn!(
 						viewer = %viewer.id,
 						error = ?err,
@@ -820,5 +961,77 @@ mod tests {
 			status.buttons
 		);
 		assert_eq!(status.reset, Some(ResetVotes { votes: 1, needed: 2 }));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn burst_of_four_commands_locks_input_queue_once_per_frame() {
+		let (origin, inputs) = setup();
+		let mut alice = Viewer::new(&origin, "alice");
+		kio::clock::sleep(Duration::from_millis(20)).await;
+		let locks_before = inputs.queue_locks();
+
+		// Send 4 commands back-to-back within one frame (buttons + release + reset).
+		alice.send(r#"{"type":"buttons","buttons":["a"],"seq":1,"sent_ms":1}"#);
+		alice.send(r#"{"type":"buttons","buttons":["a","b"],"seq":2,"sent_ms":1}"#);
+		alice.send(r#"{"type":"buttons","buttons":[],"seq":3,"sent_ms":1}"#);
+		alice.send(r#"{"type":"reset"}"#);
+		for _ in 0..16 {
+			tokio::task::yield_now().await;
+		}
+
+		assert_eq!(
+			inputs.queue_locks() - locks_before,
+			1,
+			"a 4-command burst in one frame must commit with a single input-queue lock"
+		);
+		let (_, change) = recv(&inputs).await;
+		assert!(change.reset);
+		let buttons = change.buttons.expect("coalesced button release");
+		assert!(Held(buttons.mask).buttons().is_empty());
+		assert_eq!(buttons.echo.map(|e| e.seq), Some(3));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn parked_backlog_past_frame_budget_does_not_leak_after_resume() {
+		let (origin, inputs) = setup();
+		let mut alice = Viewer::new(&origin, "alice");
+		kio::clock::sleep(Duration::from_millis(20)).await;
+
+		// Establish an initial snapshot group while running, then park.
+		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
+		assert!(recv(&inputs).await.1.buttons.is_some());
+		inputs.park();
+		for _ in 0..8 {
+			tokio::task::yield_now().await;
+		}
+
+		// Buffer 5 commands (> MAX_DECODES_PER_FRAME) in the same group while parked, with a reset
+		// sitting in the 5th slot that remains unread when the reader hits its parked frame budget.
+		for seq in 0..4u32 {
+			alice.send(&format!(
+				r#"{{"type":"buttons","buttons":["a"],"seq":{seq},"sent_ms":1}}"#
+			));
+		}
+		alice.send(r#"{"type":"reset"}"#);
+		for _ in 0..16 {
+			tokio::task::yield_now().await;
+		}
+
+		// Resume gameplay and tick several frames: none of the parked backlog (especially the 5th
+		// reset) may reach the emulator.
+		inputs.resume();
+		for _ in 0..6 {
+			assert!(
+				inputs.take().is_empty(),
+				"parked command backlog must not leak after resume"
+			);
+			kio::clock::sleep(Duration::from_millis(20)).await;
+		}
+
+		// Live commands sent after resume must still reconstruct cleanly on the maintained delta baseline.
+		alice.send(r#"{"type":"buttons","buttons":["b"]}"#);
+		let (_, change) = recv(&inputs).await;
+		assert!(!change.reset);
+		assert_eq!(Held(change.buttons.unwrap().mask).buttons(), vec![Button::B]);
 	}
 }
