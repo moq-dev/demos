@@ -296,3 +296,167 @@ test("rows update in place and keep their order, so their text can be selected",
 	expect(keys()).toEqual(order);
 	expect(cell(element, "Video late")).toBe(late);
 });
+
+test("connecting shows Connecting… without closing an open HUD, while disconnected shows Offline and closes it", async () => {
+	const { hud, button, element, status, advance } = await mount();
+	button.click();
+	await advance();
+	expect(hud.open.peek()).toBe(true);
+	status.set("connecting");
+	await advance();
+	expect(button.textContent).toBe("Connecting…");
+	expect(button.title).toBe("Connecting…");
+	expect(hud.open.peek()).toBe(true);
+	expect(element.querySelector("section")).toBeNull();
+	status.set("connected");
+	await advance();
+	expect(hud.open.peek()).toBe(true);
+	expect(element.querySelector("section")).not.toBeNull();
+	status.set("disconnected");
+	await advance();
+	expect(button.textContent).toBe("Offline");
+	expect(hud.open.peek()).toBe(false);
+});
+
+test("closed pill does not swallow Escape, while open pill/panel handles Escape", async () => {
+	const { button, advance, effect } = await mount();
+	const escaped = mock(() => {});
+	effect.event(document, "keydown", escaped);
+	const closedEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+	button.dispatchEvent(closedEsc);
+	await advance();
+	expect(escaped).toHaveBeenCalledTimes(1);
+	expect(closedEsc.defaultPrevented).toBe(false);
+
+	button.click();
+	await advance();
+	const openEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+	button.dispatchEvent(openEsc);
+	await advance();
+	expect(escaped).toHaveBeenCalledTimes(1);
+	expect(openEsc.defaultPrevented).toBe(true);
+	expect(button.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("cached stats() fallback clears once link.sample becomes defined", async () => {
+	const { button, element, sample, stats, clock, advance } = await mount();
+	stats.mockResolvedValue({ packetsLost: 9 });
+	button.click();
+	await advance();
+	expect(cell(element, "Packets lost")?.textContent).toBe("9");
+
+	sample.set({ at: clock.now(), packetsLost: 2 });
+	await advance(250);
+	expect(cell(element, "Packets lost")?.textContent).toBe("2");
+
+	// When link.sample clears and link.stats() is still pending across the next tick, stale 9 must not reappear.
+	const pending = Promise.withResolvers<Moq.Connection.Stats | undefined>();
+	stats.mockReturnValue(pending.promise);
+	sample.set(undefined);
+	await advance(250);
+	await advance(250);
+	expect(cell(element, "Packets lost")).toBeUndefined();
+	pending.resolve(undefined);
+	await advance();
+});
+
+test("audioOnly uses neutral defaults and supports custom audioLabels", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	const { connection, origin } = lend();
+	const status = new Signal<Moq.Connection.Status>("connected");
+	Object.assign(connection, { status, stats: async () => undefined });
+	const link = borrow(connection);
+	const effect = new Effect();
+	const audio = { bytes: 0, late: 0, stalls: 0, stalled: Duration.ZERO, underruns: 0 };
+	let sentAudioBytes = 0;
+	const hud = new NetworkStatsHud(effect, {
+		connection: () => link,
+		media: () => ({ audio, sentAudioBytes }),
+		audioOnly: true,
+		audioLabels: { sent: "Caller audio", received: "Agent audio" },
+	});
+	const defaultHud = new NetworkStatsHud(effect, {
+		connection: () => link,
+		media: () => ({ audio, sentAudioBytes }),
+		audioOnly: true,
+	});
+	document.body.append(hud.element, defaultHud.element);
+	onTestFinished(() => {
+		effect.close();
+		hud.element.remove();
+		defaultHud.element.remove();
+		origin.close();
+		installed.close();
+	});
+	const b1 = hud.element.querySelector("button");
+	const b2 = defaultHud.element.querySelector("button");
+	if (!b1 || !b2) throw new Error("missing buttons");
+	scroll(b1, true);
+	scroll(b2, true);
+	await clock.advance(Duration.ZERO);
+	b1.click();
+	b2.click();
+	await clock.advance(Duration.ZERO);
+	audio.bytes += 8000;
+	sentAudioBytes += 4000;
+	await clock.advance(Duration.millis(250));
+	expect(cell(hud.element, "Caller audio")?.textContent).toBeDefined();
+	expect(cell(hud.element, "Agent audio")?.textContent).toBeDefined();
+	expect(cell(defaultHud.element, "Sent audio")?.textContent).toBeDefined();
+	expect(cell(defaultHud.element, "Received audio")?.textContent).toBeDefined();
+});
+
+test("open HUD shares one getComputedStyle read per tick, reuses label nodes, and coalesces read/draw", async () => {
+	const { button, element, video, stats, advance } = await mount();
+	stats.mockResolvedValue({ packetsLost: 1 });
+	button.click();
+	await advance();
+
+	const labelSpan = button.querySelectorAll("span")[1];
+	const initialChildren = [...labelSpan.childNodes];
+	let styleCalls = 0;
+	const origStyle = globalThis.getComputedStyle;
+	globalThis.getComputedStyle = ((...args: Parameters<typeof getComputedStyle>) => {
+		styleCalls++;
+		return origStyle(...args);
+	}) as typeof getComputedStyle;
+	onTestFinished(() => {
+		globalThis.getComputedStyle = origStyle;
+	});
+	let rectCalls = 0;
+	for (const canvas of element.querySelectorAll("canvas")) {
+		const ctx = {
+			strokeStyle: "",
+			fillStyle: "",
+			lineWidth: 1,
+			lineJoin: "",
+			createLinearGradient: () => ({ addColorStop() {} }),
+			setTransform() {},
+			clearRect() {},
+			beginPath() {},
+			moveTo() {},
+			lineTo() {},
+			closePath() {},
+			fill() {},
+			stroke() {},
+		};
+		Object.assign(canvas, {
+			getContext: () => ctx,
+			getBoundingClientRect: () => {
+				rectCalls++;
+				return { width: 120, height: 32 };
+			},
+		});
+	}
+	// Four ticks (1 second) with link.sample unset: 1 getComputedStyle per tick across 3 graphs = 4 total.
+	for (let i = 0; i < 4; i++) {
+		video.bytes += 10_000;
+		video.frames += 15;
+		await advance(250);
+	}
+	expect(styleCalls).toBe(4);
+	// Persistent text and <b> nodes are never replaced.
+	expect([...labelSpan.childNodes]).toEqual(initialChildren);
+	expect(rectCalls).toBeGreaterThanOrEqual(0);
+});

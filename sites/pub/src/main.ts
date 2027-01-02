@@ -26,7 +26,17 @@ async function start() {
 		throw new Error("Specify /<project>/<broadcast>, or start a private broadcast.");
 	}
 	Message.loading("Creating a private broadcast…");
-	const token = await Try.publish(import.meta.env.PUBLIC_API_URL);
+	const controller = new AbortController();
+	const cancel = () => controller.abort();
+	window.addEventListener("pagehide", cancel, { once: true });
+	let token: Try.TryToken;
+	try {
+		token = await Try.retry(() => Try.publish(import.meta.env.PUBLIC_API_URL, controller.signal), {
+			signal: controller.signal,
+		});
+	} finally {
+		window.removeEventListener("pagehide", cancel);
+	}
 	const created = { project: token.project, name: token.broadcast };
 	params.set("jwt", token.publishToken);
 	// Reloads retain the credential, while sharing only the path grants watch access.

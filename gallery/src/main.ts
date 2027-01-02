@@ -1,24 +1,66 @@
-import * as Moq from "@moq/net";
 import { assets } from "@moq/watch";
 import type { Page } from "./demos.ts";
 import { elements } from "./elements.ts";
-import { showLive } from "./live.ts";
 
 // Load the worklets the build emits to /assets/ rather than blob: URLs.
 assets("/assets/");
 
 const featured = document.querySelector<HTMLElementTagNameMap[Page["tag"]]>(".featured > [url]");
 const relay = featured?.getAttribute("url");
-if (featured && relay) {
-	// The index: one connection finds what is running and plays the featured demo.
-	const connection = new Moq.Connection({ url: new URL(relay) });
-	showLive(connection);
+const badges = document.querySelector("[data-broadcast]") !== null;
 
-	await elements[featured.localName as Page["tag"]]();
-	featured.connection = connection;
+// Load every custom element on the page in parallel so featured and auxiliary
+// elements (such as <moq-watch-support>) coexist without serializing imports.
+const elementLoads = Object.entries(elements)
+	.filter(([tag]) => document.querySelector(tag) !== null)
+	.map(([, load]) => load());
+
+if (featured && relay) {
+	const [{ Connection, Signals }, { showLive }] = await Promise.all([
+		import("@moq/net"),
+		import("./live.ts"),
+		...elementLoads,
+	]);
+
 	const { connection: network } = navigator as { connection?: { saveData?: boolean } };
+	const saveData = Boolean(network?.saveData);
+	const autoPlay = !saveData && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+	// Under saveData, leave the relay idle until the visitor explicitly unpauses the featured demo.
+	const wantBadges = badges && !saveData;
+
+	const enabled = new Signals.Signal(false);
+	let pageActive = !document.hidden;
+	const syncEnabled = () => {
+		const featuredActive = !featured.hasAttribute("paused");
+		enabled.set(pageActive && (wantBadges || featuredActive));
+	};
+
+	document.addEventListener("visibilitychange", () => {
+		pageActive = !document.hidden;
+		syncEnabled();
+	});
+	// A page kept for the back/forward cache is still visible when left; drop the socket immediately.
+	window.addEventListener("pagehide", () => {
+		pageActive = false;
+		syncEnabled();
+	});
+	window.addEventListener("pageshow", () => {
+		pageActive = !document.hidden;
+		syncEnabled();
+	});
+	new MutationObserver(syncEnabled).observe(featured, {
+		attributes: true,
+		attributeFilter: ["paused"],
+	});
+
+	// Private connection so disabling closes the socket immediately on hide/pagehide (no 2s linger).
+	const connection = new Connection({ url: new URL(relay), enabled, share: false });
+	if (wantBadges) showLive(connection);
+
+	featured.connection = connection;
 	// Otherwise it waits behind its play button.
-	if (!network?.saveData && !matchMedia("(prefers-reduced-motion: reduce)").matches) featured.paused = false;
+	if (autoPlay) featured.paused = false;
+	syncEnabled();
 } else {
-	for (const [tag, load] of Object.entries(elements)) if (document.querySelector(tag)) await load();
+	await Promise.all(elementLoads);
 }

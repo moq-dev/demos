@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import { type Installed, Wall } from "@moq/clock";
+import { Duration, type Installed, Wall } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
-import { isRetryable, publish, Unavailable, watch, watchToken } from "./try";
+import { isRetryable, publish, REQUEST_TIMEOUT, renewalDelay, retry, Unavailable, watch, watchToken } from "./try";
 
 const originalFetch = globalThis.fetch;
 let clock: Manual;
@@ -117,4 +117,82 @@ test("watchToken returns expiry metadata and aborts without retry classification
 	}) as unknown as typeof globalThis.fetch;
 	await expect(watchToken(api, broadcast, controller.signal)).rejects.toThrow();
 	expect(isRetryable(new Unavailable("temporary"))).toBe(true);
+});
+
+test("hanging fetch times out after REQUEST_TIMEOUT as retryable Unavailable, while caller abort is not retryable", async () => {
+	globalThis.fetch = mock(
+		(_url: URL, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener(
+					"abort",
+					() => reject(init.signal?.reason ?? new DOMException("aborted", "AbortError")),
+					{
+						once: true,
+					},
+				);
+			}),
+	) as unknown as typeof globalThis.fetch;
+
+	const pending = publish(api);
+	const timedOut = pending.then(
+		() => undefined,
+		(error: unknown) => error,
+	);
+	await clock.advance(REQUEST_TIMEOUT);
+	const error = await timedOut;
+	expect(error).toBeInstanceOf(Unavailable);
+	expect(isRetryable(error)).toBe(true);
+
+	const caller = new AbortController();
+	const abortedPending = watchToken(api, broadcast, caller.signal).then(
+		() => undefined,
+		(err: unknown) => err,
+	);
+	caller.abort(new DOMException("navigated away", "AbortError"));
+	const abortError = await abortedPending;
+	expect(isRetryable(abortError)).toBe(false);
+});
+
+test("retry recovers from transient Unavailable within bounded delays and fails fast on terminal errors", async () => {
+	let attempts = 0;
+	const work = retry(
+		async () => {
+			attempts++;
+			if (attempts < 3) throw new Unavailable(`transient ${attempts}`);
+			return "ok";
+		},
+		{ delays: [Duration.millis(100), Duration.millis(200)] },
+	);
+	expect(await clock.drive(work)).toBe("ok");
+	expect(attempts).toBe(3);
+
+	let terminalAttempts = 0;
+	await expect(
+		retry(
+			async () => {
+				terminalAttempts++;
+				throw new Error("terminal 400");
+			},
+			{ delays: [Duration.millis(100)] },
+		),
+	).rejects.toThrow("terminal 400");
+	expect(terminalAttempts).toBe(1);
+
+	let exhausted = 0;
+	const failing = retry(
+		async () => {
+			exhausted++;
+			throw new Unavailable("still down");
+		},
+		{ delays: [Duration.millis(100), Duration.millis(200)] },
+	).then(
+		() => undefined,
+		(err: unknown) => err,
+	);
+	const finalError = await clock.drive(failing);
+	expect(finalError).toBeInstanceOf(Unavailable);
+	expect(exhausted).toBe(3);
+
+	expect(renewalDelay(Manual.WALL_START.add(Duration.secs(60)), Manual.WALL_START)).toEqual(Duration.secs(30));
+	expect(renewalDelay(Manual.WALL_START.add(Duration.millis(50)), Manual.WALL_START)).toEqual(Duration.millis(100));
 });

@@ -3,6 +3,7 @@
 // Everything that isn't part of the broadcast's identity stays in the query:
 //   ?relay=<url>          Relay server URL (default: the relay this site was built for)
 //   ?jwt=<token>          Appended to the relay URL as ?jwt=<token>
+import { Duration, sleep, type Wall } from "@moq/clock";
 import { assets } from "@moq/watch";
 import "@moq/watch/element";
 import "@moq/watch/ui";
@@ -32,9 +33,31 @@ if (broadcast) {
 
 async function mount(broadcast: Broadcast.Broadcast) {
 	Message.loading("Loading broadcast…");
-	const params = await Try.watch(import.meta.env.PUBLIC_API_URL, broadcast, new URLSearchParams(location.search));
+	const baseParams = new URLSearchParams(location.search);
+	const api = import.meta.env.PUBLIC_API_URL;
+	const controller = new AbortController();
+	const cancel = () => controller.abort();
+	window.addEventListener("pagehide", cancel, { once: true });
+
+	const params = new URLSearchParams(baseParams);
+	let minted: Try.TryWatch | undefined;
+	try {
+		if (Try.needsWatchToken(broadcast, baseParams)) {
+			minted = await Try.retry(() => Try.watchToken(api, broadcast, controller.signal), {
+				signal: controller.signal,
+			});
+			params.set("jwt", minted.watchToken);
+		}
+	} catch (error) {
+		window.removeEventListener("pagehide", cancel);
+		throw error;
+	}
+
 	const relay = Broadcast.relay(broadcast, params, DEFAULT_RELAY);
-	if (!relay) throw new Error("Invalid relay configuration.");
+	if (!relay) {
+		window.removeEventListener("pagehide", cancel);
+		throw new Error("Invalid relay configuration.");
+	}
 
 	const watch = document.createElement("moq-watch");
 	watch.setAttribute("url", relay.toString());
@@ -45,6 +68,51 @@ async function mount(broadcast: Broadcast.Broadcast) {
 	ui.appendChild(watch);
 
 	document.body.replaceChildren(ui);
+
+	if (minted) {
+		void renewLoop(watch, api, broadcast, baseParams, minted.expiresAt, controller.signal);
+	} else {
+		window.removeEventListener("pagehide", cancel);
+	}
+}
+
+async function renewLoop(
+	watch: HTMLElement,
+	api: string,
+	broadcast: Broadcast.Broadcast,
+	baseParams: URLSearchParams,
+	expiresAt: Wall,
+	signal: AbortSignal,
+): Promise<void> {
+	let nextExpiry = expiresAt;
+	while (!signal.aborted && watch.isConnected) {
+		try {
+			await sleep(Try.renewalDelay(nextExpiry), { signal, ref: false });
+		} catch {
+			return;
+		}
+		if (signal.aborted || !watch.isConnected) return;
+		try {
+			const fresh = await Try.retry(() => Try.watchToken(api, broadcast, signal), { signal });
+			if (signal.aborted || !watch.isConnected) return;
+			const nextParams = new URLSearchParams(baseParams);
+			nextParams.set("jwt", fresh.watchToken);
+			const nextRelay = Broadcast.relay(broadcast, nextParams, DEFAULT_RELAY);
+			if (nextRelay) watch.setAttribute("url", nextRelay.toString());
+			nextExpiry = fresh.expiresAt;
+		} catch (error) {
+			if (signal.aborted || !watch.isConnected) return;
+			if (!Try.isRetryable(error)) {
+				console.error("Failed to renew watch token:", error);
+				return;
+			}
+			try {
+				await sleep(Duration.secs(5), { signal, ref: false });
+			} catch {
+				return;
+			}
+		}
+	}
 }
 
 // Nothing in the path to watch, so say what one looks like.

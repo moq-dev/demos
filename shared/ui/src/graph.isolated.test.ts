@@ -108,3 +108,144 @@ test("a missing sample breaks the line instead of dropping it to zero", () => {
 		el.remove();
 	}
 });
+
+test("ResizeObserver caches size (including 0x0 hidden transitions) and caches gradient until color or height changes", () => {
+	let notify: ((entries: ResizeObserverEntry[]) => void) | undefined;
+	class StubResizeObserver {
+		constructor(cb: ResizeObserverCallback) {
+			notify = (entries) => cb(entries, this as unknown as ResizeObserver);
+		}
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	}
+	using _ro = stubGlobals({ ResizeObserver: StubResizeObserver });
+
+	const effect = new Effect();
+	let currentColor = "#112233";
+	const { el, push } = graph(effect, "RTT", {
+		color: "var(--_accent)",
+		resolveColor: () => currentColor,
+	});
+	document.body.append(el);
+	try {
+		const canvas = el.querySelector("canvas");
+		if (!canvas) throw new Error("missing canvas");
+		let rectCalls = 0;
+		let gradCalls = 0;
+		let filledPaths: [number, number][][] = [];
+		let currentPath: [number, number][] = [];
+		const ctx = {
+			strokeStyle: "",
+			fillStyle: "",
+			createLinearGradient: () => {
+				gradCalls++;
+				return { addColorStop() {} };
+			},
+			setTransform() {},
+			clearRect() {
+				filledPaths = [];
+			},
+			beginPath() {
+				currentPath = [];
+			},
+			moveTo(x: number, y: number) {
+				currentPath.push([x, y]);
+			},
+			lineTo(x: number, y: number) {
+				currentPath.push([x, y]);
+			},
+			closePath() {},
+			fill() {
+				filledPaths.push([...currentPath]);
+			},
+			stroke() {},
+		};
+		Object.assign(canvas, {
+			getContext: () => ctx,
+			getBoundingClientRect: () => {
+				rectCalls++;
+				return { width: 119, height: 32 };
+			},
+		});
+		const resize = (width: number, height: number) =>
+			notify?.([
+				{
+					contentBoxSize: [{ inlineSize: width, blockSize: height }],
+					contentRect: { width, height },
+				} as unknown as ResizeObserverEntry,
+			]);
+
+		resize(119, 32);
+		expect(rectCalls).toBe(0);
+		push(10);
+		expect(rectCalls).toBe(0);
+		expect(gradCalls).toBe(1);
+		// Single-point fill closes to (left - 1, h), forming a 1px-wide rectangle.
+		expect(filledPaths[0]?.at(-1)).toEqual([118, 32]);
+		expect(filledPaths[0]?.at(-2)).toEqual([119, 32]);
+
+		// Subsequent pushes with same color and height reuse cached size and gradient.
+		push(20);
+		push(30);
+		expect(rectCalls).toBe(0);
+		expect(gradCalls).toBe(1);
+
+		// Color change invalidates the cached gradient.
+		currentColor = "#445566";
+		push(40);
+		expect(gradCalls).toBe(2);
+
+		// Height change invalidates the cached gradient; 0x0 hides without calling getBoundingClientRect.
+		resize(119, 48);
+		expect(gradCalls).toBe(3);
+		resize(0, 0);
+		push(50);
+		expect(rectCalls).toBe(0);
+		expect(filledPaths).toEqual([]);
+	} finally {
+		effect.close();
+		el.remove();
+	}
+});
+
+test("falls back cleanly when addColorStop rejects CSS Color 5 relative color syntax", () => {
+	const effect = new Effect();
+	const { el, push } = graph(effect, "RTT", { color: "#112233" });
+	document.body.append(el);
+	try {
+		const canvas = el.querySelector("canvas");
+		if (!canvas) throw new Error("missing canvas");
+		const accepted: [number, string][] = [];
+		const ctx = {
+			strokeStyle: "",
+			fillStyle: "",
+			createLinearGradient: () => ({
+				addColorStop(offset: number, color: string) {
+					if (color.startsWith("rgb(from ")) throw new DOMException("unsupported", "SyntaxError");
+					accepted.push([offset, color]);
+				},
+			}),
+			setTransform() {},
+			clearRect() {},
+			beginPath() {},
+			moveTo() {},
+			lineTo() {},
+			closePath() {},
+			fill() {},
+			stroke() {},
+		};
+		Object.assign(canvas, {
+			getContext: () => ctx,
+			getBoundingClientRect: () => ({ width: 120, height: 32 }),
+		});
+		push(12);
+		expect(accepted).toEqual([
+			[0, "rgba(17, 34, 51, 0.33)"],
+			[1, "rgba(17, 34, 51, 0)"],
+		]);
+	} finally {
+		effect.close();
+		el.remove();
+	}
+});

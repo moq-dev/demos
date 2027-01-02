@@ -31,6 +31,8 @@ export interface NetworkStatsProps {
 	connection: (effect: Effect) => BorrowedConnection;
 	media: () => MediaStats;
 	audioOnly?: boolean;
+	/** Labels for sent and received audio rows when `audioOnly` is true. */
+	audioLabels?: { sent?: string; received?: string };
 }
 
 const dash = "—";
@@ -106,19 +108,11 @@ function table(list: HTMLElement) {
 /** Mount element in a positioned container. Closing the parent releases all resources. */
 export class NetworkStatsHud {
 	readonly element = create("div", { className: "network-stats" });
+	readonly #summary = document.createTextNode("");
+	readonly #badgeText = document.createTextNode("");
+	readonly #badge = create("b");
 	readonly #label = create("span");
-	readonly #button = create(
-		"button",
-		{
-			className: "network-pill",
-			type: "button",
-			disabled: true,
-			attributes: { "aria-expanded": "false" },
-		},
-		// Named here, so that the button's name also includes the readings it shows.
-		create("span", { className: "network-bars", attributes: { role: "img", "aria-label": "Network stats" } }),
-		this.#label,
-	);
+	readonly #button: HTMLButtonElement;
 	readonly #open = new Signal(false);
 
 	/** Whether the details popover is open. */
@@ -126,7 +120,28 @@ export class NetworkStatsHud {
 		return this.#open;
 	}
 
+	#setLabel(summary: string, badge: string, title: string): void {
+		if (this.#summary.data !== summary) this.#summary.data = summary;
+		if (this.#badgeText.data !== badge) this.#badgeText.data = badge;
+		this.#badge.hidden = badge.length === 0;
+		if (this.#button.title !== title) this.#button.title = title;
+	}
+
 	constructor(parent: Effect, props: NetworkStatsProps) {
+		this.#badge.append(this.#badgeText);
+		this.#label.append(this.#summary, this.#badge);
+		this.#button = create(
+			"button",
+			{
+				className: "network-pill",
+				type: "button",
+				disabled: true,
+				attributes: { "aria-expanded": "false" },
+			},
+			// Named here, so that the button's name also includes the readings it shows.
+			create("span", { className: "network-bars", attributes: { role: "img", "aria-label": "Network stats" } }),
+			this.#label,
+		);
 		this.element.append(create("style", { textContent: css }), this.#button);
 		const shown = new Signal(false);
 		const visible = new Signal(!document.hidden);
@@ -140,9 +155,12 @@ export class NetworkStatsHud {
 		parent.event(this.element, "keydown", (event) => {
 			// Let the browser activate buttons and scroll the panel. Document-level
 			// game controls should see neither those keys nor any other panel input.
-			if (event.target === this.#button && !["Enter", " ", "Escape"].includes(event.key)) return;
+			if (event.target === this.#button) {
+				const openEscape = event.key === "Escape" && this.#open.peek();
+				if (event.key !== "Enter" && event.key !== " " && !openEscape) return;
+			}
 			event.stopPropagation();
-			if (event.key === "Escape") {
+			if (event.key === "Escape" && this.#open.peek()) {
 				event.preventDefault();
 				this.#open.set(false);
 				this.#button.focus();
@@ -152,10 +170,14 @@ export class NetworkStatsHud {
 		parent.run((effect) => {
 			if (!effect.get(visible) || !effect.get(shown)) return;
 			const link = props.connection(effect);
-			if (effect.get(link.status) !== "connected") {
-				this.#label.textContent = "Offline";
-				this.#button.title = "Offline";
-				this.#open.set(false);
+			const status = effect.get(link.status);
+			if (status !== "connected") {
+				if (status === "connecting") {
+					this.#setLabel("Connecting…", "", "Connecting…");
+				} else {
+					this.#setLabel("Offline", "", "Offline");
+					this.#open.set(false);
+				}
 				return;
 			}
 			this.#button.disabled = false;
@@ -177,13 +199,15 @@ export class NetworkStatsHud {
 					const badge = kind === "webtransport" ? "QUIC" : kind === "websocket" ? "QMux" : dash;
 					const rtt = media.controlMs ?? hop;
 					const source = media.controlMs === undefined ? "Relay" : "Control";
-					this.#label.replaceChildren(`${source} ${millis(rtt)} · ${bitrate(speed.total)} · `, create("b", {}, badge));
-					this.#button.title = `Network stats · ${this.#label.textContent}`;
+					const summary = `${source} ${millis(rtt)} · ${bitrate(speed.total)} · `;
+					this.#setLabel(summary, badge, `Network stats · ${summary}${badge}`);
 					panel?.draw(media, speed, hop);
 					return rtt;
 				};
-				const panel = open ? this.#panel(poll, link, draw, props.audioOnly) : undefined;
+				const panel = open ? this.#panel(poll, link, props.audioOnly, props.audioLabels) : undefined;
+				let generation = 0;
 				const tick = () => {
+					const gen = ++generation;
 					media = props.media();
 					const current = counters(media);
 					if (!previous) previous = current;
@@ -191,8 +215,15 @@ export class NetworkStatsHud {
 						speed = rates(previous, current);
 						previous = current;
 					}
-					const rtt = draw();
-					panel?.sample(media, speed, rtt);
+					const finish = () => {
+						if (poll.abort.aborted) return;
+						const rtt = draw();
+						// Push one sparkline sample per tick even if a slow stats() resolves after a newer tick ran.
+						if (gen === generation) panel?.sample(media, speed, rtt);
+					};
+					const reading = panel?.read();
+					if (reading) void reading.then(finish);
+					else finish();
 				};
 				tick();
 				poll.interval(tick, Duration.millis(open ? 250 : 1000));
@@ -200,17 +231,50 @@ export class NetworkStatsHud {
 		});
 	}
 
-	/** `redraw` runs when transport counters arrive, which is after the tick that asked for them. */
-	#panel(effect: Effect, link: BorrowedConnection, redraw: () => void, audioOnly = false) {
-		const rtt = graph(effect, "RTT", { color: "var(--_accent)", format: formatMillis });
-		const traffic = graph(effect, "Bitrate", { color: "var(--_marker)", format: formatBitrate });
+	#panel(
+		effect: Effect,
+		link: BorrowedConnection,
+		audioOnly = false,
+		audioLabels?: { sent?: string; received?: string },
+	) {
+		const sentLabel = audioLabels?.sent ?? "Sent audio";
+		const receivedLabel = audioLabels?.received ?? "Received audio";
+		let accentColor = "";
+		let markerColor = "";
+		let panel: HTMLElement | undefined;
+		const refreshColors = () => {
+			if (!panel) return;
+			const style = getComputedStyle(panel);
+			accentColor = style.getPropertyValue("--_accent").trim() || style.color || "#6de3ff";
+			markerColor = style.getPropertyValue("--_marker").trim() || style.color || "#ffc14a";
+		};
+		const rtt = graph(effect, "RTT", {
+			color: "var(--_accent)",
+			format: formatMillis,
+			resolveColor: () => {
+				if (!accentColor) refreshColors();
+				return accentColor;
+			},
+		});
+		const traffic = graph(effect, "Bitrate", {
+			color: "var(--_marker)",
+			format: formatBitrate,
+			resolveColor: () => {
+				if (!markerColor) refreshColors();
+				return markerColor;
+			},
+		});
 		const playback = graph(effect, audioOnly ? "Audio jitter" : "Frame rate", {
 			color: "var(--_accent)",
 			format: audioOnly ? formatMillis : formatFps,
+			resolveColor: () => {
+				if (!accentColor) refreshColors();
+				return accentColor;
+			},
 		});
 		const rows = create("dl");
 		const show = table(rows);
-		const panel = create(
+		panel = create(
 			"section",
 			{ className: "network-panel", tabIndex: 0, attributes: { "aria-label": "Network stats" } },
 			create("strong", {}, "Network stats"),
@@ -228,28 +292,48 @@ export class NetworkStatsHud {
 			},
 			true,
 		);
-		effect.cleanup(link.sample.subscribe(() => {}));
 		// Folding the panel reruns this effect, which replaces its signal.
 		const { abort } = effect;
 		let stats: Moq.Connection.Stats | undefined;
 		let pending = false;
-		const counted = () => link.sample.peek() ?? stats;
-		const read = async () => {
-			if (pending || link.sample.peek()) return;
-			pending = true;
-			try {
-				stats = await link.stats();
-			} catch {
+		effect.cleanup(
+			link.sample.subscribe((current) => {
+				if (current !== undefined) stats = undefined;
+			}),
+		);
+		const counted = () => {
+			const live = link.sample.peek();
+			if (live !== undefined) {
 				stats = undefined;
-			} finally {
-				pending = false;
+				return live;
 			}
-			if (!abort.aborted) redraw();
+			return stats;
+		};
+		const read = (): Promise<void> | undefined => {
+			if (link.sample.peek() !== undefined) {
+				stats = undefined;
+				return;
+			}
+			if (pending) return;
+			pending = true;
+			return link
+				.stats()
+				.then(
+					(value) => {
+						if (!abort.aborted && link.sample.peek() === undefined) stats = value;
+					},
+					() => {
+						if (!abort.aborted && link.sample.peek() === undefined) stats = undefined;
+					},
+				)
+				.finally(() => {
+					pending = false;
+				});
 		};
 
-		/** Extend the graphs, once per tick. */
+		/** Extend the graphs, once per tick, sharing one computed-style read across all three. */
 		const sample = (media: MediaStats, speed: Rates, roundTrip?: number) => {
-			void read();
+			refreshColors();
 			rtt.push(roundTrip);
 			traffic.push(speed.total);
 			playback.push(audioOnly ? media.jitter?.asMillis() : speed.fps);
@@ -278,14 +362,14 @@ export class NetworkStatsHud {
 				"Playout delay": media.delay && formatMillis(media.delay.asMillis()),
 				"Video late": video?.late.toString(),
 				"Video stalls": video && stalls(video),
-				"Caller audio": audioOnly ? bitrate(speed.sent) : undefined,
-				"Agent audio": audioOnly ? bitrate(speed.audio) : undefined,
+				[sentLabel]: audioOnly ? bitrate(speed.sent) : undefined,
+				[receivedLabel]: audioOnly ? bitrate(speed.audio) : undefined,
 				"Audio late": audio?.late.toString(),
 				"Audio stalls": audio && stalls(audio),
 				Underruns: audio?.underruns.toString(),
 				...media.extra,
 			});
 		};
-		return { draw, sample, stats: counted };
+		return { draw, read, sample, stats: counted };
 	}
 }
