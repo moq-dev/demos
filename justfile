@@ -183,7 +183,7 @@ check-rattle:
     fi
     programs=$(snek list)
     while read -r crate; do
-        [[ -n $crate ]] || continue
+        # An empty list leaves one blank line, whose emit fails rather than checking nothing.
         run_job "emit-$crate" bash -euo pipefail -c \
             'rm -rf ".tmp/generated/$1" && snek rs emit "$1" && diff -ru "rattle/$1/generated" ".tmp/generated/$1"' _ "$crate"
     done <<< "$programs"
