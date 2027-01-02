@@ -28,6 +28,11 @@ const box = z
 		}
 	});
 
+function sameBox(a: z.infer<typeof box> | undefined, b: z.infer<typeof box> | undefined): boolean {
+	if (a === undefined || b === undefined) return a === b;
+	return a.min.every((value, i) => value === b.min[i]) && a.max.every((value, i) => value === b.max[i]);
+}
+
 function normalizedQuat([x, y, z, w]: readonly number[]): [number, number, number, number] {
 	const length = Math.sqrt(x * x + y * y + z * z + w * w);
 	if (!(length > 0 && Number.isFinite(length))) throw new Error("quat must be finite and non-zero");
@@ -170,15 +175,18 @@ export const manifestSchema = z
 			}
 		}
 
-		const agents = new Map<string, string>();
+		const agents = new Map<string, { kind: "ik_target" | "drive"; bounds?: z.infer<typeof box> }>();
 		const visited = new Set<number>();
 		for (const item of value.entities) {
 			if (item.assetId !== undefined && value.assets[item.assetId]?.kind !== "glb") fail("entity asset must be GLB");
 			if (item.controllable) {
-				const workspace = JSON.stringify([item.controllable.kind, item.controllable.bounds]);
 				const previous = agents.get(item.controllable.agentId);
-				if (previous !== undefined && previous !== workspace) fail("inconsistent agent workspace or command");
-				agents.set(item.controllable.agentId, workspace);
+				if (
+					previous !== undefined &&
+					(previous.kind !== item.controllable.kind || !sameBox(previous.bounds, item.controllable.bounds))
+				)
+					fail("inconsistent agent workspace or command");
+				agents.set(item.controllable.agentId, { kind: item.controllable.kind, bounds: item.controllable.bounds });
 			}
 			const chain = new Set<number>();
 			let id: number | undefined = item.id;

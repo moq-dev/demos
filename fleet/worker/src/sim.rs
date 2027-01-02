@@ -14,6 +14,9 @@ use tokio::task::JoinSet;
 /// Far above 16 agents' poses, and small enough to buffer.
 const MAX_LINE: u64 = 1 << 20;
 
+/// Maximum UTF-8 byte length of one serialized overlay frame, matching `fleet/WIRE.md`.
+pub const MAX_OVERLAY: usize = 4096;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentKind {
@@ -287,7 +290,7 @@ async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Event> {
 	ensure!(line.last() == Some(&b'\n'), "oversized or incomplete simulator message");
 	let event = serde_json::from_slice(&line).context("invalid simulator message")?;
 	if let Event::Overlay(frame) = &event {
-		ensure!(line.len() <= 4097, "oversized overlay");
+		ensure!(line.len() <= MAX_OVERLAY + 1, "oversized overlay");
 		frame.validate()?;
 	}
 	Ok(event)

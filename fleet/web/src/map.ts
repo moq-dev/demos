@@ -32,12 +32,21 @@ export function interpolate(a: Position, b: Position, t: number): Position {
 	};
 }
 
+export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
+	const binary = atob(data);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
 // Decode the bundled bytes directly. An <image> URL would need the host to allow
 // data: or blob: in img-src. Keep the complete vector yard until decoding succeeds.
 async function underlay(drawing: SVGSVGElement) {
 	const aerial = new URL("./yard_aerial.webp?inline", import.meta.url);
 	if (aerial.protocol !== "data:") return;
-	const bytes = Uint8Array.fromBase64(aerial.pathname.split(",")[1]);
+	const encoded = aerial.pathname.split(",")[1];
+	if (!encoded) return;
+	const bytes = decodeBase64(encoded);
 	const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/webp" }));
 	try {
 		if (!drawing.isConnected) return;
