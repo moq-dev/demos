@@ -41,15 +41,32 @@ done
 # A push that only deletes refs carries no commits to check.
 ((${#ranges[@]})) || exit 0
 
+rattle_tips=()
+for pair in "${ranges[@]}"; do
+    tip=${pair#*:}
+    if git cat-file -e "$tip:snek.toml" 2>/dev/null && touches_rattle "${pair%:*}" "$tip" "${1:-origin}"; then
+        rattle_tips+=("$tip")
+    fi
+done
 rattle=false
-if [[ -f snek.toml ]]; then
-    for pair in "${ranges[@]}"; do
-        if touches_rattle "${pair%:*}" "${pair#*:}" "${1:-origin}"; then
-            rattle=true
-            break
+if ((${#rattle_tips[@]})); then
+    rattle=true
+fi
+
+verify_rattle_tip() {
+    local head tip
+    head=$(git rev-parse HEAD)
+    for tip in "${rattle_tips[@]}"; do
+        if [[ $tip != "$head" ]]; then
+            echo "pre-push: pushed commit $tip touches rattle/ or snek.toml and differs from HEAD ($head); check it out cleanly so snek upload --check verifies the pushed MIR records" >&2
+            exit 1
         fi
     done
-fi
+    if [[ -n $(git status --porcelain --untracked-files=all -- rattle snek.toml) ]]; then
+        echo "pre-push: uncommitted changes under rattle/ or snek.toml would hide the pushed MIR records from snek upload --check; commit or stash them first" >&2
+        exit 1
+    fi
+}
 
 in_dev_shell() {
     [[ -n ${IN_NIX_SHELL:-} ]] && command -v just && command -v cargo && command -v bun && command -v snek
@@ -58,6 +75,7 @@ in_dev_shell() {
 if [[ -n $passed && $passed == "$(git rev-parse HEAD)" ]] &&
     status=$(git status --porcelain --untracked-files=all) && [[ -z $status ]]; then
     if ! $rattle; then exit 0; fi
+    verify_rattle_tip
     if [[ -f flake.nix ]] && ! in_dev_shell >/dev/null; then
         exec nix develop --command snek upload --check
     fi
@@ -81,6 +99,7 @@ if ! grep -Eq '^ci([[:space:]]|:)' justfile 2>/dev/null; then
     echo "pre-push: this checkout has no just ci recipe; merge the default branch to check pushes here" >&2
     exit 0
 fi
+if $rattle; then verify_rattle_tip; fi
 if [[ -f flake.nix ]] && ! in_dev_shell >/dev/null; then
     if $rattle; then
         exec nix develop --command bash -euo pipefail -c 'just ci && snek upload --check'

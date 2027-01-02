@@ -14,6 +14,7 @@ import {
 	publishAll,
 	publishAllowed,
 	type RegistryFetch,
+	settle,
 	unpack,
 	view,
 } from "./release.ts";
@@ -295,7 +296,92 @@ test("view resolves versions, ranges, dist-tags, integrity, and registry errors 
 	expect(await view("@moq/demo-ui@^1.0.0", "version", mockFetch)).toBeUndefined();
 
 	// Non-404 HTTP errors fail closed.
-	await expect(view("@moq/broken@1.0.0", "version", mockFetch)).rejects.toThrow("Cannot resolve @moq/broken@1.0.0");
+	await expect(view("@moq/broken@1.0.0", "version", mockFetch, [])).rejects.toThrow("Cannot resolve @moq/broken@1.0.0");
+});
+
+test("view retries transient registry errors on the Manual clock and fails immediately on non-retryable 4xx", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		let attempts = 0;
+		const flaky: RegistryFetch = async () => {
+			attempts++;
+			if (attempts === 1) throw new Error("ECONNRESET");
+			if (attempts === 2) return new Response("Service Unavailable", { status: 503 });
+			return Response.json({
+				versions: { "1.0.0": { version: "1.0.0", dist: { integrity: "sha512-ok" } } },
+			});
+		};
+		const integrity = await clock.drive(view("@moq/demo-ui@1.0.0", "dist.integrity", flaky));
+		expect(integrity).toBe("sha512-ok");
+		expect(attempts).toBe(3);
+
+		// Persistent 504 exhausts retries and rejects.
+		let persistentAttempts = 0;
+		let persistentError: unknown;
+		try {
+			await clock.drive(
+				view("@moq/demo-ui@1.0.0", "version", async () => {
+					persistentAttempts++;
+					return new Response("Gateway Timeout", { status: 504 });
+				}),
+			);
+		} catch (error) {
+			persistentError = error;
+		}
+		expect(String(persistentError)).toContain("Cannot resolve @moq/demo-ui@1.0.0");
+		expect(persistentAttempts).toBe(3);
+
+		// Non-retryable 403 fails on the first attempt without waiting.
+		let deniedAttempts = 0;
+		let deniedError: unknown;
+		try {
+			await clock.drive(
+				view("@moq/demo-ui@1.0.0", "version", async () => {
+					deniedAttempts++;
+					return new Response("Forbidden", { status: 403 });
+				}),
+			);
+		} catch (error) {
+			deniedError = error;
+		}
+		expect(String(deniedError)).toContain("HTTP 403");
+		expect(deniedAttempts).toBe(1);
+	} finally {
+		installed.close();
+	}
+});
+
+test("settle tolerates transient lookup failures before the final delay and rethrows on the final wave", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		let wave = 0;
+		const remaining = await clock.drive(
+			settle(["@moq/demo-ui@^1.0.0"], async () => {
+				wave++;
+				if (wave === 1) throw new Error("Cannot resolve @moq/demo-ui@^1.0.0: HTTP 503");
+				return true;
+			}, [Duration.secs(5), Duration.secs(10)]),
+		);
+		expect(remaining).toEqual([]);
+		expect(wave).toBe(2);
+
+		// A failure on the final wave still propagates its error instead of silently returning missing.
+		let failingError: unknown;
+		try {
+			await clock.drive(
+				settle(["@moq/demo-ui@^1.0.0"], async () => {
+					throw new Error("Cannot resolve @moq/demo-ui@^1.0.0: HTTP 503");
+				}, [Duration.secs(5)]),
+			);
+		} catch (error) {
+			failingError = error;
+		}
+		expect(String(failingError)).toContain("HTTP 503");
+	} finally {
+		installed.close();
+	}
 });
 
 test("preflight and checkDependencies issue registry lookups concurrently", async () => {

@@ -55,7 +55,8 @@ jobs:
         run: |
           env_json=$(nix print-dev-env --json .#deploy)
           jq -er '.variables.PATH.value | split(":") | map(select(length > 0)) | reverse | .[]' <<< "$env_json" >> "$GITHUB_PATH"
-          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$(jq -er '.variables.PLAYWRIGHT_BROWSERS_PATH.value | select(length > 0)' <<< "$env_json")" >> "$GITHUB_ENV"
+          browsers=$(jq -er '.variables.PLAYWRIGHT_BROWSERS_PATH.value | select(type == "string" and length > 0)' <<< "$env_json")
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$browsers" >> "$GITHUB_ENV"
       - name: Build
         run: |
           bun install --frozen-lockfile
@@ -105,11 +106,5 @@ jobs:
           PUB_VERSION: ${{ steps.upload.outputs.pub_version_id }}
           WATCH_VERSION: ${{ steps.upload.outputs.watch_version_id }}
         run: |
-          wrangler versions deploy "$PUB_VERSION@100%" --cwd sites --config pub/wrangler.jsonc --env "$MODE" --yes &
-          pub_pid=$!
-          wrangler versions deploy "$WATCH_VERSION@100%" --cwd sites --config watch/wrangler.jsonc --env "$MODE" --yes &
-          watch_pid=$!
-          status=0
-          wait "$pub_pid" || status=1
-          wait "$watch_pid" || status=1
-          exit "$status"
+          wrangler versions deploy "$PUB_VERSION@100%" --cwd sites --config pub/wrangler.jsonc --env "$MODE" --yes
+          wrangler versions deploy "$WATCH_VERSION@100%" --cwd sites --config watch/wrangler.jsonc --env "$MODE" --yes

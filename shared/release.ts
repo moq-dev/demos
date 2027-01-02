@@ -18,12 +18,23 @@ export async function settle(
 	delays: Duration[] = DELAYS,
 ): Promise<string[]> {
 	let pending = missing;
-	for (const delay of delays) {
+	for (const [index, delay] of delays.entries()) {
 		if (pending.length === 0) break;
 		console.log(`Waiting ${delay.asSecs()}s for npm to serve ${pending.join(", ")}...`);
 		await sleep(delay);
-		const checks = await Promise.all(pending.map((spec) => found(spec)));
-		pending = pending.filter((_, i) => !checks[i]);
+		const last = index === delays.length - 1;
+		const results = await Promise.allSettled(pending.map((spec) => found(spec)));
+		const next: string[] = [];
+		for (const [i, result] of results.entries()) {
+			if (result.status === "fulfilled") {
+				if (!result.value) next.push(pending[i]);
+				continue;
+			}
+			if (last) throw result.reason;
+			console.log(`::warning::Transient registry check failure for ${pending[i]}: ${result.reason}`);
+			next.push(pending[i]);
+		}
+		pending = next;
 	}
 	return pending;
 }
@@ -208,7 +219,9 @@ interface Packument {
 
 export type RegistryFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export const RETRY_DELAYS: Duration[] = [1, 2].map((seconds) => Duration.secs(seconds));
 const REGISTRY_TIMEOUT = Duration.secs(30);
+const retryableStatus = (status: number) => status === 408 || status === 429 || status >= 500;
 const SEMVER_COMPARATOR =
 	/^(?:[~^=]|>=?|<=?)?v?(?:\d+(?:\.(?:\d+|[*xX]))*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|[*xX])$/;
 
@@ -243,28 +256,51 @@ function registryBase(): string {
 	);
 }
 
-async function fetchPackument(name: string, fetcher: RegistryFetch = fetch): Promise<Packument | undefined> {
+async function fetchPackument(
+	name: string,
+	fetcher: RegistryFetch = fetch,
+	retryDelays: Duration[] = RETRY_DELAYS,
+): Promise<Packument | undefined> {
 	const url = `${registryBase()}/${encodeURIComponent(name)}`;
-	const done = new AbortController();
-	try {
-		const response = await fetcher(url, {
-			headers: {
-				Accept: "application/vnd.npm.install-v1+json",
-				"Cache-Control": "no-cache",
-			},
-			signal: timeoutSignal(REGISTRY_TIMEOUT, { signal: done.signal, ref: false }),
-		});
-		if (response.status === 404) return undefined;
-		if (!response.ok) {
-			const body = await response.text().catch(() => "");
-			throw new Error(`HTTP ${response.status} ${response.statusText}${body ? `: ${body.slice(0, 200)}` : ""}`);
+	for (let attempt = 0; ; attempt++) {
+		const done = new AbortController();
+		let response: Response;
+		try {
+			response = await fetcher(url, {
+				headers: {
+					Accept: "application/vnd.npm.install-v1+json",
+					"Cache-Control": "no-cache",
+				},
+				signal: timeoutSignal(REGISTRY_TIMEOUT, { signal: done.signal, ref: false }),
+			});
+		} catch (error) {
+			done.abort();
+			if (attempt < retryDelays.length) {
+				await sleep(retryDelays[attempt]);
+				continue;
+			}
+			throw error;
 		}
-		const data = (await response.json()) as unknown;
-		if (!data || typeof data !== "object" || Array.isArray(data))
-			throw new Error(`Invalid registry metadata for ${name}`);
-		return data as Packument;
-	} finally {
-		done.abort();
+		try {
+			if (response.status === 404) return undefined;
+			if (!response.ok) {
+				const body = await response.text().catch(() => "");
+				const error = new Error(
+					`HTTP ${response.status} ${response.statusText}${body ? `: ${body.slice(0, 200)}` : ""}`,
+				);
+				if (retryableStatus(response.status) && attempt < retryDelays.length) {
+					await sleep(retryDelays[attempt]);
+					continue;
+				}
+				throw error;
+			}
+			const data = (await response.json()) as unknown;
+			if (!data || typeof data !== "object" || Array.isArray(data))
+				throw new Error(`Invalid registry metadata for ${name}`);
+			return data as Packument;
+		} finally {
+			done.abort();
+		}
 	}
 }
 
@@ -272,11 +308,12 @@ export async function view(
 	spec: string,
 	field: "version" | "dist.integrity",
 	fetcher: RegistryFetch = fetch,
+	retryDelays: Duration[] = RETRY_DELAYS,
 ): Promise<unknown> {
 	const { name, selector } = parseSpec(spec);
 	let packument: Packument | undefined;
 	try {
-		packument = await fetchPackument(name, fetcher);
+		packument = await fetchPackument(name, fetcher, retryDelays);
 	} catch (error) {
 		throw new Error(`Cannot resolve ${spec}: ${error instanceof Error ? error.message : String(error)}`, {
 			cause: error,
