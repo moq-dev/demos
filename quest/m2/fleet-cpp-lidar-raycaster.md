@@ -25,6 +25,7 @@ Implementation guidance:
   - Add a **differential parity test** (in `fleet/sim/tests/` or C++ module test) comparing the analytical C++ raycaster against GodotPhysics3D across random poses/directions/agent placements, failing closed on any geometry or surface-class mismatch.
 - **Lift fleet-wide degradation & odd/even jitter:**
   - Remove the fleet-wide `MAX_RAYS = 1536` sharing cap so every watched LiDAR vehicle casts a full `1,536`-point sweep at `15 Hz` (staggered smoothly across ticks so 1 watched agent doesn't spike alternating frames, and 11 watched agents never drop to 256 points).
+  - Update the old 1,536-ray sharing contract in `fleet/WIRE.md:37-39`, `fleet/README.md:16-17`, and the `fleet ray budget exceeded` assertion in `fleet/sim/tests/sanity.gd:560` to reflect the new per-sweep full-resolution budget.
 - **Measurement & hillclimb gate:**
   - Freeze a repeatable benchmark measuring simulator tick time (p50/p95/p99), rays/sec, and `just fleet acceptance --json` (0, 1, and 11 LiDAR tracks) before and after on AMD. Keep only measured gains; revert any complexity that does not beat the C++ baseline.
 
@@ -34,6 +35,10 @@ Verification when executing:
 ## Hosts
 
 - linux - builds the patched Godot engine module and runs `just fleet-headless`, `just fleet-bridge-gpu`, `just fleet-smoke`, and `just fleet acceptance`
+
+## Required
+
+- [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - parked PR `#180` modifies `fleet_simulator.gd` and `fleet/build/module/`, so sequencing after it avoids rebasing both
 
 ## Related
 

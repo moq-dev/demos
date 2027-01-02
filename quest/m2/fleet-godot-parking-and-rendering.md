@@ -23,10 +23,10 @@ Implementation guidance:
   - Capture baseline GPU frame/pass timings and VRAM on AMD (`just fleet acceptance --json` at 0, 1, 4, 8, 14 cameras).
   - Disable `cast_shadow` on exterior decorative scenery (`yard.gd` fences/racks/cones) and tiny vehicle trim (headlights, stripes, bumpers).
   - Cache the 3 parsed `.glb` scenes in `_load_visual()` and share `Mesh` + primitive `BoxMesh`/`CylinderMesh` resources across agents (eliminating 5–6× VRAM duplication and enabling batching/instancing).
-  - Skip unwatched agents in `_sync_cameras()` (reuse one preallocated `PhysicsRayQueryParameters3D`, snapping `arm = desired` on activation).
+  - Skip unwatched agents in `_sync_cameras()` during normal ticks (reusing one preallocated `PhysicsRayQueryParameters3D` and snapping `arm = desired` on activation), while keeping a `force_all: bool = false` option used by offline/no-viewer callers `_capture_demo_views` (`fleet_simulator.gd:896-906`) and `fleet/sim/tests/sanity.gd:303, 377` so screenshots and sanity checks always get live camera poses.
   - Only if shadow fillrate remains a measured bottleneck after caster culling, test `2048` / `1024` directional shadow size and visually inspect captured frames for shadow quality before keeping.
 - **IPC, timing & startup cleanup:**
-  - Batch `_flush()` once at the end of `_physics_process()`.
+  - Batch `_flush()` once at the end of `_physics_process()`, checking `ipc_outbox.is_empty()` backpressure **once before** the overlay loop (instead of per-overlay at `fleet_simulator.gd:721-723`, which would skip the 2nd+ overlay once the 1st queues into `ipc_outbox`), and add a multi-overlay unit/sanity test confirming several simultaneously demanded overlays all flush every tick.
   - Compute exact rational `simulation_us = (sequence * 1_000_000) / SIM_HZ`.
   - Replace `_is_listening()` `/proc/net/unix` suffix scan with `flock` on a `.lock` sidecar file (matching `shared/gpu-bridge`).
   - Replace `stack.py`'s `sleep(0.05)` polling in `appears()`/`reachable()` with a readiness pipe/fd (and capped exponential backoff on worker restart).

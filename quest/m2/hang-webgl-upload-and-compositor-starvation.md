@@ -19,7 +19,7 @@ Physical budget & baseline:
 
 Implementation guidance:
 - Track `lastUploadedFrame` and `(lastW, lastH)` per tile in `video.ts`; perform the upload inside `#render()` only when `canvas.visible` and dirty, using `gl.texSubImage2D` when dimensions match.
-- Add a dirty/demand state machine to `Canvas`/`Space` driven by new `VideoFrame` availability, active opacity/video fade, active physics/deform motion, audio ring change, layout/resize/avatar change, or active spatial background animation (parking `rAF` to `0 Hz` when clean).
+- Add a dirty/demand state machine to `Canvas`/`Space` driven by new `VideoFrame` availability, active opacity/video fade, active physics/deform motion, audio ring/speaker change, layout/resize/avatar change, or active spatial background animation (parking `rAF` to `0 Hz` when clean). **Decouple audio sampling (`tile.audio.tick()`) and `Speaker.update` (`space.ts:541-549`) from the WebGL render loop** onto a lightweight timer that runs only while any tile has an active `AnalyserNode`, waking rendering whenever active speaker, speaking ring, or mic meter state visibly changes—so parking `rAF` in camera-off speaker/grid layouts never stalls active-speaker switching or the mic meter.
 - Remove `antialias: true` in `gl/context.ts:22`; skip `AudioRenderer` when `opacity <= 0.01`; bind each shader program once per layer and upload `u_projection` on resize (or merge border + audio + broadcast into one tile shader if cleaner and faster); eliminate interior overdraw in `border.frag`.
 - Remove `animate-spin` when `now?.kind !== "buffering"` (`status.ts:114`), replace live-canvas `backdrop-blur-*` surfaces (especially `chat.ts:29`) with semi-opaque surfaces, and retire `#rip` tiles at `FADE` (`300 ms`).
 - **Measurement & hillclimb gate:** Measure before/after frame time (p50/p95/p99), GPU upload count, idle `rAF` rate, and SwiftShader two-peer smoke step duration (`just hang-smoke`, `just hang-test-media`, plus a multi-tile software-WebGL decode latency check). Delete `animate.ts` only after the software-WebGL decode check proves decode keeps up without `MAX_REST`; revert any sub-change without a measured gain.
@@ -30,5 +30,5 @@ Verification when executing:
 ## Related
 
 - [moq-dev/demos#207](https://github.com/moq-dev/demos/issues/207) - Hang smoke `"Toggle microphone"` stability timeout under SwiftShader contention
-- [Eliminate Hang forced DOM reflows and batch tile overlays](/quest/m2/hang/dom-layout-and-overlay-batching.md) - sibling Hang DOM/layout hot-path quest
-- [Fix Hang audio-meter sub-step churn and coalesce live datagrams](/quest/m2/hang/audio-meter-and-live-datagrams.md) - sibling Hang audio/datagram hot-path quest
+- [Eliminate Hang forced DOM reflows and batch tile overlays](/quest/m2/hang-dom-layout-and-overlay-batching.md) - sibling Hang DOM/layout hot-path quest
+- [Fix Hang audio-meter sub-step churn and live datagram timer/Zod overhead](/quest/m2/hang-audio-meter-and-live-datagrams.md) - sibling Hang audio/datagram hot-path quest

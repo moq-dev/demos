@@ -6,8 +6,8 @@ Replace the remaining Rust binary shell, media wrappers, and third-party Rust em
 
 ## Plan
 
-Decided 2027-01-01 (Orchestrator, `/quest-plan` Rattle/`snek` rewrite review):
-- ✅ Replace Rust `boytacean` with MIT-licensed C11 `SameBoy` (160x144 / 59.727 Hz / 44.1 kHz stereo) linked via `snek`'s `[foreign.hosted]` C sources + verified `imports.axioms`, and leave the exact NES replacement core open until execution—requiring a verified **permissively licensed (MIT/BSD/Apache-2.0/ISC) C core** (or a lean native Rattle 6502+PPU+APU core if no permissive C core meets NTSC/PAL, 1–4 Four Score controllers, concurrent opposite D-pad, SRAM reset, and mapper requirements) rather than linking LGPL C++ `QuickNES` or GPLv2 `FCEUmm` (rejected: introducing LGPL/GPL copyleft obligations into an MIT/Apache-2.0 binary; keeping Rust `boytacean`/`tetanes-core` behind a Cargo `staticlib`).
+Decided 2027-01-01 (Orchestrator, `/quest-plan` Rattle/`snek` rewrite review; updated by root-causes & physics-limits plan to supersede 44.1 kHz):
+- ✅ Replace Rust `boytacean` with MIT-licensed C11 `SameBoy` (160x144 / 59.7275 Hz / **48 kHz stereo**, superseding the earlier 44.1 kHz note to eliminate the 44.1→48 kHz sinc resampler) linked via `snek`'s `[foreign.hosted]` C sources + verified `imports.axioms`, and leave the exact NES replacement core open until execution—requiring a verified **permissively licensed (MIT/BSD/Apache-2.0/ISC) C core** (or a lean native Rattle 6502+PPU+APU core if no permissive C core meets NTSC/PAL, 1–4 Four Score controllers, concurrent opposite D-pad, SRAM reset, and mapper requirements) rather than linking LGPL C++ `QuickNES` or GPLv2 `FCEUmm` (rejected: introducing LGPL/GPL copyleft obligations into an MIT/Apache-2.0 binary; keeping Rust `boytacean`/`tetanes-core` behind a Cargo `staticlib`).
 
 Implementation guidance:
 - **Standalone native Rattle `rattle/boy` (`rattle/boy/`):**

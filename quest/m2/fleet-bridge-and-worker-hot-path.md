@@ -19,7 +19,7 @@ Physical budget & baseline:
 Implementation guidance:
 - **Pipelined encode & lazy slots (`shared/gpu-bridge/`, `fleet/sim/`):**
   - Submit `encode(&frame)` across all active renditions before calling `receive()` in `stream.rs`.
-  - Lazily instantiate/register a camera's SubViewport and 3-slot export ring on first demand (tearing down on park or idle eviction), verifying no slot-lifecycle regression in `ffi/model.rs`, `just gpu-bridge-miri`, and `just fleet-bridge-gpu`.
+  - Lazily instantiate/register a camera's SubViewport and 3-slot export ring on first demand (tearing down on park or idle eviction). Add a by-name demand query to the bridge ABI (e.g. `gpu_bridge_stream_wanted(bridge, name)` / `bridge.stream_wanted(name)`) so Godot can detect first-viewer demand before `add_camera` registers a SubViewport and its exported slots, verifying no slot-lifecycle regression in `ffi/model.rs`, `just gpu-bridge-miri`, and `just fleet-bridge-gpu`.
 - **Zero-copy IPC & buffered/burst-sized sockets (`shared/gpu-bridge/src/server.rs`, `fleet/worker/src/{bridge,lidar,sim}.rs`):**
   - Format `Event::Frame` headers on the stack and use `write_vectored` (`IoSlice`) batching drained frames; maintain O(1) per-`(id, rendition)` counts; derive `CONTROL_DEPTH`/`FRAME_DEPTH` from open streams rather than hardcoded `16 * 2`.
   - Wrap `lidar.rs` socket in `BufReader::with_capacity(64 * 1024, socket)`, reuse persistent `BytesMut` read buffers in `bridge.rs` and `lidar.rs`, and size `lidar.rs`/`sim.rs` channels to `>= 16`.
