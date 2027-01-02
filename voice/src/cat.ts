@@ -49,8 +49,10 @@ function mouth(shape: Shape, mount: number): SVGGElement {
 // Mouths on twos at 24 fps.
 const MOUTH_MS = 83;
 const BLINK_MS = 120;
-// While a connected voice is silent and the mouth is shut, probe RMS cheaply instead of spinning RAF.
-const SILENCE_POLL_MS = 100;
+// Wait through short inter-word pauses before parking RAF on a connected voice, then poll RMS
+// faster than half a mouth frame so speech resumes without visible lag.
+const SILENCE_HOLD_MS = 350;
+const SILENCE_POLL_MS = 40;
 // Below this, `pick` always rests.
 const REST = 0.08;
 
@@ -63,8 +65,6 @@ export function mountCat(
 	parent: HTMLElement | ShadowRoot,
 	props: {
 		voice?: GetterInit<AudioNode | undefined>;
-		/** Whether `voice` is actively playing; when false, RAF parks once the mouth closes. */
-		active?: GetterInit<boolean>;
 		babble?: boolean;
 		class?: string;
 	} = {},
@@ -116,12 +116,12 @@ export function mountCat(
 	// The previous frame's time, or undefined when the loop starts or resumes.
 	let last: number | undefined;
 	let mouthAt: number | undefined;
+	let silentFor = 0;
 	let stopBlink: (() => void) | undefined;
 	let stopPoll: (() => void) | undefined;
 	let frame = 0;
 	let disposed = false;
 	let visible = true;
-	let active = true;
 	let silent = false;
 	const reduce = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
 	let still = isStill();
@@ -142,9 +142,7 @@ export function mountCat(
 
 	// Schedule frames only while something can move. Safe to call any time.
 	const syncLoop = () => {
-		const voiceActive = !!tap && active;
-		const babbleActive = !!props.babble && !still && !tap;
-		const idle = !voiceActive && !babbleActive;
+		const idle = !tap && (still || !props.babble);
 		// A closing mouth only approaches zero, so finish once it looks shut.
 		if (idle && open < REST) {
 			open = 0;
@@ -155,16 +153,17 @@ export function mountCat(
 			cancelPoll();
 			return;
 		}
-		if (voiceActive && silent && open < REST) {
+		if (tap && silent && open < REST) {
 			open = 0;
 			setShape("rest");
 			cancelFrame();
 			stopPoll ??= effects.run((effect) => {
 				const poll = () => {
-					if (!tap || !active || suspended()) return;
+					if (!tap || suspended()) return;
 					tap.analyser.getFloatTimeDomainData(tap.samples);
 					if (level(tap.samples) > 0) {
 						silent = false;
+						silentFor = 0;
 						cancelPoll();
 						syncLoop();
 						return;
@@ -214,7 +213,6 @@ export function mountCat(
 		const dt = now - last;
 		last = now;
 
-		const voiceActive = !!tap && active;
 		let target = 0;
 		let tone = 1;
 		if (props.babble && !still && !tap) {
@@ -233,24 +231,29 @@ export function mountCat(
 			}
 			target = now < syllable.closeAt ? syllable.open : 0;
 			tone = syllable.tone;
-		} else if (voiceActive && tap) {
+		} else if (tap) {
 			tap.analyser.getFloatTimeDomainData(tap.samples);
 			target = level(tap.samples);
 		}
 		open = follow(open, target, dt);
 
-		if (voiceActive && target === 0 && open < REST) {
+		if (tap && target === 0 && open < REST) {
 			open = 0;
 			setShape("rest");
-			silent = true;
-			syncLoop();
-			return;
+			silentFor += dt;
+			if (silentFor >= SILENCE_HOLD_MS) {
+				silent = true;
+				syncLoop();
+				return;
+			}
+		} else {
+			silentFor = 0;
 		}
 
 		if (mouthAt === undefined || now - mouthAt >= MOUTH_MS) {
 			const dtMouth = mouthAt === undefined ? 0 : now - mouthAt;
 			mouthAt = now;
-			if (voiceActive && tap) {
+			if (tap) {
 				if (target > 0) {
 					const { analyser, spectrum } = tap;
 					analyser.getFloatFrequencyData(spectrum);
@@ -287,15 +290,6 @@ export function mountCat(
 	});
 	syncStill();
 
-	if (props.active !== undefined) {
-		const activeSource = getter(props.active);
-		effects.run((effect) => {
-			active = effect.get(activeSource);
-			if (active) silent = false;
-			syncLoop();
-		});
-	}
-
 	// A side branch off the player's output: nothing downstream of the analyser, so playback is
 	// untouched.
 	const source = getter(props.voice);
@@ -311,11 +305,13 @@ export function mountCat(
 		};
 		tap = current;
 		silent = false;
+		silentFor = 0;
 		syncLoop();
 		effect.cleanup(() => {
 			if (tap === current) {
 				tap = undefined;
 				silent = false;
+				silentFor = 0;
 			}
 			syncLoop();
 			// The player can disconnect all outputs before this signal update runs.

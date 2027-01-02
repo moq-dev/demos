@@ -6,7 +6,7 @@ import * as Publish from "@moq/publish";
 import { Clock, MediaClock, Net } from "@moq/publish";
 import { Derived, Effect, type Getter, type GetterInit, getter, Signal } from "@moq/signals";
 import * as Watch from "@moq/watch";
-import { type AgentRecord, CallLog, Timeline } from "./call.ts";
+import { type AgentRecord, CallLog, pruneTimeline, Timeline } from "./call.ts";
 import { ReplyForwarder } from "./freeze.ts";
 import * as Voice from "./lib.ts";
 
@@ -48,6 +48,9 @@ const STATUS_RETRY_MAX_MS = 30_000;
 // Bounded deduplication window for bot-output segment IDs: covers a full 5-minute call while
 // preventing a runaway or hostile peer from growing memory without bound.
 const MAX_SEGMENTS = 256;
+// Keep remembered timeline keys at least one MoQ window group behind live `records.offset` so a
+// reconnect replaying the open group's header never mistakes an older index for a producer restart.
+const TIMELINE_REPLAY_SLACK = 1024;
 // Keep the visual scale in line with the watcher's maximum lookahead.
 export const BUFFER_LEAD_WINDOW_SECS = 30;
 
@@ -152,6 +155,13 @@ async function subscribeWhenReady(effect: Effect, broadcast: Watch.Net.Broadcast
 	return undefined;
 }
 
+let sessionReplyingReader: (session: VoiceSession) => Getter<boolean>;
+
+/** Internal: whether reply audio is actively playing (not stalled), for lip-sync parking. */
+export function sessionReplying(session: VoiceSession): Getter<boolean> {
+	return sessionReplyingReader(session);
+}
+
 /** Follow the agent's capacity immediately. Only start() requests microphone access. */
 export class VoiceSession {
 	readonly #props: VoiceSessionProps;
@@ -185,8 +195,6 @@ export class VoiceSession {
 	readonly transcript: Getter<readonly Turn[]> = this.#transcript;
 	/** Decoded agent audio before volume, for lip sync. */
 	readonly voice: Getter<AudioNode | undefined> = this.#voice;
-	/** Whether reply audio is actively playing (not stalled). */
-	readonly replying: Getter<boolean> = this.#replying;
 	/** The current call's measurements, retained after hangup. */
 	readonly log: Getter<CallLog | undefined> = this.#log;
 	/** Seconds left while live. */
@@ -196,6 +204,10 @@ export class VoiceSession {
 	readonly configured: Getter<boolean>;
 	readonly connected: Getter<boolean>;
 	readonly #challenge: Getter<((signal: AbortSignal) => Promise<string>) | undefined>;
+
+	static {
+		sessionReplyingReader = (session) => session.#replying;
+	}
 
 	constructor(props: VoiceSessionProps) {
 		this.#props = props;
@@ -556,7 +568,7 @@ export class VoiceSession {
 					effect.cleanup(() => records?.close());
 					for await (const { value } of records) {
 						if (effect.abort.aborted) return;
-						if (records.offset > 0) timeline.prune(records.offset);
+						if (records.offset > TIMELINE_REPLAY_SLACK) pruneTimeline(timeline, records.offset - TIMELINE_REPLAY_SLACK);
 						if (!value || typeof value !== "object" || !("push" in value)) continue;
 						const record = value.push?.value;
 						if (!record || typeof record !== "object" || Array.isArray(record)) continue;

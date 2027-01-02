@@ -244,14 +244,12 @@ async function loopRig() {
 	const root = document.documentElement;
 	const container = document.createElement("div");
 	const voice = new Signal<AudioNode | undefined>(undefined);
-	const active = new Signal(true);
 	const disposers: (() => void)[] = [];
 	return {
 		pending,
 		advance: (ms: number) => manual.advance(Duration.millis(ms)),
 		reduce,
 		voice,
-		active,
 		container,
 		hideTab,
 		scroll,
@@ -269,8 +267,8 @@ async function loopRig() {
 		},
 		node: { connect() {}, disconnect() {} } as unknown as AudioNode,
 		scheduled: () => scheduled,
-		mount(babble = false, useActive = false) {
-			const dispose = mountCat(container, { voice, babble, active: useActive ? active : undefined });
+		mount(babble = false) {
+			const dispose = mountCat(container, { voice, babble });
 			disposers.push(dispose);
 			return dispose;
 		},
@@ -471,17 +469,17 @@ test("FFT/centroid runs only on the 83 ms mouth step and adapts brightness at th
 	expect(rig.mouth()).toBe("big-o");
 });
 
-test("a cat parks RAF at 0 Hz while AI audio is stalled or silent, and wakes when speech returns", async () => {
+test("a cat parks RAF at 0 Hz while AI audio is stalled or silent, and wakes quickly when speech returns", async () => {
 	using rig = await loopRig();
-	rig.mount(false, true);
+	rig.mount();
 	rig.voice.set(rig.node);
 	await rig.settle();
 	rig.step();
 	rig.step();
 	expect(rig.mouth()).toBe("big-d");
 
-	// Signal-driven stall parks RAF and timers at 0 Hz once the mouth finishes closing.
-	rig.active.set(false);
+	// Detaching the voice (as stage.ts does when reply audio stalls) parks RAF and timers at 0 Hz once shut.
+	rig.voice.set(undefined);
 	await rig.settle();
 	let closing = 0;
 	while (rig.pending.size && closing < 60) {
@@ -495,25 +493,25 @@ test("a cat parks RAF at 0 Hz while AI audio is stalled or silent, and wakes whe
 	expect(rig.pending.size).toBe(0);
 	expect(rig.timeDomainCalls()).toBe(0);
 
-	// Resuming active wakes RAF immediately.
-	rig.active.set(true);
+	// Reattaching wakes RAF immediately.
+	rig.voice.set(rig.node);
 	await rig.settle();
 	expect(rig.pending.size).toBe(1);
 	rig.step();
 	rig.step();
 	expect(rig.mouth()).toBe("big-d");
 
-	// Audio-level silence while active also parks RAF at 0 Hz and wakes when sound resumes.
+	// Audio-level silence waits through short pauses, then parks RAF at 0 Hz and wakes within 40 ms on speech.
 	rig.setAmplitude(0);
 	let silenceClose = 0;
-	while (rig.pending.size && silenceClose < 60) {
+	while (rig.pending.size && silenceClose < 120) {
 		rig.step(1000 / 60);
 		silenceClose++;
 	}
 	expect(rig.pending.size).toBe(0);
 	expect(rig.mouth()).toBe("rest");
 	rig.setAmplitude(1);
-	await rig.advance(100);
+	await rig.advance(40);
 	expect(rig.pending.size).toBe(1);
 });
 

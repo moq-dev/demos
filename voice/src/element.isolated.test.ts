@@ -381,8 +381,7 @@ test("a full voice call carries on in a hidden tab and starts in a hidden tab, w
 		expect(track.demand().wanted.peek()).toBe(true);
 
 		hideTab(false);
-		getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }) as never);
-		getUserMedia.mockImplementationOnce(() => new Promise<never>(() => {}));
+		getUserMedia.mockImplementationOnce(async () => micStream());
 		start.click();
 		await until(() => sent.includes("client-ready"));
 		expect(sent).toEqual(["client-ready"]);

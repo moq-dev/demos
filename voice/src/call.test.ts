@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { Duration, Wall } from "@moq/clock";
 import * as fc from "fast-check";
-import { align, type BufferedRange, CallLog, calculateBufferLead, Timeline } from "./call";
+import {
+	Aligner,
+	align,
+	type BufferedRange,
+	CallLog,
+	calculateBufferLead,
+	pruneTimeline,
+	Timeline,
+	timelineSize,
+	type Word,
+} from "./call";
 
 // Millisecond ticks, so media times read as written.
 const arrival = (capture: number, arrive: number) => ({
@@ -531,6 +541,37 @@ describe("align", () => {
 
 		expect(log.userWords).toHaveLength(1);
 	});
+
+	test("incremental Aligner stays O(1) past an untimed filler word and still rewinds on a later bigram match", () => {
+		const aligner = new Aligner();
+		const words: Word[] = [];
+		const matched: (Word | undefined)[] = [];
+		const onChange = (i: number, w: Word | undefined) => {
+			matched[i] = w;
+		};
+
+		// Untimed filler "um" at index 0, followed by 300 matched words.
+		aligner.push("um");
+		matched.push(undefined);
+		for (let i = 0; i < 300; i++) {
+			const text = `word${i}`;
+			aligner.push(text);
+			matched.push(undefined);
+			words.push({ text, start: i * 100, end: i * 100 + 80 });
+			const inspected = aligner.align(words, onChange);
+			// Once the SKIP window (4) passes, each append inspects only the newly appended word.
+			if (i >= 10) expect(inspected).toBe(1);
+		}
+		expect(matched[0]).toBeUndefined();
+		expect(matched.slice(1).map((w) => w?.text)).toEqual(words.map((w) => w.text));
+
+		// If the exact 2-word lookahead bigram ("um", "word0") later appears, Aligner rewinds and
+		// matches the stateless full-recompute `align()` output identically.
+		words.push({ text: "um", start: 40_000, end: 40_080 }, { text: "word0", start: 40_100, end: 40_180 });
+		aligner.align(words, onChange);
+		const texts = ["um", ...Array.from({ length: 300 }, (_, i) => `word${i}`)];
+		expect(matched).toEqual(align(texts, words));
+	});
 });
 
 describe("timeline", () => {
@@ -577,25 +618,40 @@ describe("timeline", () => {
 		).toEqual([2]);
 	});
 
-	test("bounds retained entries while handling window pruning, reconnect replays, and producer restarts", () => {
-		const timeline = new Timeline(8);
-		for (let i = 0; i < 40; i++) {
+	test("pruning bounds retained entries while preserving group-header replay and producer restart detection", () => {
+		const timeline = new Timeline();
+		for (let i = 0; i < 2000; i++) {
 			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(true);
 		}
-		expect(timeline.size).toBeLessThanOrEqual(8);
+		expect(timelineSize(timeline)).toBe(2000);
 
-		// A non-popping producer reconnecting from index 0 skips already-applied records and accepts new ones.
-		for (let i = 0; i < 40; i++) {
+		// Simulate a sliding window whose live offset is 1500, pruned with 1024-record group replay slack (floor = 476).
+		pruneTimeline(timeline, 1500 - 1024);
+		expect(timelineSize(timeline)).toBe(2000 - 476);
+
+		// A reconnect replaying the open group's header from offset 500 (behind live 1500, above slack floor 476)
+		// deduplicates every replayed record without triggering a false restart.
+		for (let i = 500; i < 2000; i++) {
 			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(false);
 		}
-		expect(timeline.accept(40, arrival(800, 810))).toBe(true);
+		expect(timeline.accept(2000, arrival(40_000, 40_010))).toBe(true);
 
-		// Explicit window pruning drops older records and detects a restart below the floor even if index 0 repeats.
-		timeline.prune(35);
-		expect(timeline.size).toBeLessThanOrEqual(6);
-		expect(timeline.accept(35, arrival(700, 710))).toBe(false);
+		// A restarted producer starting at 0 (below pruned floor) resets cleanly and is never skipped,
+		// even if record 0 repeats and record 1 differs.
 		expect(timeline.accept(0, arrival(0, 10))).toBe(true);
-		expect(timeline.accept(1, arrival(20, 30))).toBe(true);
+		expect(timeline.accept(1, arrival(9999, 10010))).toBe(true);
+		expect(timeline.accept(0, arrival(0, 10))).toBe(false);
+	});
+
+	test("a restarted producer repeating record 0 and changing record 1 past 4096 records is never skipped", () => {
+		const timeline = new Timeline();
+		for (let i = 0; i < 5000; i++) {
+			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(true);
+		}
+		// Producer restarts from 0 with an identical genesis record but a different record 1.
+		expect(timeline.accept(0, arrival(0, 10))).toBe(false);
+		expect(timeline.accept(1, arrival(999_999, 1_000_010))).toBe(true);
+		expect(timeline.accept(2, arrival(999_999, 1_000_030))).toBe(true);
 	});
 });
 

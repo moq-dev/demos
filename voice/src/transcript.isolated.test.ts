@@ -196,7 +196,7 @@ describe("incremental transcript equivalence", () => {
 				const root = document.createElement("div");
 				const draw = mountTranscript(scope, root);
 				let log = new CallLog();
-				let timeline = new Timeline(16);
+				let timeline = new Timeline();
 				let turns: Turn[] = [];
 				let recordIdx = 0;
 				const history: [number, Record<string, unknown>][] = [];
@@ -341,7 +341,7 @@ describe("incremental transcript equivalence", () => {
 							case "clear": {
 								turns = [];
 								log = new CallLog();
-								timeline = new Timeline(16);
+								timeline = new Timeline();
 								recordIdx = 0;
 								history.length = 0;
 								userTime = 0;
@@ -407,6 +407,71 @@ describe("incremental transcript equivalence", () => {
 			const afterSpan = root.querySelector<HTMLElement>(".turn--you p span:not(.voice__interim)");
 			expect(afterSpan).toBe(finalSpan);
 			expect(statsWrites).toBe(0);
+		} finally {
+			scope.close();
+		}
+	});
+
+	test("a permanently lost mic packet does not stall the settled cursor, yet a late arrival still updates it", () => {
+		const scope = new Effect();
+		const root = document.createElement("div");
+		const draw = mountTranscript(scope, root);
+		const log = new CallLog();
+		const turns: Turn[] = [];
+		const wordsList: string[] = [];
+		// Word 0 spans [0, 60] and misses its middle packet at capture=20.
+		log.agent({ version: 2, type: "arrival", timescale: 1000, media_ticks: 0, arrival_ns: 10e6 });
+		log.agent({ version: 2, type: "arrival", timescale: 1000, media_ticks: 40, arrival_ns: 50e6 });
+		log.agent({
+			version: 2,
+			type: "word",
+			speaker: "user",
+			track: "mic",
+			text: "lost",
+			timescale: 1000,
+			start_ticks: 0,
+			end_ticks: 60,
+		});
+		wordsList.push("lost");
+		// 100 later words whose mic packets all arrived cleanly.
+		for (let i = 1; i <= 100; i++) {
+			const start = i * 100;
+			log.agent({ version: 2, type: "arrival", timescale: 1000, media_ticks: start, arrival_ns: (start + 10) * 1e6 });
+			log.agent({
+				version: 2,
+				type: "word",
+				speaker: "user",
+				track: "mic",
+				text: `w${i}`,
+				timescale: 1000,
+				start_ticks: start,
+				end_ticks: start + 20,
+			});
+			wordsList.push(`w${i}`);
+		}
+		turns.push({ who: "you", text: wordsList.join(" "), interim: "" });
+		try {
+			draw(turns, log, false);
+			const firstSpan = root.querySelector<HTMLElement>(".turn--you p span");
+			expect(firstSpan?.style.backgroundImage).toContain("--_flight");
+
+			let sentCalls = 0;
+			const origSent = log.sent.bind(log);
+			log.sent = (w) => {
+				sentCalls++;
+				return origSent(w);
+			};
+
+			// Steady-state redraws skip all 101 settled words, including word 0 with its lost packet.
+			draw(turns, log, false);
+			draw(turns, log, false);
+			expect(sentCalls).toBe(0);
+
+			// If the missing packet does eventually arrive out of order, micRewindSeq rewinds and repaints word 0.
+			log.agent({ version: 2, type: "arrival", timescale: 1000, media_ticks: 20, arrival_ns: 20_000e6 });
+			draw(turns, log, false);
+			expect(firstSpan?.style.backgroundImage).toContain("--_reordered");
+			expect(firstSpan?.style.backgroundImage).not.toContain("--_flight");
 		} finally {
 			scope.close();
 		}

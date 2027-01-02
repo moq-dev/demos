@@ -192,8 +192,37 @@ function slotCount(word: Word): number {
 	return Math.max(1, Math.round(span / FRAME_MS));
 }
 
-// Hard cap on remembered timeline indices even if a producer never pops its sliding window.
-const DEFAULT_TIMELINE_LIMIT = 4096;
+// Module-internal friend accessors so `transcript.ts` and `session.ts` stay fast without widening
+// the published `@moq/demo-voice/embed` class surfaces.
+let timelinePruner: (timeline: Timeline, before: number) => void;
+let timelineCounter: (timeline: Timeline) => number;
+let callMicRewindReader: (log: CallLog) => number;
+let callReplyRewindReader: (log: CallLog) => number;
+
+/** Internal: drop remembered timeline records strictly below `before`. */
+export function pruneTimeline(timeline: Timeline, before: number) {
+	timelinePruner(timeline, before);
+}
+
+/** Internal: count of retained deduplication entries in `timeline` (for tests). */
+export function timelineSize(timeline: Timeline): number {
+	return timelineCounter(timeline);
+}
+
+/** Internal: monotonic rewind counter bumped on out-of-order mic arrivals. */
+export function callMicRewind(log: CallLog): number {
+	return callMicRewindReader(log);
+}
+
+/** Internal: monotonic rewind counter bumped on late/out-of-order reply frames, reclaims, or retires. */
+export function callReplyRewind(log: CallLog): number {
+	return callReplyRewindReader(log);
+}
+
+/** Internal: newest captured mic timestamp seen so far, if any. */
+export function callMicTail(log: CallLog): number | undefined {
+	return log.mic.at(-1)?.capture;
+}
 
 /**
  * Applies each `voice.json` record once across the window restating itself on every resubscribe.
@@ -203,95 +232,42 @@ const DEFAULT_TIMELINE_LIMIT = 4096;
  * different record means a new producer, and everything from that index on is forgotten.
  */
 export class Timeline {
-	#cap: number;
-	#keys: Float64Array;
-	#values: (string | undefined)[];
+	#applied = new Map<number, string>();
 	#floor = 0;
-	#genesis?: { index: number; key: string };
-	#highWater = -1;
-	#replayIndex = -1;
+	#ordered = true;
+	#lastInserted = -1;
 
-	constructor(maxEntries = DEFAULT_TIMELINE_LIMIT) {
-		this.#cap = Math.max(1, maxEntries);
-		this.#keys = new Float64Array(this.#cap).fill(-1);
-		this.#values = new Array<string | undefined>(this.#cap);
+	static {
+		timelinePruner = (timeline, before) => timeline.#prune(before);
+		timelineCounter = (timeline) => timeline.#applied.size;
 	}
 
-	#slot(index: number): number {
-		const mod = index % this.#cap;
-		return mod < 0 ? mod + this.#cap : mod;
-	}
-
-	/** Drop remembered records strictly below `before`, matching the producer's sliding window floor. */
-	prune(before: number) {
+	#prune(before: number) {
 		if (before <= this.#floor) return;
-		const oldFloor = this.#floor;
 		this.#floor = before;
-		if (this.#genesis && before > this.#genesis.index) this.#genesis = undefined;
-		const span = Math.min(before - oldFloor, this.#cap);
-		for (let i = 0; i < span; i++) {
-			const slot = this.#slot(oldFloor + i);
-			if (this.#keys[slot] < before) {
-				this.#keys[slot] = -1;
-				this.#values[slot] = undefined;
-			}
+		for (const i of this.#applied.keys()) {
+			if (i < before) this.#applied.delete(i);
+			else if (this.#ordered) break;
 		}
-	}
-
-	/** Number of records currently retained for deduplication. */
-	get size(): number {
-		let count = 0;
-		for (let i = 0; i < this.#cap; i++) {
-			if (this.#keys[i] >= this.#floor && this.#values[i] !== undefined) count++;
-		}
-		return count;
 	}
 
 	/** Whether the record at `index` is new and should be applied. */
 	accept(index: number, record: AgentRecord): boolean {
 		const key = JSON.stringify(record);
-		const slot = this.#slot(index);
-		const prior = index >= this.#floor && this.#keys[slot] === index ? this.#values[slot] : undefined;
-		if (prior === key) {
-			if (index < this.#highWater) this.#replayIndex = index;
-			return false;
-		}
+		const prior = this.#applied.get(index);
+		if (prior === key) return false;
 		if (prior !== undefined) {
-			this.#replayIndex = -1;
-			for (let i = 0; i < this.#cap; i++) {
-				if (this.#keys[i] >= index) {
-					this.#keys[i] = -1;
-					this.#values[i] = undefined;
-				}
-			}
-			this.#highWater = index - 1;
-			if (this.#genesis && index <= this.#genesis.index) this.#genesis = undefined;
-			if (index < this.#floor) this.#floor = index;
-		} else if (this.#genesis && index === this.#genesis.index && key === this.#genesis.key) {
-			this.#replayIndex = index;
-			return false;
-		} else if (this.#genesis && this.#replayIndex >= 0 && index > this.#replayIndex && index <= this.#highWater) {
-			this.#replayIndex = index;
-			return false;
-		} else if (index < this.#floor || (this.#genesis && index === this.#genesis.index && key !== this.#genesis.key)) {
-			this.#keys.fill(-1);
-			this.#values.fill(undefined);
-			this.#replayIndex = -1;
+			for (const i of this.#applied.keys()) if (i >= index) this.#applied.delete(i);
+		} else if (index < this.#floor) {
+			// Below the pruned window floor: the producer restarted from an earlier index.
+			this.#applied.clear();
 			this.#floor = index;
-			this.#highWater = index - 1;
-			this.#genesis = undefined;
+			this.#ordered = true;
+			this.#lastInserted = -1;
 		}
-
-		this.#replayIndex = -1;
-		if (!this.#genesis || index < this.#genesis.index) this.#genesis = { index, key };
-		if (index > this.#highWater) this.#highWater = index;
-
-		const evicted = this.#keys[slot];
-		if (evicted >= this.#floor && evicted < index && evicted + 1 > this.#floor) {
-			this.#floor = evicted + 1;
-		}
-		this.#keys[slot] = index;
-		this.#values[slot] = key;
+		if (index < this.#lastInserted) this.#ordered = false;
+		else this.#lastInserted = index;
+		this.#applied.set(index, key);
 		return true;
 	}
 }
@@ -333,14 +309,9 @@ export class CallLog {
 	#micRewindSeq = 0;
 	#replyRewindSeq = 0;
 
-	/** Monotonic counter bumped whenever an out-of-order mic arrival can alter settled user words. */
-	get micRewindSeq(): number {
-		return this.#micRewindSeq;
-	}
-
-	/** Monotonic counter bumped whenever a late/out-of-order reply, publish reclaim, or retire can alter settled AI words. */
-	get replyRewindSeq(): number {
-		return this.#replyRewindSeq;
+	static {
+		callMicRewindReader = (log) => log.#micRewindSeq;
+		callReplyRewindReader = (log) => log.#replyRewindSeq;
 	}
 
 	// The fastest transit each way, each including the clock offset.
@@ -648,7 +619,7 @@ export class CallLog {
 }
 
 // Words as compared across the transcript and `voice.json`: case and punctuation aside.
-export function norm(text: string): string {
+function norm(text: string): string {
 	return text
 		.normalize("NFKD")
 		.toLowerCase()
@@ -657,7 +628,173 @@ export function norm(text: string): string {
 
 // How far either side may run ahead on one matching word: the transcript and `voice.json` each
 // leave words out.
-export const SKIP = 4;
+const SKIP = 4;
+
+// Single shared matching step used by both stateless `align()` and incremental `Aligner`.
+function matchAt(
+	key: string,
+	nextKey: string | undefined,
+	timedNorms: readonly string[],
+	next: number,
+): { index: number; usedLookahead: boolean } | undefined {
+	if (!key) return undefined;
+	const nTimed = timedNorms.length;
+	for (let i = next; i < nTimed; i++) {
+		if (timedNorms[i] !== key) continue;
+		// Further ahead, a common word alone could skip a stretch; the next word matching too means
+		// the two sides have met again.
+		const lookahead = i >= next + SKIP;
+		if (lookahead && (nextKey === undefined || i + 1 >= nTimed || timedNorms[i + 1] !== nextKey)) continue;
+		return { index: i, usedLookahead: lookahead };
+	}
+	return undefined;
+}
+
+type AlignedEntry = {
+	norm: string;
+	word?: Word;
+	nextAfter: number;
+	usedLookahead: boolean;
+};
+
+/**
+ * Resumable, incremental matcher sharing the exact same rule as {@link align}.
+ *
+ * Unmatched tokens past their `SKIP` window are indexed by their 2-word lookahead bigram so an
+ * untimed filler early in a call does not force later appends to rescan from that token, while
+ * any newly appended matching bigram still rewinds and produces the exact full-recompute result.
+ */
+export class Aligner {
+	#entries: AlignedEntry[] = [];
+	#timed?: readonly Word[];
+	#timedNorms: string[] = [];
+	#frontier = 0;
+	#unmatchedLog: { k: number; bigram: string }[] = [];
+	#unmatchedBigrams = new Map<string, number[]>();
+	#dirty = true;
+
+	get length(): number {
+		return this.#entries.length;
+	}
+
+	push(text: string) {
+		this.#entries.push({ norm: norm(text), nextAfter: 0, usedLookahead: false });
+		this.#dirty = true;
+	}
+
+	truncate(length: number) {
+		if (length >= this.#entries.length) return;
+		this.#entries.length = length;
+		if (this.#frontier > length) this.#frontier = length;
+		// The new tail's match or lookahead bigram may have depended on the popped next token.
+		if (this.#frontier > 0 && this.#frontier === length) {
+			const tail = this.#entries[length - 1];
+			if (tail.usedLookahead || (tail.norm && !tail.word)) this.#frontier--;
+		}
+		this.#popUnmatchedFrom(this.#frontier);
+		this.#dirty = true;
+	}
+
+	reset() {
+		this.#entries.length = 0;
+		this.#timed = undefined;
+		this.#timedNorms.length = 0;
+		this.#frontier = 0;
+		this.#unmatchedLog.length = 0;
+		this.#unmatchedBigrams.clear();
+		this.#dirty = true;
+	}
+
+	#popUnmatchedFrom(fromK: number) {
+		while (this.#unmatchedLog.length > 0 && this.#unmatchedLog[this.#unmatchedLog.length - 1].k >= fromK) {
+			const entry = this.#unmatchedLog.pop();
+			if (!entry) break;
+			const stack = this.#unmatchedBigrams.get(entry.bigram);
+			if (stack) {
+				stack.pop();
+				if (stack.length === 0) this.#unmatchedBigrams.delete(entry.bigram);
+			}
+		}
+	}
+
+	#recordUnmatched(k: number, bigram: string) {
+		this.#unmatchedLog.push({ k, bigram });
+		let stack = this.#unmatchedBigrams.get(bigram);
+		if (!stack) {
+			stack = [];
+			this.#unmatchedBigrams.set(bigram, stack);
+		}
+		stack.push(k);
+	}
+
+	/** Advance alignment and return the number of token positions inspected (used in tests). */
+	align(timed: readonly Word[], onChange: (index: number, word: Word | undefined) => void): number {
+		if (!this.#dirty && timed === this.#timed && timed.length === this.#timedNorms.length) return 0;
+		if (timed !== this.#timed || timed.length < this.#timedNorms.length) {
+			this.#timed = timed;
+			this.#timedNorms = timed.map((w) => norm(w.text));
+			this.#frontier = 0;
+			this.#unmatchedLog.length = 0;
+			this.#unmatchedBigrams.clear();
+		} else if (timed.length > this.#timedNorms.length) {
+			const oldLen = this.#timedNorms.length;
+			for (let i = oldLen; i < timed.length; i++) this.#timedNorms.push(norm(timed[i].text));
+			// Only newly completed timed bigrams can satisfy a previously skipped unmatched token.
+			if (this.#unmatchedBigrams.size > 0) {
+				for (let i = Math.max(0, oldLen - 1); i < timed.length - 1; i++) {
+					const stack = this.#unmatchedBigrams.get(`${this.#timedNorms[i]}\0${this.#timedNorms[i + 1]}`);
+					if (stack && stack.length > 0 && stack[0] < this.#frontier) {
+						this.#frontier = stack[0];
+					}
+				}
+			}
+		}
+
+		this.#popUnmatchedFrom(this.#frontier);
+		const entries = this.#entries;
+		const nTokens = entries.length;
+		const start = this.#frontier;
+		if (start >= nTokens) {
+			this.#dirty = false;
+			return 0;
+		}
+
+		const timedNorms = this.#timedNorms;
+		const nTimed = timedNorms.length;
+		let next = start > 0 ? entries[start - 1].nextAfter : 0;
+		let nextFrontier = start;
+		let advancing = true;
+
+		for (let k = start; k < nTokens; k++) {
+			const entry = entries[k];
+			const nextKey = k + 1 < nTokens ? entries[k + 1].norm : undefined;
+			const nextBefore = next;
+			const hit = matchAt(entry.norm, nextKey, timedNorms, next);
+			const matchedWord = hit ? timed[hit.index] : undefined;
+			const usedLookahead = hit ? hit.usedLookahead : false;
+			if (hit) next = hit.index + 1;
+			if (entry.word !== matchedWord) {
+				entry.word = matchedWord;
+				onChange(k, matchedWord);
+			}
+			entry.nextAfter = next;
+			entry.usedLookahead = usedLookahead;
+			if (advancing) {
+				if (!entry.norm || hit !== undefined) {
+					nextFrontier = k + 1;
+				} else if (nextKey !== undefined && nextBefore + SKIP <= nTimed) {
+					this.#recordUnmatched(k, `${entry.norm}\0${nextKey}`);
+					nextFrontier = k + 1;
+				} else {
+					advancing = false;
+				}
+			}
+		}
+		this.#frontier = nextFrontier;
+		this.#dirty = false;
+		return nTokens - start;
+	}
+}
 
 /**
  * Pair each transcript word with the timed word it is, in order. The transcript shows what was
@@ -668,15 +805,9 @@ export function align(texts: string[], words: Word[]): (Word | undefined)[] {
 	const timed = words.map((w) => norm(w.text));
 	let next = 0;
 	return keys.map((key, k) => {
-		if (!key) return undefined;
-		for (let i = next; i < timed.length; i++) {
-			if (timed[i] !== key) continue;
-			// Further ahead, a common word alone could skip a stretch; the next word matching too means
-			// the two sides have met again.
-			if (i >= next + SKIP && (k + 1 >= keys.length || timed[i + 1] !== keys[k + 1])) continue;
-			next = i + 1;
-			return words[i];
-		}
-		return undefined;
+		const hit = matchAt(key, k + 1 < keys.length ? keys[k + 1] : undefined, timed, next);
+		if (!hit) return undefined;
+		next = hit.index + 1;
+		return words[hit.index];
 	});
 }

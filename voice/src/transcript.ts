@@ -6,7 +6,16 @@
 import { create } from "@moq/demo-ui/dom";
 import { MediaClock } from "@moq/publish";
 import type { Effect } from "@moq/signals";
-import { type CallLog, FRAME_MS, norm, type Packet, SKIP, type Word } from "./call.ts";
+import {
+	Aligner,
+	type CallLog,
+	callMicRewind,
+	callMicTail,
+	callReplyRewind,
+	FRAME_MS,
+	type Packet,
+	type Word,
+} from "./call.ts";
 import type { Turn } from "./session.ts";
 
 const LEGEND: [Packet, string][] = [
@@ -59,59 +68,36 @@ function heardTerminal(packets: Packet[]): boolean {
 
 type Token = {
 	text: string;
-	norm: string;
 	span: HTMLElement;
 	word?: Word;
 	packets: string;
-	nextAfter: number;
-	matchedIndex: number;
-	usedLookahead: boolean;
 };
 
 // Incrementally align and draw tokens so steady-state ticks and interim suffix edits do O(1) work
 // while staying identical to a full recompute over the entire call.
 class Line {
 	tokens: Token[] = [];
-	#timed?: Word[];
-	#timedNorms: string[] = [];
-	#stablePrefix = 0;
+	#aligner = new Aligner();
 	#firstUnsettled = 0;
 	#lastRewindSeq = -1;
-	#dirty = true;
 
 	push(text: string, span: HTMLElement) {
-		this.tokens.push({
-			text,
-			norm: norm(text),
-			span,
-			packets: "",
-			nextAfter: 0,
-			matchedIndex: -1,
-			usedLookahead: false,
-		});
-		this.#dirty = true;
+		this.tokens.push({ text, span, packets: "" });
+		this.#aligner.push(text);
 	}
 
 	truncate(length: number) {
 		if (length >= this.tokens.length) return;
 		this.tokens.length = length;
-		if (this.#stablePrefix > length) this.#stablePrefix = length;
-		// A lookahead match at the new tail depended on the popped next token.
-		if (this.#stablePrefix > 0 && this.#stablePrefix === length && this.tokens[this.#stablePrefix - 1].usedLookahead) {
-			this.#stablePrefix--;
-		}
+		this.#aligner.truncate(length);
 		if (this.#firstUnsettled > length) this.#firstUnsettled = length;
-		this.#dirty = true;
 	}
 
 	reset() {
 		this.tokens.length = 0;
-		this.#timed = undefined;
-		this.#timedNorms.length = 0;
-		this.#stablePrefix = 0;
+		this.#aligner.reset();
 		this.#firstUnsettled = 0;
 		this.#lastRewindSeq = -1;
-		this.#dirty = true;
 	}
 
 	rewindDraw() {
@@ -119,67 +105,14 @@ class Line {
 		this.#lastRewindSeq = -1;
 	}
 
-	align(timed: Word[]) {
-		if (!this.#dirty && timed === this.#timed && timed.length === this.#timedNorms.length) return;
-		if (timed !== this.#timed || timed.length < this.#timedNorms.length) {
-			this.#timed = timed;
-			this.#timedNorms = timed.map((w) => norm(w.text));
-			this.#stablePrefix = 0;
-		} else if (timed.length > this.#timedNorms.length) {
-			for (let i = this.#timedNorms.length; i < timed.length; i++) {
-				this.#timedNorms.push(norm(timed[i].text));
-			}
-		}
-
-		const tokens = this.tokens;
-		const nTokens = tokens.length;
-		const start = this.#stablePrefix;
-		if (start >= nTokens) {
-			this.#dirty = false;
-			return;
-		}
-
-		const timedNorms = this.#timedNorms;
-		const nTimed = timedNorms.length;
-		let next = start > 0 ? tokens[start - 1].nextAfter : 0;
-		let stable = start;
-		let prefixStillStable = true;
-
-		for (let k = start; k < nTokens; k++) {
-			const token = tokens[k];
-			const key = token.norm;
-			let matchedWord: Word | undefined;
-			let matchedIndex = -1;
-			let usedLookahead = false;
-			if (key) {
-				for (let i = next; i < nTimed; i++) {
-					if (timedNorms[i] !== key) continue;
-					const lookahead = i >= next + SKIP;
-					if (lookahead && (k + 1 >= nTokens || timedNorms[i + 1] !== tokens[k + 1].norm)) continue;
-					matchedWord = timed[i];
-					matchedIndex = i;
-					usedLookahead = lookahead;
-					next = i + 1;
-					break;
-				}
-			}
-			if (token.word !== matchedWord) {
-				token.word = matchedWord;
-				if (k < this.#firstUnsettled) this.#firstUnsettled = k;
-			}
-			token.nextAfter = next;
-			token.matchedIndex = matchedIndex;
-			token.usedLookahead = usedLookahead;
-			if (prefixStillStable) {
-				if (!key || matchedIndex !== -1) stable = k + 1;
-				else prefixStillStable = false;
-			}
-		}
-		this.#stablePrefix = stable;
-		this.#dirty = false;
+	align(timed: readonly Word[]) {
+		this.#aligner.align(timed, (index, word) => {
+			this.tokens[index].word = word;
+			if (index < this.#firstUnsettled) this.#firstUnsettled = index;
+		});
 	}
 
-	draw(packets: (word: Word) => Packet[], rewindSeq: number, isTerminal: (packets: Packet[]) => boolean) {
+	draw(packets: (word: Word) => Packet[], rewindSeq: number, isSettled: (word: Word, packets: Packet[]) => boolean) {
 		if (rewindSeq !== this.#lastRewindSeq) {
 			this.#lastRewindSeq = rewindSeq;
 			this.#firstUnsettled = 0;
@@ -195,7 +128,7 @@ class Line {
 				token.packets = key;
 				underline(token.span, next);
 			}
-			const settled = !token.word || isTerminal(next);
+			const settled = !token.word || isSettled(token.word, next);
 			if (advancing) {
 				if (settled) cursor = i + 1;
 				else advancing = false;
@@ -383,9 +316,19 @@ export function mountTranscript(effects: Effect, stage: HTMLElement) {
 		lines.you.align(log.userWords);
 		lines.ai.align(log.agentWords);
 		lines.interim.align(log.interims);
-		lines.you.draw((word) => log.sent(word), log.micRewindSeq, sentTerminal);
-		lines.ai.draw((word) => log.heard(word), log.replyRewindSeq, heardTerminal);
-		lines.interim.draw((word) => log.sent(word), log.micRewindSeq, sentTerminal);
+		const micTail = callMicTail(log);
+		const micRewind = callMicRewind(log);
+		// A lost mic packet stays "flight" until a later-captured frame arrives; any subsequent
+		// out-of-order arrival bumps `micRewind` and rewinds the cursor.
+		const sentSettled = (word: Word, packets: Packet[]) =>
+			sentTerminal(packets) || (micTail !== undefined && word.end + FRAME_MS <= micTail);
+		lines.you.draw((word) => log.sent(word), micRewind, sentSettled);
+		lines.ai.draw(
+			(word) => log.heard(word),
+			callReplyRewind(log),
+			(_word, packets) => heardTerminal(packets),
+		);
+		lines.interim.draw((word) => log.sent(word), micRewind, sentSettled);
 		if (pending) {
 			const nextPendingKey = pending.join();
 			if (nextPendingKey !== pendingKey) {

@@ -5,7 +5,7 @@ import { Clock } from "@moq/publish";
 import type { Effect } from "@moq/signals";
 import { mountCat } from "./cat.ts";
 import { freezeEnabled } from "./freeze.ts";
-import { BUFFER_LEAD_WINDOW_SECS, type Outcome, type VoiceSession } from "./session.ts";
+import { BUFFER_LEAD_WINDOW_SECS, type Outcome, sessionReplying, type VoiceSession } from "./session.ts";
 import { mountTranscript } from "./transcript.ts";
 
 const UNCONFIGURED = "The voice demo isn't set up on this site.";
@@ -60,7 +60,11 @@ function summary(session: VoiceSession): string {
 /** The same call controls and buffer meter drive both layouts. */
 export function mountStage(effects: Effect, { root, compact, connection }: Stage, session: VoiceSession): void {
 	const visual = create("div", { className: "voice__visual" });
-	effects.cleanup(mountCat(visual, { voice: session.voice, active: session.replying, class: "voice__cat" }));
+	// Detach the cat's analyser whenever reply audio is stalled so RAF parks at 0 Hz between replies.
+	const speaking = effects.computed((effect) =>
+		effect.get(sessionReplying(session)) ? effect.get(session.voice) : undefined,
+	);
+	effects.cleanup(mountCat(visual, { voice: speaking, class: "voice__cat" }));
 	const value = create("span", { className: "buffer-lead__value" });
 	const progress = create("progress", {
 		className: "buffer-lead__track",
