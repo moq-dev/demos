@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as fc from "fast-check";
-import { interpolate, project } from "./map.ts";
+import { decodeBase64, interpolate, project } from "./map.ts";
 import { pilotTag } from "./presence.ts";
 import yard from "./yard_layout.json";
 
@@ -97,4 +97,10 @@ test("15 Hz sweeps cover each 30 Hz picture but never leave old pixels over a tu
 	}
 	expect(nearest(scans, 1_000_000)).toBeUndefined();
 	expect(nearest(scans, 1_300_000)).toBeUndefined();
+});
+
+test("decodeBase64 decodes arbitrary binary payloads without Uint8Array.fromBase64", () => {
+	const bytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+	const encoded = Buffer.from(bytes).toString("base64");
+	expect(decodeBase64(encoded)).toEqual(bytes);
 });

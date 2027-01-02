@@ -62,7 +62,10 @@ export class FleetController {
 	}
 	#projected?: string;
 	#radar?: string;
-	#selected?: string;
+	readonly #selected = new Moq.Signals.Signal<string | undefined>(undefined);
+	/** Agent whose primary view is explicitly set to LiDAR, even while another vehicle is hovered. */
+	readonly selectedLidar: Moq.Signals.Getter<string | undefined> = this.#selected;
+	#staleVideo?: { arrival: unknown; painted?: Duration };
 	readonly rendition = new Moq.Signals.Signal<"sd" | "hd">("sd");
 	readonly message = new Moq.Signals.Signal("Connecting…");
 	readonly player: Watch.Player;
@@ -129,7 +132,7 @@ export class FleetController {
 	}
 	setLayer(layer: "rgb" | "lidar" | "projection"): void {
 		const id = this.displayed.peek() ?? this.focused.peek();
-		this.#selected = layer === "lidar" ? id : undefined;
+		this.#selected.set(layer === "lidar" ? id : undefined);
 		this.#projected = layer === "projection" ? id : undefined;
 		this.#display();
 	}
@@ -139,7 +142,7 @@ export class FleetController {
 	}
 	setFocused(id: string | undefined): void {
 		if (id !== this.focused.peek()) {
-			if (id !== this.#selected) this.#selected = undefined;
+			if (id !== this.#selected.peek()) this.#selected.set(undefined);
 			if (id !== this.#projected) this.#projected = undefined;
 			if (id !== this.#radar) this.#radar = undefined;
 		}
@@ -170,6 +173,14 @@ export class FleetController {
 		const arrival = this.player.video.out.stats.peek()?.arrival;
 		const painted = this.player.renderer.out.timestamp.peek();
 		if (!arrival || painted === undefined) return undefined;
+		if (this.#staleVideo) {
+			if (
+				arrival === this.#staleVideo.arrival ||
+				(this.#staleVideo.painted !== undefined && painted.asMicros() === this.#staleVideo.painted.asMicros())
+			)
+				return undefined;
+			this.#staleVideo = undefined;
+		}
 		return Math.max(0, arrival.timestamp.asMillis() - painted.asMillis() + wall().since(arrival.wall).asMillis());
 	}
 	close(): void {
@@ -184,9 +195,13 @@ export class FleetController {
 		const agent = hovered ?? focused ?? agents[0];
 		this.displayed.set(agent?.id);
 		const camera = agent?.cameras.at(0);
-		const lidar = hasLidar(agent) && (!camera || this.#selected === agent?.id);
+		const lidar = hasLidar(agent) && (!camera || this.#selected.peek() === agent?.id);
 		this.lidar.set(lidar ? agent?.id : undefined);
-		this.projection.set(camera && hasLidar(agent) && agent.id === this.#projected ? agent.id : undefined);
+		this.projection.set(
+			!lidar && camera && camera.video_state !== "unavailable" && hasLidar(agent) && agent.id === this.#projected
+				? agent.id
+				: undefined,
+		);
 		this.radar.set(agent?.sensors?.some((s) => s.id === "overlay") && agent.id === this.#radar ? agent.id : undefined);
 		const fallback = !lidar && agent === focused && camera?.video_state === "sd_fallback";
 		this.#fallback.set(fallback);
@@ -196,6 +211,11 @@ export class FleetController {
 		}
 		this.rendition.set(agent === focused && !fallback ? "hd" : "sd");
 		this.#videoPath.set(Moq.Path.from("fleet", agent.id, `${camera.id}.hang`));
+		if (!this.#enabled.peek()) {
+			const arrival = this.player.video.out.stats.peek()?.arrival;
+			const painted = this.player.renderer.out.timestamp.peek();
+			this.#staleVideo = arrival || painted !== undefined ? { arrival, painted } : undefined;
+		}
 		// Even an unavailable camera needs demand to renew or reopen its stream.
 		this.#enabled.set(true);
 	}
@@ -271,11 +291,12 @@ export class FleetController {
 					group = await sub.recvGroup().catch(() => undefined);
 					if (!group) break;
 					try {
+						if (group.start <= newest) continue;
+						// Pre-inflation capping for `Compression::Deflate` tracks awaits moq-dev/moq#15256.
 						const frame = await group.nextFrame();
-						if (!frame || frame.size > limit || group.start <= newest) continue;
+						if (!frame || frame.size > limit) continue;
 						const bytes = await frame.readAll();
 						if (session.abort.aborted) break;
-						this.#bytes[name] += frame.size;
 						if (name === "lidar") {
 							const scan = decodeScan(bytes);
 							if (!scan || scan.timestamp !== group.start) continue;
@@ -285,6 +306,7 @@ export class FleetController {
 							if (!overlay || BigInt(overlay.timestamp_us) !== group.start) continue;
 							this.overlay.set(overlay);
 						}
+						this.#bytes[name] += frame.size;
 						newest = group.start;
 					} catch {
 						// Live groups can expire while a newer sweep arrives.

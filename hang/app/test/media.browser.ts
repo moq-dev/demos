@@ -745,6 +745,74 @@ Test.test(
 	60_000,
 );
 
+Test.test(
+	"multi-tile spatial SwiftShader keeps every remote video decoder live without falling behind",
+	async () => {
+		const peers = await session(SWIFTSHADER);
+		const errors: string[] = [];
+		const pages: Playwright.Page[] = [];
+		try {
+			const join = async (name: string, viewport: { width: number; height: number }) => {
+				const page = await peers.newPage({ viewport });
+				pages.push(page);
+				page.on("pageerror", (error) => errors.push(error.message));
+				page.on("console", (message) => {
+					if (isRenderError(message.text())) errors.push(message.text());
+				});
+				const url = new URL("test/room.html", base);
+				url.searchParams.set("relay", `${relayUrl}/multitile`);
+				url.searchParams.set("name", name);
+				await page.goto(url.href);
+				return page;
+			};
+			// Viewer renders 4 live video tiles continuously over the animated spatial background in SwiftShader.
+			const viewer = await join("viewer", { width: 960, height: 540 });
+			const publishers = await Promise.all([
+				join("pub-1", { width: 320, height: 240 }),
+				join("pub-2", { width: 320, height: 240 }),
+				join("pub-3", { width: 320, height: 240 }),
+			]);
+
+			await viewer.waitForFunction(
+				() => {
+					const { remotes } = window.roomTest.state();
+					return remotes.length === 3 && remotes.every((remote) => remote.drawn !== undefined);
+				},
+				undefined,
+				{ timeout: 15_000 },
+			);
+
+			const windowMs = 2_500;
+			await viewer.evaluate(() => window.roomTest.resetMetrics());
+			await new Promise((resolve) => setTimeout(resolve, windowMs));
+			const [metrics, state] = await viewer.evaluate(
+				() => [window.roomTest.decodeMetrics(), window.roomTest.state()] as const,
+			);
+
+			Test.expect(metrics.draws).toBeGreaterThan(0);
+			Test.expect(metrics.uploads).toBeGreaterThan(0);
+			Test.expect(metrics.decoders).toHaveLength(3);
+			for (const stream of metrics.decoders) {
+				// Every remote decoder must keep advancing with live media without accumulating a backlog.
+				Test.expect(stream.frames).toBeGreaterThanOrEqual(10);
+				Test.expect(stream.spanMs).toBeGreaterThanOrEqual(windowMs * 0.5);
+				Test.expect(stream.endQueue).toBeLessThanOrEqual(5);
+			}
+			Test.expect(state.errors).toEqual([]);
+			Test.expect(state.stale).toBe(0);
+
+			for (const page of [viewer, ...publishers]) await page.evaluate(() => window.roomTest.close());
+			Test.expect(errors).toEqual([]);
+		} catch (error) {
+			console.error(relay.log);
+			throw error;
+		} finally {
+			await peers.close();
+		}
+	},
+	60_000,
+);
+
 // Direct media tests dial WebSocket, while the room API supplies an HTTP relay URL.
 function roomGrant(relay: string, id: string) {
 	return parseGrant({ relay: relay.replace(/^ws:/, "http:"), path: `guest/${id}`, token: "test", lifetime: LIFETIME });

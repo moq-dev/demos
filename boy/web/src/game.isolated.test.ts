@@ -171,6 +171,123 @@ test.each(["fails the schema", "rejects"] as const)("status recovers after a rea
 	}
 });
 
+test("status clears stale state and recovers with backoff after clean track EOF", async () => {
+	const clock = new Manual();
+	onTestFinished(clock.install().close);
+	using latest = spyOn(Json.Snapshot.Consumer.prototype, "latest");
+	using warning = spyOn(console, "warn").mockImplementation(() => {});
+	using error = spyOn(console, "error").mockImplementation(() => {});
+
+	const connection = new Moq.Connection({ enabled: false });
+	Object.defineProperty(connection, "status", { value: new Moq.Signals.Signal("connected") });
+	const origin = new Moq.Origin.Producer();
+	const publication = origin.route(Moq.Path.from("game", "test"));
+	publication.broadcast.createTrack("catalog.json");
+
+	const makeTrack = () => {
+		const track = publication.broadcast.createTrack("status");
+		if (!track) throw new Error("the track already exists");
+		const publish = (value: unknown) => {
+			track
+				.appendGroup({
+					payload: new TextEncoder().encode(JSON.stringify(value)),
+					timestamp: Moq.Time.Timestamp.unscaled((track.largest()?.group ?? -1n) + 1n),
+				})
+				.finish();
+		};
+		return { track, publish };
+	};
+
+	const first = makeTrack();
+	const game = new Game({
+		sessionId: "test",
+		connection,
+		origin,
+		expanded: new Moq.Signals.Signal<string | undefined>("test"),
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+
+	try {
+		await clock.advance(Duration.millis(17));
+		game.hold("key", "a");
+		await settle();
+		const viewer = game.viewerId.peek();
+		if (!viewer) throw new Error("no viewer");
+		await clock.advance(Duration.millis(32));
+
+		const valid = { ...wire.status, echoes: { [viewer]: wire.echo } };
+		first.publish(valid);
+		await settle(30);
+		expect(game.status.peek()).toEqual(valid);
+		expect(game.controlMs.peek()).toBe(32);
+
+		// Ending the status track cleanly while the broadcast stays active clears stale status
+		// and RTT immediately, then backs off and retries instead of exiting the loop forever.
+		first.track.finish();
+		first.track.close();
+		publication.broadcast.removeTrack("status");
+		const empty = publication.broadcast.createTrack("status");
+		if (!empty) throw new Error("duplicate status track");
+		empty.finish();
+		empty.close();
+		await settle(30);
+		expect(game.status.peek()).toBeUndefined();
+		expect(game.controlMs.peek()).toBeUndefined();
+
+		for (const wait of [1000, 2000]) {
+			latest.mockClear();
+			await clock.advance(Duration.millis(wait - 1));
+			await settle(30);
+			expect(latest).not.toHaveBeenCalled();
+			await clock.advance(Duration.millis(1));
+			await settle(30);
+			expect(latest).toHaveBeenCalledTimes(1);
+			expect(game.status.peek()).toBeUndefined();
+		}
+
+		// A fresh status track on the same active broadcast recovers after the 4 s backoff.
+		publication.broadcast.removeTrack("status");
+		const second = makeTrack();
+		const recovered = { ...wire.status, location: "recovered" };
+		second.publish(recovered);
+		await clock.advance(Duration.secs(4));
+		await settle(30);
+		expect(game.status.peek()).toEqual(recovered);
+
+		// A good read resets the retry backoff back to 1 s.
+		second.track.finish();
+		second.track.close();
+		publication.broadcast.removeTrack("status");
+		await settle(30);
+		expect(game.status.peek()).toBeUndefined();
+		const third = makeTrack();
+		const again = { ...wire.status, location: "again" };
+		third.publish(again);
+		await clock.advance(Duration.secs(1));
+		await settle(30);
+		expect(game.status.peek()).toEqual(again);
+
+		// Closing the broadcast mid-backoff stops all retries.
+		third.track.finish();
+		third.track.close();
+		publication.broadcast.removeTrack("status");
+		await settle(30);
+		publication.close();
+		await settle(30);
+		latest.mockClear();
+		await clock.advance(Duration.secs(60));
+		await settle(30);
+		expect(latest).not.toHaveBeenCalled();
+		expect(warning).not.toHaveBeenCalled();
+		expect(error).not.toHaveBeenCalled();
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
+
 // The viewer's command broadcast at {viewerPrefix}/{game}/{viewerId}, read as the emulator does.
 async function commandTrack(origin: Moq.Origin.Producer, viewerId: string) {
 	const request = origin.consume().request(Moq.Path.from("viewer", "test", viewerId));
@@ -382,6 +499,80 @@ test("a command sent while disconnected is dropped, not replayed on reconnect", 
 			seq: 1,
 			sent_ms: 0,
 		});
+	} finally {
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});
+
+test("commands are dropped while inactive and held buttons clear on disconnect", async () => {
+	onTestFinished(new Manual().install().close);
+
+	const connection = new Moq.Connection({ enabled: false });
+	const status = new Moq.Signals.Signal<string>("connected");
+	Object.defineProperty(connection, "status", { value: status });
+	const origin = new Moq.Origin.Producer();
+	const game = new Game({
+		sessionId: "test",
+		connection,
+		origin,
+		expanded: new Moq.Signals.Signal<string | undefined>(undefined),
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+
+	try {
+		// While inactive, commands and button holds are dropped and never replay on activation.
+		game.sendCommand({ type: "reset" });
+		game.hold("keyboard:KeyX", "a");
+		await settle();
+		expect(game.heldButtons.size).toBe(0);
+		expect(game.localButtons.peek()).toEqual([]);
+		expect(game.viewerId.peek()).toBeUndefined();
+
+		game.hovered.set(true);
+		await settle(50);
+		expect(game.viewerId.peek()).toBeUndefined();
+
+		// Active + connected holds publish normally.
+		game.hold("keyboard:KeyX", "a");
+		await settle();
+		expect(game.heldButtons.has("a")).toBe(true);
+		expect(game.localButtons.peek()).toEqual(["a"]);
+		expect(game.viewerId.peek()).toBeDefined();
+
+		// Losing the connection withdraws the route and clears local/held button state.
+		status.set("connecting");
+		await settle();
+		expect(game.viewerId.peek()).toBeUndefined();
+		expect(game.heldButtons.size).toBe(0);
+		expect(game.localButtons.peek()).toEqual([]);
+
+		// Presses while disconnected cannot repopulate held or local button state.
+		game.hold("keyboard:KeyZ", "b");
+		game.heldButtons.add("start");
+		game.sendButtons();
+		await settle();
+		expect(game.heldButtons.size).toBe(0);
+		expect(game.localButtons.peek()).toEqual([]);
+
+		// Reconnecting sends nothing stale; only a fresh press goes out.
+		status.set("connected");
+		await settle(50);
+		expect(game.viewerId.peek()).toBeUndefined();
+
+		game.hold("keyboard:KeyZ", "b");
+		await settle();
+		const reader = await commands(origin, game.viewerId.peek() as string);
+		expect((await reader.next())?.value).toEqual({
+			type: "buttons",
+			buttons: ["b"],
+			timestamps: [],
+			seq: 2,
+			sent_ms: 0,
+		});
+		reader.close();
 	} finally {
 		game.close();
 		origin.close();

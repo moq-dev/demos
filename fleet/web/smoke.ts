@@ -160,7 +160,7 @@ export async function sensors(
 	}
 	await expand();
 	await lidar.click();
-	await until(monitor, "car-01", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
+	await until(monitor, "car-01", "started LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === true);
 	await page.locator(".cloud").waitFor();
 	await expand();
 	await lidar.filter({ hasText: live }).waitFor();
@@ -170,7 +170,8 @@ export async function sensors(
 	await expand();
 	await rgb.click();
 	await idle("lidar");
-	if (!shared) await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.[0]?.active === false);
+	if (!shared)
+		await until(monitor, "car-01", "stopped LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === false);
 	await plays(page);
 	const cloud = page.locator(".cloud");
 	const lose = () =>
@@ -193,14 +194,17 @@ export async function sensors(
 	await hidden.evaluate((ext) => ext.restoreContext());
 	await hidden.dispose();
 	await page.locator(".status").filter({ hasText: "Ready to drive" }).waitFor();
-	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.[0]?.active === true);
-	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor({ state: "attached" });
+	await until(monitor, "robot-04", "started LiDAR", (a) => a.sensors?.find((s) => s.id === "lidar")?.active === true);
+	await expand();
+	await page.locator('[data-layer="lidar"]').filter({ hasText: live }).waitFor();
+	if (await layers.isVisible()) await layers.click();
 	assert.equal(await rgb.count(), 0);
 	const ext = await lose();
 	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor();
 	await ext.evaluate((ext) => ext.restoreContext());
 	await ext.dispose();
 	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor({ state: "hidden" });
+	await page.locator(".fleet-stage > canvas:first-child").focus();
 	await page.keyboard.down("KeyW");
 	await until(
 		monitor,
