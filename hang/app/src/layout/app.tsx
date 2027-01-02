@@ -82,7 +82,7 @@ export function RoomNav(props: { watching?: boolean }) {
 					target="_blank"
 					rel="noopener"
 					title="Join again from a new tab, as another peer"
-					class="flex items-center gap-2 p-2 text-white hover:text-link-hue hover:bg-gray-700 backdrop-blur-sm rounded-lg transition-all cursor-pointer text-base"
+					class="flex items-center gap-2 p-2 text-white bg-black/60 hover:text-link-hue hover:bg-gray-700 rounded-lg transition-all cursor-pointer text-base"
 				>
 					<span class="icon-[mdi--tab-plus] text-xl" />
 					<span class="sr-only md:not-sr-only">Open 2nd tab</span>
@@ -92,7 +92,7 @@ export function RoomNav(props: { watching?: boolean }) {
 				href="/"
 				aria-label="Leave room"
 				title="Leave"
-				class="p-2 text-white hover:text-red-500 hover:bg-gray-700 backdrop-blur-sm rounded-lg transition-all cursor-pointer"
+				class="p-2 text-white bg-black/60 hover:text-red-500 hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
 			>
 				<span class="icon-[mdi--exit-run]" />
 			</a>
@@ -103,7 +103,7 @@ export function RoomNav(props: { watching?: boolean }) {
 						onClick={() => share(false)}
 						aria-label="Copy room link"
 						title="Copy link"
-						class="p-2 text-white hover:text-blue-400 hover:bg-gray-700 backdrop-blur-sm rounded-lg transition-all cursor-pointer"
+						class="p-2 text-white bg-black/60 hover:text-blue-400 hover:bg-gray-700 rounded-lg transition-all cursor-pointer"
 					>
 						<span class="icon-[mdi--share-variant]" />
 					</button>
@@ -111,7 +111,7 @@ export function RoomNav(props: { watching?: boolean }) {
 						type="button"
 						aria-label="Copy watch link"
 						title="Copy watch link — anyone with the link can watch without appearing in the call or choose to join"
-						class="flex items-center gap-2 p-2 text-white hover:text-link-hue hover:bg-gray-700 backdrop-blur-sm rounded-lg transition-all cursor-pointer text-base"
+						class="flex items-center gap-2 p-2 text-white bg-black/60 hover:text-link-hue hover:bg-gray-700 rounded-lg transition-all cursor-pointer text-base"
 						onClick={() => share(true)}
 					>
 						<span class="icon-[mdi--eye-outline] text-xl" />

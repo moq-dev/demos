@@ -26,7 +26,7 @@ export class Chat {
 	#render(effect: Effect) {
 		const root = DOM.create("div", {
 			className:
-				"flex items-center gap-2 px-3 py-2 backdrop-blur-md rounded-lg transition-transform transition-opacity ease-out transform duration-200 shadow-lg bg-black/40 fixed max-w-sm text-xl",
+				"flex items-center gap-2 px-3 py-2 rounded-lg transition-transform transition-opacity ease-out transform duration-200 shadow-lg bg-black/75 fixed max-w-sm text-xl",
 		});
 		const { source, path } = this.broadcast;
 		if (source.role === "watch") {

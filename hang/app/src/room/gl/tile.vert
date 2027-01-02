@@ -6,6 +6,7 @@ in vec2 a_position;
 uniform mat4 u_projection;
 uniform vec4 u_bounds; // x, y, width, height
 uniform float u_depth;
+uniform vec2 u_inset; // Normalized ring inset (0..0.5) for inner vertices of the hollow frame mesh
 uniform vec2 u_dragPoint; // Normalized drag point (0-1) relative to broadcast
 uniform vec2 u_velocity; // Current velocity vector
 uniform float u_zoomDeform; // Zoom deformation (positive = expanding, negative = contracting)
@@ -16,8 +17,13 @@ out vec2 v_pos; // Position within the quad (0-1)
 #include "./deformation.glsl"
 
 void main() {
+	vec2 pos01 = a_position;
+	if (pos01.x > 1.5) {
+		pos01 = mix(u_inset, 1.0 - u_inset, pos01 - 2.0);
+	}
+
 	vec2 pos = applyDeformation(
-		a_position,
+		pos01,
 		u_dragPoint,
 		u_velocity,
 		u_zoomDeform,
@@ -26,5 +32,5 @@ void main() {
 	);
 
 	gl_Position = u_projection * vec4(pos, u_depth, 1.0);
-	v_pos = a_position;
+	v_pos = pos01;
 }
