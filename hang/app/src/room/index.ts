@@ -41,7 +41,7 @@ export class Room {
 	constructor(props: RoomProps) {
 		this.connection = props.connection;
 		this.local = props.local;
-		this.space = new Space(props.canvas);
+		this.space = new Space(props.canvas, { canDrag: !!props.local });
 		if (props.local) this.#publish(props.local);
 
 		// The connection URL already carries the room, so the whole origin is the room.
@@ -162,7 +162,7 @@ export class Room {
 		effect.run((effect) => {
 			// An idle or muted player must not ask the visitor to unlock its suspended graph.
 			if (effect.get(member.muted) || !effect.get(watch.audio.active)) return;
-			const context = effect.get(watch.audio.root)?.context;
+			const context = effect.get(watch.audio.root)?.context ?? effect.get(watch.audio.context);
 			if (!(context instanceof AudioContext)) return;
 
 			const remove = () => this.suspended.mutate((contexts) => contexts.delete(context));
@@ -192,6 +192,21 @@ export class Room {
 			});
 		}
 		return watch;
+	}
+
+	/** Start every suspended remote AudioContext in the same user gesture, even if one stays pending. */
+	resumeAudio() {
+		const contexts = new Set(this.suspended.peek());
+		for (const broadcast of this.space.lookup.values()) {
+			if (broadcast.source.role !== "watch") continue;
+			const context = broadcast.source.audio.root.peek()?.context ?? broadcast.source.audio.context.peek();
+			if (context instanceof AudioContext && context.state !== "running" && context.state !== "closed") {
+				contexts.add(context);
+			}
+		}
+		for (const context of contexts) {
+			void context.resume().catch((error) => console.warn("Could not resume remote audio", error));
+		}
 	}
 
 	close() {

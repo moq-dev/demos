@@ -1130,3 +1130,87 @@ test("switching through grid clears an unfinished speaker candidate", async () =
 		await settle();
 	}
 });
+
+test("spectator mode disables drag cursors and tile dragging while keeping hover and wheel zoom", async () => {
+	const watchOrigin = new Moq.Origin.Producer();
+	const watchConnection = Object.assign(new Moq.Connection(), { origin: new Signal(watchOrigin) });
+	const element = document.createElement("canvas");
+	element.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 1000);
+	const watchCanvas = new Canvas(element);
+	watchCanvas.viewport.set(Vector.create(1000, 1000));
+	const watchRoom = new Room({ connection: watchConnection, canvas: watchCanvas });
+	try {
+		const publisher = watchOrigin.route(Moq.Path.from("alice/camera")).broadcast;
+		publisher.createTrack(Catalog.TRACK, { timescale: Moq.Time.Timescale.MILLI });
+		await settle();
+		const tile = watchRoom.space.lookup.get("alice/camera");
+		if (tile?.source.role !== "watch") throw new Error("missing remote tile");
+		tile.bounds.set(new Bounds(Vector.create(0, 0), Vector.create(200, 200)));
+		tile.source.location.window.handle.set("alice");
+		await settle();
+
+		const hover = spyOn(tile.name, "setHovering");
+		const dispatch = (type: string, x = 100) =>
+			element.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: 100 }));
+		const start = { ...tile.position.peek() };
+
+		// Unlocked remote tile: hover works, cursor stays default, drag does nothing.
+		dispatch("mousemove");
+		expect(hover).toHaveBeenCalledWith(true);
+		expect(document.body.style.cursor).toBe("default");
+		dispatch("mousedown");
+		expect(document.body.style.cursor).toBe("default");
+		dispatch("mousemove", 600);
+		dispatch("mouseup", 600);
+		expect(tile.position.peek()).toEqual(start);
+
+		// Locked remote tile: never shows not-allowed.
+		tile.source.location.window.handle.set(undefined);
+		await settle();
+		dispatch("mousemove");
+		expect(document.body.style.cursor).toBe("default");
+		dispatch("mousedown");
+		expect(document.body.style.cursor).toBe("default");
+
+		// Wheel zoom still works for spectators.
+		element.dispatchEvent(Object.assign(new WheelEvent("wheel", { deltaY: -100 }), { clientX: 100, clientY: 100 }));
+		expect(document.body.style.cursor).toBe("zoom-in");
+		expect(tile.position.peek().s).toBeCloseTo(1.1);
+	} finally {
+		watchRoom.close();
+		watchConnection.close();
+		watchCanvas.close();
+		watchOrigin.close();
+	}
+});
+
+test("Room.resumeAudio resumes suspended remote AudioContexts even while muted", async () => {
+	class FakeAudioContext extends EventTarget {
+		state: AudioContextState = "suspended";
+		resumes = 0;
+		resume() {
+			this.resumes++;
+			this.state = "running";
+			this.dispatchEvent(new Event("statechange"));
+			return Promise.resolve();
+		}
+	}
+	const prev = globalThis.AudioContext;
+	const prevEnabled = Settings.audio.enabled.peek();
+	Object.assign(globalThis, { AudioContext: FakeAudioContext });
+	try {
+		Settings.audio.enabled.set(false);
+		const { source } = await peer();
+		const context = new FakeAudioContext();
+		// Expose the suspended context through the watched tile while muted so room.suspended is still empty.
+		Object.assign(source.audio, { root: new Signal({ context }) });
+		expect(room.suspended.peek().size).toBe(0);
+
+		room.resumeAudio();
+		expect(context.resumes).toBe(1);
+		expect(context.state).toBe("running");
+	} finally {
+		Settings.audio.enabled.set(prevEnabled);
+		Object.assign(globalThis, { AudioContext: prev });
+	}
+});

@@ -19,6 +19,10 @@ async function inspect(dir: string) {
 		}),
 	);
 	const dependencies: Record<string, string> = {};
+	const manifests = new Map<
+		string,
+		{ version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }
+	>();
 	for (const file of readdirSync(dir).filter((file) => file.endsWith(".tgz"))) {
 		const path = join(dir, file);
 		const tarball = await Bun.file(path).arrayBuffer();
@@ -34,10 +38,26 @@ async function inspect(dir: string) {
 		expected.delete(pkg.name);
 		validate(pkg, files);
 		await lint({ pack: { tarball } });
+		manifests.set(pkg.name, pkg);
 		dependencies[pkg.name] = `file:${path}`;
 		console.log(`Verified ${file}`);
 	}
 	assert.equal(expected.size, 0, `Missing tarballs: ${[...expected.keys()]}`);
+	// Verify every packed sibling dependency range is satisfied before consumer() applies overrides.
+	for (const [name, pkg] of manifests) {
+		for (const [dep, range] of [
+			...Object.entries(pkg.dependencies ?? {}),
+			...Object.entries(pkg.peerDependencies ?? {}),
+		]) {
+			const sibling = manifests.get(dep);
+			if (!sibling) continue;
+			assert(
+				/^\^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(range) &&
+					Bun.semver.satisfies(sibling.version, range),
+				`${name}@${pkg.version} requires ${dep}@${range}, which is not satisfied by packed ${dep}@${sibling.version}`,
+			);
+		}
+	}
 	return dependencies;
 }
 
@@ -89,11 +109,18 @@ function consumer(cwd: string, tarballs: Record<string, string>) {
 		run("node_modules/.bin/tsc", "-p", "tsconfig.json");
 	}
 	// Also check internal declarations left behind by stripInternal, even when no export reaches them.
-	const declarations = [...new Bun.Glob("node_modules/@moq/demo-*/src/**/*.d.ts").scanSync(cwd)];
-	const browser = declarations.filter((path) => !path.endsWith("/vite-plugin-moq-assets.d.ts"));
-	typecheck(["browser.ts", ...browser], ["DOM", "DOM.Iterable"]);
-	typecheck(["vite.config.ts"], [], ["node"]);
-	typecheck(["worker.ts"], ["WebWorker"]);
+	const declarations = [...new Bun.Glob("node_modules/@moq/demo-*/**/*.d.ts").scanSync(cwd)].filter(
+		(path) => !path.slice("node_modules/".length).includes("/node_modules/"),
+	);
+	const workerDecls = declarations.filter((path) => /\/worker\//.test(path));
+	const viteDecls = declarations.filter((path) => path.endsWith("/vite-plugin-moq-assets.d.ts"));
+	const browserDecls = declarations.filter(
+		(path) => !/\/worker\//.test(path) && !path.endsWith("/vite-plugin-moq-assets.d.ts"),
+	);
+	assert(workerDecls.length > 0, "Expected packed worker declarations under node_modules/@moq/demo-*/worker/");
+	typecheck(["browser.ts", ...browserDecls], ["DOM", "DOM.Iterable"]);
+	typecheck(["vite.config.ts", ...viteDecls], [], ["node"]);
+	typecheck(["worker.ts", ...workerDecls], ["WebWorker"]);
 
 	run("node_modules/.bin/vite", "build");
 	const assets = readdirSync(join(cwd, "dist/assets"));

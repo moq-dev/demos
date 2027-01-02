@@ -9,6 +9,7 @@ const { Sup } = await import("./sup");
 
 // The Worker never answers, so the page stays connecting and dials nothing.
 const join = spyOn(Api, "join").mockImplementation(() => new Promise(() => {}));
+const watch = spyOn(Api, "watch").mockImplementation(() => new Promise(() => {}));
 const root = document.createElement("div");
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -22,11 +23,17 @@ beforeAll(() => {
 	});
 	document.body.append(root);
 });
-afterAll(() => join.mockRestore());
-beforeEach(() => join.mockClear());
+afterAll(() => {
+	join.mockRestore();
+	watch.mockRestore();
+});
+beforeEach(() => {
+	join.mockClear();
+	watch.mockClear();
+});
 
-const open = (room: string) =>
-	render(() => createComponent(Sup, { canvas: { supported: true } as Canvas, room }), root);
+const open = (room: string, watching = false) =>
+	render(() => createComponent(Sup, { canvas: { supported: true } as Canvas, room, watch: watching }), root);
 
 function click(label: string) {
 	const button = [...root.querySelectorAll("button")].find((el) => el.textContent?.trim() === label);
@@ -96,5 +103,33 @@ test("a failed grant offers a way home and a fresh attempt without entering the 
 		expect(join.mock.calls.map(([room]) => room)).toEqual(["friends", "friends"]);
 	} finally {
 		leave();
+	}
+});
+
+test("prejoin discloses silent viewers and watch errors paint above the canvas with room name and Join call link", async () => {
+	const leavePrejoin = open("friends");
+	try {
+		await settle();
+		expect(root.textContent).toContain("watch without appearing in the call");
+	} finally {
+		leavePrejoin();
+	}
+
+	watch.mockRejectedValueOnce(new Error("Offline"));
+	const leaveWatch = open("friends", true);
+	try {
+		await settle();
+		const container = root.firstElementChild;
+		expect(container?.className).toContain("relative");
+		expect(root.querySelector('[role="alert"]')?.textContent).toContain("@friends");
+		expect(root.querySelector('[role="alert"]')?.textContent).toContain("Offline");
+		const joinLink = root.querySelector<HTMLAnchorElement>('a[href="/@friends"]');
+		expect(joinLink?.textContent).toBe("Join call");
+		click("Retry");
+		await settle();
+		expect(root.textContent).toContain("Connecting…");
+		expect(watch.mock.calls.map(([room]) => room)).toEqual(["friends", "friends"]);
+	} finally {
+		leaveWatch();
 	}
 });

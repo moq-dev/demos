@@ -116,7 +116,7 @@ const Settings = {
 export default Settings;
 
 // The settings dialog.
-export function Modal(): JSX.Element {
+export function Modal(props: { watching?: boolean } = {}): JSX.Element {
 	const draggable = solid(Settings.draggable);
 	const devicePixelRatio = solid(Settings.render.scale);
 	const name = solid(Settings.account.name);
@@ -146,33 +146,35 @@ export function Modal(): JSX.Element {
 				Advanced Settings
 			</h3>
 			{/* Guest profile */}
-			<div class="flex flex-wrap gap-4 items-center">
-				<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 flex-shrink-0 self-start">
-					<span class="icon-[mdi--account] text-lg text-white/70" />
+			<Show when={!props.watching}>
+				<div class="flex flex-wrap gap-4 items-center">
+					<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 flex-shrink-0 self-start">
+						<span class="icon-[mdi--account] text-lg text-white/70" />
+					</div>
+					<div class="flex flex-col gap-0.5 flex-grow min-w-32">
+						<span class="text-white/90 font-medium">Your profile</span>
+						<span class="text-xs text-white/50 truncate">{name() ?? "Guest"}</span>
+					</div>
+					<ShowAvatar src={avatar()} />
+					<button
+						type="button"
+						class="px-2 py-1.5 rounded-md text-xs text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+						onClick={rerollAvatar}
+						aria-label="Randomize avatar"
+					>
+						<span class="icon-[mdi--dice-multiple]" /> Avatar
+					</button>
+					<button
+						type="button"
+						class="px-2 py-1.5 rounded-md text-xs text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+						onClick={rerollName}
+						aria-label="Randomize name"
+					>
+						<span class="icon-[mdi--dice-multiple]" /> Name
+					</button>
 				</div>
-				<div class="flex flex-col gap-0.5 flex-grow min-w-32">
-					<span class="text-white/90 font-medium">Your profile</span>
-					<span class="text-xs text-white/50 truncate">{name() ?? "Guest"}</span>
-				</div>
-				<ShowAvatar src={avatar()} />
-				<button
-					type="button"
-					class="px-2 py-1.5 rounded-md text-xs text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-					onClick={rerollAvatar}
-					aria-label="Randomize avatar"
-				>
-					<span class="icon-[mdi--dice-multiple]" /> Avatar
-				</button>
-				<button
-					type="button"
-					class="px-2 py-1.5 rounded-md text-xs text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-					onClick={rerollName}
-					aria-label="Randomize name"
-				>
-					<span class="icon-[mdi--dice-multiple]" /> Name
-				</button>
-			</div>
-			<div class="h-px bg-white/10" />
+				<div class="h-px bg-white/10" />
+			</Show>
 			{/* Device Pixel Ratio */}
 			<div class="flex flex-wrap gap-4">
 				<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 flex-shrink-0 self-start">
@@ -201,23 +203,25 @@ export function Modal(): JSX.Element {
 					))}
 				</div>
 			</div>
-			<div class="h-px bg-white/10" />
-			<div class="flex flex-wrap gap-4">
-				<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 flex-shrink-0 self-start">
-					<span class="icon-[mdi--cursor-move] text-lg text-white/70" />
+			<Show when={!props.watching}>
+				<div class="h-px bg-white/10" />
+				<div class="flex flex-wrap gap-4">
+					<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-white/5 flex-shrink-0 self-start">
+						<span class="icon-[mdi--cursor-move] text-lg text-white/70" />
+					</div>
+					<div class="flex flex-col gap-0.5 flex-grow">
+						<span class="text-white/90 font-medium">Remote Control</span>
+						<span class="text-xs text-white/50">Allow others to move your camera</span>
+					</div>
+					<input
+						type="checkbox"
+						aria-label="Remote Control"
+						checked={draggable()}
+						onChange={() => Settings.draggable.update((p) => !p)}
+						class="cursor-pointer accent-blue-500 group-hover:accent-blue-400 transition-colors w-18"
+					/>
 				</div>
-				<div class="flex flex-col gap-0.5 flex-grow">
-					<span class="text-white/90 font-medium">Remote Control</span>
-					<span class="text-xs text-white/50">Allow others to move your camera</span>
-				</div>
-				<input
-					type="checkbox"
-					aria-label="Remote Control"
-					checked={draggable()}
-					onChange={() => Settings.draggable.update((p) => !p)}
-					class="cursor-pointer accent-blue-500 group-hover:accent-blue-400 transition-colors w-18"
-				/>
-			</div>
+			</Show>
 		</div>
 	);
 }

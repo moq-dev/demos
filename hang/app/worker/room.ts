@@ -16,15 +16,22 @@ export type Relay = Record<"RELAY_SECRET" | "RELAY_PREFIX" | "RELAY_URL", string
 
 /** Answers room token POSTs, or nothing for any other request. */
 export async function route(request: Request, env: Relay): Promise<Response | undefined> {
-	const [, name, action] = /^\/room\/([^/]+)\/(join|watch|external)$/.exec(new URL(request.url).pathname) ?? [];
+	const url = new URL(request.url);
+	const [, name, action] = /^\/room\/([^/]+)\/(join|watch|external)$/.exec(url.pathname) ?? [];
 	if (request.method !== "POST" || name === undefined) return undefined;
+
+	// Room token routes need no cookies or cross-site callers. Refuse cross-site browser requests before signing.
+	const fetchSite = request.headers.get("Sec-Fetch-Site");
+	if (fetchSite !== null && fetchSite !== "same-origin" && fetchSite !== "none") {
+		return new Response("Cross-site request", { status: 403 });
+	}
+	const origin = request.headers.get("Origin");
+	if (origin !== null && origin !== url.origin) {
+		return new Response("Cross-site request", { status: 403 });
+	}
 
 	const room = decode(name);
 	if (room === undefined || !Protocol.isValidRoom(room)) return new Response(Protocol.ROOM_NAME_ERROR, { status: 400 });
-
-	// A watch POST needs no body or cookies. Refuse cross-site browser requests before signing.
-	if (action === "watch" && request.headers.get("Sec-Fetch-Site") === "cross-site")
-		return new Response("Cross-site request", { status: 403 });
 
 	let path: string | undefined;
 	if (action === "join") {

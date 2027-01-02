@@ -85,10 +85,12 @@
           }}";
         in
         {
-          packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
-            fleet // stage // { inherit moq-boy; }
-          );
+          packages = {
+            stage-godot = pkgs.godot.out;
+          }
+          // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (fleet // stage // { inherit moq-boy; });
           shell = {
+            DEMOS_DEV_SHELL = "1";
             packages =
               moqTools
               ++ pkgs.lib.optional (builtins.hasAttr system hashes) snek
@@ -138,12 +140,16 @@
               pkgs.just
               pkgs.cmake
               pkgs.clang
-              ((quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages).nightly."2026-12-01".minimal.override {
-                extensions = [
-                  "miri"
-                  "rust-src"
-                ];
-              })
+              (
+                (quest.inputs.rust-overlay.lib.mkRustBin { } pkgs.buildPackages)
+                .nightly."2026-12-01".minimal.override
+                  {
+                    extensions = [
+                      "miri"
+                      "rust-src"
+                    ];
+                  }
+              )
             ];
           };
           devShells.web = pkgs.mkShellNoCC {
@@ -175,16 +181,14 @@
           # Single-shell CI smoke environment: builds moq-boy and runs Playwright smokes without nesting nix develop.
           devShells.smoke-ci = pkgs.mkShell {
             inherit PLAYWRIGHT_BROWSERS_PATH;
-            packages =
-              moqTools
-              ++ [
-                rustToolchain
-                pkgs.bun
-                pkgs.just
-                pkgs.pkg-config
-                pkgs.cmake
-                pkgs.clang
-              ];
+            packages = moqTools ++ [
+              rustToolchain
+              pkgs.bun
+              pkgs.just
+              pkgs.pkg-config
+              pkgs.cmake
+              pkgs.clang
+            ];
           };
         };
     };

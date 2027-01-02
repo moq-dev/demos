@@ -70,6 +70,8 @@ type GestureProps<T extends Tile> = {
 	/** The canvas size, which positions are relative to. */
 	viewport: Signal<Vector>;
 	stack: Stack;
+	/** Whether dragging tiles is enabled; false for watch-only spectators, who can still zoom. */
+	canDrag?: boolean;
 };
 
 /**
@@ -79,6 +81,7 @@ type GestureProps<T extends Tile> = {
  */
 export class Gesture<T extends Tile> {
 	#props: GestureProps<T>;
+	readonly #canDrag: boolean;
 
 	#dragging?: T;
 	// Whether this gesture moved the held tile, so letting go publishes where it landed.
@@ -95,6 +98,7 @@ export class Gesture<T extends Tile> {
 
 	constructor(props: GestureProps<T>) {
 		this.#props = props;
+		this.#canDrag = props.canDrag ?? true;
 	}
 
 	/** The tile a gesture is holding, if any. */
@@ -126,6 +130,7 @@ export class Gesture<T extends Tile> {
 	// Grab the tile at `point` where it sits, unless it's locked, and return that tile.
 	#press(point: Vector): T | undefined {
 		this.#end();
+		if (!this.#canDrag) return undefined;
 
 		const tile = this.at(point);
 		if (!tile || locked(tile)) return tile;
@@ -214,6 +219,7 @@ export class Gesture<T extends Tile> {
 		if (!tile) return false;
 
 		if (touches.length === 1) {
+			if (!this.#canDrag) return false;
 			const { point } = touches[0];
 			if (this.#landed && point.sub(this.#landed).length() <= TAP) return true;
 			this.#landed = undefined;

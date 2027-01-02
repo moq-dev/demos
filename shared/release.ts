@@ -106,9 +106,12 @@ function download(spec: string, integrity: string): Files {
 }
 
 /**
- * Packing rewrites each `workspace:` range to `^version`, so bumping a sibling changes package.json alone.
- * Undo exactly that, and require every other byte of the manifest to match.
+ * Packing rewrites each `workspace:` range to `^version`, so a semver-compatible sibling bump changes
+ * package.json alone while the published range still satisfies the new sibling version.
+ * Undo only semver-compatible sibling range updates, and require every other byte of the manifest to match.
  */
+const CARET_SEMVER = /^\^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
 function onlyRangesMoved(before: string, after: string, versions: Map<string, string>) {
 	const old = JSON.parse(before) as Candidate["manifest"];
 	const now = JSON.parse(after) as Candidate["manifest"];
@@ -117,8 +120,16 @@ function onlyRangesMoved(before: string, after: string, versions: Map<string, st
 	for (const kind of ["dependencies", "peerDependencies"] as const) {
 		const ranges = old[kind] ?? {};
 		for (const [name, range] of Object.entries(ranges)) {
-			const packed = `^${versions.get(name)}`;
-			if (name.startsWith("@moq/demo-") && /^\^[\w.+-]+$/.test(range) && now[kind]?.[name] === packed)
+			const version = versions.get(name);
+			const packed = version ? `^${version}` : undefined;
+			if (
+				version &&
+				packed &&
+				name.startsWith("@moq/demo-") &&
+				CARET_SEMVER.test(range) &&
+				now[kind]?.[name] === packed &&
+				Bun.semver.satisfies(version, range)
+			)
 				ranges[name] = packed;
 		}
 	}
@@ -194,19 +205,22 @@ export async function preflight(
 }
 
 /** Versions at the previous release. A package added since then has none. */
-export async function baseline(base: string | undefined, packages: { path: string }[], dry = dryRun) {
+export async function baseline(base: string | undefined, packages: { path: string }[], dry = dryRun, root = repo) {
 	const previous = new Map<string, string>();
 	if (!base || /^0+$/.test(base)) return previous;
 	try {
-		await git(repo, "rev-parse", "--quiet", "--verify", `${base}^{commit}`);
+		await git(root, "rev-parse", "--quiet", "--verify", `${base}^{commit}`);
 	} catch (error) {
-		if (dry) return previous;
-		throw new Error(`Cannot read release baseline ${base}`, { cause: error });
+		const hint =
+			dry && base === "origin/release"
+				? '; run "git fetch origin release" first (or set RELEASE_BASE="" for an initial release)'
+				: "";
+		throw new Error(`Cannot read release baseline ${base}${hint}`, { cause: error });
 	}
 	for (const { path } of packages) {
 		const file = `${path}/package.json`;
-		if (!(await git(repo, "ls-tree", "--name-only", base, "--", file)).trim()) continue;
-		const pkg = JSON.parse(await git(repo, "show", `${base}:${file}`)) as { name: string; version: string };
+		if (!(await git(root, "ls-tree", "--name-only", base, "--", file)).trim()) continue;
+		const pkg = JSON.parse(await git(root, "show", `${base}:${file}`)) as { name: string; version: string };
 		previous.set(pkg.name, pkg.version);
 	}
 	return previous;
@@ -390,26 +404,26 @@ export async function publishAll(
 	delays?: Duration[],
 ) {
 	const versions = new Map(candidates.map(({ name, version }) => [name, version]));
-	const sorted = ordered(candidates);
+	const pending = ordered(candidates).filter(({ name, version }) => Boolean(publish[`${name}@${version}`]));
 	if (dry) {
 		const seen = new Map<string, Promise<boolean>>();
 		const cached = (spec: string) => {
-			let pending = seen.get(spec);
-			if (!pending) {
-				pending = Promise.resolve(found(spec));
-				seen.set(spec, pending);
+			let pendingCheck = seen.get(spec);
+			if (!pendingCheck) {
+				pendingCheck = Promise.resolve(found(spec));
+				seen.set(spec, pendingCheck);
 			}
-			return pending;
+			return pendingCheck;
 		};
 		await Promise.all(
-			sorted.map(({ manifest }) => checkDependencies(dependencySpecs(manifest), versions, true, cached, delays)),
+			pending.map(({ manifest }) => checkDependencies(dependencySpecs(manifest), versions, true, cached, delays)),
 		);
 		return;
 	}
-	for (const { name, version, manifest } of sorted) {
-		await checkDependencies(dependencySpecs(manifest), versions, false, found, delays);
+	for (const { name, version, manifest } of pending) {
 		const tarball = publish[`${name}@${version}`];
-		if (tarball) send(tarball);
+		await checkDependencies(dependencySpecs(manifest), versions, false, found, delays);
+		send(tarball);
 	}
 }
 

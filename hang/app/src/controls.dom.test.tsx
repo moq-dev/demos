@@ -520,3 +520,48 @@ test("fullscreen is offered only with a usable API, and denied requests are hand
 			Reflect.deleteProperty(document, key);
 	}
 });
+
+test("spectator controls expose Pixel Ratio without profile or Remote Control, and global unmute resumes audio", async () => {
+	const resumed = mock();
+	const room = { local: undefined, resumeAudio: resumed } as unknown as Room;
+	const canvas = new Canvas(document.createElement("canvas"));
+	const prevAudio = Settings.audio.enabled.peek();
+	const unmount = render(() => <Controls name="test" room={room} canvas={canvas} />, document.body);
+	dispose = () => {
+		Settings.audio.enabled.set(prevAudio);
+		unmount();
+		canvas.close();
+	};
+	try {
+		await settle();
+		const settingsButton = button("Settings");
+		expect(settingsButton).not.toBeNull();
+		settingsButton?.click();
+		await settle();
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.textContent).toContain("Pixel Ratio");
+		expect(dialog?.textContent).not.toContain("Your profile");
+		expect(dialog?.textContent).not.toContain("Remote Control");
+
+		Settings.audio.enabled.set(false);
+		await settle();
+		button("Toggle mute")?.click();
+		expect(Settings.audio.enabled.peek()).toBe(true);
+		expect(resumed).toHaveBeenCalledTimes(1);
+
+		// Muting does not resume.
+		button("Toggle mute")?.click();
+		expect(Settings.audio.enabled.peek()).toBe(false);
+		expect(resumed).toHaveBeenCalledTimes(1);
+
+		// Raising the output slider unmutes and resumes in the same gesture.
+		const slider = document.querySelector<HTMLInputElement>('input[aria-label="Output Volume"]');
+		if (!slider) throw new Error("missing output volume slider");
+		slider.value = "0.8";
+		slider.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(Settings.audio.enabled.peek()).toBe(true);
+		expect(resumed).toHaveBeenCalledTimes(2);
+	} finally {
+		Settings.audio.enabled.set(prevAudio);
+	}
+});

@@ -128,6 +128,9 @@ export function Prejoin(props: {
 							</button>
 						</Show>
 					</div>
+					<span class="text-xs text-white/60">
+						Anyone with this room link can join or watch without appearing in the call.
+					</span>
 				</form>
 			</div>
 		</main>

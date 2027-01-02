@@ -127,6 +127,7 @@ export class WatchBroadcast {
 		};
 		this.audio = {
 			pan: this.#pan,
+			context: this.#follow((player) => player.audio.out.context),
 			root: this.#follow((player) => player.audio.out.root),
 			catalog: this.#follow((player) => player.audio.source.out.catalog),
 			available: this.#follow((player) => player.audio.source.out.available),

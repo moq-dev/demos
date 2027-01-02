@@ -4,7 +4,7 @@ import { Logo } from "./logo";
 // The layout outside a room, with the logo and contact links.
 export default function Web(props: { children: JSX.Element }) {
 	return (
-		<div class="p-4 mx-auto w-full flex flex-col max-w-[1150px]">
+		<div class="relative p-4 mx-auto w-full flex flex-col max-w-[1150px]">
 			<header class="flex items-center justify-between leading-none text-xl">
 				<Logo />
 			</header>
