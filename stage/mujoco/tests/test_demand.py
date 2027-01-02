@@ -4,9 +4,11 @@ import sys
 from datetime import timedelta
 from unittest.mock import MagicMock
 
+import pytest
+
 from moq_stage_mujoco.assets import CHUNK
 from moq_stage_mujoco.geometry import Transform
-from moq_stage_mujoco.producer import MICRO, Publisher, Stream
+from moq_stage_mujoco.producer import KEYFRAME_INTERVAL_US, MICRO, Publisher, Stream
 from moq_stage_mujoco.wire import CameraPose, EntityPose, StateFrame, decode_state
 
 
@@ -26,6 +28,49 @@ def test_deltas_accumulate_and_include_flags():
     assert sample(0.0007, True, visible=False).cameras
     assert sample(0.0007, True).entities
     assert sample(0.0007, True, key=True).entities
+
+
+def test_stream_keyframes_and_rejection_preserve_baseline():
+    stream = Stream()
+    origin = Transform((0, 0, 0))
+    moved = Transform((1, 0, 0))
+    ent0 = EntityPose(1, origin, True)
+    cam0 = CameraPose(0, origin, 60, 0.01, 30, True)
+    cam1 = CameraPose(1, origin, 60, 0.01, 30, False)
+
+    # First frame is forced to a keyframe even when keyframe=False.
+    first = stream.filter(StateFrame(1, 0, (ent0,), (cam0, cam1), False))
+    assert first.keyframe and len(first.entities) == 1 and len(first.cameras) == 2
+
+    # Rejected frames (duplicate unchanged ID, invalid clips, invalid keyframe, multiple directors)
+    # must raise ValueError without mutating baseline, start timestamp, or revision.
+    with pytest.raises(ValueError):
+        stream.filter(StateFrame(1, 33_333, (ent0, ent0), (cam0,), False))
+    with pytest.raises(ValueError):
+        stream.filter(
+            StateFrame(1, 66_666, (EntityPose(1, moved, True),), (CameraPose(0, origin, 60, 1.0, 1.0, True),))
+        )
+    with pytest.raises(ValueError):
+        stream.filter(
+            StateFrame(2, 1_000_000, (EntityPose(1, moved, True),), (CameraPose(0, origin, 60, 1.0, 1.0, True),), True)
+        )
+    with pytest.raises(ValueError):
+        stream.filter(StateFrame(1, 99_999, (ent0,), (cam0, CameraPose(1, origin, 60, 0.01, 30, True)), False))
+
+    assert stream.start == 0 and stream.revision == 1
+    assert stream.entities == {1: ent0} and stream.cameras == {0: cam0, 1: cam1}
+
+    # Unchanged frame right before the periodic keyframe boundary stays an empty delta.
+    before = stream.filter(StateFrame(1, KEYFRAME_INTERVAL_US - 1, (ent0,), (cam0, cam1), False))
+    assert not before.keyframe and not before.entities and not before.cameras
+
+    # At KEYFRAME_INTERVAL_US (< 1 s at 30 Hz), emit a full keyframe.
+    periodic = stream.filter(StateFrame(1, KEYFRAME_INTERVAL_US, (ent0,), (cam0, cam1), False))
+    assert periodic.keyframe and len(periodic.entities) == 1 and len(periodic.cameras) == 2
+
+    # A revision bump forces a full keyframe even within the interval.
+    revised = stream.filter(StateFrame(2, KEYFRAME_INTERVAL_US + 33_333, (ent0,), (cam0, cam1), False))
+    assert revised.keyframe and revised.manifest_revision == 2 and len(revised.entities) == 1
 
 
 def setup_publisher(monkeypatch):
