@@ -62,7 +62,7 @@ function consumer(cwd: string, tarballs: Record<string, string>) {
 		},
 		overrides: { "@moq/demo-ui": tarballs["@moq/demo-ui"] },
 	});
-	run("npm", "install", "--no-audit", "--no-fund", "--ignore-scripts");
+	run("npm", "install", "--no-audit", "--no-fund", "--ignore-scripts", "--prefer-offline");
 	const lock = JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8"));
 	const net = Object.keys(lock.packages).filter((path) => path.endsWith("node_modules/@moq/net"));
 	assert.deepEqual(net, ["node_modules/@moq/net"]);
