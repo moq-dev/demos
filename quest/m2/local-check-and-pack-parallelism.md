@@ -8,7 +8,7 @@ Eliminate artificial serial barriers and duplicate work in `shared/jobs.sh`, `ju
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` root-causes & physics-limits):
 - ✅ Use a **bounded** unified job pool (not unbounded `nproc`) respecting `JOBS` override and host task/SwiftShader limits so large shared hosts never exhaust task limits or starve browser smokes (rejected: unbounded `JOBS=$(nproc)`).
-- ✅ Split local `just`/packaging/smoke speedups from `.github/workflows/` + `shared/release.ts` ([`ci-workflows-and-release-speed.md`](/quest/m2/ci-workflows-and-release-speed.md)) so local developer/CI-script gains land immediately without workflow-change review gates, and focus on parallelism + removing duplicate work first (dropping speculative `tsc -b` exploration).
+- ✅ Split local `just`/packaging/smoke speedups from `.github/workflows/` + `shared/release.ts` (`ci-workflows-and-release-speed.md`) so local developer/CI-script gains land immediately without workflow-change review gates, and focus on parallelism + removing duplicate work first (dropping speculative `tsc -b` exploration).
 
 Physical budget & baseline:
 - **Nested sub-pool choke (`shared/jobs.sh:4`, `justfile:22-33, 190-204`):** `JOBS=${JOBS:-5}` leaves 70–90% of cores idle on 16–64 core hosts, and `just check` statically carves `carla=2`, `js=2`—throttling `just check-js`'s 25 sub-jobs to 2 slots even after `invariants`, `rattle`, `fleet`, `stage`, and `carla` finish in seconds.
@@ -25,7 +25,3 @@ Implementation guidance:
 
 Verification when executing:
 - Run `just ci`, `just check-pack-consumer`, `just sites-smoke`, and `just gallery-smoke`.
-
-## Related
-
-- [Eliminate redundant Nix evals, split CI caches, and serial npm view spawns in workflows and release](/quest/m2/ci-workflows-and-release-speed.md) - sibling GitHub Actions & release-script speed quest

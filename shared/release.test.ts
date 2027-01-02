@@ -6,7 +6,18 @@ import { dirname, join } from "node:path";
 import { Duration } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import { manifest, workspace } from "./package.ts";
-import { baseline, checkDependencies, ordered, preflight, publishAll, publishAllowed, unpack } from "./release.ts";
+import {
+	baseline,
+	checkDependencies,
+	ordered,
+	preflight,
+	publishAll,
+	publishAllowed,
+	type RegistryFetch,
+	settle,
+	unpack,
+	view,
+} from "./release.ts";
 
 const candidate = {
 	manifest: manifest(workspace("shared/ui")),
@@ -16,20 +27,24 @@ const candidate = {
 	integrity: "sha512-ui",
 };
 
-test("preflight recovers a canceled publish and accepts an identical registry artifact", () => {
+test("preflight recovers a canceled publish and accepts an identical registry artifact", async () => {
 	const lookup = new Map<string, unknown>([["@moq/demo-ui@1.0.0", "sha512-ui"]]);
-	expect(preflight([candidate], new Map([[candidate.name, candidate.version]]), (spec) => lookup.get(spec))).toEqual(
-		{},
-	);
+	expect(
+		await preflight([candidate], new Map([[candidate.name, candidate.version]]), (spec) => lookup.get(spec)),
+	).toEqual({});
 	lookup.delete("@moq/demo-ui@1.0.0");
-	expect(preflight([candidate], new Map([[candidate.name, candidate.version]]), (spec) => lookup.get(spec))).toEqual({
+	expect(
+		await preflight([candidate], new Map([[candidate.name, candidate.version]]), (spec) => lookup.get(spec)),
+	).toEqual({
 		"@moq/demo-ui@1.0.0": "ui.tgz",
 	});
 });
 
-test("preflight refuses downgrades and changed integrity", () => {
-	expect(() => preflight([candidate], new Map([[candidate.name, "2.0.0"]]), () => undefined)).toThrow("downgrade");
-	expect(() => preflight([candidate], new Map(), () => "sha512-other")).toThrow("integrity");
+test("preflight refuses downgrades and changed integrity", async () => {
+	await expect(preflight([candidate], new Map([[candidate.name, "2.0.0"]]), () => undefined)).rejects.toThrow(
+		"downgrade",
+	);
+	await expect(preflight([candidate], new Map(), () => "sha512-other")).rejects.toThrow("integrity");
 });
 
 const scratch = mkdtempSync(join(tmpdir(), "release-test-"));
@@ -71,10 +86,10 @@ function release(before: string, after: string) {
 	);
 }
 
-test("preflight skips an unbumped package only when its sibling ranges alone moved", () => {
+test("preflight skips an unbumped package only when its sibling ranges alone moved", async () => {
 	const before = tarball(contents("^0.9.0"));
 	log.mockClear();
-	expect(release(before, tarball(contents("^1.0.0")))).toEqual({});
+	expect(await release(before, tarball(contents("^1.0.0")))).toEqual({});
 	expect(log.mock.calls.join()).toContain("::warning::Skipping @moq/demo-voice@1.0.0");
 
 	const moved = contents("^1.0.0");
@@ -101,17 +116,17 @@ test("preflight skips an unbumped package only when its sibling ranges alone mov
 		["nothing but the archive", "tarball metadata", tarball(contents("^0.9.0"))],
 	];
 	for (const [why, file, after] of refused) {
-		expect(() => release(before, after), why).toThrow("Bump the version");
-		expect(() => release(before, after), why).toThrow(file);
+		await expect(release(before, after), why).rejects.toThrow("Bump the version");
+		await expect(release(before, after), why).rejects.toThrow(file);
 	}
 	// Parsing would hide a change of formatting.
 	const compact = JSON.stringify(JSON.parse(contents("^0.9.0")["package.json"]));
-	expect(() => release(tarball({ ...moved, "package.json": compact }), tarball(moved))).toThrow("package.json");
+	await expect(release(tarball({ ...moved, "package.json": compact }), tarball(moved))).rejects.toThrow("package.json");
 	// The published range was handwritten, so becoming `workspace:` was a source change.
-	expect(() => release(tarball(contents(">=0.9.0")), tarball(moved))).toThrow("package.json");
+	await expect(release(tarball(contents(">=0.9.0")), tarball(moved))).rejects.toThrow("package.json");
 });
 
-test("preflight names every package that needs a bump", () => {
+test("preflight names every package that needs a bump", async () => {
 	const before = tarball({ "src/index.js": "1;" });
 	const after = tarball({ "src/index.js": "2;" });
 	const stale = [candidate, voice].map((pkg) => ({ ...pkg, tarball: after }));
@@ -123,11 +138,11 @@ test("preflight names every package that needs a bump", () => {
 			() => "sha512-published",
 			() => unpack(before),
 		);
-	expect(run).toThrow("@moq/demo-ui@1.0.0 changed since it was published: package/src/index.js");
-	expect(run).toThrow("@moq/demo-voice@1.0.0 changed since it was published: package/src/index.js");
+	await expect(run()).rejects.toThrow("@moq/demo-ui@1.0.0 changed since it was published: package/src/index.js");
+	await expect(run()).rejects.toThrow("@moq/demo-voice@1.0.0 changed since it was published: package/src/index.js");
 });
 
-test("preflight refuses a new package that depends on a skipped one", () => {
+test("preflight refuses a new package that depends on a skipped one", async () => {
 	const skipped = { ...voice, integrity: "sha512-packed", tarball: tarball(contents("^1.0.0")) };
 	const dependent = {
 		...voice,
@@ -135,14 +150,14 @@ test("preflight refuses a new package that depends on a skipped one", () => {
 		manifest: { ...voice.manifest, dependencies: { [voice.name]: "^1.0.0" } },
 	};
 	const before = tarball(contents("^0.9.0"));
-	expect(() =>
+	await expect(
 		preflight(
 			[dependent, skipped, candidate],
 			unbumped,
 			(spec) => (spec.startsWith(dependent.name) ? undefined : registry(spec)),
 			() => unpack(before),
 		),
-	).toThrow("changed dependency");
+	).rejects.toThrow("changed dependency");
 });
 
 /** A package whose siblings are named by `peers` and `deps`. */
@@ -231,4 +246,182 @@ test("publishing is denied for every event or ref except the protected release p
 	expect(publishAllowed("pull_request", "refs/heads/release")).toBe(false);
 	expect(publishAllowed("push", "refs/heads/main")).toBe(false);
 	expect(publishAllowed("push", "refs/heads/release")).toBe(true);
+});
+
+test("view resolves versions, ranges, dist-tags, integrity, and registry errors over HTTP", async () => {
+	const seen: { url: string; headers: Headers }[] = [];
+	const packument = {
+		"dist-tags": { latest: "0.2.1", next: "0.3.0-rc.1" },
+		versions: {
+			"0.1.0": { version: "0.1.0", dist: { integrity: "sha512-010" } },
+			"0.2.0": { version: "0.2.0", dist: { integrity: "sha512-020" } },
+			"0.2.1": { version: "0.2.1", dist: { integrity: "sha512-021" } },
+			"0.2.2-alpha.0": { version: "0.2.2-alpha.0", dist: { integrity: "sha512-alpha" } },
+			"0.3.0-rc.1": { version: "0.3.0-rc.1", dist: {} },
+		},
+	};
+	const mockFetch: RegistryFetch = async (input, init) => {
+		const url = String(input);
+		seen.push({ url, headers: new Headers(init?.headers) });
+		if (url.endsWith("/%40moq%2Fdemo-ui")) return Response.json(packument);
+		if (url.endsWith("/%40moq%2Fmissing")) return new Response("Not Found", { status: 404 });
+		if (url.endsWith("/%40moq%2Fbroken")) return new Response("Gateway Timeout", { status: 504 });
+		return new Response("Not Found", { status: 404 });
+	};
+
+	expect(await view("@moq/demo-ui@0.2.0", "dist.integrity", mockFetch)).toBe("sha512-020");
+	expect(seen[0]?.url).toBe("https://registry.npmjs.org/%40moq%2Fdemo-ui");
+	expect(seen[0]?.headers.get("accept")).toBe("application/vnd.npm.install-v1+json");
+	expect(seen[0]?.headers.get("cache-control")).toBe("no-cache");
+
+	// Exact version missing dist.integrity returns "" (not undefined) so preflight fails closed.
+	expect(await view("@moq/demo-ui@0.3.0-rc.1", "dist.integrity", mockFetch)).toBe("");
+	await expect(
+		preflight([{ ...candidate, version: "0.3.0-rc.1" }], new Map(), (spec) => view(spec, "dist.integrity", mockFetch)),
+	).rejects.toThrow("Missing registry integrity");
+
+	// Unpublished version or package returns undefined.
+	expect(await view("@moq/demo-ui@9.9.9", "dist.integrity", mockFetch)).toBeUndefined();
+	expect(await view("@moq/missing@1.0.0", "dist.integrity", mockFetch)).toBeUndefined();
+
+	// Dist-tags and bare package names resolve through dist-tags, while unknown tags return undefined.
+	expect(await view("@moq/demo-ui@latest", "version", mockFetch)).toBe("0.2.1");
+	expect(await view("@moq/demo-ui", "version", mockFetch)).toBe("0.2.1");
+	expect(await view("@moq/demo-ui@next", "version", mockFetch)).toBe("0.3.0-rc.1");
+	expect(await view("@moq/demo-ui@nonexistent-tag", "version", mockFetch)).toBeUndefined();
+
+	// Semver ranges match stable versions and exclude prereleases.
+	expect(await view("@moq/demo-ui@^0.2.0", "version", mockFetch)).toEqual(["0.2.0", "0.2.1"]);
+	expect(await view("@moq/demo-ui@>= 0.1.0 < 0.2.0", "version", mockFetch)).toBe("0.1.0");
+	expect(await view("@moq/demo-ui@^1.0.0", "version", mockFetch)).toBeUndefined();
+
+	// Non-404 HTTP errors fail closed.
+	await expect(view("@moq/broken@1.0.0", "version", mockFetch, [])).rejects.toThrow("Cannot resolve @moq/broken@1.0.0");
+});
+
+test("view retries transient registry errors on the Manual clock and fails immediately on non-retryable 4xx", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		let attempts = 0;
+		const flaky: RegistryFetch = async () => {
+			attempts++;
+			if (attempts === 1) throw new Error("ECONNRESET");
+			if (attempts === 2) return new Response("Service Unavailable", { status: 503 });
+			return Response.json({
+				versions: { "1.0.0": { version: "1.0.0", dist: { integrity: "sha512-ok" } } },
+			});
+		};
+		const integrity = await clock.drive(view("@moq/demo-ui@1.0.0", "dist.integrity", flaky));
+		expect(integrity).toBe("sha512-ok");
+		expect(attempts).toBe(3);
+
+		// Persistent 504 exhausts retries and rejects.
+		let persistentAttempts = 0;
+		let persistentError: unknown;
+		try {
+			await clock.drive(
+				view("@moq/demo-ui@1.0.0", "version", async () => {
+					persistentAttempts++;
+					return new Response("Gateway Timeout", { status: 504 });
+				}),
+			);
+		} catch (error) {
+			persistentError = error;
+		}
+		expect(String(persistentError)).toContain("Cannot resolve @moq/demo-ui@1.0.0");
+		expect(persistentAttempts).toBe(3);
+
+		// Non-retryable 403 fails on the first attempt without waiting.
+		let deniedAttempts = 0;
+		let deniedError: unknown;
+		try {
+			await clock.drive(
+				view("@moq/demo-ui@1.0.0", "version", async () => {
+					deniedAttempts++;
+					return new Response("Forbidden", { status: 403 });
+				}),
+			);
+		} catch (error) {
+			deniedError = error;
+		}
+		expect(String(deniedError)).toContain("HTTP 403");
+		expect(deniedAttempts).toBe(1);
+	} finally {
+		installed.close();
+	}
+});
+
+test("settle tolerates transient lookup failures before the final delay and rethrows on the final wave", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	try {
+		let wave = 0;
+		const remaining = await clock.drive(
+			settle(["@moq/demo-ui@^1.0.0"], async () => {
+				wave++;
+				if (wave === 1) throw new Error("Cannot resolve @moq/demo-ui@^1.0.0: HTTP 503");
+				return true;
+			}, [Duration.secs(5), Duration.secs(10)]),
+		);
+		expect(remaining).toEqual([]);
+		expect(wave).toBe(2);
+
+		// A failure on the final wave still propagates its error instead of silently returning missing.
+		let failingError: unknown;
+		try {
+			await clock.drive(
+				settle(["@moq/demo-ui@^1.0.0"], async () => {
+					throw new Error("Cannot resolve @moq/demo-ui@^1.0.0: HTTP 503");
+				}, [Duration.secs(5)]),
+			);
+		} catch (error) {
+			failingError = error;
+		}
+		expect(String(failingError)).toContain("HTTP 503");
+	} finally {
+		installed.close();
+	}
+});
+
+test("preflight and checkDependencies issue registry lookups concurrently", async () => {
+	// A barrier that only opens once all expected lookups are simultaneously in flight.
+	const barrier = (count: number) => {
+		let arrived = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return async () => {
+			if (++arrived === count) release();
+			await gate;
+		};
+	};
+
+	const preflightGate = barrier(2);
+	const publish = await preflight([candidate, voice], new Map(), async () => {
+		await preflightGate();
+		return undefined;
+	});
+	expect(Object.keys(publish).sort()).toEqual(["@moq/demo-ui@1.0.0", "@moq/demo-voice@1.0.0"]);
+
+	const depsGate = barrier(3);
+	await checkDependencies(["@moq/a@^1.0.0", "@moq/b@^1.0.0", "@moq/c@^1.0.0"], new Map(), false, async () => {
+		await depsGate();
+		return true;
+	});
+
+	// Dry-run publishAll checks shared specs once and runs packages concurrently.
+	const seen: string[] = [];
+	await publishAll(
+		[node("a"), node("b", ["a"]), node("c", ["a"])],
+		{},
+		true,
+		() => {},
+		async (spec) => {
+			seen.push(spec);
+			return true;
+		},
+	);
+	expect(seen).toEqual(["@moq/demo-a@^1.0.0"]);
 });
