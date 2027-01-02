@@ -30,5 +30,4 @@ Implementation guidance:
 
 ## Related
 
-- [Unlist CARLA from demo.moq.dev ahead of moq.dev #505 release](/quest/m2/unlist-carla-from-gallery.md) - clears `moq.dev`'s live `external-links` check before `#505` promotes
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - sequenced after this quest so `nixos` updates to LiDAR Fleet before CARLA retires and solo NVIDIA acceptance runs
