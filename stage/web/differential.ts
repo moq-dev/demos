@@ -26,6 +26,7 @@ const seed = Number(process.env.FUZZ_SEED || 1);
 const HEADER = 20;
 const ENTITY = 32;
 const CAMERA = 36;
+const KEYFRAME_INTERVAL_US = 1_000_000n - 33_333n;
 
 const scratch = new DataView(new ArrayBuffer(4));
 const bitsOf = (value: number) => {
@@ -234,8 +235,28 @@ const nudge = fc.oneof(
 );
 // Keep clear of the exact angle, where binary64 acos itself has no agreed last bit.
 const turn = fc.constantFrom(0, 0.01, 0.03, 0.0499, 0.0501, 0.06, -0.0499, -0.0501, 90);
+const faultKind = fc.oneof(
+	{ weight: 5, arbitrary: fc.constant(undefined) },
+	{
+		weight: 1,
+		arbitrary: fc.constantFrom(
+			"dup-entity",
+			"dup-camera",
+			"bad-clip",
+			"two-directors",
+			"zero-revision",
+			"bad-camera-index",
+			"bad-fov",
+			"nan-pos",
+			"zero-quat",
+		),
+	},
+);
 const step = fc.record({
 	key: fc.nat(9).map((n) => n === 0),
+	dt: fc.constantFrom(0, 33_333, 33_333, 33_333, 250_000, 966_666, 966_667, 999_990, 1_000_000),
+	bumpRevision: fc.nat(9).map((n) => n === 0),
+	fault: faultKind,
 	moves: fc.array(
 		fc.record({
 			keep: fc.nat(5).map((n) => n > 0),
@@ -250,14 +271,60 @@ const step = fc.record({
 	),
 });
 
-/** A session of small motions within one keyframe interval, sent through each producer's delta filter. */
+function corruptFrame(base: Frame, fault: string): Frame {
+	const bad = structuredClone(base);
+	const defaultEntity = (): Entity => [0, 1, [0, 0, 0, 0, 0, 0, 1, 1].map(bitsOf)];
+	const defaultCamera = (index: number, flags = 0): Camera => [
+		index,
+		flags,
+		[0, 0, 0, 0, 0, 0, 1, 60, 0.1, 10].map(bitsOf),
+	];
+	if (fault === "dup-entity") {
+		const copy = structuredClone(bad.entities[0] ?? defaultEntity());
+		bad.entities.push(copy, ...(bad.entities.length ? [] : [structuredClone(copy)]));
+	} else if (fault === "dup-camera") {
+		const copy = structuredClone(bad.cameras[0] ?? defaultCamera(0));
+		bad.cameras.push(copy, ...(bad.cameras.length ? [] : [structuredClone(copy)]));
+	} else if (fault === "bad-clip") {
+		const cam = bad.cameras[0] ?? defaultCamera(0);
+		cam[2][9] = cam[2][8];
+		if (!bad.cameras.length) bad.cameras.push(cam);
+	} else if (fault === "two-directors") {
+		if (bad.cameras.length < 2) {
+			const used = new Set(bad.cameras.map(([idx]) => idx));
+			for (let idx = 0; bad.cameras.length < 2; idx++) if (!used.has(idx)) bad.cameras.push(defaultCamera(idx, 1));
+		}
+		bad.cameras[0][1] = 1;
+		bad.cameras[1][1] = 1;
+	} else if (fault === "zero-revision") {
+		bad.revision = 0;
+	} else if (fault === "bad-camera-index") {
+		bad.cameras.push(defaultCamera(MAX_CAMERAS));
+	} else if (fault === "bad-fov") {
+		const cam = bad.cameras[0] ?? defaultCamera(0);
+		cam[2][7] = bitsOf(180);
+		if (!bad.cameras.length) bad.cameras.push(cam);
+	} else if (fault === "nan-pos") {
+		const ent = bad.entities[0] ?? defaultEntity();
+		ent[2][0] = bitsOf(NaN);
+		if (!bad.entities.length) bad.entities.push(ent);
+	} else if (fault === "zero-quat") {
+		const ent = bad.entities[0] ?? defaultEntity();
+		ent[2].splice(3, 4, 0, 0, 0, 0);
+		if (!bad.entities.length) bad.entities.push(ent);
+	}
+	return bad;
+}
+
+/** A session covering non-keyframe starts, revision changes, >= 1 s intervals, and mid-session faults. */
 const session = fc
 	.record({
+		startKey: fc.boolean(),
 		first: fc.uniqueArray(entity(fc.nat(9)), { maxLength: 3, selector: ([id]) => id }),
 		cameras: fc.uniqueArray(camera, { maxLength: 3, selector: ([index]) => index }),
-		steps: fc.array(step, { minLength: 1, maxLength: 12 }),
+		steps: fc.array(step, { minLength: 2, maxLength: 12 }),
 	})
-	.map(({ first, cameras, steps }): Frame[] => {
+	.map(({ startKey, first, cameras, steps }): Frame[] => {
 		// Large enough for submillimetre motion, small enough for binary32 to resolve it.
 		const settle = (bits: number[]) =>
 			bits.map((b, i) => (i < 3 ? bitsOf(Math.fround(0.00025 * (i + 1))) : i < 7 ? bitsOf(i === 6 ? 1 : 0) : b));
@@ -266,18 +333,25 @@ const session = fc
 			...cameras.map(([index, flags, bits]): Camera => [index, flags, settle(bits)]),
 		];
 		const angles = actors.map(() => 0);
-		return [{ key: true, moves: [] }, ...steps].map(({ key, moves }, tick) => {
+		let revision = 1;
+		let timestamp = 0n;
+		const frames: Frame[] = [];
+		const all = [{ key: startKey, dt: 0, bumpRevision: false, fault: undefined, moves: [] }, ...steps];
+		for (const { key, dt, bumpRevision, fault, moves } of all) {
+			const nextRevision = bumpRevision ? revision + 1 : revision;
+			const nextTimestamp = timestamp + BigInt(dt);
 			let director = false;
-			actors = actors.map(([id, flags, bits], i) => {
+			const nextAngles = [...angles];
+			const nextActors = actors.map(([id, flags, bits], i): Entity | Camera => {
 				const change = moves[i];
 				if (!change) return [id, flags, bits];
 				const next = [...bits];
 				const isCamera = i >= first.length;
 				for (let axis = 0; axis < 3; axis++)
 					if (change.axis === axis || change.axis > 3) next[axis] = bitsOf(floatOf(bits[axis]) + change.move[axis]);
-				angles[i] += (change.turn * Math.PI) / 360;
+				nextAngles[i] += (change.turn * Math.PI) / 360;
 				const sign = change.flip ? -1 : 1;
-				next.splice(3, 4, ...[0, Math.sin(angles[i]) * sign, 0, Math.cos(angles[i]) * sign].map(bitsOf));
+				next.splice(3, 4, ...[0, Math.sin(nextAngles[i]) * sign, 0, Math.cos(nextAngles[i]) * sign].map(bitsOf));
 				if (change.extra) next[7] = bitsOf(isCamera ? 90 : 2);
 				let active = change.flags ? 1 - flags : flags;
 				if (isCamera) {
@@ -286,16 +360,66 @@ const session = fc
 				}
 				return [id, active, next];
 			});
-			const sent = actors.filter((_, i) => moves[i]?.keep ?? true);
-			return {
-				revision: 1,
-				timestamp: String(tick * 33_333),
+			const sent = nextActors.filter((_, i) => moves[i]?.keep ?? true);
+			const candidate: Frame = {
+				revision: nextRevision,
+				timestamp: String(nextTimestamp),
 				keyframe: key,
-				entities: sent.filter((a): a is Entity => actors.indexOf(a) < first.length),
-				cameras: sent.filter((a): a is Camera => actors.indexOf(a) >= first.length),
+				entities: sent.filter((a): a is Entity => nextActors.indexOf(a) < first.length),
+				cameras: sent.filter((a): a is Camera => nextActors.indexOf(a) >= first.length),
 			};
-		});
+			if (fault) {
+				// Emit a rejected frame with mutated poses/metadata, then keep actors at pre-fault state
+				// so the next valid frame exposes any baseline corruption.
+				frames.push(corruptFrame(candidate, fault));
+				continue;
+			}
+			actors = nextActors;
+			for (let i = 0; i < angles.length; i++) angles[i] = nextAngles[i];
+			revision = nextRevision;
+			timestamp = nextTimestamp;
+			frames.push(candidate);
+		}
+		return frames;
 	});
+
+/** Explicit boundary sessions for non-keyframe starts, 30 Hz keyframe intervals, revision bumps, and rejected frames. */
+const deltaBoundaries: Frame[][] = (() => {
+	const ent = (id: number, x: number, flags = 1): Entity => [id, flags, [x, 0, 0, 0, 0, 0, 1, 1].map(bitsOf)];
+	const cam = (index: number, flags: number, x = 0, near = 0.1, far = 10): Camera => [
+		index,
+		flags,
+		[x, 0, 0, 0, 0, 0, 1, 60, near, far].map(bitsOf),
+	];
+	return [
+		// Non-keyframe start, exact 966_666 us (delta) vs 966_667 us (keyframe), 30 Hz frame 30 (999_990 us), and revision bump.
+		[
+			{ revision: 1, timestamp: "0", keyframe: false, entities: [ent(1, 0)], cameras: [cam(0, 1)] },
+			{ revision: 1, timestamp: "966666", keyframe: false, entities: [ent(1, 0)], cameras: [cam(0, 1)] },
+			{ revision: 1, timestamp: "966667", keyframe: false, entities: [ent(1, 0)], cameras: [cam(0, 1)] },
+			{ revision: 1, timestamp: String(966667 + 999990), keyframe: false, entities: [ent(1, 0)], cameras: [cam(0, 1)] },
+			{
+				revision: 2,
+				timestamp: String(966667 + 999990 + 33333),
+				keyframe: false,
+				entities: [ent(1, 0)],
+				cameras: [cam(0, 1)],
+			},
+		],
+		// Rejected frames mid-session must never corrupt baseline, revision, or keyframe timer:
+		// unchanged duplicate entity, moved entity + bad camera clip, bad keyframe, and unchanged+new second director.
+		[
+			{ revision: 1, timestamp: "0", keyframe: true, entities: [ent(1, 0)], cameras: [cam(0, 1), cam(1, 0)] },
+			{ revision: 1, timestamp: "33333", keyframe: false, entities: [ent(1, 0), ent(1, 0)], cameras: [cam(0, 1)] },
+			{ revision: 1, timestamp: "66666", keyframe: false, entities: [ent(1, 1)], cameras: [cam(0, 1, 0, 1, 1)] },
+			{ revision: 2, timestamp: "1000000", keyframe: true, entities: [ent(1, 2)], cameras: [cam(0, 1, 0, 1, 1)] },
+			{ revision: 1, timestamp: "99999", keyframe: false, entities: [ent(1, 0)], cameras: [cam(0, 1), cam(1, 1)] },
+			// Same pose as tick 0 should still be omitted as a delta; moved pose should be emitted.
+			{ revision: 1, timestamp: "133332", keyframe: false, entities: [ent(1, 0)], cameras: [cam(0, 1), cam(1, 0)] },
+			{ revision: 1, timestamp: "166665", keyframe: false, entities: [ent(1, 1)], cameras: [cam(0, 1), cam(1, 0)] },
+		],
+	];
+})();
 
 /** One step that ends as near 0.5 mm as binary32 allows, across zero where subtracting in binary32 rounds. */
 const threshold = fc
@@ -363,7 +487,9 @@ const decodes = valid.flatMap((frame, i): Case[] => {
 const cases: Case[] = [
 	...[...valid, ...hostile].map((frame): Case => ({ op: "encode", frame })),
 	...decodes,
-	...[...(await sample(session, 2)), ...(await sample(threshold, 4))].map((frames): Case => ({ op: "delta", frames })),
+	...[...deltaBoundaries, ...(await sample(session, 2)), ...(await sample(threshold, 4))].map(
+		(frames): Case => ({ op: "delta", frames }),
+	),
 ];
 
 const peers = {
@@ -402,7 +528,7 @@ function snapBytes(actual: string, expected: string): string {
 	return ours.toString("hex");
 }
 
-const tally = { accepted: 0, rejected: 0, deltas: 0, omitted: 0 };
+const tally = { accepted: 0, rejected: 0, deltas: 0, omitted: 0, deltaRejected: 0 };
 let failures = 0;
 for (const [i, item] of cases.entries()) {
 	const check = (name: string, actual: unknown, expected: unknown) => {
@@ -420,14 +546,33 @@ for (const [i, item] of cases.entries()) {
 	if (item.op === "delta") {
 		// Only producers filter, so compare them with each other and have the viewer read the result.
 		check("Python", peers.Python[i], peers.Rust[i]);
-		for (const [tick, hex] of (peers.Rust[i] as string[]).entries()) {
-			const { keyframe, entities, cameras } = item.frames[tick];
+		let lastRevision: number | undefined;
+		let lastKeyframeUs: bigint | undefined;
+		for (const [tick, hex] of (peers.Rust[i] as (string | null)[]).entries()) {
+			const input = item.frames[tick];
+			const validInput = encode(input) !== null;
+			check("Rust validity", hex !== null, validInput);
+			if (hex === null) {
+				tally.deltaRejected++;
+				continue;
+			}
+			const { keyframe, revision, timestamp, entities, cameras } = input;
 			const sent = decode(
 				hex,
 				entities.map(([id]) => id),
 				MAX_CAMERAS,
 			);
-			check("Rust keyframe", sent?.keyframe, keyframe);
+			const ts = BigInt(timestamp);
+			const expectedKeyframe =
+				keyframe ||
+				lastRevision !== revision ||
+				lastKeyframeUs === undefined ||
+				ts - lastKeyframeUs >= KEYFRAME_INTERVAL_US;
+			check("Rust keyframe", sent?.keyframe, expectedKeyframe);
+			if (expectedKeyframe) {
+				lastRevision = revision;
+				lastKeyframeUs = ts;
+			}
 			tally.deltas++;
 			tally.omitted += entities.length + cameras.length - (sent?.entities.length ?? 0) - (sent?.cameras.length ?? 0);
 		}
