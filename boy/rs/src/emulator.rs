@@ -4,6 +4,7 @@
 //! [`Emulator`] adds the crowd: each viewer plays one controller, and a button is pressed on a
 //! controller as long as at least one of its viewers holds it (union semantics - "anarchy mode").
 
+use std::num::NonZeroU8;
 use std::path::Path;
 use std::time::Duration;
 
@@ -143,8 +144,9 @@ impl Emulator {
 	}
 
 	pub fn with_core(core: Box<dyn Core>) -> Self {
+		let controllers = NonZeroU8::new(core.controllers()).expect("console must have at least one controller");
 		Self {
-			crowd: Crowd::new(core.controllers()),
+			crowd: Crowd::new(controllers),
 			core,
 		}
 	}

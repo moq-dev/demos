@@ -1,7 +1,7 @@
 // Build the npm surface independently of the private workspace and standalone Vite app.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
@@ -55,33 +55,98 @@ export function discover() {
 	return packages;
 }
 
-export function pack(packages: ReturnType<typeof discover>, directory: string) {
-	return packages.map(({ path, pkg: source }) => {
-		const cwd = join(repo, path);
-		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
-		const [result] = JSON.parse(
-			execFileSync(
-				"npm",
-				["pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
-				{
-					cwd: directory,
-					encoding: "utf8",
-				},
-			),
-		) as [{ filename: string; name: string; version: string; integrity?: string }];
-		const pkg = manifest(source);
-		assert.equal(result.name, pkg.name);
-		assert.equal(result.version, pkg.version);
-		assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
-		return {
-			name: result.name,
-			version: result.version,
-			tarball: join(directory, result.filename),
-			integrity: result.integrity,
-			path,
-			manifest: pkg,
-		};
-	});
+export function jobLimit(raw = process.env.JOBS): number {
+	if (raw === undefined || raw === "") return Math.max(1, Math.min(availableParallelism(), 12));
+	if (!/^[1-9]\d*$/.test(raw)) throw new RangeError(`JOBS must be a positive integer, got ${raw}`);
+	return Number(raw);
+}
+
+export async function runBounded<T>(limit: number, tasks: { label: string; run: () => Promise<T> }[]): Promise<T[]> {
+	if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`limit must be a positive integer, got ${limit}`);
+	const results = new Array<PromiseSettledResult<T>>(tasks.length);
+	let next = 0;
+	const workers = Math.min(limit, tasks.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (next < tasks.length) {
+				const index = next++;
+				try {
+					results[index] = { status: "fulfilled", value: await tasks[index].run() };
+				} catch (reason) {
+					results[index] = { status: "rejected", reason };
+				}
+			}
+		}),
+	);
+	const errors: string[] = [];
+	const values: T[] = [];
+	for (const [index, result] of results.entries()) {
+		if (result.status === "rejected") {
+			const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
+			const prefix = `[${tasks[index].label}]`;
+			errors.push(message.startsWith(prefix) ? message : `${prefix} ${message}`);
+		} else {
+			values.push(result.value);
+		}
+	}
+	if (errors.length) throw new Error(errors.join("\n\n"));
+	return values;
+}
+
+async function runCommand(
+	label: string,
+	cmd: string[],
+	cwd: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+	const child = Bun.spawn(cmd, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, code] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	if (code !== 0) {
+		const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+		throw new Error(`[${label}] ${cmd.join(" ")} failed with exit code ${code}${output ? `\n${output}` : ""}`);
+	}
+	return stdout;
+}
+
+export async function pack(packages: ReturnType<typeof discover>, directory: string) {
+	const limit = jobLimit();
+	const stageSlots = Math.min(2, limit);
+	const packageSlots = Math.max(1, Math.floor(limit / stageSlots));
+	const childEnv = { ...process.env, JOBS: String(stageSlots) };
+	return runBounded(
+		packageSlots,
+		packages.map(({ path, pkg: source }) => ({
+			label: source.name,
+			run: async () => {
+				const cwd = join(repo, path);
+				await runCommand(source.name, ["bun", "run", "build:pkg"], cwd, childEnv);
+				const packed = await runCommand(
+					source.name,
+					["npm", "pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
+					directory,
+				);
+				const [result] = JSON.parse(packed) as [
+					{ filename: string; name: string; version: string; integrity?: string },
+				];
+				const pkg = manifest(source);
+				assert.equal(result.name, pkg.name);
+				assert.equal(result.version, pkg.version);
+				assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
+				return {
+					name: result.name,
+					version: result.version,
+					tarball: join(directory, result.filename),
+					integrity: result.integrity,
+					path,
+					manifest: pkg,
+				};
+			},
+		})),
+	);
 }
 
 function published(deps: Record<string, string>) {
@@ -117,20 +182,36 @@ function modules(file: string, code: string) {
 	const ast = parseSync(file, code);
 	assert(!ast.errors.length, `${file}: ${ast.errors.map((error) => error.message).join("\n")}`);
 	const imports: ESTree.StringLiteral[] = [];
+	const assetUrls: string[] = [];
 	const literal = (node?: ESTree.Node) => {
 		if (node?.type === "Literal" && typeof node.value === "string") imports.push(node as ESTree.StringLiteral);
 	};
+	const isImportMetaUrl = (node?: ESTree.Node) =>
+		node?.type === "MemberExpression" &&
+		!node.computed &&
+		node.object.type === "MetaProperty" &&
+		node.object.meta.name === "import" &&
+		node.object.property.name === "meta" &&
+		node.property.type === "Identifier" &&
+		node.property.name === "url";
 	const add = ({ source }: { source: ESTree.StringLiteral | null }) => {
 		if (source) imports.push(source);
 	};
 	let dom = false;
+	const staticKey = (node: ESTree.Node): string | undefined => {
+		if (node.type === "Literal" && typeof node.value === "string") return node.value;
+		if (node.type === "TemplateLiteral" && node.expressions.length === 0)
+			return node.quasis[0]?.value.cooked ?? undefined;
+		return undefined;
+	};
 	const destructure = (target: ESTree.Node, source: ESTree.Node | null) => {
 		if (target.type !== "ObjectPattern" || source?.type !== "Identifier" || source.name !== workerGlobal) return;
 		for (const prop of target.properties) {
 			if (prop.type !== "Property") continue;
 			const { key } = prop;
 			if (key.type === "Identifier" && !prop.computed && browser.includes(key.name)) dom = true;
-			if (key.type === "Literal" && typeof key.value === "string" && browser.includes(key.value)) dom = true;
+			const name = staticKey(key);
+			if (name !== undefined && browser.includes(name)) dom = true;
 		}
 	};
 	new Visitor({
@@ -146,6 +227,12 @@ function modules(file: string, code: string) {
 		CallExpression({ callee, arguments: args }) {
 			if (callee.type === "Identifier" && /^(?:__)?require\d*$/.test(callee.name)) literal(args[0]);
 		},
+		NewExpression({ callee, arguments: args }) {
+			if (callee.type === "Identifier" && callee.name === "URL" && isImportMetaUrl(args[1])) {
+				const target = staticKey(args[0]);
+				if (target !== undefined) assetUrls.push(target);
+			}
+		},
 		TSExternalModuleReference({ expression }) {
 			literal(expression);
 		},
@@ -155,8 +242,17 @@ function modules(file: string, code: string) {
 		AssignmentExpression({ left, right }) {
 			destructure(left, right);
 		},
+		MemberExpression({ object, property, computed }) {
+			if (object.type !== "Identifier" || object.name !== workerGlobal) return;
+			if (!computed) {
+				if (property.type === "Identifier" && browser.includes(property.name)) dom = true;
+				return;
+			}
+			const name = staticKey(property);
+			if (name !== undefined && browser.includes(name)) dom = true;
+		},
 		Identifier({ name }) {
-			if (file.endsWith(".d.ts") && name === "HTMLElement") dom = true;
+			if (file.endsWith(".d.ts") && domTypes.includes(name)) dom = true;
 		},
 		TSQualifiedName({ left, right }) {
 			if (
@@ -169,7 +265,7 @@ function modules(file: string, code: string) {
 			if (exprName.type === "Identifier" && browser.includes(exprName.name)) dom = true;
 		},
 	}).visit(ast.program);
-	return { imports, dom };
+	return { imports, assetUrls, dom };
 }
 
 // TypeScript's rewriteRelativeImportExtensions only rewrites JS. Keep declaration map
@@ -198,9 +294,24 @@ function declared(pkg: ReturnType<typeof manifest>) {
 	return new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies ?? {})]);
 }
 
-const browserPackages = ["@moq/demo-ui", "@moq/publish", "@moq/watch"];
-const browser = ["window", "document", "HTMLElement"];
+const browserPackages = ["@moq/publish", "@moq/watch"];
+const browser = [
+	"window",
+	"document",
+	"HTMLElement",
+	"localStorage",
+	"sessionStorage",
+	"customElements",
+	"ResizeObserver",
+	"IntersectionObserver",
+];
+const domTypes = ["HTMLElement", "ResizeObserver", "IntersectionObserver"];
 const workerGlobal = "__workerGlobalObject__";
+
+function isBrowserPackage(id: string) {
+	const pkg = packageName(id);
+	return pkg.startsWith("@moq/demo-") || browserPackages.includes(pkg);
+}
 
 export function checkWorker(file: string, code: string) {
 	let source = code;
@@ -208,7 +319,7 @@ export function checkWorker(file: string, code: string) {
 	if (!file.endsWith(".d.ts")) {
 		const marker = "__forbiddenWorkerGlobal__";
 		const names = browser.flatMap((name) => [name, `globalThis.${name}`, `self.${name}`]);
-		// Mark the unshadowed global objects for destructuring checks too.
+		// Mark the unshadowed global objects for destructuring and computed-member checks too.
 		const define = {
 			...Object.fromEntries(names.map((name) => [name, marker])),
 			globalThis: workerGlobal,
@@ -221,10 +332,7 @@ export function checkWorker(file: string, code: string) {
 	const { imports, dom } = modules(file, source);
 	assert(!dom, `${file}: DOM in Worker`);
 	for (const { value: id } of imports) {
-		assert(
-			!id.startsWith("node:") && !browserPackages.includes(packageName(id)),
-			`${file}: Node or browser dependency ${id} in Worker`,
-		);
+		assert(!id.startsWith("node:") && !isBrowserPackage(id), `${file}: Node or browser dependency ${id} in Worker`);
 	}
 }
 
@@ -255,9 +363,20 @@ export function validate(pkg: ReturnType<typeof manifest>, files: Map<string, st
 	for (const [file, code] of files) {
 		assert(!file.endsWith(".ts") || file.endsWith(".d.ts"), `${name}: raw TypeScript ${file}`);
 		if (!file.endsWith(".js") && !file.endsWith(".d.ts")) continue;
-		assert(!/\?(inline|no-inline|raw)\b|import\.meta\.(env|glob)\b/.test(code), `${name}: Vite syntax in ${file}`);
+		assert(!/import\.meta\.(env|glob)\b/.test(code), `${name}: Vite syntax in ${file}`);
+		const parsed = modules(file, code);
+		for (const url of parsed.assetUrls) {
+			assert(
+				!/[?&](inline|no-inline|raw|url|worker|sharedworker)(?:[=&]|$)/.test(url),
+				`${name}: Vite syntax in ${file}`,
+			);
+		}
 		const edges: string[] = [];
-		for (const { value: id } of modules(file, code).imports) {
+		for (const { value: id } of parsed.imports) {
+			assert(
+				!/[?&](inline|no-inline|raw|url|worker|sharedworker)(?:[=&]|$)/.test(id),
+				`${name}: Vite syntax in ${file}`,
+			);
 			if (id.startsWith(".")) {
 				assert(id.endsWith(".js"), `${file}: expected a .js extension on ${id}`);
 				const path = posix.join(posix.dirname(file), id);
@@ -294,25 +413,34 @@ async function stage() {
 		if (file.endsWith(".ts")) entry[file.slice(2, -3)] = resolve(file);
 	}
 	rmSync("pkg", { recursive: true, force: true });
-	await build({
-		configFile: false,
-		publicDir: false,
-		envDir: false,
-		build: {
-			outDir: "pkg",
-			target: "esnext",
-			sourcemap: true,
-			lib: { entry, formats: ["es"], fileName: (_, name) => `${name}.js` },
-			rolldownOptions: {
-				experimental: { attachDebugInfo: "none" },
-				output: { preserveModules: true, preserveModulesRoot: process.cwd() },
-				external: (id) =>
-					!id.endsWith(".css?inline") &&
-					(id.startsWith("node:") || id.startsWith("@moq/") || deps.has(packageName(id))),
+	mkdirSync("pkg", { recursive: true });
+	const buildJs = () =>
+		build({
+			configFile: false,
+			publicDir: false,
+			envDir: false,
+			build: {
+				outDir: "pkg",
+				emptyOutDir: false,
+				target: "esnext",
+				sourcemap: true,
+				lib: { entry, formats: ["es"], fileName: (_, name) => `${name}.js` },
+				rolldownOptions: {
+					experimental: { attachDebugInfo: "none" },
+					output: { preserveModules: true, preserveModulesRoot: process.cwd() },
+					external: (id) =>
+						!id.endsWith(".css?inline") &&
+						(id.startsWith("node:") || id.startsWith("@moq/") || deps.has(packageName(id))),
+				},
 			},
-		},
-	});
-	execFileSync("tsc", ["-p", "tsconfig.pkg.json"], { stdio: "inherit" });
+		});
+	const emitTypes = () => runCommand(pkg.name, ["tsc", "-p", "tsconfig.pkg.json"], process.cwd());
+	if (jobLimit() === 1) {
+		await buildJs();
+		await emitTypes();
+	} else {
+		await Promise.all([buildJs(), emitTypes()]);
+	}
 	for (const [key, file] of Object.entries(source.exports)) {
 		if (file.endsWith(".css")) copyFileSync(file, join("pkg", key));
 	}

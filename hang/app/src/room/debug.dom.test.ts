@@ -196,12 +196,12 @@ test("a remote tile shows its latency and what it receives", async () => {
 	}
 });
 
-test("a remote tile claims no live latency until a round trip is measured", async () => {
+test("a remote tile claims no live latency until a round trip is measured, treating 0 ms as valid", async () => {
 	Settings.debug.tracks.set(true);
 	const { connection, debug } = received();
 	try {
 		const text = () => document.body.textContent ?? "";
-		for (const probe of [undefined, { rtt: undefined }, { rtt: ms(0) }]) {
+		for (const probe of [undefined, { rtt: undefined }]) {
 			connection.probe.set({ rtt: ms(32) });
 			await clock.advance(ms(250));
 			expect(text()).toContain("buf 52 ms · ~68 ms live");
@@ -211,6 +211,36 @@ test("a remote tile claims no live latency until a round trip is measured", asyn
 			expect(text()).toContain("buf 52 ms");
 			expect(text()).not.toContain("live");
 		}
+
+		connection.probe.set({ rtt: ms(0) });
+		await clock.advance(ms(250));
+		expect(text()).toContain("buf 52 ms · ~52 ms live");
+	} finally {
+		debug.close();
+	}
+});
+
+test("the room's panel treats 0 ms RTT and 0 bps downlink as valid readings", async () => {
+	const connection = network();
+	connection.probe.set({ rtt: ms(0), estimatedRecvRate: 0 });
+	const debug = new NetworkDebug(connection as unknown as Moq.Connection, document.body);
+	try {
+		Settings.debug.tracks.set(true);
+		await flush();
+		await clock.advance(ms(250));
+		await flush();
+		const text = () => document.body.textContent ?? "";
+		const rttGraph = [...document.querySelectorAll(".graph")].find((el) =>
+			el.textContent?.includes("PROBE round trip"),
+		);
+		expect(rttGraph?.querySelector(".graph-value")?.textContent).toBe("0 ms");
+		expect(text()).toContain("downlink 0 bps");
+
+		connection.probe.set({ rtt: undefined, estimatedRecvRate: undefined });
+		await clock.advance(ms(250));
+		await flush();
+		expect(rttGraph?.querySelector(".graph-value")?.textContent).toBe("-");
+		expect(text()).toContain("downlink -");
 	} finally {
 		debug.close();
 	}

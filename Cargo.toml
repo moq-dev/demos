@@ -30,3 +30,13 @@ allow_attributes_without_reason = "warn"
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
+
+# Skip debuginfo on generated Rattle Rust (68k LOC) without paying LLVM opt-level cost in dev/test builds.
+[profile.dev.package.demos_lease]
+debug = false
+
+[profile.dev.package.demos_follower]
+debug = false
+
+[profile.dev.package.boy_core]
+debug = false

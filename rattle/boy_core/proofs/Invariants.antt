@@ -1,10 +1,36 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.boy_core.crate.given use
-    anarchy-impl-Crowd-frame-given, anarchy-impl-Crowd-players-given,
-    anarchy-impl-Crowd-reset-given, anarchy-impl-Crowd-tally-given, anarchy-impl-Crowd-union-given
-from Rattle.boy_core.specs use Rejects, Untouched, has, released, text_cmp, union, unjoined
-from RattleGenerated.Prelude use List, false, length, ℕ, ◌++◌, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    anarchy-impl-Crowd-expire-given, anarchy-impl-Crowd-frame-given,
+    anarchy-impl-Crowd-players-given, anarchy-impl-Crowd-reset-given,
+    anarchy-impl-Crowd-tally-given, anarchy-impl-Crowd-union-given
+from Rattle.boy_core.specs use
+    Rejects, Untouched, expired_keys, has, in_list, live, lookup, released, sorted, text_cmp, union,
+    unjoined
+from RattleGenerated.Prelude use List, None, Some, false, length, true, ℕ, ◌++◌, ◌+◌, ◌≡◌, ◌≤◌, ◌⊎◌
+
+abbrev pub anarchy-impl-Crowd-expire {𝓁} : anarchy-impl-Crowd-expire-given {𝓁, _}
+anarchy-impl-Crowd-expire = record {
+  scan = λ s.
+      (s.scan-iterator.len ≡ length s.scan-iterator.left)
+      × (s.expired ++ expired_keys s.args.now s.scan-iterator.left
+          ≡ expired_keys s.args.now s.args.self.old.votes);
+  prune = λ s.
+      (s.self.old.last_reset ≡ s.args.self.old.last_reset)
+      × (s.self.old.controllers ≡ s.args.self.old.controllers)
+      × (s.self.old.players ≡ s.args.self.old.players)
+      × sorted s.self.old.votes
+      × ((k : List ℕ) (at : ℕ)
+          → lookup (text_cmp k) s.args.self.old.votes ≡ Some at
+          → live s.args.now at ≡ true
+          → (in_list k s.prune-iterator ≡ false) × (lookup (text_cmp k) s.self.old.votes ≡ Some at))
+      × ((k : List ℕ)
+          → in_list k (expired_keys s.args.now s.args.self.old.votes) ≡ true
+          → (in_list k s.prune-iterator ≡ true) ⊎ (lookup (text_cmp k) s.self.old.votes ≡ None))
+      × ((k : List ℕ)
+          → lookup (text_cmp k) s.args.self.old.votes ≡ None
+          → lookup (text_cmp k) s.self.old.votes ≡ None);
+}
 
 abbrev pub anarchy-impl-Crowd-frame {𝓁} : anarchy-impl-Crowd-frame-given {𝓁, _}
 anarchy-impl-Crowd-frame = record {
@@ -16,7 +42,8 @@ anarchy-impl-Crowd-frame = record {
           → Rejects s.args.self.old.controllers id s.args.changes.changes
           → Rejects s.args.self.old.controllers id s.edits-iterator.left
             ⊎ (Untouched id s.edits-iterator.left
-                × (has (text_cmp id) s.self.old.players ≡ false)));
+                × (has (text_cmp id) s.self.old.players ≡ false)
+                × (has (text_cmp id) s.self.old.votes ≡ false)));
 }
 
 abbrev pub anarchy-impl-Crowd-tally {𝓁} : anarchy-impl-Crowd-tally-given {𝓁, _}

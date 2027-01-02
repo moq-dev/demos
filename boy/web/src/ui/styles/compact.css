@@ -205,9 +205,12 @@
 	outline-offset: -2px;
 }
 
-:host([compact]) button:focus-visible {
-	outline: 2px solid var(--_ink);
-	outline-offset: 1px;
+/* Layer bare button focus rules below @layer network-stats so the HUD keeps its own ring. */
+@layer boy-compact {
+	:host([compact]) button:focus-visible {
+		outline: 2px solid var(--_ink);
+		outline-offset: 1px;
+	}
 }
 
 /* A narrow gutter fits one small button across. */

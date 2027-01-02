@@ -24,6 +24,7 @@ on:
       - 'voice/**'
       - 'package.json'
       - 'bun.lock'
+      - 'tsconfig.json'
       - 'justfile'
       - '.github/workflows/release-js.yml'
 
@@ -35,6 +36,7 @@ jobs:
   release:
     name: Release JS Packages
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: github.repository_owner == 'moq-dev'
     environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/release' && 'npm' || '' }}
     steps:

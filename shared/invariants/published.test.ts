@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cargo, check, git, imports, npm, python, snek, submodules } from "./published.ts";
+import { cargo, check, git, imports, npm, python, requirements, snek, submodules } from "./published.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -121,6 +121,7 @@ test("the repository passes, and one with each violation reports them all", asyn
 		"web/package.json": `{ "dependencies": { "@moq/net": "file:../moq/js/net" } }`,
 		"rs/Cargo.toml": `[dependencies]\nmoq-net = { path = "../moq/rs/moq-net" }`,
 		"snek.toml": `[external.alias]\npath = "../moq"`,
+		"py/requirements-dev.txt": `moq-rs @ git+https://example.org/moq.git`,
 		"web/index.ts": `import "${internal("net/src/index.ts")}";`,
 	})) {
 		mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -129,9 +130,17 @@ test("the repository passes, and one with each violation reports them all", asyn
 	await git(root, "init", "--quiet");
 	await git(root, "update-index", "--add", "--cacheinfo", `160000,${"c".repeat(40)},moq`);
 	const found = await check(root);
-	for (const file of [".gitmodules", "moq", "web/package.json", "rs/Cargo.toml", "snek.toml", "web/index.ts"])
+	for (const file of [
+		".gitmodules",
+		"moq",
+		"web/package.json",
+		"rs/Cargo.toml",
+		"snek.toml",
+		"py/requirements-dev.txt",
+		"web/index.ts",
+	])
 		expect(found.filter((line) => line.startsWith(`${file}:`))).toHaveLength(1);
-	expect(found).toHaveLength(6);
+	expect(found).toHaveLength(7);
 });
 
 test("npm rejects remote and patched moq, including nested overrides", () => {
@@ -161,14 +170,27 @@ net = { package = "moq-net", git = "https://example.com/fork" }`,
 			),
 		).toHaveLength(1);
 	expect(cargo(".cargo/config.toml", 'paths = ["vendor"]')).toHaveLength(1);
-	for (const name of ["moq-net", "libmoq", "hang", "moq-boy"])
+	for (const name of [
+		"moq-net",
+		"libmoq",
+		"hang",
+		"hang-cli",
+		"kio",
+		"web-transport",
+		"web-transport-quinn",
+		"qmux",
+		"moq-boy",
+	])
 		expect(
 			cargo(
 				"vendor/crate/Cargo.toml",
 				`[package]
 name = "${name}"`,
 			),
+			name,
 		).toHaveLength(1);
+	for (const dep of ["hang-cli", "kio", "web-transport-quinn", "qmux"])
+		expect(cargo("Cargo.toml", `[dependencies]\n${dep} = { path = "vendor/${dep}" }`), dep).toHaveLength(1);
 	expect(
 		cargo(
 			"Cargo.toml",
@@ -210,6 +232,31 @@ dependencies = ["moq-rs>=0.22.1,<0.23"]
 moq = ["moq-rs>=0.22.1,<0.23"]
 [dependency-groups]
 moq = ["moq-rs>=0.22.1,<0.23"]`,
+		),
+	).toEqual([]);
+});
+
+test("requirements.txt accepts PyPI pins but refuses direct URLs, editables, and local moq paths", () => {
+	for (const text of [
+		"moq-rs @ git+https://example.org/fork",
+		"MOQ_ffi[extra] @ file:///tmp/wheel",
+		"-e ../moq/py",
+		"--editable=../moq/py",
+		"git+https://github.com/moq-dev/moq.git#subdirectory=py",
+		"https://example.org/moq_rs-0.22.1-py3-none-any.whl",
+		"./vendor/moq_ffi-0.22.11-cp312-manylinux.whl",
+		"-f ../moq/wheels",
+		"moq-rs \\\n  @ git+https://example.org/fork",
+	])
+		expect(requirements("requirements.txt", text), text).toHaveLength(1);
+	expect(
+		requirements(
+			"requirements.txt",
+			`# Comment about ../moq
+moq-rs>=0.22.1,<0.23
+moq-ffi==0.22.11
+pytest>=8.0 # inline comment
+-r base.txt`,
 		),
 	).toEqual([]);
 });

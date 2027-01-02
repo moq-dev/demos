@@ -4,12 +4,18 @@ import { createServer } from "node:net";
 import { stripVTControlCharacters } from "node:util";
 
 /** A port free for both QUIC over UDP and HTTP over TCP, so parallel runs never share a relay. */
-export async function freePort(): Promise<number> {
-	for (;;) {
+export async function freePort(maxAttempts = 64): Promise<number> {
+	if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+		throw new RangeError(`freePort maxAttempts must be a positive integer, got ${maxAttempts}`);
+	}
+	for (let attempt = 0; attempt < maxAttempts; attempt++) {
 		const tcp = createServer().listen(0, "127.0.0.1");
 		await once(tcp, "listening");
 		const address = tcp.address();
-		if (!address || typeof address === "string") throw new Error("Missing TCP address");
+		if (!address || typeof address === "string") {
+			tcp.close();
+			throw new Error("Missing TCP address");
+		}
 		const udp = createSocket("udp4");
 		const bound = new Promise<boolean>((resolve) => {
 			udp.once("listening", () => resolve(true));
@@ -23,6 +29,7 @@ export async function freePort(): Promise<number> {
 		await closed;
 		if (free) return address.port;
 	}
+	throw new Error(`Could not find a free TCP+UDP port after ${maxAttempts} attempts`);
 }
 
 /** Reap even a child that ignores SIGTERM. */

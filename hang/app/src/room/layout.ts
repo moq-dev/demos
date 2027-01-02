@@ -89,4 +89,9 @@ export class Speaker<T> {
 		}
 		if (loudest && Clock.now().since(this.#since).asMillis() >= 350) return loudest;
 	}
+
+	/** Drop a departing candidate so it is neither promoted nor retained. */
+	forget(value: T): void {
+		if (this.#candidate === value) this.#candidate = undefined;
+	}
 }

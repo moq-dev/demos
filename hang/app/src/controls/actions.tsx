@@ -1,14 +1,17 @@
 import type { JSX } from "@solidjs/web";
 import { createSignal, onSettled, Show } from "solid-js";
+import type { Room } from "../room";
 import type { Canvas } from "../room/canvas";
 import Settings, { Modal } from "../settings";
 import * as Speaker from "../speaker";
 import { onClickOutside, solid } from "../util/solid";
 import { popoverKeys } from "./keys";
 
-export function Volume(): JSX.Element {
+export function Volume(props: { room?: Room }): JSX.Element {
 	const toggle = () => {
-		Settings.audio.enabled.update((prev) => !prev);
+		const next = !Settings.audio.enabled.peek();
+		Settings.audio.enabled.set(next);
+		if (next) props.room?.resumeAudio();
 	};
 
 	const enabled = solid(Settings.audio.enabled);
@@ -39,7 +42,11 @@ export function Volume(): JSX.Element {
 				step={Speaker.VOLUME_RANGE.step}
 				max={Speaker.VOLUME_RANGE.max}
 				value={enabled() ? volume() : 0}
-				onInput={(e) => Settings.audio.setVolume(Number(e.currentTarget.value))}
+				onInput={(e) => {
+					const value = Number(e.currentTarget.value);
+					Settings.audio.setVolume(value);
+					if (value > Speaker.VOLUME_RANGE.min) props.room?.resumeAudio();
+				}}
 				class="absolute bottom-full z-50 cursor-pointer bg-black/75 rounded py-1 px-2 outline-offset-2 focus-visible:outline-2 focus-visible:outline-white invisible opacity-0 transition-[opacity,visibility] duration-300 group-[:hover]:visible group-[:hover]:opacity-100 group-focus-within:visible group-focus-within:opacity-100 group-focus-within:transition-none"
 				aria-label="Output Volume"
 				style={{
@@ -78,7 +85,7 @@ export function Inspect(props: { canvas: Canvas }): JSX.Element {
 	);
 }
 
-export function Advanced(): JSX.Element {
+export function Advanced(props: { watching?: boolean }): JSX.Element {
 	const [showSettings, setShowSettings] = createSignal(false);
 	const [button, setButton] = createSignal<HTMLButtonElement | undefined>(undefined);
 	const [modal, setModal] = createSignal<HTMLDivElement | undefined>(undefined);
@@ -122,7 +129,7 @@ export function Advanced(): JSX.Element {
 						onKeyDown={keydown}
 						class="bg-black/90 backdrop-blur-xl rounded-xl border border-white/20 shadow-2xl p-5"
 					>
-						<Modal />
+						<Modal watching={props.watching} />
 					</div>
 				</div>
 			</Show>

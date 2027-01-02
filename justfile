@@ -15,30 +15,38 @@ _check-js-deps:
 check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
-    .githooks/pre-push.test.sh
-    shellcheck -x shared/upload-version*.sh shared/build.sh shared/jobs.sh .githooks/{pre-push,docs-only,pre-push.test.sh} stage/run/*.sh stage/systemd/install-user-service.sh
-    (cd sites && shellcheck -x build.sh)
-    shared/upload-version.test.sh
     source shared/jobs.sh
-    # Divide the budget between Rust, plugin compiles and JS. Below three
-    # slots the pool also serializes groups as needed.
-    carla=$((JOBS >= 5 ? 2 : 1))
-    js=$((JOBS - carla - 1))
+    run_job pre-push .githooks/pre-push.test.sh
+    if command -v quest >/dev/null; then run_job quest quest check; fi
+    run_job shellcheck bash -euo pipefail -c \
+        'shellcheck -x shared/upload-version*.sh shared/build.sh shared/jobs.sh shared/jobs.test.sh .githooks/{pre-push,docs-only,pre-push.test.sh} stage/run/*.sh stage/systemd/install-user-service.sh && (cd sites && shellcheck -x build.sh)'
+    run_job upload-version shared/upload-version.test.sh
+    run_job jobs-test shared/jobs.test.sh
     run_job invariants just check-invariants
-    run_job rattle just check-rattle
-    run_job rust just check-rs
-    run_job carla env JOBS="$carla" just check-carla
-    run_job fleet just fleet-sim-check
-    run_job js env JOBS=$((js > 0 ? js : 1)) just check-js
-    run_job stage just check-stage
+    run_group rattle env CHECK_RATTLE_SKIP_PUBLISHED=1 just check-rattle
+    run_job rust just _check-rs-workspace
+    run_job gpu-bridge just gpu-bridge-check
+    run_job fleet-bridge just fleet-bridge-check
+    run_group carla just check-carla
+    run_group fleet just fleet-sim-check
+    run_group stage just check-stage
+    if [[ -n ${CI_OVERLAP_BUILD:-} ]]; then
+        run_group js bash -euo pipefail -c 'just check-js && just build'
+    else
+        run_group js just check-js
+    fi
     finish_jobs
 
 # Offline MuJoCo stage protocol, geometry, lease, and demand checks.
 check-stage:
-    PYTHONPATH=stage/mujoco ruff check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
-    PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
-    PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
-    PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source shared/jobs.sh
+    run_job ruff-check env PYTHONPATH=stage/mujoco ruff check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    run_job ruff-format env PYTHONPATH=stage/mujoco ruff format --check stage/mujoco/moq_stage_mujoco stage/mujoco/tests
+    run_job pyright env PYTHONPATH=stage/mujoco pyright stage/mujoco/moq_stage_mujoco
+    run_job pytest env PYTHONPATH=stage/mujoco python -m pytest -q stage/mujoco/tests
+    finish_jobs
 
 # Prove the Rust, Python and TypeScript Stage codecs agree on one generated corpus.
 # Its features match check-rs, so both share one build.
@@ -90,7 +98,7 @@ stage-headless:
 # Exercise a deployed viewer and relay. The URL is the viewer page, with an
 # optional `url=` query parameter selecting its relay.
 stage-remote-smoke url:
-    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop --accept-flake-config .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci mode="offline":
@@ -107,13 +115,12 @@ ci mode="offline":
         release) pack=(bun shared/release.ts) ;;
         *) echo "Unknown CI mode" >&2; exit 2 ;;
     esac
-    just check
-    just build
+    CI_OVERLAP_BUILD=1 just check
     "${pack[@]}"
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
-            echo "$start_head" > "$stamp"
+            echo "$start_head {{ mode }}" > "$stamp"
         fi
     fi
 
@@ -122,6 +129,7 @@ fix:
     bunx biome check --write .
     cargo fmt
     cd shared/gpu-bridge && cargo fmt
+    ruff format stage/mujoco/moq_stage_mujoco stage/mujoco/tests fleet/run
     snek fmt rattle
 
 # Build all web apps and components.
@@ -148,25 +156,42 @@ release-js: _check-js-deps
 check-rattle:
     #!/usr/bin/env bash
     set -euo pipefail
-    bun shared/invariants/published.ts
+    source shared/jobs.sh
+    if [[ -z ${CHECK_RATTLE_SKIP_PUBLISHED:-} ]]; then
+        run_job published bun shared/invariants/published.ts
+    fi
     case "$(uname -sm)" in
         "Linux x86_64"|"Linux aarch64"|"Darwin arm64")
             # A fresh host, such as a CI runner, lacks the pinned compiler (450 MB).
-            snek toolchain
-            snek fmt --check rattle
-            snek prove --check ;;
+            run_job toolchain snek toolchain
+            proving=1 ;;
         *)
             command -v snek >/dev/null || {
                 echo "Install snek for MIR verification or run just check-rattle on x86-64/ARM64 Linux or ARM64 macOS." >&2
+                finish_jobs || true
                 exit 1
             }
-            snek fetch ;;
+            run_job fetch snek fetch
+            proving=0 ;;
     esac
+    if ! wait_all_jobs; then
+        finish_jobs
+    fi
     programs=$(snek list)
+    if ((proving)); then
+        run_job fmt snek fmt --check rattle
+        run_job prove snek prove --check
+        # Proving fills the host's MIR store, which emit reads. A fresh CI runner has none.
+        if ! wait_all_jobs; then
+            finish_jobs
+        fi
+    fi
     while read -r crate; do
-        snek rs emit "$crate"
-        diff -ru "rattle/$crate/generated" ".tmp/generated/$crate"
+        # An empty list leaves one blank line, whose emit fails rather than checking nothing.
+        run_job "emit-$crate" bash -euo pipefail -c \
+            'rm -rf ".tmp/generated/$1" && snek rs emit "$1" && diff -ru "rattle/$1/generated" ".tmp/generated/$1"' _ "$crate"
     done <<< "$programs"
+    finish_jobs
 
 # Refresh the MIR records and their checked-in Rust translations. Publish with snek upload.
 prove:
@@ -177,17 +202,25 @@ prove:
     snek prove --write
     programs=$(snek list)
     while read -r crate; do
+        rm -rf "rattle/$crate/generated"
         snek rs emit "$crate" --out "rattle/$crate/generated"
     done <<< "$programs"
 
-# Rust workspace + shared GPU bridge checks.
-check-rs:
+_check-rs-workspace:
     cargo fmt --check
     cargo clippy --workspace --features openh264 --all-targets -- -D warnings
     cargo test --workspace --features openh264
     if [[ "$(uname -s)" == Linux ]]; then cargo test --workspace --features openh264 --test worker -- --ignored --exact browser_admission; fi
-    just gpu-bridge-check
-    just fleet-bridge-check
+
+# Rust workspace + shared GPU bridge checks.
+check-rs:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source shared/jobs.sh
+    run_job rust just _check-rs-workspace
+    run_job gpu-bridge just gpu-bridge-check
+    run_job fleet-bridge just fleet-bridge-check
+    finish_jobs
 
 # Published-moq dependency guard, and proof that it and the clock lint refuse violations.
 check-invariants: _check-js-deps
@@ -201,6 +234,11 @@ check-js: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     source shared/jobs.sh
+    hang_tests=$(bun -e 'const s = (await Bun.file("hang/app/package.json").json()).scripts?.test; if (typeof s !== "string" || !s.trim()) throw new Error("hang/app/package.json scripts.test is missing or empty"); for (const part of s.split(/\s*&&\s*/)) { const cmd = part.trim(); if (cmd) console.log(cmd); }')
+    if [[ -z $hang_tests ]]; then
+        echo "hang/app test discovery produced no commands" >&2
+        exit 1
+    fi
     run_job biome bunx biome check .
     run_job package-typecheck bunx tsc -p shared/tsconfig.json
     run_job package-test bun test --only-failures shared/package.test.ts shared/release.test.ts
@@ -210,14 +248,25 @@ check-js: _check-js-deps
     run_job stage bun test stage/fixtures/verify.test.ts
     for pkg in shared/ui boy/web carla/web fleet/web stage/web hang/app sites voice gallery; do
         run_job "$pkg check" bun run --cwd "$pkg" check
-        run_job "$pkg test" bun run --cwd "$pkg" test
+        if [[ $pkg == hang/app ]]; then
+            while IFS= read -r cmd; do
+                [[ -n $cmd ]] || continue
+                run_job "hang/app $cmd" bash -euo pipefail -c 'cd hang/app && eval "$1"' _ "$cmd"
+            done <<< "$hang_tests"
+        else
+            run_job "$pkg test" bun run --cwd "$pkg" test
+        fi
     done
     finish_jobs
 
 # Offline CARLA checks (build scripts, plugin tests, sim tests, bridge).
 check-carla:
-    just carla-build-check
-    just carla-sim-check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source shared/jobs.sh
+    run_group build just carla-build-check
+    run_group sim just carla-sim-check
+    finish_jobs
 
 # --- CARLA ---
 
@@ -230,11 +279,15 @@ carla-build *args:
 
 [working-directory("carla/build")]
 carla-build-check:
-    shellcheck -x ./*.sh
-    ./sources.test.sh
-    ./preflight.test.sh
-    ./patches.test.sh
-    ./plugin.test.sh
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source ../../shared/jobs.sh
+    run_job shellcheck shellcheck -x ./*.sh
+    run_job sources ./sources.test.sh
+    run_job preflight ./preflight.test.sh
+    run_job patches ./patches.test.sh
+    run_group plugin ./plugin.test.sh
+    finish_jobs
 
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-check:
@@ -246,7 +299,7 @@ gpu-bridge-check:
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-miri:
     MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" CARGO_TARGET_DIR=target/miri \
-        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
+        nix develop --accept-flake-config ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
         protocol:: capacity:: ffi::model:: --skip ffi::model::lifecycle_matches_its_model
 
 [working-directory("shared/gpu-bridge")]
@@ -255,12 +308,16 @@ gpu-bridge-gpu:
 
 [working-directory("carla/sim")]
 carla-sim-check:
-    shellcheck -x ./*.sh systemd/*.sh ../../shared/python/*.sh ../../shared/python/systemd/*.sh
-    pytest -q
-    ./python.test.sh
-    ./server.test.sh
-    ./systemd/install-user-service.test.sh
-    ../../shared/gpu-bridge/gpu.test.sh
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source ../../shared/jobs.sh
+    run_job shellcheck shellcheck -x ./*.sh systemd/*.sh ../../shared/python/*.sh ../../shared/python/systemd/*.sh
+    run_job pytest pytest -q
+    run_job python ./python.test.sh
+    run_job server ./server.test.sh
+    run_job systemd ./systemd/install-user-service.test.sh
+    run_job gpu ../../shared/gpu-bridge/gpu.test.sh
+    finish_jobs
 
 [working-directory("carla/sim")]
 carla-venv:
@@ -333,7 +390,7 @@ boy-start rom url='http://localhost:4443' *args:
     cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost {{ args }}
 
 boy-deploy:
-    nix develop .#web --command wrangler deploy --cwd boy/web
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd boy/web
 
 # Play a generated test ROM from headless Chromium through a private relay.
 boy-smoke: (_smoke-build "moq-boy")
@@ -344,7 +401,7 @@ _smoke directory script:
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
         bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
     else \
-        nix develop .#smoke --command bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
+        nix develop --accept-flake-config .#smoke --command bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
     fi
 
 # Run every live smoke: headless Chromium against real producers and private relays. JOBS caps how many run at once.
@@ -357,7 +414,7 @@ _smoke-suite suite: _check-js-deps (_smoke-build "moq-boy")
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
         just _smoke-pool {{ quote(suite) }}; \
     else \
-        nix develop .#smoke --command just _smoke-pool {{ quote(suite) }}; \
+        nix develop --accept-flake-config .#smoke --command just _smoke-pool {{ quote(suite) }}; \
     fi
 
 # Build producers with the default Rust toolchain before entering the Chromium shell.
@@ -367,6 +424,8 @@ _smoke-build +bins:
 _smoke-pool suite:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Keep default browser/SwiftShader concurrency bounded to 5 unless JOBS is set explicitly.
+    JOBS=${JOBS:-5}
     source shared/jobs.sh
     # Every relay, producer and Vite server otherwise starts a worker per core, which on a large host
     # adds up to thousands of threads and exhausts a session's task limit.
@@ -395,7 +454,7 @@ stage-godot *args:
     cargo build -p moq-stage-godot --bin moq-stage-godot --example stage_probe
     if [[ -z "${GODOT_BIN:-}" ]] && ! command -v godot >/dev/null; then
         export GODOT_BIN
-        GODOT_BIN=$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230#godot^out')/bin/godot
+        GODOT_BIN=$(nix build --accept-flake-config --no-link --print-out-paths .#stage-godot)/bin/godot
     fi
     exec python3 stage/godot/run.py "$@"
 
@@ -425,7 +484,7 @@ hang-build:
 
 # Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-hang.yml.
 hang-deploy: hang-build
-    nix develop .#web --command wrangler deploy --cwd hang/app --env live
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd hang/app --env live
 
 # --- Voice AI ---
 
@@ -453,8 +512,8 @@ sites-build mode="staging":
 
 # Escape hatch: deploys straight to 100%, skipping the preview-URL smoke in deploy-sites.yml.
 sites-deploy mode="staging": (sites-build mode)
-    nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
-    nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
 # --- demo.moq.dev ---
@@ -474,7 +533,7 @@ gallery-build:
 
 # Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-gallery.yml.
 gallery-deploy: gallery-build
-    nix develop .#web --command wrangler deploy --cwd gallery --env live
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd gallery --env live
 
 # Offline Godot bridge module and patch preflight. This deliberately has no
 # Godot or GPU dependency, so it remains part of just ci on every host.
@@ -482,11 +541,15 @@ fleet-bridge-check:
     ./fleet/build/preflight.test.sh
 
 fleet-sim-check:
-    python3 fleet/sim/tests/contract_test.py
-    ruff check fleet/run
-    ruff format --check fleet/run
-    shellcheck -x fleet/systemd/*.sh
-    fleet/systemd/install-user-service.test.sh
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source shared/jobs.sh
+    run_job contract python3 fleet/sim/tests/contract_test.py
+    run_job ruff-check ruff check fleet/run
+    run_job ruff-format ruff format --check fleet/run
+    run_job shellcheck shellcheck -x fleet/systemd/*.sh
+    run_job systemd fleet/systemd/install-user-service.test.sh
+    finish_jobs
 
 # Godot Forward+ handle and synchronization probe, on the packaged engine.
 [working-directory("shared/gpu-bridge")]

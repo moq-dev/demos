@@ -11,18 +11,18 @@ if [ "$(uname -s)" != Linux ]; then
     exit 0
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../../shared/jobs.sh
-source "$here/../../shared/jobs.sh"
 tests="$here/tests/plugin"
 header="$here/../include/carla_bridge.h"
 cc=${CC:-cc}
 cxx=${CXX:-c++}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=../../shared/jobs.sh
+source "$here/../../shared/jobs.sh"
 
 warnings=(-Wall -Wextra -Werror)
-"$cc" -fsyntax-only -x c -std=c11 "${warnings[@]}" "$header"
-"$cxx" -fsyntax-only -x c++ -std=c++17 "${warnings[@]}" "$header"
+run_job header-c11 "$cc" -fsyntax-only -x c -std=c11 "${warnings[@]}" "$header"
+run_job header-cxx17 "$cxx" -fsyntax-only -x c++ -std=c++17 "${warnings[@]}" "$header"
 
 flags=("${warnings[@]}" -g -O1 '-fsanitize=address,undefined' -fno-sanitize-recover=all -DMOQBRIDGE_API=
     -I"$tests" -I"$tests/unreal" -I"$here/../include" -I"$here/plugin/MoqBridge/Public")
@@ -47,11 +47,17 @@ for source in "${sources[@]}"; do
     run_job "${source##*/}" "$cxx" -std=c++14 "${flags[@]}" -c -o "$object" "$source"
     objects+=("$object")
 done
-finish_jobs
+if ! wait_all_jobs; then
+    finish_jobs
+fi
 # The library's calls resolve to the model inside the executable.
-"$cxx" -fsanitize=address,undefined -rdynamic -o "$tmp/test" "${objects[@]}" -ldl
 # Without address randomization: AddressSanitizer in GCC 13, Ubuntu 24.04's,
 # crashes at startup when the kernel's places a mapping where its shadow goes.
-setarch -R "$tmp/test" "$tmp" "$@"
+link_and_test() {
+    "$cxx" -fsanitize=address,undefined -rdynamic -o "$tmp/test" "${objects[@]}" -ldl
+    setarch -R "$tmp/test" "$tmp" "$@"
+}
+run_job link-and-test link_and_test "$@"
+finish_jobs
 
 echo "plugin.test.sh: ok"

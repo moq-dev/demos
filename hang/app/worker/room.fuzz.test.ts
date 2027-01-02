@@ -68,6 +68,30 @@ const body = fc.oneof(
 	{ weight: 1, arbitrary: badBody.map((text) => ({ ok: false, text })) },
 );
 const method = fc.oneof({ weight: 8, arbitrary: fc.constant("POST") }, fc.constantFrom("GET", "PUT", "DELETE"));
+const headerToken = fc.stringMatching(/^[!-~](?:[ -~]{0,18}[!-~])?$/);
+const fetchSite = fc.oneof(
+	{ weight: 3, arbitrary: fc.constant(undefined) },
+	{ weight: 3, arbitrary: fc.constantFrom("same-origin", "none") },
+	{ weight: 2, arbitrary: fc.constantFrom("cross-site", "same-site", "", "SAME-ORIGIN", "None") },
+	{ weight: 1, arbitrary: headerToken },
+);
+const originHeader = fc.oneof(
+	{ weight: 3, arbitrary: fc.constant(undefined) },
+	{ weight: 3, arbitrary: fc.constant("https://hang.example") },
+	{
+		weight: 2,
+		arbitrary: fc.constantFrom(
+			"http://hang.example",
+			"https://hang.example:443",
+			"https://hang.example/",
+			"https://sub.hang.example",
+			"https://hang.example.evil",
+			"null",
+			"",
+		),
+	},
+	{ weight: 1, arbitrary: headerToken },
+);
 
 /** What the requested room is, read independently of the Worker's own parsing. */
 function target(url: string) {
@@ -103,56 +127,116 @@ async function confined(token: string, room: string, path: string, publish: bool
 }
 
 test("a hostile request mints for exactly its own valid room, or not at all", async () => {
-	const seen = { minted: 0, refused: 0, fallback: 0 };
+	const seen = { minted: 0, refused: 0, forbidden: 0, fallback: 0 };
 	await fc.assert(
-		fc.asyncProperty(path, method, body, fc.boolean(), async (path, method, body, token) => {
-			const suffix = token ? `?jwt=${CANARY}#jwt=${CANARY}` : "";
-			const url = `https://hang.example${path.replaceAll(/[?#]/g, "")}${suffix}`;
-			const request = new Request(url, { method, body: method === "GET" ? undefined : body.text });
-			const { response, body: text, exposed, signed } = await observe(request);
-			for (const secret of [...SECRETS, CANARY]) expect(exposed).not.toContain(secret);
+		fc.asyncProperty(
+			path,
+			method,
+			body,
+			fetchSite,
+			originHeader,
+			fc.boolean(),
+			async (path, method, body, secFetchSite, origin, token) => {
+				const suffix = token ? `?jwt=${CANARY}#jwt=${CANARY}` : "";
+				const url = `https://hang.example${path.replaceAll(/[?#]/g, "")}${suffix}`;
+				const headers = new Headers();
+				if (secFetchSite !== undefined) headers.set("Sec-Fetch-Site", secFetchSite);
+				if (origin !== undefined) headers.set("Origin", origin);
+				const request = new Request(url, { method, headers, body: method === "GET" ? undefined : body.text });
+				const { response, body: text, exposed, signed } = await observe(request);
+				for (const secret of [...SECRETS, CANARY]) expect(exposed).not.toContain(secret);
 
-			const wanted = target(url);
-			if (method !== "POST" || !wanted) {
-				seen.fallback++;
-				expect([text, signed]).toEqual(["the app", 0]);
-				return;
-			}
-			const { room, action } = wanted;
-			if (!isValidRoom(room) || (action === "join" && !body.ok)) {
-				seen.refused++;
-				expect(response.status).toBe(400);
-				expect(signed).toBe(0);
-				return;
-			}
-			seen.minted++;
-			expect(response.status).toBe(200);
-			expect(response.headers.get("Cache-Control")).toBe("no-store");
-			expect(room).toMatch(/^[A-Za-z0-9._-]{1,100}$/);
-			expect([".", ".."]).not.toContain(room);
-			const relay = `https://relay.example/base/${PREFIX}/${room}`;
-			if (action === "join") {
-				const grant = parseGrant(JSON.parse(text));
-				expect([grant.relay, signed]).toEqual([relay, 1]);
-				expect(grant.path).toStartWith("guest/");
-				await confined(grant.token, room, grant.path, true, true);
-				const { secret } = JSON.parse(body.text);
-				if (secret) expect(exposed).not.toContain(secret);
-			} else if (action === "watch") {
-				const grant = parseWatch(JSON.parse(text));
-				expect([grant.relay, signed]).toEqual([relay, 1]);
-				await confined(grant.token, room, "guest/anyone", false, true);
-			} else {
-				const grant = parseExternal(JSON.parse(text));
-				expect([grant.relay, signed]).toEqual([relay, 2]);
-				expect(grant.path).toStartWith("external/");
-				await confined(grant.publish, room, grant.path, true, false);
-				await confined(grant.subscribe, room, grant.path, false, true);
-			}
-		}),
+				const wanted = target(url);
+				if (method !== "POST" || !wanted) {
+					seen.fallback++;
+					expect([text, signed]).toEqual(["the app", 0]);
+					return;
+				}
+				const badSite = secFetchSite !== undefined && secFetchSite !== "same-origin" && secFetchSite !== "none";
+				const badOrigin = origin !== undefined && origin !== "https://hang.example";
+				if (badSite || badOrigin) {
+					seen.forbidden++;
+					expect(response.status).toBe(403);
+					expect(signed).toBe(0);
+					return;
+				}
+				const { room, action } = wanted;
+				if (!isValidRoom(room) || (action === "join" && !body.ok)) {
+					seen.refused++;
+					expect(response.status).toBe(400);
+					expect(signed).toBe(0);
+					return;
+				}
+				seen.minted++;
+				expect(response.status).toBe(200);
+				expect(response.headers.get("Cache-Control")).toBe("no-store");
+				expect(room).toMatch(/^[A-Za-z0-9._-]{1,100}$/);
+				expect([".", ".."]).not.toContain(room);
+				const relay = `https://relay.example/base/${PREFIX}/${room}`;
+				if (action === "join") {
+					const grant = parseGrant(JSON.parse(text));
+					expect([grant.relay, signed]).toEqual([relay, 1]);
+					expect(grant.path).toStartWith("guest/");
+					await confined(grant.token, room, grant.path, true, true);
+					const { secret } = JSON.parse(body.text);
+					if (secret) expect(exposed).not.toContain(secret);
+				} else if (action === "watch") {
+					const grant = parseWatch(JSON.parse(text));
+					expect([grant.relay, signed]).toEqual([relay, 1]);
+					await confined(grant.token, room, "guest/anyone", false, true);
+				} else {
+					const grant = parseExternal(JSON.parse(text));
+					expect([grant.relay, signed]).toEqual([relay, 2]);
+					expect(grant.path).toStartWith("external/");
+					await confined(grant.publish, room, grant.path, true, false);
+					await confined(grant.subscribe, room, grant.path, false, true);
+				}
+			},
+		),
 	);
 	// A generator that stopped reaching any outcome would prove nothing.
 	for (const count of Object.values(seen)) expect(count).toBeGreaterThan(0);
+});
+
+test("cross-site Sec-Fetch-Site and Origin headers are rejected uniformly across join, watch, and external", async () => {
+	const seen = {
+		join: { allowed: 0, forbidden: 0 },
+		watch: { allowed: 0, forbidden: 0 },
+		external: { allowed: 0, forbidden: 0 },
+	};
+	await fc.assert(
+		fc.asyncProperty(
+			fc.constantFrom("join" as const, "watch" as const, "external" as const),
+			fetchSite,
+			originHeader,
+			async (action, secFetchSite, origin) => {
+				const headers = new Headers();
+				if (secFetchSite !== undefined) headers.set("Sec-Fetch-Site", secFetchSite);
+				if (origin !== undefined) headers.set("Origin", origin);
+				const request = new Request(`https://hang.example/room/friends/${action}`, {
+					method: "POST",
+					headers,
+					body: action === "join" ? "{}" : undefined,
+				});
+				const { response, exposed, signed } = await observe(request);
+				for (const secret of [...SECRETS, CANARY]) expect(exposed).not.toContain(secret);
+				const badSite = secFetchSite !== undefined && secFetchSite !== "same-origin" && secFetchSite !== "none";
+				const badOrigin = origin !== undefined && origin !== "https://hang.example";
+				if (badSite || badOrigin) {
+					seen[action].forbidden++;
+					expect([response.status, signed]).toEqual([403, 0]);
+				} else {
+					seen[action].allowed++;
+					expect(response.status).toBe(200);
+					expect(signed).toBe(action === "external" ? 2 : 1);
+				}
+			},
+		),
+	);
+	for (const counts of Object.values(seen)) {
+		expect(counts.allowed).toBeGreaterThan(0);
+		expect(counts.forbidden).toBeGreaterThan(0);
+	}
 });
 
 test("a valid room is one literal segment that no URL parser rewrites", () => {
