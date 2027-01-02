@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Duration, Wall } from "@moq/clock";
-import { align, CallLog, calculateBufferLead, Timeline } from "./call";
+import * as fc from "fast-check";
+import { align, type BufferedRange, CallLog, calculateBufferLead, Timeline } from "./call";
 
 // Millisecond ticks, so media times read as written.
 const arrival = (capture: number, arrive: number) => ({
@@ -91,6 +92,50 @@ describe("buffer lead", () => {
 		expect(log.bufferLead).toBe(0);
 		log.playhead(1000);
 		expect(log.bufferLead).toBeCloseTo(4.2);
+	});
+
+	test("matches reference fixed-point calculation across random sorted and unsorted ranges", () => {
+		const referenceLead = (playhead: number, ranges: readonly BufferedRange[]) => {
+			const valid = ranges.filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start);
+			let end = playhead;
+			for (const range of valid) {
+				if (range.start <= playhead && playhead < range.end) end = Math.max(end, range.end);
+			}
+			if (end === playhead) return 0;
+			let extended = true;
+			while (extended) {
+				extended = false;
+				for (const range of valid) {
+					if (range.start <= end + 250 && range.end > end) {
+						end = range.end;
+						extended = true;
+					}
+				}
+			}
+			return Math.max(0, (end - playhead) / 1000);
+		};
+
+		const rangeArb = fc.record({
+			start: fc.oneof(
+				fc.integer({ min: 0, max: 5000 }),
+				fc.constant(Number.NaN),
+				fc.constant(Number.POSITIVE_INFINITY),
+			),
+			end: fc.oneof(fc.integer({ min: 0, max: 6000 }), fc.constant(Number.NaN), fc.constant(Number.NEGATIVE_INFINITY)),
+		});
+
+		fc.assert(
+			fc.property(fc.integer({ min: 0, max: 5000 }), fc.array(rangeArb, { maxLength: 16 }), (playhead, ranges) => {
+				const expected = referenceLead(playhead, ranges);
+				expect(calculateBufferLead(playhead, ranges, true)).toBeCloseTo(expected, 10);
+				const log = new CallLog();
+				log.replying(true, 0);
+				log.playhead(playhead);
+				log.buffer(ranges);
+				expect(log.bufferLead).toBeCloseTo(expected, 10);
+			}),
+			{ numRuns: 300 },
+		);
 	});
 });
 
@@ -531,6 +576,27 @@ describe("timeline", () => {
 			]),
 		).toEqual([2]);
 	});
+
+	test("bounds retained entries while handling window pruning, reconnect replays, and producer restarts", () => {
+		const timeline = new Timeline(8);
+		for (let i = 0; i < 40; i++) {
+			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(true);
+		}
+		expect(timeline.size).toBeLessThanOrEqual(8);
+
+		// A non-popping producer reconnecting from index 0 skips already-applied records and accepts new ones.
+		for (let i = 0; i < 40; i++) {
+			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(false);
+		}
+		expect(timeline.accept(40, arrival(800, 810))).toBe(true);
+
+		// Explicit window pruning drops older records and detects a restart below the floor even if index 0 repeats.
+		timeline.prune(35);
+		expect(timeline.size).toBeLessThanOrEqual(6);
+		expect(timeline.accept(35, arrival(700, 710))).toBe(false);
+		expect(timeline.accept(0, arrival(0, 10))).toBe(true);
+		expect(timeline.accept(1, arrival(20, 30))).toBe(true);
+	});
 });
 
 describe("reply playback", () => {
@@ -573,5 +639,25 @@ describe("reply playback", () => {
 		// and its predecessor, and the newly played frame.
 		expect(reads).toBeLessThanOrEqual(log.reply.length * (Math.ceil(Math.log2(log.publishes.length + 1)) + 4));
 		expect(log.reply.every((frame) => frame.played && frame.track === "voice")).toBe(true);
+	});
+
+	test("barge-in retire touches only the retired track without scanning earlier reply frames", () => {
+		const log = new CallLog();
+		for (let t = 0; t < 20; t++) {
+			const start = t * 2000;
+			log.agent(publish(`track-${t}`, start, start + 2000, start));
+			for (let m = start; m < start + 2000; m += 20) log.received(m, m + 10, false);
+		}
+		let reads = 0;
+		log.reply = new Proxy<typeof log.reply>(log.reply, {
+			get(target, key) {
+				if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+				return Reflect.get(target, key);
+			},
+		});
+		log.agent({ version: 2, type: "retire", track: "track-19" });
+		expect(reads).toBe(0);
+		expect(log.reply.filter((f) => f.track === "track-19").every((f) => f.discarded)).toBe(true);
+		expect(log.reply.filter((f) => f.track !== "track-19").every((f) => !f.discarded)).toBe(true);
 	});
 });

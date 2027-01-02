@@ -14,10 +14,15 @@ const RELEASE = 0.22;
 // the floor.
 export function level(samples: Float32Array): number {
 	let sum = 0;
-	for (const v of samples) sum += v * v;
+	for (let i = 0; i < samples.length; i++) {
+		const v = samples[i];
+		sum += v * v;
+	}
 	const rms = Math.sqrt(sum / samples.length);
 	return Math.min(1, Math.max(0, (rms - 0.012) * 9));
 }
+
+const DB_TO_LN = Math.LN10 / 20;
 
 // The spectral centroid in Hz of `spectrum`, in dB as AnalyserNode reports it, with bins `binHz`
 // apart. Weighting by linear magnitude keeps the faint high bins from dragging every sound bright.
@@ -26,7 +31,7 @@ export function centroid(spectrum: Float32Array, binHz: number): number {
 	let den = 0;
 	// The bottom bins are DC and rumble.
 	for (let i = 2; i < spectrum.length; i++) {
-		const magnitude = 10 ** (spectrum[i] / 20);
+		const magnitude = Math.exp(spectrum[i] * DB_TO_LN);
 		num += i * magnitude;
 		den += magnitude;
 	}

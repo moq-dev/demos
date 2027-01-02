@@ -60,7 +60,7 @@ function summary(session: VoiceSession): string {
 /** The same call controls and buffer meter drive both layouts. */
 export function mountStage(effects: Effect, { root, compact, connection }: Stage, session: VoiceSession): void {
 	const visual = create("div", { className: "voice__visual" });
-	effects.cleanup(mountCat(visual, { voice: session.voice, class: "voice__cat" }));
+	effects.cleanup(mountCat(visual, { voice: session.voice, active: session.replying, class: "voice__cat" }));
 	const value = create("span", { className: "buffer-lead__value" });
 	const progress = create("progress", {
 		className: "buffer-lead__track",
@@ -113,21 +113,40 @@ export function mountStage(effects: Effect, { root, compact, connection }: Stage
 	root.append(stage);
 	effects.cleanup(() => stage.remove());
 
-	const updateFreeze = () => {
+	let freezeHidden: boolean | undefined;
+	let freezeDisabled: boolean | undefined;
+	let freezeText: string | undefined;
+	const updateFreeze = (lead?: number) => {
 		const state = session.state.peek();
 		const log = session.log.peek();
-		const lead = log?.bufferLead ?? 0;
-		freeze.hidden = state !== "live";
-		freeze.disabled =
+		const currentLead = lead ?? log?.bufferLead ?? 0;
+		const nextHidden = state !== "live";
+		if (nextHidden !== freezeHidden) {
+			freezeHidden = nextHidden;
+			freeze.hidden = nextHidden;
+		}
+		const nextDisabled =
 			state !== "live" ||
 			!log ||
 			!session.freezeAvailable.peek() ||
-			!freezeEnabled(log.isReplying, lead, log.replyFinished) ||
+			!freezeEnabled(log.isReplying, currentLead, log.replyFinished) ||
 			session.freezeRemaining.peek() !== undefined;
+		if (nextDisabled !== freezeDisabled) {
+			freezeDisabled = nextDisabled;
+			freeze.disabled = nextDisabled;
+		}
 		// The compact stage has one row for the controls.
 		const remaining = session.freezeRemaining.peek();
-		if (remaining === undefined) freeze.textContent = compact ? "Freeze 3s" : "Freeze network 3s";
-		else freeze.textContent = `${compact ? "Frozen" : "Network frozen"} ${remaining}s`;
+		const nextText =
+			remaining === undefined
+				? compact
+					? "Freeze 3s"
+					: "Freeze network 3s"
+				: `${compact ? "Frozen" : "Network frozen"} ${remaining}s`;
+		if (nextText !== freezeText) {
+			freezeText = nextText;
+			freeze.textContent = nextText;
+		}
 	};
 
 	const controls = () => {
@@ -149,7 +168,7 @@ export function mountStage(effects: Effect, { root, compact, connection }: Stage
 	for (const signal of [session.state, session.outcome, session.agent, session.configured, session.connected]) {
 		effects.cleanup(signal.subscribe(controls));
 	}
-	effects.cleanup(session.freezeRemaining.subscribe(updateFreeze));
+	effects.cleanup(session.freezeRemaining.subscribe(() => updateFreeze()));
 	effects.event(button, "click", () => {
 		if (session.state.peek() === "idle") void session.start();
 		else session.stop();
@@ -178,15 +197,25 @@ export function mountStage(effects: Effect, { root, compact, connection }: Stage
 		});
 	}
 	const transcript = compact ? undefined : mountTranscript(effects, stage);
+	let lastLeadLabel: string | undefined;
+	let lastProgress: number | undefined;
 	const draw = () => {
 		const state = session.state.peek();
 		const live = state === "live" || state === "dialing";
 		const log = session.log.peek();
 		const lead = live && log ? log.bufferLead : 0;
-		value.textContent = `+${lead.toFixed(1)}s buffered ahead`;
-		progress.value = Math.min(BUFFER_LEAD_WINDOW_SECS, lead);
-		progress.setAttribute("aria-valuetext", `${lead.toFixed(1)} seconds buffered ahead`);
-		updateFreeze();
+		const leadLabel = lead.toFixed(1);
+		if (leadLabel !== lastLeadLabel) {
+			lastLeadLabel = leadLabel;
+			value.textContent = `+${leadLabel}s buffered ahead`;
+			progress.setAttribute("aria-valuetext", `${leadLabel} seconds buffered ahead`);
+		}
+		const nextProgress = Math.min(BUFFER_LEAD_WINDOW_SECS, lead);
+		if (nextProgress !== lastProgress) {
+			lastProgress = nextProgress;
+			progress.value = nextProgress;
+		}
+		updateFreeze(lead);
 		transcript?.(session.transcript.peek(), log, live);
 	};
 	draw();

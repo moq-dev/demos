@@ -81,15 +81,28 @@ function microphoneError(error?: unknown): Outcome {
 	return name === "NotFoundError" || name === "OverconstrainedError" ? "no_microphone" : "microphone";
 }
 
-// Ask before the bot check, so a refused prompt costs no token from the caller's rate limit.
-async function probeMicrophone(): Promise<Outcome | undefined> {
+// Fast-fail before Turnstile when the browser already knows microphone permission is denied.
+// `navigator.permissions.query({ name: "microphone" })` is absent or throws in some browsers;
+// never block a call when it is unavailable.
+async function microphoneDenied(query: Permissions["query"]): Promise<boolean> {
 	try {
-		const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-		for (const track of stream.getTracks()) track.stop();
-		return undefined;
-	} catch (err) {
-		return microphoneError(err);
+		const status = await query.call(navigator.permissions, { name: "microphone" as PermissionName });
+		return status?.state === "denied";
+	} catch {
+		return false;
 	}
+}
+
+// Wait for a newly created Microphone to become live or end before running the bot check,
+// so a refused prompt costs no Turnstile token and one call opens the microphone once.
+async function waitForMicrophone(call: Effect, microphone: Publish.Source.Microphone): Promise<Outcome | undefined> {
+	while (!call.abort.aborted) {
+		const state = microphone.out.state.peek();
+		if (state.kind === "live") return undefined;
+		if (state.kind === "ended") return microphoneError(state.reason === "error" ? state.error : undefined);
+		await call.race([microphone.out.state.changed()]);
+	}
+	return undefined;
 }
 
 function refusal(body: unknown): Outcome {
@@ -159,6 +172,7 @@ export class VoiceSession {
 	readonly #outcome = new Signal<Outcome | undefined>(undefined);
 	readonly #transcript = new Signal<Turn[]>([]);
 	readonly #voice = new Signal<AudioNode | undefined>(undefined);
+	readonly #replying = new Signal(false);
 	readonly #log = new Signal<CallLog | undefined>(undefined);
 	readonly #remaining = new Signal<number | undefined>(undefined);
 	readonly #freezeRemaining = new Signal<number | undefined>(undefined);
@@ -171,6 +185,8 @@ export class VoiceSession {
 	readonly transcript: Getter<readonly Turn[]> = this.#transcript;
 	/** Decoded agent audio before volume, for lip sync. */
 	readonly voice: Getter<AudioNode | undefined> = this.#voice;
+	/** Whether reply audio is actively playing (not stalled). */
+	readonly replying: Getter<boolean> = this.#replying;
 	/** The current call's measurements, retained after hangup. */
 	readonly log: Getter<CallLog | undefined> = this.#log;
 	/** Seconds left while live. */
@@ -260,9 +276,26 @@ export class VoiceSession {
 		const call = new Effect();
 		this.#call = call;
 		this.#state.set("checking");
-		const mic = await probeMicrophone();
+		const query = navigator.permissions?.query;
+		if (typeof query === "function") {
+			const denied = await call.race([microphoneDenied(query)]);
+			if (call.abort.aborted) return;
+			if (denied) return this.#finish("microphone");
+		}
+
+		const microphone = new Publish.Source.Microphone();
+		call.cleanup(() => microphone.close());
+		const mic = await waitForMicrophone(call, microphone);
 		if (call.abort.aborted) return;
 		if (mic) return this.#finish(mic);
+
+		// End the call immediately if the live microphone fails or is revoked during challenge,
+		// minting, dialing, or live playback.
+		call.run((effect) => {
+			const state = effect.get(microphone.out.state);
+			if (state.kind === "ended")
+				return this.#finish(microphoneError(state.reason === "error" ? state.error : undefined));
+		});
 
 		this.#state.set("challenge");
 		const widget = new AbortController();
@@ -298,7 +331,7 @@ export class VoiceSession {
 			const reason = unavailable(latest);
 			if (reason || !latest) return this.#finish(reason);
 			const url = Voice.callRelayUrl(relay, ticket);
-			this.#dial(call, url, ticket.id, latest.max_duration_secs);
+			this.#dial(call, url, ticket.id, latest.max_duration_secs, microphone);
 		} catch (error) {
 			if (call.abort.aborted) return;
 			console.error("voice: could not start call", error);
@@ -334,10 +367,11 @@ export class VoiceSession {
 		this.#state.set("idle");
 	}
 
-	#dial(call: Effect, url: URL, id: Voice.SessionId, limit: number) {
+	#dial(call: Effect, url: URL, id: Voice.SessionId, limit: number, microphone: Publish.Source.Microphone) {
 		this.#state.set("dialing");
 		const log = new CallLog();
 		this.#log.set(log);
+		call.cleanup(() => this.#replying.set(false));
 		// Keep the per-call connection pooled (no private options): closing the handle returns the UI
 		// to idle immediately without blocking a fresh call (whose unique ?jwt= token gets its own pool
 		// entry), while @moq/net's 2 s pool linger plus 1 s session drain flush session-ending and
@@ -355,7 +389,7 @@ export class VoiceSession {
 			this.#callConnection.set(undefined);
 			this.#media = undefined;
 		});
-		const { announced, encoder } = this.#publish(call, connection, id);
+		const { announced, encoder } = this.#publish(call, connection, id, microphone);
 		const cancelPickup = call.run((effect) => {
 			// Only a terminal error ends pickup. The relay can still redial after a transient failure.
 			if (effect.get(connection.error)) return this.#finish("unavailable");
@@ -408,16 +442,17 @@ export class VoiceSession {
 		call.watch(audio.buffered, (ranges) =>
 			log.buffer(ranges.map(({ start, end }) => ({ start: start.asMillis(), end: end.asMillis() }))),
 		);
-		call.watch(audio.stalled, (stalled) => log.replying(!stalled, MediaClock.now().asMillis()));
+		call.watch(audio.stalled, (stalled) => {
+			this.#replying.set(!stalled);
+			log.replying(!stalled, MediaClock.now().asMillis());
+		});
 		call.watch(audio.stats, (stats) => {
 			if (stats) log.audioStats(stats);
 		});
 		this.#listen(call, player, log, limit, cancelPickup);
 	}
 
-	#publish(call: Effect, connection: Net.Connection, id: Voice.SessionId) {
-		const microphone = new Publish.Source.Microphone();
-		call.cleanup(() => microphone.close());
+	#publish(call: Effect, connection: Net.Connection, id: Voice.SessionId, microphone: Publish.Source.Microphone) {
 		const source = call.computed((effect) => effect.get(microphone.out.source)?.audio);
 		const capture = new Publish.Audio.Capture({ source });
 		call.cleanup(() => capture.close());
@@ -432,9 +467,6 @@ export class VoiceSession {
 		const encoder = new Publish.Audio.Encoder("audio", { broadcast, capture, bandwidth: connection.allocator });
 		call.cleanup(() => encoder.close());
 		call.run((effect) => {
-			const state = effect.get(microphone.out.state);
-			if (state.kind === "ended")
-				return this.#finish(microphoneError(state.reason === "error" ? state.error : undefined));
 			if (effect.get(encoder.out.error)) return this.#finish("unavailable");
 			if (effect.get(encoder.out.catalog)) announce.set(true);
 		});
@@ -524,6 +556,7 @@ export class VoiceSession {
 					effect.cleanup(() => records?.close());
 					for await (const { value } of records) {
 						if (effect.abort.aborted) return;
+						if (records.offset > 0) timeline.prune(records.offset);
 						if (!value || typeof value !== "object" || !("push" in value)) continue;
 						const record = value.push?.value;
 						if (!record || typeof record !== "object" || Array.isArray(record)) continue;

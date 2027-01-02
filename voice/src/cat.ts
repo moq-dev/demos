@@ -49,6 +49,8 @@ function mouth(shape: Shape, mount: number): SVGGElement {
 // Mouths on twos at 24 fps.
 const MOUTH_MS = 83;
 const BLINK_MS = 120;
+// While a connected voice is silent and the mouth is shut, probe RMS cheaply instead of spinning RAF.
+const SILENCE_POLL_MS = 100;
 // Below this, `pick` always rests.
 const REST = 0.08;
 
@@ -61,6 +63,8 @@ export function mountCat(
 	parent: HTMLElement | ShadowRoot,
 	props: {
 		voice?: GetterInit<AudioNode | undefined>;
+		/** Whether `voice` is actively playing; when false, RAF parks once the mouth closes. */
+		active?: GetterInit<boolean>;
 		babble?: boolean;
 		class?: string;
 	} = {},
@@ -111,34 +115,76 @@ export function mountCat(
 	let usual = 0;
 	// The previous frame's time, or undefined when the loop starts or resumes.
 	let last: number | undefined;
-	let mouthAt = 0;
+	let mouthAt: number | undefined;
 	let stopBlink: (() => void) | undefined;
+	let stopPoll: (() => void) | undefined;
 	let frame = 0;
 	let disposed = false;
+	let visible = true;
+	let active = true;
+	let silent = false;
 	const reduce = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
 	let still = isStill();
 	let syllable = { open: 0, tone: 1, closeAt: 0, endAt: 0 };
 	let syllables = 0;
 
+	const cancelFrame = () => {
+		if (frame) cancelAnimationFrame(frame);
+		frame = 0;
+		last = undefined;
+		mouthAt = undefined;
+	};
+	const cancelPoll = () => {
+		stopPoll?.();
+		stopPoll = undefined;
+	};
+	const suspended = () => disposed || document.hidden || !visible;
+
 	// Schedule frames only while something can move. Safe to call any time.
 	const syncLoop = () => {
-		const idle = !tap && (still || !props.babble);
+		const voiceActive = !!tap && active;
+		const babbleActive = !!props.babble && !still && !tap;
+		const idle = !voiceActive && !babbleActive;
 		// A closing mouth only approaches zero, so finish once it looks shut.
 		if (idle && open < REST) {
 			open = 0;
 			setShape("rest");
 		}
-		if (!disposed && !document.hidden && (!idle || open >= REST)) {
+		if (suspended()) {
+			cancelFrame();
+			cancelPoll();
+			return;
+		}
+		if (voiceActive && silent && open < REST) {
+			open = 0;
+			setShape("rest");
+			cancelFrame();
+			stopPoll ??= effects.run((effect) => {
+				const poll = () => {
+					if (!tap || !active || suspended()) return;
+					tap.analyser.getFloatTimeDomainData(tap.samples);
+					if (level(tap.samples) > 0) {
+						silent = false;
+						cancelPoll();
+						syncLoop();
+						return;
+					}
+					effect.timer(poll, Duration.millis(SILENCE_POLL_MS));
+				};
+				effect.timer(poll, Duration.millis(SILENCE_POLL_MS));
+			});
+			return;
+		}
+		cancelPoll();
+		if (!idle || open >= REST) {
 			frame ||= requestAnimationFrame(tick);
 			return;
 		}
-		if (frame) cancelAnimationFrame(frame);
-		frame = 0;
-		last = undefined;
+		cancelFrame();
 	};
 	const syncStill = () => {
 		still = isStill();
-		if (still || document.hidden) {
+		if (still || suspended()) {
 			stopBlink?.();
 			stopBlink = undefined;
 			setBlink(false);
@@ -163,11 +209,12 @@ export function mountCat(
 		if (last === undefined) {
 			// Time spent stopped does not count.
 			last = now;
-			mouthAt = 0;
+			mouthAt = undefined;
 		}
 		const dt = now - last;
 		last = now;
 
+		const voiceActive = !!tap && active;
 		let target = 0;
 		let tone = 1;
 		if (props.babble && !still && !tap) {
@@ -186,27 +233,50 @@ export function mountCat(
 			}
 			target = now < syllable.closeAt ? syllable.open : 0;
 			tone = syllable.tone;
-		} else if (tap) {
-			const { analyser, samples, spectrum } = tap;
-			analyser.getFloatTimeDomainData(samples);
-			target = level(samples);
-			if (target > 0) {
-				analyser.getFloatFrequencyData(spectrum);
-				const hz = centroid(spectrum, analyser.context.sampleRate / analyser.fftSize);
-				bright = bright ? ease(bright, hz, 0.3, dt) : hz;
-				usual = usual ? ease(usual, hz, 0.02, dt) : hz;
-			}
-			if (usual) tone = bright / usual;
+		} else if (voiceActive && tap) {
+			tap.analyser.getFloatTimeDomainData(tap.samples);
+			target = level(tap.samples);
 		}
 		open = follow(open, target, dt);
 
-		if (now - mouthAt >= MOUTH_MS) {
+		if (voiceActive && target === 0 && open < REST) {
+			open = 0;
+			setShape("rest");
+			silent = true;
+			syncLoop();
+			return;
+		}
+
+		if (mouthAt === undefined || now - mouthAt >= MOUTH_MS) {
+			const dtMouth = mouthAt === undefined ? 0 : now - mouthAt;
 			mouthAt = now;
+			if (voiceActive && tap) {
+				if (target > 0) {
+					const { analyser, spectrum } = tap;
+					analyser.getFloatFrequencyData(spectrum);
+					const hz = centroid(spectrum, analyser.context.sampleRate / analyser.fftSize);
+					bright = bright ? ease(bright, hz, 0.3, dtMouth) : hz;
+					usual = usual ? ease(usual, hz, 0.02, dtMouth) : hz;
+				}
+				if (usual) tone = bright / usual;
+			}
 			setShape(pick(open, tone));
 		}
 
 		syncLoop();
 	};
+	if (typeof IntersectionObserver === "function") {
+		const observer = new IntersectionObserver((entries) => {
+			const entry = entries.at(-1);
+			if (!entry) return;
+			const next = entry.isIntersecting;
+			if (next === visible) return;
+			visible = next;
+			syncStill();
+		});
+		observer.observe(svg);
+		effects.cleanup(() => observer.disconnect());
+	}
 	document.addEventListener("motion", syncStill);
 	document.addEventListener("visibilitychange", syncStill);
 	reduce?.addEventListener("change", syncStill);
@@ -216,6 +286,15 @@ export function mountCat(
 		reduce?.removeEventListener("change", syncStill);
 	});
 	syncStill();
+
+	if (props.active !== undefined) {
+		const activeSource = getter(props.active);
+		effects.run((effect) => {
+			active = effect.get(activeSource);
+			if (active) silent = false;
+			syncLoop();
+		});
+	}
 
 	// A side branch off the player's output: nothing downstream of the analyser, so playback is
 	// untouched.
@@ -231,9 +310,13 @@ export function mountCat(
 			spectrum: new Float32Array(analyser.frequencyBinCount),
 		};
 		tap = current;
+		silent = false;
 		syncLoop();
 		effect.cleanup(() => {
-			if (tap === current) tap = undefined;
+			if (tap === current) {
+				tap = undefined;
+				silent = false;
+			}
 			syncLoop();
 			// The player can disconnect all outputs before this signal update runs.
 			try {
