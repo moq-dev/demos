@@ -630,9 +630,19 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 		Settings.layout.set("grid");
 		await settle();
 		const before = bob.tile.bounds.peek();
+		const beforeSlot = bob.tile.slot.peek();
+		const boundsChanged = mock();
+		const slotChanged = mock();
+		const stopBounds = bob.tile.bounds.subscribe(boundsChanged);
+		const stopSlot = bob.tile.slot.subscribe(slotChanged);
 		bob.tile.z.set(100);
 		await settle();
-		expect(bob.tile.bounds.peek()).toEqual(before);
+		stopBounds();
+		stopSlot();
+		expect(boundsChanged).not.toHaveBeenCalled();
+		expect(slotChanged).not.toHaveBeenCalled();
+		expect(bob.tile.bounds.peek()).toBe(before);
+		expect(bob.tile.slot.peek()).toBe(beforeSlot);
 		expect(bob.tile.bounds.peek().intersects(alice.tile.bounds.peek())).toBeUndefined();
 		expect(bob.source.player).toBe(player);
 		expect(bob.source.audio.pan.peek()).toBe(0);
@@ -738,6 +748,121 @@ test("all live layers write depth before departures blend, and even a failed dra
 	} finally {
 		canvas.context.set(undefined);
 		context?.close();
+	}
+});
+
+test("post-step overlay batching flushes dirty tiles once per frame with zero getBoundingClientRect calls", async () => {
+	const { tile: a, source: aSource } = await peer("alice/camera");
+	const { tile: b } = await peer("bob/camera");
+	// Settle both tiles completely before starting the frame check.
+	a.position.set({ x: -0.25, y: 0, s: 1 });
+	b.position.set({ x: 0.25, y: 0, s: 1 });
+	for (let i = 0; i < 400; i++) {
+		a.step();
+		b.step();
+	}
+	await settle();
+
+	const placedA = mock();
+	const placedB = mock();
+	a.overlay(a.signals, document.createElement("div"), placedA);
+	b.overlay(b.signals, document.createElement("div"), placedB);
+	placedA.mockClear();
+	placedB.mockClear();
+
+	let gbcrCalls = 0;
+	const origGBCR = canvas.element.getBoundingClientRect;
+	canvas.element.getBoundingClientRect = () => {
+		gbcrCalls++;
+		return origGBCR.call(canvas.element);
+	};
+
+	const frame = canvas.scene.peek();
+	if (!frame) throw new Error("missing frame loop");
+	// Initialize stepper baseline.
+	frame(0);
+	// Move only Alice and advance enough time for 3 physics sub-steps in a single frame.
+	a.position.set({ x: -0.1, y: 0.1, s: 1 });
+	aSource.location.live.cursor.set({ x: 0.1, y: -0.2 });
+	clock.jump(Clock.Duration.millis(50));
+	frame(50);
+	await settle();
+
+	expect(gbcrCalls).toBe(0);
+	// Alice moved across 3 sub-steps, but its overlay was flushed only once post-step.
+	expect(placedA).toHaveBeenCalledTimes(1);
+	// Bob stayed stationary and did not flush.
+	expect(placedB).not.toHaveBeenCalled();
+
+	// Remote cursor positioned via translate3d without reading getBoundingClientRect.
+	const cursorEl = [...document.body.children].find((el) => el.className.includes("z-[1000]")) as
+		| HTMLElement
+		| undefined;
+	expect(cursorEl?.style.transform).toMatch(/^translate3d\(\d+px, \d+px, 0\)$/);
+});
+
+test("overlays keep updating while rAF is parked in static grid and speaker layouts", async () => {
+	const { tile: alice } = await peer("alice/camera");
+	const { tile: bob } = await peer("bob/camera");
+	const initialLayout = Settings.layout.peek();
+	const initialDebug = Settings.debug.tracks.peek();
+	const realRaf = globalThis.requestAnimationFrame;
+	let rafCalls = 0;
+	// Never fire rAF callbacks: every overlay update below must succeed while rAF is parked.
+	globalThis.requestAnimationFrame = () => ++rafCalls;
+	try {
+		const placed: DOMRect[] = [];
+		alice.overlay(alice.signals, document.createElement("div"), (tile) => placed.push(tile));
+		placed.length = 0;
+
+		// 1. Switching to grid lays out tiles and flushes overlays via microtask with 0 rAF ticks.
+		Settings.layout.set("grid");
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+		const gridRect = placed.at(-1);
+		expect(gridRect?.width).toBeGreaterThan(0);
+
+		// 2. Switching to speaker repositions tiles and flushes overlays without rAF.
+		placed.length = 0;
+		Settings.layout.set("speaker");
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+		expect(placed.at(-1)).not.toEqual(gridRect);
+
+		// 3. Updating cached canvas rect (scroll/resize) flushes overlays without rAF.
+		placed.length = 0;
+		canvas.element.getBoundingClientRect = () => new DOMRect(40, 25, 1000, 1000);
+		window.dispatchEvent(new Event("scroll"));
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+		expect(placed.at(-1)?.left).toBeCloseTo(alice.bounds.peek().position.x + 40);
+
+		// 4. Updating usable room area flushes overlays without rAF.
+		placed.length = 0;
+		room.space.area.set(new Bounds(Vector.create(0, 60), Vector.create(1000, 880)));
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+
+		// 5. External bounds change flushes already-mounted overlays without rAF.
+		const bobPlaced: DOMRect[] = [];
+		bob.overlay(bob.signals, document.createElement("div"), (tile) => bobPlaced.push(tile));
+		bobPlaced.length = 0;
+		bob.bounds.set(new Bounds(Vector.create(100, 120), Vector.create(300, 200)));
+		await settle();
+		expect(bobPlaced).toHaveLength(1);
+		expect(bobPlaced[0].left).toBeCloseTo(140);
+		expect(bobPlaced[0].top).toBeCloseTo(145);
+
+		// 6. Toggling Inspect MoQ ON while parked places the debug overlay immediately without rAF.
+		Settings.debug.tracks.set(true);
+		await settle();
+		const debugRoot = document.querySelector(".\\@container") as HTMLElement | null;
+		expect(debugRoot?.style.transform).toMatch(/^translate3d\(-?\d+px, -?\d+px, 0\)$/);
+	} finally {
+		Settings.debug.tracks.set(initialDebug);
+		Settings.layout.set(initialLayout);
+		globalThis.requestAnimationFrame = realRaf;
+		await settle();
 	}
 });
 

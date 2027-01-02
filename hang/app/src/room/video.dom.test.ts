@@ -95,7 +95,7 @@ function tile(url: string) {
 				invalidations++;
 			},
 		},
-		bounds: new Signal({ size: Vector.create(128, 128) }),
+		size: new Signal(Vector.create(128, 128)),
 		source: {
 			role: "watch",
 			user: { avatar },
@@ -115,7 +115,7 @@ function tile(url: string) {
 		frame: broadcast.source.video.frame,
 		display: broadcast.source.video.display,
 		flip: broadcast.source.video.flip,
-		bounds: broadcast.bounds,
+		size: broadcast.size,
 		invalidations: () => invalidations,
 		[Symbol.dispose]: () => signals.close(),
 	};
@@ -173,10 +173,40 @@ test("bad displays fall back to the avatar, oversized displays keep their aspect
 		}
 	}
 	room.display.set({ width: 1e6, height: 5e5 });
-	room.bounds.set({ size: new Vector(0, 0) });
+	room.size.set(new Vector(0, 0));
 	await settle();
 	expect(room.video.targetSize.peek()).toEqual(new Vector(1920, 960));
 	expect(sizes.at(-1)).toBe(1);
+});
+
+test("avatar upload is deferred while opaque video hides it and resumes as video fades out", async () => {
+	using room = tile("/avatar/1.svg");
+	await settle();
+	expect(uploads).toEqual(["/avatar/1.svg"]);
+	uploads.length = 0;
+
+	// Activate video and advance past the 300ms fade so frameOpacity === 1.
+	room.frame.set({} as VideoFrame);
+	await settle();
+	room.video.tick(performance.now() + 10_000);
+	expect(room.video.frameOpacity).toBe(1);
+
+	// While live video completely occludes the avatar, resizing and avatar URL changes do not upload.
+	room.size.set(Vector.create(512, 512));
+	room.avatar.set("/avatar/2.svg");
+	await settle();
+	expect(uploads).toEqual([]);
+
+	// Once video turns off and tick() drops frameOpacity below 1, the deferred avatar uploads immediately
+	// without triggering a redundant extra invalidation inside the render frame.
+	room.frame.set(undefined);
+	await settle();
+	const beforeTick = room.invalidations();
+	room.video.tick(performance.now() + 50);
+	expect(room.video.frameOpacity).toBeLessThan(1);
+	expect(uploads).toEqual(["/avatar/2.svg"]);
+	expect(sizes.at(-1)).toBe(512);
+	expect(room.invalidations()).toBe(beforeTick);
 });
 
 test("video frames coalesce until upload(), reuse GPU storage via texSubImage2D, and skip uploads while hidden", async () => {

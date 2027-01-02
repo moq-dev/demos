@@ -282,3 +282,210 @@ test("the room's panel counts credit stalls over WebSocket and loss over WebTran
 		debug.close();
 	}
 });
+
+test("Debug.#sent reuses table row nodes across polls and adds or removes renditions cleanly", async () => {
+	Settings.debug.tracks.set(true);
+	const videoStats = new Signal({ frames: 10, bytes: 20_000, keyframes: 1, skipped: 0, bitrate: 1_000_000 });
+	const audioStats = new Signal({ frames: 20, bytes: 4_000, keyframes: undefined, skipped: 0, bitrate: 64_000 });
+	const renditions = new Signal(
+		new Map([
+			["video/hd", { config: new Signal({ enabled: true }), stats: videoStats }],
+			["audio/opus", { config: new Signal({ enabled: true }), stats: audioStats }],
+		]),
+	);
+	const { broadcast } = tile();
+	(broadcast.source as unknown as { broadcast: { out: { renditions: typeof renditions } } }).broadcast.out.renditions =
+		renditions;
+	const debug = new Debug(broadcast);
+	try {
+		await flush();
+		const tbody = document.querySelector("tbody");
+		if (!tbody) throw new Error("missing sent table body");
+		const initialRows = [...tbody.querySelectorAll("tr")];
+		expect(initialRows).toHaveLength(2);
+		const initialCells = initialRows.map((tr) => [...tr.children]);
+
+		videoStats.set({ frames: 42, bytes: 80_000, keyframes: 2, skipped: 1, bitrate: 1_500_000 });
+		await clock.advance(ms(250));
+		const afterRows = [...tbody.querySelectorAll("tr")];
+		expect(afterRows).toHaveLength(2);
+		expect(afterRows[0]).toBe(initialRows[0]);
+		expect(afterRows[1]).toBe(initialRows[1]);
+		expect([...afterRows[0].children]).toEqual(initialCells[0]);
+		expect(afterRows[0].textContent).toContain("42");
+		expect(afterRows[0].textContent).toContain("80 kB");
+
+		// Removing a rendition removes only its row while keeping the surviving row node.
+		renditions.set(new Map([["video/hd", { config: new Signal({ enabled: true }), stats: videoStats }]]));
+		await clock.advance(ms(250));
+		expect([...tbody.querySelectorAll("tr")]).toEqual([initialRows[0]]);
+	} finally {
+		debug.close();
+	}
+});
+
+test("Debug fit() drops and restores overflowing rows from ResizeObserver entries without offset reads", async () => {
+	Settings.debug.tracks.set(true);
+	const originalRO = globalThis.ResizeObserver;
+	let callback: ResizeObserverCallback | undefined;
+	const observed: Element[] = [];
+	globalThis.ResizeObserver = class {
+		constructor(cb: ResizeObserverCallback) {
+			// Capture the panel fit observer (observing root, column, panel, and rows).
+			callback = cb;
+		}
+		observe(el: Element) {
+			observed.push(el);
+		}
+		unobserve() {}
+		disconnect() {}
+	};
+	const { debug } = received();
+	try {
+		await flush();
+		if (!callback) throw new Error("missing ResizeObserver");
+		// Find the root container, column, panel, and 6 delivery rows from observed elements.
+		const panel = observed.find((el) => el.className.includes("bottom-1 left-1")) as HTMLElement | undefined;
+		const root = panel?.parentElement as HTMLElement | undefined;
+		const column = root?.firstElementChild as HTMLElement | undefined;
+		if (!panel || !root || !column) throw new Error("missing debug overlay structure");
+		const rows = Array.from(panel.children) as HTMLElement[];
+		expect(rows).toHaveLength(6);
+
+		// Poison offsetHeight/offsetWidth on panel so any interleaved reflow read would fail the test.
+		let layoutReads = 0;
+		for (const prop of ["offsetHeight", "offsetWidth"] as const) {
+			Object.defineProperty(panel, prop, {
+				configurable: true,
+				get: () => {
+					layoutReads++;
+					return 0;
+				},
+			});
+		}
+
+		const boxEntry = (target: Element, w: number, h: number) =>
+			({
+				target,
+				contentBoxSize: [{ inlineSize: w, blockSize: h }],
+				borderBoxSize: [{ inlineSize: w, blockSize: h }],
+				contentRect: { width: w, height: h },
+			}) as unknown as ResizeObserverEntry;
+
+		// Initial large tile: all 6 rows fit.
+		const rowSizes: [number, number][] = [
+			[150, 16],
+			[160, 40],
+			[160, 40],
+			[160, 40],
+			[180, 16],
+			[190, 16],
+		];
+		callback(
+			[
+				boxEntry(root, 600, 400),
+				boxEntry(column, 200, 100),
+				boxEntry(panel, 206, 200),
+				...rows.map((r, i) => boxEntry(r, rowSizes[i][0], rowSizes[i][1])),
+			],
+			{} as ResizeObserver,
+		);
+		expect(rows.every((r) => r.style.display === "")).toBe(true);
+		expect(panel.style.visibility).toBe("");
+
+		// Shrink tile so only row 0 fits below the column (16 + 100 + 12 <= 150, but row 1 adds 40 -> 168 > 150).
+		callback([boxEntry(root, 240, 150)], {} as ResizeObserver);
+		expect(rows[0].style.display).toBe("");
+		expect(rows.slice(1).every((r) => r.style.display === "none")).toBe(true);
+		expect(panel.style.visibility).toBe("");
+
+		// Shrink tile below even row 0 -> panel hidden via visibility: hidden.
+		callback([boxEntry(root, 120, 80)], {} as ResizeObserver);
+		expect(panel.style.visibility).toBe("hidden");
+
+		// Grow tile back -> all 6 rows restored.
+		callback([boxEntry(root, 600, 400)], {} as ResizeObserver);
+		expect(panel.style.visibility).toBe("");
+		expect(rows.every((r) => r.style.display === "")).toBe(true);
+		expect(layoutReads).toBe(0);
+	} finally {
+		debug.close();
+		globalThis.ResizeObserver = originalRO;
+	}
+});
+
+test("updating an open health evidence list uses cached tile and ResizeObserver bounds without forced layout reads", async () => {
+	Settings.debug.tracks.set(true);
+	const originalRO = globalThis.ResizeObserver;
+	const observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
+	globalThis.ResizeObserver = class {
+		readonly entry: { cb: ResizeObserverCallback; targets: Element[] };
+		constructor(cb: ResizeObserverCallback) {
+			this.entry = { cb, targets: [] };
+			observers.push(this.entry);
+		}
+		observe(el: Element) {
+			this.entry.targets.push(el);
+		}
+		unobserve() {}
+		disconnect() {}
+	};
+	let placeOverlay: ((tile: DOMRect, area: DOMRect, canvas: DOMRect) => void) | undefined;
+	const connection = network();
+	const { broadcast } = tile();
+	(broadcast as unknown as { overlay: Broadcast["overlay"] }).overlay = (_effect, _root, place) => {
+		placeOverlay = place;
+		return () => {};
+	};
+	(broadcast.source as unknown as { connection: typeof connection }).connection = connection;
+	const debug = new Debug(broadcast);
+	try {
+		await flush();
+		const pill = document.querySelector("button") as HTMLButtonElement | null;
+		if (!pill) throw new Error("missing health pill");
+		const list = document.getElementById(pill.getAttribute("aria-describedby") ?? "") as HTMLElement | null;
+		if (!list || !placeOverlay) throw new Error("missing health evidence list or overlay hook");
+
+		// Deliver the tile rect and ResizeObserver dimensions for pill and list.
+		const tileRect = new DOMRect(100, 80, 400, 300);
+		placeOverlay(tileRect, tileRect, new DOMRect(0, 0, 1280, 720));
+		const healthObserver = observers.find((o) => o.targets.includes(pill) && o.targets.includes(list));
+		if (!healthObserver) throw new Error("missing health ResizeObserver");
+		const boxEntry = (target: Element, w: number, h: number) =>
+			({
+				target,
+				borderBoxSize: [{ inlineSize: w, blockSize: h }],
+				contentRect: { width: w, height: h },
+			}) as unknown as ResizeObserverEntry;
+		healthObserver.cb([boxEntry(pill, 84, 24), boxEntry(list, 220, 96)], {} as ResizeObserver);
+
+		// Open the evidence popover and poison layout reads on pill and list.
+		pill.click();
+		await flush();
+		expect(list.hidden).toBe(false);
+
+		let forcedReads = 0;
+		pill.getBoundingClientRect = () => {
+			forcedReads++;
+			return new DOMRect(412, 84, 84, 24);
+		};
+		for (const prop of ["offsetWidth", "offsetHeight"] as const) {
+			Object.defineProperty(list, prop, {
+				configurable: true,
+				get: () => {
+					forcedReads++;
+					return 0;
+				},
+			});
+		}
+
+		// Grade refresh writes evidence text and calls place() without a tile argument.
+		connection.probe.set({ rtt: ms(180), estimatedRecvRate: 2_000_000 });
+		await clock.advance(Clock.Duration.secs(2));
+		expect(list.textContent).toContain("180 ms");
+		expect(forcedReads).toBe(0);
+	} finally {
+		debug.close();
+		globalThis.ResizeObserver = originalRO;
+	}
+});
