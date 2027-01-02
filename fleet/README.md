@@ -93,6 +93,12 @@ Measured on 2026-12-31 over 5.5 minutes, with six remote smokes: CARLA stayed at
 A few minutes later it dipped to 26 fps for about 40 seconds and recovered. It did the same before
 Fleet ran, so stop Fleet only for a drop that lasts.
 
+Measured on 2027-01-02, after the LiDAR update, in alternating 30-second phases. CARLA dips on its own,
+below 29 fps for 2 to 4% of each day since 2026-12-29, so compare phases rather than single readings.
+It averaged 29.7 fps with no Fleet viewer, 29.9 with one camera watched, and 29.6 with the LiDAR
+overlay and **Path/Radar** on too (minimum 27.6, 28.9 and 27.8). The previous build averaged 29.6
+with no viewer and 29.8 with one camera. Fleet used 5%, 48% and 67% of one CPU core.
+
 ### Deploy the container on a cloud GPU VM
 
 Azure GPU VMs and YC-credit GPU VMs are suitable for any further host. Provision the GPU driver,

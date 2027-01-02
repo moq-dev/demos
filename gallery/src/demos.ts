@@ -55,10 +55,12 @@ export const demos: readonly Demo[] = [
 			"Pick a vehicle, then click its live view.",
 			"Drive with WASD, the arrow keys, touch controls or a gamepad. Space brakes.",
 			"Drones climb with Shift, descend with Space and turn with Q and E.",
+			"On a car or robot, switch to LiDAR for a 3D scan. Drag to orbit and scroll to zoom.",
+			"Turn on LiDAR overlay or Path/Radar to draw them over the video and map.",
 		],
 		facts: [
 			"One Godot 4 simulation renders every camera.",
-			"A camera is only rendered and encoded while somebody watches it.",
+			"Cameras, LiDAR scans and overlays are only generated while somebody watches them.",
 			"Video is encoded on the GPU without copying frames to the CPU.",
 			"One person drives a vehicle at a time. Let go and it drives itself again.",
 		],
