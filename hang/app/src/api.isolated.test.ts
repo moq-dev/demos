@@ -49,6 +49,22 @@ test("only an outage is worth asking again", async () => {
 	}
 	fetched.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 	expect(await outcome()).toBe(true);
+	// The headers arrive, then the connection drops.
+	const dropped = (type: string, status: number) =>
+		new Response(new ReadableStream({ start: (body) => body.error(new TypeError("network error")) }), {
+			status,
+			headers: { "content-type": type },
+		});
+	for (const [type, status, unavailable] of [
+		["application/json", 200, true],
+		["text/plain", 503, true],
+		["text/plain", 403, false],
+	] as const) {
+		fetched.mockResolvedValueOnce(dropped(type, status));
+		expect(await outcome()).toBe(unavailable);
+	}
+	fetched.mockResolvedValueOnce(new Response("{", { headers: { "content-type": "application/json" } }));
+	expect(await outcome()).toBe(false);
 	fetched.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
 	expect(await outcome(AbortSignal.abort())).toBe(false);
 });

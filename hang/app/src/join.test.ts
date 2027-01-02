@@ -263,8 +263,11 @@ test("retrying while the Worker is unavailable keeps the grant and re-signs unti
 	expect(join.state.peek()).toEqual({ kind: "granted" });
 	expect(connection.url.peek()?.href).toBe("https://relay.test/a");
 
-	// The backoff is 1 s, then 2 s.
-	await clock.advance(Clock.Duration.secs(3));
+	// The backoff is 1 s, then 2 s, which another click cuts short.
+	await clock.advance(Clock.Duration.secs(1));
+	expect(answers.length).toBe(3);
+	join.retry(() => void rejoins++);
+	await clock.advance(Clock.Duration.ZERO);
 	expect(tokens.peek()).toEqual(["token-2"]);
 	expect(retries).toEqual([["token-2"]]);
 	expect(rejoins).toBe(0);
