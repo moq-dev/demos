@@ -9,8 +9,6 @@ export class BroadcastRenderer {
 	#context: GLContext;
 	#tile: TileShader;
 	#u_frameOpacity: WebGLUniformLocation;
-	#u_frameTexture: WebGLUniformLocation;
-	#u_avatarTexture: WebGLUniformLocation;
 	#u_avatarActive: WebGLUniformLocation;
 	#u_flip: WebGLUniformLocation;
 
@@ -19,10 +17,16 @@ export class BroadcastRenderer {
 		this.#tile = new TileShader(context, broadcastFragSource);
 		try {
 			this.#u_frameOpacity = this.#tile.program.uniform("u_frameOpacity");
-			this.#u_frameTexture = this.#tile.program.uniform("u_frameTexture");
-			this.#u_avatarTexture = this.#tile.program.uniform("u_avatarTexture");
+			const frameTexture = this.#tile.program.uniform("u_frameTexture");
+			const avatarTexture = this.#tile.program.uniform("u_avatarTexture");
 			this.#u_avatarActive = this.#tile.program.uniform("u_avatarActive");
 			this.#u_flip = this.#tile.program.uniform("u_flip");
+
+			// Bind constant sampler units once per program.
+			const gl = context.gl;
+			context.useProgram(this.#tile.program.program);
+			gl.uniform1i(frameTexture, 0);
+			gl.uniform1i(avatarTexture, 1);
 		} catch (error) {
 			this.#tile.close();
 			throw error;
@@ -30,6 +34,7 @@ export class BroadcastRenderer {
 	}
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, modifiers?: { dragging?: boolean }) {
+		if (broadcast.opacity <= 0) return;
 		const textures = broadcast.video.textures.peek();
 		if (!textures) return;
 
@@ -43,11 +48,9 @@ export class BroadcastRenderer {
 
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, textures.frame);
-		gl.uniform1i(this.#u_frameTexture, 0);
 
 		gl.activeTexture(gl.TEXTURE1);
 		gl.bindTexture(gl.TEXTURE_2D, textures.avatar);
-		gl.uniform1i(this.#u_avatarTexture, 1);
 		gl.uniform1i(this.#u_avatarActive, broadcast.video.avatarSize.peek() ? 1 : 0);
 
 		this.#tile.draw(broadcast);

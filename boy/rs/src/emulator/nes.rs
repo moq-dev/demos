@@ -84,12 +84,20 @@ impl Core for NesCore {
 	}
 
 	/// The region comes from the ROM: a PAL game run at the NTSC rate would play 20% fast.
+	///
+	/// Paced to the exact duration of the 48 kHz audio `tetanes-core`'s 20-bit fixed-point
+	/// `BandLimited` synthesizer emits per frame, rather than the nominal hardware period
+	/// (`16,639,264 ns` NTSC / `19,997,209 ns` PAL). Because `BandLimited::set_rate` truncates
+	/// `samples_per_cycle` downward (`28_121` NTSC, `30_272` PAL, `28_380` Dendy), pacing at the
+	/// nominal period drifts audio behind video by `-24` to `-29 ppm` (`-86` to `-104 ms/hr`);
+	/// matching the synthesizer's emitted sample period keeps A/V divergence under `1 ms/hr`
+	/// with zero resampling (`48 kHz` straight to Opus) while shifting game speed by `< 29 ppm`.
 	fn frame_duration(&self) -> Duration {
 		match self.deck.region() {
-			// 60.0988 Hz.
-			NesRegion::Ntsc | NesRegion::Auto => Duration::from_micros(16_639),
-			// 50.0070 Hz.
-			NesRegion::Pal | NesRegion::Dendy => Duration::from_micros(19_997),
+			// 29,780.5 CPU cycles/frame (rendering on) * 28,121 / (2^20 * 48,000 Hz) = 16,638,784.4 ns.
+			NesRegion::Ntsc | NesRegion::Auto => Duration::from_nanos(16_638_784),
+			// PAL: 33,247.5 * 30,272 = Dendy: 35,464 * 28,380 = 1,006,468,320 -> 19,996,728.9 ns.
+			NesRegion::Pal | NesRegion::Dendy => Duration::from_nanos(19_996_729),
 		}
 	}
 
@@ -208,7 +216,7 @@ mod tests {
 	fn describes_the_hardware() {
 		let mut core = NesCore::new(rom(false), None).unwrap();
 		assert_eq!((core.width(), core.height(), core.controllers()), (256, 240, 2));
-		assert_eq!(core.frame_duration(), Duration::from_micros(16_639));
+		assert_eq!(core.frame_duration(), Duration::from_nanos(16_638_784));
 		assert_eq!(core.audio_sample_rate(), 48_000);
 		core.tick().unwrap();
 		assert_eq!(core.framebuffer().len(), 256 * 240 * 4);
@@ -255,7 +263,14 @@ mod tests {
 	fn audio_is_stereo_pcm_at_the_frame_rate() {
 		for pal in [false, true] {
 			let mut core = NesCore::new(rom(pal), None).unwrap();
-			assert_eq!(core.frame_duration().as_micros(), if pal { 19_997 } else { 16_639 });
+			assert_eq!(
+				core.frame_duration(),
+				if pal {
+					Duration::from_nanos(19_996_729)
+				} else {
+					Duration::from_nanos(16_638_784)
+				}
+			);
 
 			// The first frame after power on is a short one.
 			core.tick().unwrap();

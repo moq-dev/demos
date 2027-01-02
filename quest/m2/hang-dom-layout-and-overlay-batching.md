@@ -24,6 +24,5 @@ Verification when executing:
 
 ## Related
 
-- [Coalesce Hang WebGL2 uploads, park idle rAF, and fix compositor starvation](/quest/m2/hang-webgl-upload-and-compositor-starvation.md) - sibling Hang WebGL2/compositor hot-path quest
 - [Adopt upstream @moq/watch player state and quality in the Inspect MoQ HUD](/quest/m2/hang/adopt-moq-ui-health-hud.md) - rewrites `debug.ts` viewer-polling branch
 - [moq-dev/demos#207](https://github.com/moq-dev/demos/issues/207) - Hang smoke page-stability timeout

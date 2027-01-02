@@ -431,3 +431,208 @@ test("the emulator's location and uptime show once in each layout", async () => 
 		expect(el.shadowRoot?.querySelector(".boy__panel--right")?.textContent).toContain("Mars");
 	}
 });
+
+test("full Boy parks in a hidden tab when silent, carries on while sound is on, and handles sound changes around hide/show", async () => {
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const route = origin.route(Moq.Path.from("boy/game/opossum"));
+	route.broadcast.createTrack("catalog.json");
+	const status = route.broadcast.createTrack("status");
+	if (!status) throw new Error("duplicate status track");
+	const settled = async () => {
+		for (let i = 0; i < 8; i++) await settle();
+	};
+
+	// Tab starts hidden: full Boy stays parked until shown, even with a preselected game.
+	hideTab(true);
+	const el = new MoqBoy();
+	el.expanded.set("opossum");
+	el.connection = connection;
+	document.body.append(el);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+	expect(status.demand().wanted.peek()).toBe(false);
+
+	// Shown: resumes discovery and opens the expanded game with sound on.
+	hideTab(false);
+	await settled();
+	const first = el.games.peek().get("opossum");
+	expect(first).toBeDefined();
+	expect(first?.userMuted.peek()).toBe(false);
+	expect(status.demand().wanted.peek()).toBe(true);
+
+	// Hide while expanded with sound on -> carries on without tearing down.
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().get("opossum")).toBe(first);
+	expect(status.demand().wanted.peek()).toBe(true);
+
+	// Show again -> same game instance still playing.
+	hideTab(false);
+	await settled();
+	expect(el.games.peek().get("opossum")).toBe(first);
+
+	// Turn sound off (mute) while hidden -> parks immediately and remembers mute across show/hide.
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().get("opossum")).toBe(first);
+	first?.userMuted.set(true);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+	expect(status.demand().wanted.peek()).toBe(false);
+
+	hideTab(false);
+	await settled();
+	const mutedAgain = el.games.peek().get("opossum");
+	expect(mutedAgain).toBeDefined();
+	expect(mutedAgain).not.toBe(first);
+	expect(mutedAgain?.userMuted.peek()).toBe(true);
+
+	// Still muted -> hiding parks again.
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	// Unmute via the UI button after showing -> hiding now carries on again.
+	hideTab(false);
+	await settled();
+	const muteBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(".boy__util-btn");
+	if (!muteBtn) throw new Error("missing mute button");
+	expect(muteBtn.textContent).toBe("Unmute");
+	muteBtn.click();
+	await settled();
+	const unmuted = el.games.peek().get("opossum");
+	expect(unmuted?.userMuted.peek()).toBe(false);
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().get("opossum")).toBe(unmuted);
+
+	// Volume 0 counts as sound off: synchronous mute/zero-volume before hide parks immediately.
+	hideTab(false);
+	await settled();
+	unmuted?.volume.set(0);
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	// Restores volume 0 on resume; raising volume restores background audio.
+	hideTab(false);
+	await settled();
+	const quiet = el.games.peek().get("opossum");
+	expect(quiet?.volume.peek()).toBe(0);
+	quiet?.volume.set(0.5);
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().get("opossum")).toBe(quiet);
+
+	// Returning to the grid with nothing hovered turns sound off and parks while hidden.
+	el.expanded.set(undefined);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	// Grid with nothing hovered parks on hide; hovering a card carries on until unhovered.
+	hideTab(false);
+	await settled();
+	const gridGame = el.games.peek().get("opossum");
+	expect(gridGame).toBeDefined();
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	hideTab(false);
+	await settled();
+	const hovered = el.games.peek().get("opossum");
+	hovered?.hovered.set(true);
+	await settled();
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().get("opossum")).toBe(hovered);
+	hovered?.hovered.set(false);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	// Compact Boy still parks in a hidden tab even when unmuted.
+	hideTab(false);
+	el.compact = true;
+	scroll(el, true);
+	await settled();
+	const compactGame = el.games.peek().get("opossum");
+	expect(compactGame?.userMuted.peek()).toBe(true);
+	compactGame?.userMuted.set(false);
+	await settled();
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+});
+
+test("background Boy sound survives a brief retract or reconnect and parks once grace expires", async () => {
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const publish = () => {
+		const route = origin.route(Moq.Path.from("boy/game/opossum"));
+		route.broadcast.createTrack("catalog.json");
+		const status = route.broadcast.createTrack("status");
+		if (!status) throw new Error("duplicate status track");
+		return { route, status };
+	};
+	const settled = async () => {
+		for (let i = 0; i < 8; i++) await settle();
+	};
+	const first = publish();
+	const el = new MoqBoy();
+	el.connection = connection;
+	document.body.append(el);
+	await settled();
+	el.expanded.set("opossum");
+	await settled();
+	expect(first.status.demand().wanted.peek()).toBe(true);
+
+	// Hide tab with sound on, then retract and re-announce within the 1s grace window.
+	hideTab(true);
+	first.route.close();
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+	expect(el.expanded.peek()).toBe("opossum");
+	expect(el.shadowRoot?.querySelector(".boy__grid")).not.toBeNull();
+
+	await clock.advance(Duration.millis(500));
+	const second = publish();
+	await settled();
+	expect(el.games.peek().has("opossum")).toBe(true);
+	expect(second.status.demand().wanted.peek()).toBe(true);
+
+	// A prolonged outage past the 1s grace window collapses expanded and parks the hidden tab.
+	second.route.close();
+	await settled();
+	await clock.advance(Duration.secs(1));
+	await settled();
+	expect(el.expanded.peek()).toBeUndefined();
+	expect(el.shadowRoot?.querySelector(".boy__grid")).toBeNull();
+
+	// Re-announcing while parked does not wake the hidden tab until it is shown.
+	const third = publish();
+	await settled();
+	expect(third.status.demand().wanted.peek()).toBe(false);
+	hideTab(false);
+	await settled();
+	expect(third.status.demand().wanted.peek()).toBe(true);
+
+	// A muted Boy preserves controller selection and delay across hidden-tab park and resume.
+	el.expanded.set("opossum");
+	await settled();
+	const game = el.games.peek().get("opossum");
+	game?.controllers.set(2);
+	game?.controller.set(1);
+	game?.delay.set(Duration.millis(250));
+	game?.userMuted.set(true);
+	hideTab(true);
+	await settled();
+	expect(el.games.peek().size).toBe(0);
+
+	hideTab(false);
+	await settled();
+	const resumed = el.games.peek().get("opossum");
+	expect(resumed?.userMuted.peek()).toBe(true);
+	expect(resumed?.controller.peek()).toBe(1);
+	expect(resumed?.delay.peek()).toEqual(Duration.millis(250));
+});

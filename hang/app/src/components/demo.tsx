@@ -4,7 +4,7 @@ import type { Demo } from "../room/demo";
 import { solid } from "../util/solid";
 
 const PILL =
-	"flex items-center gap-2 rounded-full border border-white/30 bg-black/80 px-4 py-2 text-sm font-semibold text-white shadow-lg backdrop-blur-sm cursor-pointer hover:bg-gray-800";
+	"flex items-center gap-2 rounded-full border border-white/30 bg-black/80 px-4 py-2 text-sm font-semibold text-white shadow-lg cursor-pointer hover:bg-gray-800";
 
 /** Lets someone alone in a room add a live demo tile, and remove it, which it offers once someone joins. */
 export function DemoStream(props: { demo: Demo }): JSX.Element {

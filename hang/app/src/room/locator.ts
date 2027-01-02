@@ -4,6 +4,10 @@ import { Effect, Signal } from "@moq/signals";
 import type { Broadcast } from "./broadcast";
 import type { HangLocalSource } from "./local";
 
+// How long the locator stays visible before fading out, and how long the fade takes (matching `duration-1000`).
+const HOLD = Clock.Duration.secs(7);
+const FADE = Clock.Duration.secs(1);
+
 // An arrow over our own tile for its first seconds, so we can find ourselves.
 export class Locator {
 	broadcast: Broadcast<HangLocalSource>;
@@ -16,16 +20,17 @@ export class Locator {
 
 		this.signals.run(this.#render.bind(this));
 
-		// Start fading out after 7 seconds
+		// Fade out after HOLD, then close once the CSS opacity transition finishes.
 		this.signals.timer(() => {
 			this.#visible.set(false);
-		}, Clock.Duration.millis(7000));
+			this.signals.timer(() => this.close(), FADE);
+		}, HOLD);
 	}
 
 	#render(effect: Effect) {
 		// Container for arrow and text
 		const root = DOM.create("div", {
-			className: "fixed pointer-events-none transition-opacity duration-1000 animate-throb",
+			className: "fixed pointer-events-none transition-opacity duration-1000",
 		});
 
 		// Arrow pointing down
@@ -64,10 +69,11 @@ export class Locator {
 			root.style.top = `${Math.max(canvas.top, tile.y - gap)}px`;
 		});
 
-		// Control opacity based on visible signal
+		// Control opacity and animation based on visible signal so hidden locators don't animate.
 		effect.run((effect) => {
 			const visible = effect.get(this.#visible) && !effect.get(this.broadcast.slot);
 			root.style.opacity = visible ? "1" : "0";
+			root.classList.toggle("animate-throb", visible);
 		});
 
 		DOM.render(effect, document.body, root);

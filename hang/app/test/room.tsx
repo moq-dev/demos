@@ -47,11 +47,26 @@ window.VideoFrame = new Proxy(VideoFrame, {
 // How this page's decoders behave: as they should, refusing to start, or never finishing a picture.
 type Decoding = "working" | "broken" | "frozen";
 let decoding: Decoding = params.has("broken") ? "broken" : "working";
+// Per-decoder output stats for sustained multi-tile SwiftShader decode-liveness checks.
+const decoders: { frames: number; first?: number; last?: number; maxQueue: number; decoder?: VideoDecoder }[] = [];
 window.VideoDecoder = new Proxy(VideoDecoder, {
 	construct: (target, [init]: [VideoDecoderInit], newTarget) => {
 		if (decoding === "broken") throw new DOMException("no decoder left", "OperationError");
-		const output = (frame: VideoFrame) => (decoding === "frozen" ? frame.close() : init.output(own(frame)));
-		return Reflect.construct(target, [{ ...init, output }], newTarget);
+		const stat: (typeof decoders)[number] = { frames: 0, maxQueue: 0 };
+		const output = (frame: VideoFrame) => {
+			if (decoding === "frozen") return frame.close();
+			stat.frames++;
+			stat.first ??= frame.timestamp;
+			stat.last = frame.timestamp;
+			if (stat.decoder && stat.decoder.decodeQueueSize > stat.maxQueue) {
+				stat.maxQueue = stat.decoder.decodeQueueSize;
+			}
+			return init.output(own(frame));
+		};
+		const decoder = Reflect.construct(target, [{ ...init, output }], newTarget) as VideoDecoder;
+		stat.decoder = decoder;
+		decoders.push(stat);
+		return decoder;
 	},
 });
 // Captured frames reach us only by reading a stream.
@@ -73,13 +88,15 @@ let stale = 0;
 const upload = Textures.prototype.upload;
 Textures.prototype.upload = function (this: Textures, texture: WebGLTexture, source: TexImageSource) {
 	if (texture === this.frame && source instanceof VideoFrame) {
+		frameUploads++;
 		uploaded.set(this, source.timestamp);
 		if (!open.has(source)) stale++;
 	}
 	upload.call(this, texture, source);
 };
-// Count GL draw calls, so a tile render that skips its draw does not pass.
+// Count GL draw calls and video frame uploads, so a tile render that skips its draw does not pass.
 let calls = 0;
+let frameUploads = 0;
 const drawElements = WebGL2RenderingContext.prototype.drawElements;
 WebGL2RenderingContext.prototype.drawElements = function (this: WebGL2RenderingContext, ...args) {
 	calls++;
@@ -285,6 +302,30 @@ const harness = {
 		const result = { ...delivery };
 		effect.close();
 		return result;
+	},
+	resetMetrics() {
+		calls = 0;
+		frameUploads = 0;
+		for (const stat of decoders) {
+			stat.frames = 0;
+			stat.first = undefined;
+			stat.last = undefined;
+			stat.maxQueue = stat.decoder?.decodeQueueSize ?? 0;
+		}
+	},
+	decodeMetrics() {
+		return {
+			draws: calls,
+			uploads: frameUploads,
+			decoders: decoders
+				.filter((stat) => stat.frames > 0)
+				.map((stat) => ({
+					frames: stat.frames,
+					spanMs: stat.first !== undefined && stat.last !== undefined ? (stat.last - stat.first) / 1000 : 0,
+					maxQueue: stat.maxQueue,
+					endQueue: stat.decoder?.decodeQueueSize ?? 0,
+				})),
+		};
 	},
 	state() {
 		return {

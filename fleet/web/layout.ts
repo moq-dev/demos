@@ -311,6 +311,47 @@ async function inputs(page: Page) {
 	assert.equal(await respawns(), 2, "a key press must still respawn after a tap");
 }
 
+/** 1 Hz layer meters stay idle inside a closed narrow popover, and wake for visible chips or an open HUD. */
+async function meters(page: Page) {
+	const send = () =>
+		page.evaluate(async () => {
+			const module = "/test/stage.ts";
+			(await import(/* @vite-ignore */ module)).sendRadar();
+		});
+	const pulse = async () => {
+		for (let i = 0; i < 4; i++) {
+			await send();
+			await page.waitForTimeout(350);
+		}
+	};
+	const live = /[1-9]\d* kbps/;
+
+	await mount(page, 390, "car", false);
+	const toggle = page.locator(".layers-toggle");
+	const rate = page.locator('[data-layer="overlay"] small');
+	await toggle.click();
+	await page.locator('[data-layer="overlay"]').click();
+	await pulse();
+	assert.equal(await rate.textContent(), "0 kbps", "closed narrow popover must not meter");
+
+	await toggle.click();
+	await pulse();
+	assert.match((await rate.textContent()) ?? "", live, "open narrow popover must meter");
+	await toggle.click();
+
+	await page.locator(".network-pill").click();
+	await pulse();
+	await page
+		.locator(".network-panel")
+		.filter({ hasText: /Path\/Radar[1-9]\d* kbps/ })
+		.waitFor();
+
+	await mount(page, 1300, "car", false);
+	await page.locator('[data-layer="overlay"]').click();
+	await pulse();
+	assert.match((await rate.textContent()) ?? "", live, "desktop chips >= 1250px must meter");
+}
+
 declare global {
 	interface Window {
 		state: { frames: number; pads: object[]; pad: { connected: boolean; axes: number[] }; respawns: number };
@@ -348,6 +389,13 @@ try {
 	await touched.goto(new URL("test/blank.html", site).href);
 	await inputs(touched);
 	await touched.close();
+	const wide = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	wide.on("pageerror", (error) => {
+		throw error;
+	});
+	await wide.goto(new URL("test/blank.html", site).href);
+	await meters(wide);
+	await wide.close();
 	if (shots) await mkdir(shots, { recursive: true });
 	for (const touch of [true, false]) {
 		// The page stays wide, so only the element's own width can narrow the layout.
@@ -494,13 +542,75 @@ try {
 						if (compact) await page.locator(".map-toggle").click();
 						else await page.locator(".yard").scrollIntoViewIfNeeded();
 						const edge = page.locator(".marker").nth(3);
+						const edgeId = await edge.getAttribute("data-marker");
+						assert(edgeId);
 						const box = await edge.boundingBox();
 						assert(box);
 						// A tap just outside the silhouette still selects the closest centre.
 						if (compact) await page.touchscreen.tap(box.x + box.width / 2 + 17, box.y + box.height / 2);
 						else await edge.tap();
 						if (compact) await page.locator(".yard").waitFor({ state: "hidden" });
-						assert.equal(await page.locator(".identity").textContent(), await edge.getAttribute("data-marker"));
+						assert.equal(await page.locator(".identity").textContent(), edgeId);
+
+						// Safari/WebKit fires click as a plain MouseEvent without pointerType.
+						await page.locator('.fleet-switcher button[aria-label="next agent"]').click();
+						const otherId = await page.locator(".identity").textContent();
+						assert.notEqual(otherId, edgeId);
+						if (compact) await page.locator(".map-toggle").click();
+						else await page.locator(".yard").scrollIntoViewIfNeeded();
+						// Mouse clicks outside a marker must not trigger touch assist.
+						await edge.evaluate((marker) => {
+							const yard = marker.closest(".yard");
+							if (!yard) throw new Error("missing yard");
+							const rect = marker.getBoundingClientRect();
+							const clientX = rect.left + rect.width / 2 + 17;
+							const clientY = rect.top + rect.height / 2;
+							yard.dispatchEvent(
+								new PointerEvent("pointerdown", {
+									bubbles: true,
+									pointerId: 8,
+									pointerType: "mouse",
+									clientX,
+									clientY,
+								}),
+							);
+							yard.dispatchEvent(
+								new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX, clientY }),
+							);
+						});
+						assert.equal(
+							await page.locator(".identity").textContent(),
+							otherId,
+							`${what}: mouse triggered touch assist`,
+						);
+						await edge.evaluate((marker) => {
+							const yard = marker.closest(".yard");
+							if (!yard) throw new Error("missing yard");
+							const rect = marker.getBoundingClientRect();
+							const clientX = rect.left + rect.width / 2 + 17;
+							const clientY = rect.top + rect.height / 2;
+							yard.dispatchEvent(
+								new PointerEvent("pointerdown", {
+									bubbles: true,
+									pointerId: 9,
+									pointerType: "touch",
+									clientX,
+									clientY,
+								}),
+							);
+							yard.dispatchEvent(
+								new PointerEvent("pointerup", { bubbles: true, pointerId: 9, pointerType: "touch", clientX, clientY }),
+							);
+							yard.dispatchEvent(
+								new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX, clientY }),
+							);
+						});
+						if (compact) await page.locator(".yard").waitFor({ state: "hidden" });
+						assert.equal(
+							await page.locator(".identity").textContent(),
+							edgeId,
+							`${what}: Safari MouseEvent touch assist`,
+						);
 					}
 				}
 		if (!touch) {

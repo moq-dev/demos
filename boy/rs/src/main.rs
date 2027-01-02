@@ -207,7 +207,7 @@ async fn run_emulator(
 				Track::Stop => {
 					if let Err(e) = audio_encoder.discontinuity() {
 						// A failed audio track must not stop a still-wanted video track.
-						tracing::warn!(error = %e, "audio discontinuity failed");
+						tracing::error!(error = %e, "audio discontinuity failed; stopping encoder");
 					}
 				}
 				_ if boy_core::reanchor(audio, skipped) => audio_encoder.reanchor(),
@@ -253,7 +253,7 @@ async fn run_emulator(
 				&& !samples.is_empty()
 				&& let Err(e) = audio_encoder.push_samples(&samples, elapsed)
 			{
-				tracing::warn!(error = %e, "audio encode error");
+				tracing::error!(error = %e, "audio encode failed; stopping encoder");
 			}
 		}
 	}

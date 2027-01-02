@@ -416,7 +416,7 @@ test("a gamepad connected before the stage mounted, or while the tab was hidden,
 	const frames = stubFrames();
 	const first = restingPad();
 	const pads = stubPads(first);
-	const { command } = await pilot();
+	const { command, find } = await pilot();
 	expect(frames.run()).toBe(1);
 	first.axes[1] = -1;
 	frames.run();
@@ -429,6 +429,8 @@ test("a gamepad connected before the stage mounted, or while the tab was hidden,
 	pads.plug(second, false);
 	expect(frames.pending).toBe(0);
 	hideTab(false);
+	await settle();
+	find(".agent").click();
 	await settle();
 	expect(frames.run()).toBe(1);
 	second.axes[1] = -0.5;
@@ -462,8 +464,9 @@ for (const [why, leave] of [
 		frames.run();
 		expect(await command()).toMatchObject({ throttle: 1 });
 		leave(pads, pad, find("canvas"));
-		// No frame has run since.
-		expect(await command()).toMatchObject({ throttle: 0 });
+		// No frame has run since. Hiding the tab parks the whole embed and drops the claim.
+		if (why === "hiding the tab") expect(await command()).toBeUndefined();
+		else expect(await command()).toMatchObject({ throttle: 0 });
 		expect(frames.pending).toBe(0);
 	});
 }
@@ -967,6 +970,8 @@ test("the map coalesces frames and parks when unchanged, hidden, offscreen or pa
 	await move(5);
 	expect(pending.size).toBe(0);
 	hideTab(false);
+	await settle();
+	scroll(find(".yard"), true);
 	await move(6);
 	expect(pending.size).toBe(1);
 	scroll(find(".yard"), false);
@@ -1040,10 +1045,10 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	const lidar = route("car-1", "sensors").createTrack("lidar")?.demand().wanted;
 	const track = route("robot-04", "sensors").createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
 	const robot = track?.demand().wanted;
-	// Drive the real MoQ decoder. Shader compilation and rendering run in the GPU smoke.
-	Object.assign(find(".cloud"), {
-		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
-	});
+	const getContext = spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+		() => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }) as never,
+	);
+	onTestFinished(() => getContext.mockRestore());
 	const live = claims(origin, "robot-04");
 	const car = agent("car-1", {}, "sd_fallback");
 	await publish(car);
@@ -1063,10 +1068,11 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	find('[data-agent="robot-04"]').click();
 	await settle();
 	expect(wanted()).toEqual([false, false, false, true]);
+	expect(find(".cloud").dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
 	hideTab(true);
 	await settle();
 	expect(wanted()).toEqual([false, false, false, false]);
-	expect(find(".cloud").dispatchEvent(new Event("webglcontextlost", { cancelable: true }))).toBe(false);
+	expect(el.shadowRoot?.querySelector(".cloud")).toBeNull();
 	hideTab(false);
 	await settle();
 	expect(wanted()).toEqual([false, false, false, true]);
@@ -1235,9 +1241,19 @@ test("RGB, projected scans and radar subscribe independently and park on hide, s
 	await toggle("projection");
 	expect(wanted()).toEqual([true, false, true]);
 	await toggle("projection");
+	// A transient hover preview at tab hide must not overwrite the focused car's layers.
+	find('[data-agent="robot-04"]').dispatchEvent(
+		new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }),
+	);
+	await settle();
 	hideTab(true);
 	await settle();
-	expect(wanted().slice(1)).toEqual([false, false]);
+	expect(wanted()).toEqual([false, false, false]);
+	// A quick show/hide before status arrives must not wipe the saved selection.
+	hideTab(false);
+	hideTab(true);
+	await settle();
+	expect(wanted()).toEqual([false, false, false]);
 	hideTab(false);
 	await settle();
 	expect(wanted()).toEqual([true, true, true]);
@@ -1255,4 +1271,428 @@ test("RGB, projected scans and radar subscribe independently and park on hide, s
 	el.remove();
 	await settle();
 	expect(robotRadar?.demand().wanted.peek()).toBe(false);
+});
+
+test("a full fleet stays parked when the tab starts hidden and resumes when shown", async () => {
+	onTestFinished(() => hideTab(false));
+	const { connection, origin } = lend();
+	onTestFinished(() => origin.close());
+	const route = origin.route(Moq.Path.from("fleet/status"));
+	const status = route.broadcast.createTrack("status", { timescale: Moq.Time.Timescale.MICRO });
+	if (!status) throw new Error("duplicate status track");
+	const producer = new Json.Snapshot.Producer<FleetStatus>({ track: status, deltas: false });
+	producer.update(
+		{
+			version: 1,
+			seq: 1,
+			timestamp_us: 1,
+			parked: false,
+			capacity: { hd_active: 0, hd_max: null, sd_active: 0, sd_max: null, degraded: false },
+			agents: [agent("car-1")],
+		},
+		Moq.Time.Timestamp.fromMicros(1),
+	);
+	const camera = origin.route(Moq.Path.from("fleet/car-1/front.hang")).broadcast;
+	const rgb = camera.createTrack("catalog.json")?.demand().wanted;
+
+	hideTab(true);
+	const el = new MoqFleet();
+	el.connection = connection;
+	document.body.append(el);
+	onTestFinished(() => el.remove());
+	await settle();
+	expect(el.shadowRoot?.querySelector(".board")).toBeNull();
+	expect(status.demand().wanted.peek()).toBe(false);
+	expect(rgb?.peek()).toBe(false);
+
+	hideTab(false);
+	await settle();
+	expect(el.shadowRoot?.querySelector(".board")).not.toBeNull();
+	expect(status.demand().wanted.peek()).toBe(true);
+	expect(rgb?.peek()).toBe(true);
+});
+
+test("yard 44 px nearest-marker touch assist works on Safari-style plain MouseEvent clicks", async () => {
+	const { publish, find } = await fleet();
+	await publish(agent("car-1"), agent("car-2"));
+	const yard = find(".yard");
+	const m1 = find<HTMLButtonElement>('[data-marker="car-1"]');
+	const m2 = find<HTMLButtonElement>('[data-marker="car-2"]');
+	m1.getBoundingClientRect = () => new DOMRect(10, 10, 20, 20);
+	m2.getBoundingClientRect = () => new DOMRect(50, 10, 20, 20);
+
+	// Safari emits pointerdown(touch) followed by a plain MouseEvent click (pointerType === undefined).
+	yard.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "touch" }));
+	yard.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: 77, clientY: 20 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-2");
+
+	// touchstart without pointerdown also activates the assist.
+	yard.dispatchEvent(new Event("touchstart", { bubbles: true }));
+	yard.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: 37, clientY: 20 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-1");
+
+	// Mouse clicks outside a marker silhouette do not trigger touch assist.
+	yard.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 2, pointerType: "mouse" }));
+	yard.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: 77, clientY: 20 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-1");
+
+	// pointercancel clears touch state, and keyboard detail=0 clicks never hijack another marker.
+	yard.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 3, pointerType: "touch" }));
+	yard.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 3, pointerType: "touch" }));
+	m2.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0, clientX: 20, clientY: 20 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-2");
+});
+
+test("hovering an RGB vehicle blocks driving a dual-sensor agent focused in LiDAR mode and hides stale hints", async () => {
+	const { origin, publish, find, press } = await fleet();
+	const live = claims(origin, "car-1");
+	const sensors = [{ id: "lidar", active: false }];
+	const scanTrack = origin
+		.route(Moq.Path.from("fleet/car-1/sensors"))
+		.broadcast.createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
+	Object.assign(find(".cloud"), {
+		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
+	});
+	await publish({ ...agent("car-1"), sensors }, agent("car-2"));
+	find('[data-agent="car-1"]').click();
+	await settle();
+	find('[data-layer="lidar"]').click();
+	await settle();
+
+	// While LiDAR has no scan yet: cannot drive and keyboard hints stay hidden.
+	expect(find(".status").textContent).toBe("Waiting for LiDAR");
+	expect(find(".fleet-touch").hidden).toBe(true);
+	expect(find(".hints").textContent).toBe("");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+	press("keyup", "KeyW");
+
+	// Once a scan arrives, driving and hints are enabled.
+	scanTrack?.writeFrame({
+		timestamp: Moq.Time.Timestamp.fromMicros(33999),
+		payload: Buffer.from(scans.valid, "hex").subarray(6),
+	});
+	await settle();
+	expect(find(".status").textContent).toBe("Ready to drive");
+	expect(find(".fleet-touch").hidden).toBe(false);
+	expect(find(".hints").textContent).toContain("Brake");
+
+	// Hovering car-2 unsubscribes car-1's LiDAR track; car-1 must not fall through to RGB drivable.
+	find('[data-agent="car-2"]').dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 }));
+	await settle();
+	expect(find(".identity").textContent).toBe("car-2");
+	expect(find(".fleet-touch").hidden).toBe(true);
+	expect(find(".hints").textContent).toBe("");
+	press("keydown", "KeyW");
+	await settle();
+	expect(live.size).toBe(0);
+	press("keyup", "KeyW");
+});
+
+test("gamepad polling stays idle when offline, spectating, or without video, and disconnect prunes while paused", async () => {
+	const frames = stubFrames();
+	const pad = restingPad();
+	const pads = stubPads(pad);
+	const { live, publish, find } = await pilot("unavailable");
+	expect(frames.pending).toBe(0);
+
+	// Video arrives: polling starts and centers pad 0.
+	await publish(agent("car-1"));
+	expect(frames.pending).toBe(1);
+	frames.run();
+
+	// Spectating stops the gamepad rAF loop.
+	await publish(agent("car-1", { driver_id: "rival" }));
+	expect(frames.pending).toBe(0);
+
+	// While unavailable, unplug pad 0 and plug a deflected pad in slot 0; returning video must not drive.
+	await publish(agent("car-1", {}, "unavailable"));
+	expect(frames.pending).toBe(0);
+	pads.unplug(pad);
+	const deflected = restingPad(0);
+	deflected.axes[1] = -1;
+	pads.plug(deflected);
+	await publish(agent("car-1"));
+	expect(frames.pending).toBe(1);
+	frames.run();
+	await settle();
+	expect(live.size).toBe(0);
+	expect(find(".status").textContent).toBe("Ready to drive");
+});
+
+test("Cloud guards setPointerCapture and shader init errors, and reuses one WebGL2 program across agent switches", async () => {
+	const { Cloud } = await import("./lidar.ts");
+	const scope = new Moq.Signals.Effect();
+	onTestFinished(() => scope.close());
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	const drawn: Record<string, number> = {};
+	let failCompile = true;
+	let lost = false;
+	const gl = new Proxy(
+		{},
+		{
+			get: (_, name) => {
+				if (name === "isContextLost") return () => lost;
+				if (name === "getShaderParameter") return () => !failCompile;
+				if (name === "getShaderInfoLog") return () => "compile boom";
+				if (name === "getUniformLocation") return (_program: unknown, uniform: string) => uniform;
+				if (name === "uniform1f") {
+					return (uniform: string, value: number) => {
+						drawn[uniform] = value;
+					};
+				}
+				return () => true;
+			},
+		},
+	);
+	Object.assign(canvas, { getContext: () => gl });
+	Object.defineProperty(input, "clientHeight", { value: 300 });
+	Object.assign(input, {
+		setPointerCapture: () => {
+			throw new DOMException("no active pointer", "NotFoundError");
+		},
+	});
+	const messages: string[] = [];
+	const cloud = new Cloud(scope, canvas, input, false, (text) => messages.push(text));
+	expect(messages.at(-1)).toContain("compile boom");
+
+	// Context restoration failure during context loss reports Restoring instead of throwing.
+	lost = true;
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(messages.at(-1)).toContain("Restoring");
+
+	// Recovery succeeds, and dragging still works even when setPointerCapture throws.
+	lost = false;
+	failCompile = false;
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(messages.at(-1)).toBe("");
+	cloud.push({
+		timestamp: 0n,
+		origin: [0, 0, 0],
+		min: [0, 0, 0],
+		max: [1, 1, 1],
+		yaw: 0,
+		count: 1,
+		vertices: new Uint8Array(10),
+	} as unknown as Parameters<typeof cloud.push>[0]);
+	input.dispatchEvent(
+		new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, isPrimary: false, pointerId: 2 }),
+	);
+	input.dispatchEvent(
+		new PointerEvent("pointermove", { button: 0, clientX: 130, clientY: 100, isPrimary: false, pointerId: 2 }),
+	);
+	expect(drawn.orbit).toBeCloseTo(0.3);
+
+	// Persistent Cloud in <moq-fleet> compiles shaders once across LiDAR/RGB/agent switches.
+	const { publish, find } = await fleet();
+	let programs = 0;
+	Object.assign(find(".cloud"), {
+		getContext: () =>
+			new Proxy(
+				{},
+				{
+					get: (_, key) => () => {
+						if (key === "isContextLost") return false;
+						if (key === "createProgram") programs++;
+						return true;
+					},
+				},
+			),
+	});
+	const sensors = [{ id: "lidar", active: false }];
+	await publish(
+		{ ...agent("car-1"), sensors },
+		{ ...agent("robot-04"), kind: "robot", cameras: [], sensors },
+		{ ...agent("robot-05"), kind: "robot", cameras: [], sensors },
+	);
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(programs).toBe(1);
+	find('[data-agent="robot-05"]').click();
+	await settle();
+	expect(programs).toBe(1);
+	find('[data-agent="car-1"]').click();
+	await settle();
+	// While RGB is active, wheel over the stage must not be prevented by the persistent Cloud.
+	const stageCanvas = find("canvas");
+	Object.defineProperty(stageCanvas, "clientHeight", { value: 300, configurable: true });
+	expect(stageCanvas.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 10 }))).toBe(true);
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(programs).toBe(1);
+});
+
+test("projection unsubscribes on unavailable RGB, invalid frames never inflate bitrates, and HUD/meters gate cleanly", async () => {
+	const { origin, publish, find } = await fleet();
+	const id = "car-01";
+	const tracks = origin.route(Moq.Path.from("fleet", id, "sensors")).broadcast;
+	const lidarTrack = tracks.createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
+	const overlayTrack = tracks.createTrack("overlay", { timescale: Moq.Time.Timescale.MICRO });
+	const lidarWanted = lidarTrack?.demand().wanted;
+	const sensors = ["lidar", "overlay"].map((name) => ({ id: name, active: false }));
+	await publish({ ...agent(id), sensors });
+	find(".agent").click();
+	await settle();
+
+	// Switcher buttons expose descriptive tooltips.
+	expect(find('[aria-label="previous agent"]').title).toBe("Previous agent");
+	expect(find('[aria-label="next agent"]').title).toBe("Next agent");
+
+	find('[data-layer="projection"]').click();
+	find('[data-layer="overlay"]').click();
+	await settle();
+	expect(lidarWanted?.peek()).toBe(true);
+
+	// RGB becoming unavailable unsubscribes projection LiDAR; recovering restores it.
+	await publish({ ...agent(id, {}, "unavailable"), sensors });
+	expect(lidarWanted?.peek()).toBe(false);
+	await publish({ ...agent(id, {}, "ok"), sensors });
+	expect(lidarWanted?.peek()).toBe(true);
+
+	// With layers panel hidden and Network HUD closed, 1 Hz meters stay paused at 0 kbps.
+	const validScan = Buffer.from(scans.valid, "hex").subarray(6);
+	const validOverlay = Buffer.from(JSON.stringify(overlays.valid[0]));
+	const panel = find(".layers-panel");
+	const pill = find(".network-pill");
+	scroll(panel, false);
+	scroll(pill, true);
+	await settle();
+	lidarTrack?.writeFrame({ timestamp: Moq.Time.Timestamp.fromMicros(33999), payload: validScan });
+	overlayTrack?.writeFrame({
+		timestamp: Moq.Time.Timestamp.fromMicros(overlays.valid[0].timestamp_us),
+		payload: validOverlay,
+	});
+	await settle();
+	await clock.advance(Duration.secs(1));
+	expect(find('[data-layer="projection"] small').textContent).toBe("0 kbps");
+	expect(find('[data-layer="overlay"] small').textContent).toBe("0 kbps");
+
+	// Opening the Network HUD starts meters and reports LiDAR overlay and Path/Radar bitrates.
+	pill.click();
+	await settle();
+	// Invalid/hostile frames must not increment byte counters.
+	lidarTrack?.writeFrame({ timestamp: Moq.Time.Timestamp.fromMicros(40000), payload: new Uint8Array([1, 2, 3]) });
+	overlayTrack?.writeFrame({
+		timestamp: Moq.Time.Timestamp.fromMicros(overlays.valid[0].timestamp_us + 100),
+		payload: Buffer.from('{"invalid":true}'),
+	});
+	await settle();
+	await clock.advance(Duration.secs(1));
+	expect(find('[data-layer="projection"] small').textContent).toBe("0 kbps");
+	expect(find('[data-layer="overlay"] small').textContent).toBe("0 kbps");
+
+	// Valid frames with matching timestamps update both chips and the Network HUD rows.
+	const nextScan = Buffer.from(validScan);
+	new DataView(nextScan.buffer, nextScan.byteOffset, nextScan.byteLength).setBigUint64(2, 50000n, true);
+	const nextOverlay = { ...overlays.valid[0], timestamp_us: overlays.valid[0].timestamp_us + 1000 };
+	lidarTrack?.writeFrame({ timestamp: Moq.Time.Timestamp.fromMicros(50000), payload: nextScan });
+	overlayTrack?.writeFrame({
+		timestamp: Moq.Time.Timestamp.fromMicros(nextOverlay.timestamp_us),
+		payload: Buffer.from(JSON.stringify(nextOverlay)),
+	});
+	await settle();
+	await clock.advance(Duration.secs(1));
+	expect(find('[data-layer="projection"] small').textContent).not.toBe("0 kbps");
+	expect(find('[data-layer="overlay"] small').textContent).not.toBe("0 kbps");
+	const hudText = find(".network-panel").textContent ?? "";
+	expect(hudText).toContain(`LiDAR overlay${find('[data-layer="projection"] small').textContent}`);
+	expect(hudText).toContain(`Path/Radar${find('[data-layer="overlay"] small').textContent}`);
+});
+
+test("videoLatency clears stale RGB timestamps when returning from LiDAR until a fresh frame paints", async () => {
+	const { connection, publish } = await fleet();
+	const controller = new FleetController({ connection });
+	onTestFinished(() => controller.close());
+	const sensors = [{ id: "lidar", active: false }];
+	await publish({ ...agent("car-1"), sensors });
+	controller.setFocused("car-1");
+
+	const { video, renderer } = controller.player;
+	const stats = video.out.stats as Moq.Signals.Signal<ReturnType<typeof video.out.stats.peek>>;
+	let painted: Duration | undefined = Duration.millis(4_960);
+	Object.assign(renderer.out.timestamp, { peek: () => painted });
+	const firstArrival = { timestamp: Duration.millis(5_000), wall: wall() };
+	stats.set({ frames: 1, bytes: 1, late: 0, errors: 0, stalls: 0, stalled: Duration.ZERO, arrival: firstArrival });
+	expect(controller.videoLatency()).toBe(40);
+
+	// Switch to LiDAR for 10 seconds, then return to RGB.
+	controller.setLayer("lidar");
+	expect(controller.videoLatency()).toBeUndefined();
+	await clock.advance(Duration.secs(10));
+	controller.setLayer("rgb");
+	expect(controller.videoLatency()).toBeUndefined();
+
+	// A new packet arrives before the fresh frame paints: still undefined.
+	const nextArrival = { timestamp: Duration.millis(15_000), wall: wall() };
+	stats.set({ frames: 2, bytes: 2, late: 0, errors: 0, stalls: 0, stalled: Duration.ZERO, arrival: nextArrival });
+	expect(controller.videoLatency()).toBeUndefined();
+
+	// Once a fresh frame paints, latency resumes with the fresh reading.
+	painted = Duration.millis(14_965);
+	expect(controller.videoLatency()).toBe(35);
+});
+
+test("steady gamepad driving survives 30 Hz status updates without neutral glitches, and unfocused disconnects never drive", async () => {
+	const frames = stubFrames();
+	const padA = restingPad(0);
+	const padB = restingPad(1);
+	const pads = stubPads(padA, padB);
+	const { origin, live, publish, find } = await pilot();
+	// Center both pads while focused, then move focus off the stage before deflecting pad A and unplugging pad B.
+	frames.run();
+	expect(live.size).toBe(0);
+	find("canvas").blur();
+	await settle();
+	expect(frames.pending).toBe(0);
+	padA.axes[1] = -1;
+	pads.unplug(padB);
+	await settle();
+	expect(live.size).toBe(0);
+	expect(frames.pending).toBe(0);
+
+	// Refocus and drive steadily with pad A; repeated 30 Hz status updates must not restart polling or send neutral.
+	find("canvas").focus();
+	frames.run();
+	await settle();
+	expect(live.size).toBe(1);
+	const [viewer] = live;
+	const broadcast = await origin.request(Moq.Path.from("viewer/fleet/car-1", viewer)).broadcast();
+	const commands = new Json.Snapshot.Consumer<ControlInput>({
+		track: broadcast.track("control"),
+		delay: Duration.millis(250),
+	});
+	onTestFinished(() => commands.close());
+	expect((await commands.next())?.value).toMatchObject({ type: "control", throttle: 1 });
+
+	const setGamepads = spyOn(FleetControl.prototype, "setGamepads");
+	onTestFinished(() => setGamepads.mockRestore());
+	for (let i = 0; i < 5; i++) await publish(agent("car-1", { driver_id: viewer }));
+	expect(setGamepads).toHaveBeenCalledTimes(0);
+	expect(frames.pending).toBe(1);
+});
+
+test("a transient WebGL2 init failure retries and recovers on switching back to LiDAR", async () => {
+	const { publish, find } = await fleet();
+	let available = false;
+	Object.assign(find(".cloud"), {
+		getContext: () => (available ? new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }) : null),
+	});
+	const sensors = [{ id: "lidar", active: false }];
+	await publish({ ...agent("car-1"), sensors }, { ...agent("robot-04"), kind: "robot", cameras: [], sensors });
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".cloud-message").textContent).toBe("WebGL2 unavailable");
+
+	available = true;
+	find('[data-agent="car-1"]').click();
+	await settle();
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".cloud-message").textContent).toBe("");
 });

@@ -35,10 +35,6 @@ Implementation guidance:
 Verification when executing:
 - Run `just prove` / `snek upload --check` (if `rattle/boy_core` changed), `just ci`, `just check-pack-consumer`, and `just boy-smoke`.
 
-## Required
-
-- [Fix MoQ Boy A/V clock drift at the source sample rate and frame period](/quest/m2/boy-fix-av-clock-drift.md) - prerequisite A/V drift root-cause fix touching `boy/rs/src/{audio.rs,emulator/{game_boy,nes}.rs}`
-
 ## Related
 
 - [Harden Wave 1 Rattle proofs, enable MIR interpreter cross-checks, and contain generated Rust](/quest/m5/harden-rattle-wave1-proofs-and-builds.md) - sequenced after this quest so `Crowd::apply` is modified and regenerated once
