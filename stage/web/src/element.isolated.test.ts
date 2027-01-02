@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { yieldNow } from "@moq/clock";
+import { Duration, yieldNow } from "@moq/clock";
+import { Manual } from "@moq/clock/test";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { hideTab, lend, scroll } from "../../../shared/test/test-dom.ts";
@@ -62,6 +63,74 @@ test("a visible compact stage borrows the relay and releases all subscriptions o
 	} finally {
 		el.remove();
 		origin.close();
+	}
+});
+
+test("a full stage parks all subscriptions in a hidden tab, including when the tab starts hidden, and restores selection on resume", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	const { connection, origin } = lend();
+	using route = origin.route(Moq.Path.from("stage/bay"));
+	const timescale = Moq.Time.Timescale.MICRO;
+	const manifestTrack = route.broadcast.createTrack("manifest", { timescale, compression: "deflate" });
+	const stateTrack = route.broadcast.createTrack("state", { timescale });
+	const statusTrack = route.broadcast.createTrack("status", { timescale });
+	if (!manifestTrack || !stateTrack || !statusTrack) throw new Error("missing tracks");
+	const tracks = [manifestTrack, stateTrack, statusTrack];
+	const manifests = new Json.Snapshot.Producer({ track: manifestTrack, deltas: false });
+	const scene = {
+		...manifest,
+		assets: {},
+		environment: {},
+		entities: manifest.entities.map(({ assetId, ...entity }, index) =>
+			index === 0 ? { ...entity, controllable: { agentId: "arm-1", kind: "ik_target" as const } } : entity,
+		),
+	};
+	manifests.update(scene, Moq.Time.Timestamp.fromMicros(1));
+	const el = new MoqStage();
+	el.setAttribute("full", "");
+	el.connection = connection;
+	const check = async (active: boolean) => {
+		for (let i = 0; i < 5; i++) await yieldNow();
+		expect(!!el.stage).toBe(active);
+		for (const track of tracks) expect(track.demand().wanted.peek()).toBe(active);
+	};
+	try {
+		hideTab(true);
+		document.body.append(el);
+		await check(false);
+		hideTab(false);
+		await check(true);
+		await clock.advance(Duration.millis(250));
+		// Free cam enabled from director-follow keeps its moved pose and returns to Follow director when exited.
+		el.stage?.camera?.setFreeCam(true);
+		el.stage?.camera?.moveFreeCam([1, 2, 0]);
+		const movedPos = [...(el.stage?.camera?.view.pos ?? [])];
+		el.stage?.teleop.select("arm-1");
+		expect(el.stage?.camera?.freeCam).toBe(true);
+		expect(el.stage?.teleop.robot?.agentId).toBe("arm-1");
+
+		hideTab(true);
+		await check(false);
+		// Rapid show/hide before manifest loads must not wipe saved selection.
+		hideTab(false);
+		hideTab(true);
+		await check(false);
+
+		hideTab(false);
+		await check(true);
+		await clock.advance(Duration.millis(250));
+		expect(el.stage?.camera?.freeCam).toBe(true);
+		expect([...(el.stage?.camera?.view.pos ?? [])]).toEqual(movedPos);
+		expect(el.stage?.teleop.robot?.agentId).toBe("arm-1");
+		expect(el.stage?.teleop.holding).toBe(false);
+		el.stage?.camera?.setFreeCam(false);
+		expect(el.stage?.camera?.followingDirector).toBe(true);
+	} finally {
+		el.remove();
+		manifests.close();
+		origin.close();
+		installed.close();
 	}
 });
 

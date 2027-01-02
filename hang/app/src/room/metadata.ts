@@ -43,6 +43,8 @@ const LIVE_REPEAT = Clock.Duration.millis(250);
 /** How long a viewer keeps the last live state without hearing from its sender. */
 export const LIVE_EXPIRY = Clock.Duration.millis(1000);
 
+const EMPTY_LIVE = new TextEncoder().encode("{}");
+
 /** A window's placement: x and y in room coordinates, and scale `s`. */
 export type Position = {
 	x?: number;
@@ -139,12 +141,6 @@ const LocationSchema: z.ZodMiniType<LocationValue> = z.object({
 			positions: z.optional(z.pipe(MoveLimit, z.record(z.string(), RequestSchema))),
 		}),
 	),
-});
-
-const LiveSchema: z.ZodMiniType<LiveValue> = z.object({
-	cursor: z.optional(z.object({ x: CoordSchema, y: CoordSchema })),
-	window: z.optional(PositionSchema),
-	peer: z.optional(z.object({ handle: IdSchema, position: PositionSchema })),
 });
 
 const ChatSchema: z.ZodMiniType<ChatValue> = z.object({
@@ -348,21 +344,43 @@ function serveLive(
 		// Datagrams are keyed by timestamp and a key must always carry the same payload, so two sends
 		// within one millisecond each take their own key.
 		let sent = -1;
-		effect.run((effect) => {
-			const value: LiveValue = {
-				cursor: effect.get(live.cursor),
-				window: effect.get(live.window),
-				peer: effect.get(live.peer),
-			};
-			const payload = encoder.encode(JSON.stringify(value));
-			const send = () => {
-				sent = Math.max(Math.floor(Moq.Time.Timestamp.now().asMillis()), sent + 1);
-				track.write({ timestamp: Moq.Time.Timestamp.fromMillis(sent), payload });
-			};
+		let lastSent: Clock.Instant | undefined;
+		let repeatPayload: Uint8Array | undefined;
+		let heartbeatArmed = false;
+
+		const write = (payload: Uint8Array) => {
+			sent = Math.max(Math.floor(Moq.Time.Timestamp.now().asMillis()), sent + 1);
+			lastSent = Clock.now();
+			track.write({ timestamp: Moq.Time.Timestamp.fromMillis(sent), payload });
+		};
+
+		// One self-rearming deadline timer handles repeats while active, avoiding per-datagram interval teardown.
+		const armHeartbeat = (delay: Clock.Duration) => {
+			heartbeatArmed = true;
+			effect.timer(() => {
+				heartbeatArmed = false;
+				if (!repeatPayload || !lastSent) return;
+				const left = lastSent.saturatingAdd(LIVE_REPEAT).since(Clock.now());
+				if (!left.isZero()) {
+					armHeartbeat(left);
+					return;
+				}
+				write(repeatPayload);
+				armHeartbeat(LIVE_REPEAT);
+			}, delay);
+		};
+
+		effect.run((scope) => {
+			const cursor = scope.get(live.cursor);
+			const window = scope.get(live.window);
+			const peer = scope.get(live.peer);
+			const active = cursor !== undefined || window !== undefined || peer !== undefined;
+			const payload = active ? encoder.encode(JSON.stringify({ cursor, window, peer })) : EMPTY_LIVE;
 
 			// An empty state goes out once, so viewers drop the pointer without waiting for it to expire.
-			send();
-			if (value.cursor || value.window || value.peer) effect.interval(send, LIVE_REPEAT);
+			repeatPayload = active ? payload : undefined;
+			write(payload);
+			if (active && !heartbeatArmed) armHeartbeat(LIVE_REPEAT);
 		});
 	});
 }
@@ -550,12 +568,23 @@ function subscribeLive(
 		clearLive(live);
 	});
 
-	// Bumped per datagram, restarting the expiry.
-	const heard = new Signal(0);
-	effect.run((effect) => {
-		if (effect.get(heard) === 0) return;
-		effect.timer(() => clearLive(live), LIVE_EXPIRY);
-	});
+	// One deadline-checked timer expires stale state without recreating a timer per datagram.
+	let expires: Clock.Instant | undefined;
+	let expiryArmed = false;
+	const armExpiry = (delay: Clock.Duration) => {
+		expiryArmed = true;
+		effect.timer(() => {
+			expiryArmed = false;
+			if (!expires) return;
+			const left = expires.since(Clock.now());
+			if (!left.isZero()) {
+				armExpiry(left);
+				return;
+			}
+			expires = undefined;
+			clearLive(live);
+		}, delay);
+	};
 
 	effect.spawn(async () => {
 		const decoder = new TextDecoder();
@@ -581,7 +610,12 @@ function subscribeLive(
 				live.cursor.set(value.cursor);
 				live.window.set(value.window);
 				live.peer.set(value.peer);
-				heard.update((count) => count + 1);
+				if (value.cursor || value.window || value.peer) {
+					expires = Clock.now().saturatingAdd(LIVE_EXPIRY);
+					if (!expiryArmed) armExpiry(LIVE_EXPIRY);
+				} else {
+					expires = undefined;
+				}
 			}
 		} finally {
 			consumer.close();
@@ -589,15 +623,71 @@ function subscribeLive(
 	});
 }
 
-function parseLive(text: string): LiveValue | undefined {
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseFinite(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function parsePosition(value: unknown): Position | undefined {
+	if (!isRecord(value)) return undefined;
+	const position: Position = {};
+	if (value.x !== undefined) {
+		const x = parseFinite(value.x);
+		if (x === undefined) return undefined;
+		position.x = clampCoord(x);
+	}
+	if (value.y !== undefined) {
+		const y = parseFinite(value.y);
+		if (y === undefined) return undefined;
+		position.y = clampCoord(y);
+	}
+	if (value.s !== undefined) {
+		const s = parseFinite(value.s);
+		if (s === undefined) return undefined;
+		position.s = clampScale(s);
+	}
+	return position;
+}
+
+/** Parse and validate one live-pointer datagram without Zod allocations on the hot path. */
+export function parseLive(text: string): LiveValue | undefined {
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
 	} catch {
 		return undefined;
 	}
-	const result = LiveSchema.safeParse(json);
-	return result.success ? result.data : undefined;
+	if (!isRecord(json)) return undefined;
+
+	const value: LiveValue = {};
+
+	if (json.cursor !== undefined) {
+		if (!isRecord(json.cursor)) return undefined;
+		const x = parseFinite(json.cursor.x);
+		const y = parseFinite(json.cursor.y);
+		if (x === undefined || y === undefined) return undefined;
+		value.cursor = { x: clampCoord(x), y: clampCoord(y) };
+	}
+
+	if (json.window !== undefined) {
+		const window = parsePosition(json.window);
+		if (!window) return undefined;
+		value.window = window;
+	}
+
+	if (json.peer !== undefined) {
+		if (!isRecord(json.peer)) return undefined;
+		const { handle } = json.peer;
+		if (typeof handle !== "string" || handle.length > MAX_ID_LENGTH) return undefined;
+		const position = parsePosition(json.peer.position);
+		if (!position) return undefined;
+		value.peer = { handle, position };
+	}
+
+	return value;
 }
 
 /**

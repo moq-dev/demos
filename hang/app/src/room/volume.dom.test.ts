@@ -214,7 +214,9 @@ test("the control stays in the window and above the toolbars, wherever its tile 
 		place(tile, area, new DOMRect(0, 0, area.width, 640));
 		await settle();
 		const side = slider().parentElement?.classList.contains("left-full") ? "right" : "left";
-		return [Number.parseInt(root().style.left, 10), Number.parseInt(root().style.top, 10), side];
+		const match = /^translate3d\((-?\d+)px, (-?\d+)px, 0\)$/.exec(root().style.transform);
+		if (!match) throw new Error(`unexpected transform: ${root().style.transform}`);
+		return [Number.parseInt(match[1], 10), Number.parseInt(match[2], 10), side];
 	};
 	expect(await at(new DOMRect(100, 100, 200, 150))).toEqual([260, 210, "left"]);
 	// Too narrow and close to the edge for the slider to open toward the tile's middle.

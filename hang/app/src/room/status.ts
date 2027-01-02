@@ -91,7 +91,7 @@ export function trouble(effect: Effect, source: Source): Getter<Trouble | undefi
 export function badge(effect: Effect, tile: Broadcast, source: WatchBroadcast) {
 	const root = DOM.create("div", {
 		className:
-			"fixed w-max -translate-x-1/2 -translate-y-full flex items-center gap-2 rounded-full bg-black/80 px-3 py-1 text-xs font-bold text-white shadow-lg pointer-events-none select-none",
+			"fixed left-0 top-0 w-max flex items-center gap-2 rounded-full bg-black/80 px-3 py-1 text-xs font-bold text-white shadow-lg pointer-events-none select-none",
 	});
 	const icon = DOM.create("span", { attributes: { "aria-hidden": "true" } });
 	// Only a stop is announced, since a poor connection buffers over and over.
@@ -127,11 +127,23 @@ export function badge(effect: Effect, tile: Broadcast, source: WatchBroadcast) {
 		}`;
 	});
 
+	let lastX = Number.NaN;
+	let lastY = Number.NaN;
+	let lastMaxWidth = Number.NaN;
 	tile.overlay(effect, root, (rect, area) => {
 		const inset = 8;
-		root.style.left = `${Math.round(rect.x + rect.width / 2)}px`;
-		root.style.top = `${Math.round(Math.min(rect.bottom, area.bottom) - inset - VOLUME_SIZE)}px`;
-		root.style.maxWidth = `${Math.max(0, Math.round(rect.width) - 2 * inset)}px`;
+		const x = Math.round(rect.x + rect.width / 2);
+		const y = Math.round(Math.min(rect.bottom, area.bottom) - inset - VOLUME_SIZE);
+		if (x !== lastX || y !== lastY) {
+			lastX = x;
+			lastY = y;
+			root.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -100%)`;
+		}
+		const maxWidth = Math.max(0, Math.round(rect.width) - 2 * inset);
+		if (maxWidth !== lastMaxWidth) {
+			lastMaxWidth = maxWidth;
+			root.style.maxWidth = `${maxWidth}px`;
+		}
 	});
 
 	DOM.render(effect, document.body, root);

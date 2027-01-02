@@ -7,6 +7,14 @@ let
     rustc = rustToolchain;
   };
   members = (lib.importTOML ../../Cargo.toml).workspace.members;
+  rattleCrates = [
+    "boy_core"
+    "demos_follower"
+    "demos_lease"
+  ];
+  excludedRattle = lib.filter (
+    m: lib.hasPrefix "rattle/" m && !lib.elem (lib.removePrefix "rattle/" m) rattleCrates
+  ) members;
 in
 rustPlatform.buildRustPackage {
   pname = "moq-boy";
@@ -23,16 +31,21 @@ rustPlatform.buildRustPackage {
         ./benches
         ../wire.json
         ../../shared/rs/src
-        ../../rattle
         ../../shared/gpu-bridge/Cargo.toml
       ]
+      ++ lib.concatMap (crate: [
+        (lib.fileset.fileFilter (file: file.hasExt "rs") (root + "/rattle/${crate}/src"))
+        (lib.fileset.fileFilter (file: file.hasExt "rs") (root + "/rattle/${crate}/generated"))
+      ]) rattleCrates
       ++ map (member: root + "/${member}/Cargo.toml") members
     );
   };
-  # The bridge manifest relies on Cargo's implicit library path.
+  # Excluded manifests that rely on Cargo's implicit library path.
   postPatch = ''
-    mkdir -p shared/gpu-bridge/src
-    touch shared/gpu-bridge/src/lib.rs
+    for dir in ${lib.escapeShellArgs ([ "shared/gpu-bridge" ] ++ excludedRattle)}; do
+      mkdir -p "$dir/src"
+      touch "$dir/src/lib.rs"
+    done
   '';
   cargoLock.lockFile = ../../Cargo.lock;
   buildFeatures = [

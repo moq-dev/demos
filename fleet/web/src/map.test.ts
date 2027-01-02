@@ -39,7 +39,8 @@ test("arbitrary visitor input produces only a stable fixed-width pilot tag", () 
 });
 
 import scans from "../../fixtures/lidar.json";
-import { decodeScan, nearest, projector, returns } from "./scan.ts";
+import { drawProjection, drawYardScan } from "./draw.ts";
+import { decodeScan, MAX_POINTS, nearest, projector, projectReturns, returns, STRIDE } from "./scan.ts";
 
 function fixture() {
 	const scan = decodeScan(Buffer.from(scans.valid, "hex").subarray(6));
@@ -103,4 +104,117 @@ test("decodeBase64 decodes arbitrary binary payloads without Uint8Array.fromBase
 	const bytes = Uint8Array.from({ length: 256 }, (_, i) => i);
 	const encoded = Buffer.from(bytes).toString("base64");
 	expect(decodeBase64(encoded)).toEqual(bytes);
+});
+
+test("projectReturns matches projector across arbitrary cameras and quantized points", () => {
+	fc.assert(
+		fc.property(
+			fc.record({
+				qx: fc.double({ min: -1, max: 1, noNaN: true }),
+				qy: fc.double({ min: -1, max: 1, noNaN: true }),
+				qz: fc.double({ min: -1, max: 1, noNaN: true }),
+				qw: fc.double({ min: -1, max: 1, noNaN: true }),
+				cx: fc.double({ min: -10, max: 10, noNaN: true }),
+				cy: fc.double({ min: -10, max: 10, noNaN: true }),
+				cz: fc.double({ min: -10, max: 10, noNaN: true }),
+				fov: fc.double({ min: 30, max: 120, noNaN: true }),
+				points: fc.array(
+					fc.tuple(
+						fc.integer({ min: 0, max: 65535 }),
+						fc.integer({ min: 0, max: 65535 }),
+						fc.integer({ min: 0, max: 65535 }),
+						fc.integer({ min: 0, max: 2 }),
+					),
+					{ minLength: 1, maxLength: 32 },
+				),
+			}),
+			({ qx, qy, qz, qw, cx, cy, cz, fov, points }) => {
+				const norm = Math.hypot(qx, qy, qz, qw);
+				if (norm < 0.01) return;
+				const scan = fixture();
+				scan.quaternion = [qx / norm, qy / norm, qz / norm, qw / norm];
+				scan.camera = [cx, cy, cz];
+				scan.fov = fov;
+				scan.min = [-20, -5, -20];
+				scan.max = [20, 15, 20];
+				scan.count = points.length;
+				const vertices = new Uint8Array(points.length * STRIDE);
+				const view = new DataView(vertices.buffer);
+				for (let i = 0; i < points.length; i++) {
+					const [px, py, pz, s] = points[i];
+					view.setUint16(i * STRIDE, px, true);
+					view.setUint16(i * STRIDE + 2, py, true);
+					view.setUint16(i * STRIDE + 4, pz, true);
+					vertices[i * STRIDE + 8] = s;
+				}
+				scan.vertices = vertices;
+
+				const project = projector(scan, 1280, 720);
+				const expected: [number, number, number][] = [];
+				returns(scan, (x, y, z, s) => {
+					const hit = project(x, y, z);
+					if (hit) expected.push([hit.left, hit.top, s]);
+				});
+				const actual: [number, number, number][] = [];
+				projectReturns(scan, 1280, 720, (left, top, s) => actual.push([left, top, s]));
+				expect(actual.length).toBe(expected.length);
+				for (let i = 0; i < expected.length; i++) {
+					expect(actual[i][0]).toBeCloseTo(expected[i][0], 6);
+					expect(actual[i][1]).toBeCloseTo(expected[i][1], 6);
+					expect(actual[i][2]).toBe(expected[i][2]);
+				}
+			},
+		),
+	);
+});
+
+test("drawProjection and drawYardScan batch 1,536 multi-class points into at most 3 fill passes with 0 fillRect calls", () => {
+	const scan = fixture();
+	scan.camera = [0, 2, 10];
+	scan.quaternion = [0, 0, 0, 1];
+	scan.fov = 90;
+	scan.min = [-10, -2, -20];
+	scan.max = [10, 8, 5];
+	scan.count = MAX_POINTS;
+	const vertices = new Uint8Array(MAX_POINTS * STRIDE);
+	const view = new DataView(vertices.buffer);
+	for (let i = 0; i < MAX_POINTS; i++) {
+		view.setUint16(i * STRIDE, Math.round(((i % 64) / 63) * 65535), true);
+		view.setUint16(i * STRIDE + 2, 32768, true);
+		view.setUint16(i * STRIDE + 4, Math.round((Math.floor(i / 64) / 24) * 30000), true);
+		vertices[i * STRIDE + 8] = i % 3;
+	}
+	scan.vertices = vertices;
+
+	for (const render of [
+		(ctx: CanvasRenderingContext2D) => drawYardScan(ctx, scan),
+		(ctx: CanvasRenderingContext2D) => drawProjection(ctx, scan, 1280, 720),
+	]) {
+		let fillRects = 0;
+		let fills = 0;
+		let beginPaths = 0;
+		let rects = 0;
+		const ctx = {
+			fillStyle: "",
+			clearRect() {},
+			fillRect() {
+				fillRects++;
+			},
+			beginPath() {
+				beginPaths++;
+			},
+			rect() {
+				rects++;
+			},
+			fill() {
+				fills++;
+			},
+		} as unknown as CanvasRenderingContext2D;
+		render(ctx);
+		expect(fillRects).toBe(0);
+		expect(beginPaths).toBeLessThanOrEqual(3);
+		expect(fills).toBe(beginPaths);
+		expect(fills).toBeGreaterThan(0);
+		expect(rects).toBeGreaterThan(0);
+	}
 });

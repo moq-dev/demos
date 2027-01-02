@@ -108,7 +108,9 @@ export async function sensors(
 			.filter({ hasText: /^0 kbps$/ })
 			.waitFor({ state: "attached" });
 	const painted = async (selector: string) => {
-		await page.locator(selector === ".sweep" ? ".yard" : ".fleet-stage").scrollIntoViewIfNeeded();
+		await page
+			.locator(selector === ".sweep" || selector === ".route" ? ".yard" : ".fleet-stage")
+			.scrollIntoViewIfNeeded();
 		await page.waitForFunction((selector) => {
 			const canvas = document.querySelector("moq-fleet")?.shadowRoot?.querySelector<HTMLCanvasElement>(selector);
 			if (!canvas || canvas.hidden) return false;
@@ -145,7 +147,7 @@ export async function sensors(
 			(a) => a.sensors?.find((s) => s.id === "lidar")?.active === false,
 		);
 	if (overlay) {
-		await painted(".sweep");
+		await painted(".route");
 		await expand();
 		await radar.click();
 		await idle("overlay");

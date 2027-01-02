@@ -60,6 +60,8 @@ export interface EmbedProps<A extends Attributes = Attributes> {
 	attributes?: A;
 	/** Full unless compact, always compact, or compact unless full. */
 	layout?: "full-default" | "compact-only" | "compact-default";
+	/** Keep a full-layout element active while the tab is hidden (e.g. for ongoing audio). */
+	backgroundAudio?: boolean | Moq.Signals.Getter<boolean>;
 	/** Create the element's own connection, which may dial only while `enabled`. */
 	connect: (enabled: Moq.Signals.Signal<boolean>) => Moq.Connection;
 	/** Play on `stage` until the returned function is called. */
@@ -94,10 +96,13 @@ class Enabled extends Moq.Signals.Signal<boolean> {
 // must not reach the element, or the registry would keep it alive.
 const cleanup = new FinalizationRegistry<Moq.Connection>((connection) => connection.close());
 
+// Stylesheets already verified not to shadow host theme tokens.
+const checkedCss = new Set<string>();
+
 /**
  * A demo element that plays only while it should: in a document, not `paused`, every attribute
- * valid, and, when `compact`, on screen in a visible tab. Otherwise it dials nothing, subscribes to
- * nothing, and listens for no input.
+ * valid, visible in the tab (unless full-layout with `backgroundAudio`), and, when `compact`, on
+ * screen. Otherwise it dials nothing, subscribes to nothing, and listens for no input.
  *
  * Attributes:
  *   - `url` - relay URL of the element's own connection
@@ -111,19 +116,25 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	readonly #values: Record<string, Moq.Signals.Signal<unknown>>;
 	#reflecting?: string;
 	readonly #enabled = new Enabled();
-	readonly #own: Moq.Connection;
+	#own?: Moq.Connection;
+	#url?: URL;
 	#lent?: Moq.Connection;
+	#releaseOwn = false;
 
 	#attached = false;
 	#updating = false;
 	#dirty = false;
 	#compact = false;
 	#paused = false;
+	#recheckQueued = false;
+	#fromMicrotask = false;
 	// The attributes holding an invalid value, which idle the element until each is fixed.
 	readonly #refused = new Set<string>();
 
-	#onScreen = false;
-	#unobserve?: () => void;
+	#intersecting = false;
+	#unobserveVisibility?: () => void;
+	#unobserveScreen?: () => void;
+	#unobserveAudio?: () => void;
 	#playing?: { connection: Moq.Connection; compact: boolean; stop: () => void };
 
 	constructor(props: EmbedProps<A>) {
@@ -133,14 +144,15 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		for (const name of [...EMBED_ATTRIBUTES, ...attributes.map(([name]) => name)]) {
 			if (!observed?.includes(name)) throw new Error(`Missing "${name}" in observedAttributes`);
 		}
-		const shadowed = findShadowedTokens(props.css);
-		if (shadowed.length) throw new Error(`Demo CSS shadows host theme tokens: ${shadowed.join(", ")}`);
+		if (!checkedCss.has(props.css)) {
+			const shadowed = findShadowedTokens(props.css);
+			if (shadowed.length) throw new Error(`Demo CSS shadows host theme tokens: ${shadowed.join(", ")}`);
+			checkedCss.add(props.css);
+		}
 		this.#css = `${frame}\n${props.css}`;
 		this.#compact = props.layout === "compact-only" || props.layout === "compact-default";
 		this.#values = Object.fromEntries(attributes.map(([name, parse]) => [name, new Moq.Signals.Signal(parse(null))]));
 		this.#props = props;
-		this.#own = props.connect(this.#enabled);
-		cleanup.register(this, this.#own);
 	}
 
 	/** Called by the browser when the element joins a document. */
@@ -155,6 +167,7 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	/** Called by the browser when the element leaves its document. */
 	disconnectedCallback(): void {
 		this.#attached = false;
+		this.#releaseOwn = true;
 		this.#update();
 	}
 
@@ -218,25 +231,31 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 	/**
 	 * The connection to play over: the element's own, or one the page lends by assigning it.
 	 *
-	 * A lent connection is never dialed, configured, or closed here, and the element's own stays
-	 * idle meanwhile. Assigning undefined returns to the element's own.
+	 * The element's own connection is allocated lazily when needed and closed when disconnected or
+	 * replaced by a lent one. A lent connection is never dialed, configured, or closed here.
+	 * Assigning undefined returns to an own connection.
 	 */
 	get connection(): Moq.Connection {
-		return this.#lent ?? this.#own;
+		return this.#lent ?? this.#ensureOwn();
 	}
 
 	set connection(value: Moq.Connection | undefined) {
 		this.#lent = value;
+		if (value) this.#releaseOwn = true;
 		this.#update();
 	}
 
 	/** The relay URL of the element's own connection. The `url` attribute sets it. */
 	get url(): URL | undefined {
-		return this.#own.url.peek();
+		return this.#own ? this.#own.url.peek() : this.#url;
 	}
 
 	set url(value: string | URL | undefined) {
-		this.#validate("url", () => this.#own.url.set(value === undefined ? undefined : new URL(value)));
+		this.#validate("url", () => {
+			const url = value === undefined ? undefined : new URL(value);
+			this.#url = url;
+			this.#own?.url.set(url);
+		});
 	}
 
 	/** Whether the element fills a small stage, mirrored by the `compact` attribute. */
@@ -272,6 +291,30 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		}
 	}
 
+	#ensureOwn(): Moq.Connection {
+		if (!this.#own) {
+			const own = this.#props.connect(this.#enabled);
+			if (this.#url !== undefined) own.url.set(this.#url);
+			this.#own = own;
+			cleanup.register(this, own, own);
+		}
+		return this.#own;
+	}
+
+	#closeOwn(): void {
+		const own = this.#own;
+		if (!own) return;
+		this.#url = own.url.peek();
+		this.#own = undefined;
+		cleanup.unregister(own);
+		own.close();
+	}
+
+	#backgroundAudio(): boolean {
+		const value = this.#props.backgroundAudio;
+		return typeof value === "boolean" ? value : (value?.peek() ?? false);
+	}
+
 	#update(): void {
 		// A player's start or stop can synchronously change its host. Finish that
 		// transition first, then reconcile against the latest attributes.
@@ -285,11 +328,35 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 			do {
 				this.#dirty = false;
 				this.#observe();
-				const play = this.#attached && !this.#paused && this.#refused.size === 0 && (!this.#compact || this.#onScreen);
+				const audio = this.#backgroundAudio();
+				const visible = this.#compact ? this.#intersecting && !document.hidden : !document.hidden || audio;
+				// A Signal written true then false in one turn coalesces without notifying subscribers.
+				// Re-check once on a microtask when keeping a hidden full element alive via a reactive Getter.
+				if (
+					this.#attached &&
+					!this.#compact &&
+					document.hidden &&
+					audio &&
+					typeof this.#props.backgroundAudio === "object" &&
+					!this.#fromMicrotask &&
+					!this.#recheckQueued
+				) {
+					this.#recheckQueued = true;
+					queueMicrotask(() => {
+						this.#recheckQueued = false;
+						this.#fromMicrotask = true;
+						try {
+							this.#update();
+						} finally {
+							this.#fromMicrotask = false;
+						}
+					});
+				}
+				const play = this.#attached && !this.#paused && this.#refused.size === 0 && visible;
 				const playing = this.#playing;
 				if (!playing) {
 					this.#render(play);
-				} else if (!play || playing.connection !== this.connection || playing.compact !== this.#compact) {
+				} else if (!play || playing.connection !== (this.#lent ?? this.#own) || playing.compact !== this.#compact) {
 					this.#playing = undefined;
 					// End publications before disabling the connection. Reconcile the
 					// latest state (including the pause button) before reporting errors.
@@ -306,6 +373,12 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 			} while (this.#dirty);
 		} finally {
 			this.#updating = false;
+			if (this.#releaseOwn) {
+				this.#releaseOwn = false;
+				if ((!this.#attached || this.#lent) && this.#playing?.connection !== this.#own) {
+					this.#closeOwn();
+				}
+			}
 		}
 		if (failure) throw failure.error;
 	}
@@ -355,36 +428,45 @@ export abstract class EmbedElement<A extends Attributes = Attributes> extends HT
 		return button;
 	}
 
-	/** Track whether a compact element can be seen, while it is in a document. */
+	/** Track tab visibility while attached, viewport intersection while compact, and reactive background audio. */
 	#observe(): void {
-		const wanted = this.#attached && this.#compact;
-		if (wanted === (this.#unobserve !== undefined)) return;
-		if (!wanted) {
-			this.#unobserve?.();
-			this.#unobserve = undefined;
-			this.#onScreen = false;
-			return;
+		if (this.#attached !== (this.#unobserveVisibility !== undefined)) {
+			if (!this.#attached) {
+				this.#unobserveVisibility?.();
+				this.#unobserveVisibility = undefined;
+			} else {
+				const changed = () => this.#update();
+				document.addEventListener("visibilitychange", changed);
+				this.#unobserveVisibility = () => document.removeEventListener("visibilitychange", changed);
+			}
 		}
 
-		let intersecting = false;
-		const changed = () => {
-			// An entry queued before disconnect can arrive after a later mount.
-			if (this.#unobserve !== unobserve) return;
-			const onScreen = intersecting && !document.hidden;
-			if (onScreen === this.#onScreen) return;
-			this.#onScreen = onScreen;
-			this.#update();
-		};
-		const observer = new IntersectionObserver((entries) => {
-			intersecting = entries[entries.length - 1].isIntersecting;
-			changed();
-		});
-		const unobserve = () => {
-			observer.disconnect();
-			document.removeEventListener("visibilitychange", changed);
-		};
-		this.#unobserve = unobserve;
-		observer.observe(this);
-		document.addEventListener("visibilitychange", changed);
+		const watchScreen = this.#attached && this.#compact;
+		if (watchScreen !== (this.#unobserveScreen !== undefined)) {
+			if (!watchScreen) {
+				this.#unobserveScreen?.();
+				this.#unobserveScreen = undefined;
+				this.#intersecting = false;
+			} else {
+				const observer = new IntersectionObserver((entries) => {
+					// An entry queued before disconnect can arrive after a later mount.
+					if (this.#unobserveScreen !== unobserve) return;
+					const intersecting = entries[entries.length - 1].isIntersecting;
+					if (intersecting === this.#intersecting) return;
+					this.#intersecting = intersecting;
+					this.#update();
+				});
+				const unobserve = () => observer.disconnect();
+				this.#unobserveScreen = unobserve;
+				observer.observe(this);
+			}
+		}
+
+		const audio = this.#props.backgroundAudio;
+		const watchAudio = this.#attached && !this.#compact && typeof audio === "object" && audio !== null;
+		if (watchAudio !== (this.#unobserveAudio !== undefined)) {
+			this.#unobserveAudio?.();
+			this.#unobserveAudio = watchAudio ? audio.subscribe(() => this.#update()) : undefined;
+		}
 	}
 }
