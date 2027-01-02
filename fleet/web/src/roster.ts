@@ -102,14 +102,46 @@ export class MapView {
 		const entries = new Map<string, ReturnType<typeof entry>>();
 		// On small touch maps use the closest centre within a 44 px target, even
 		// when another marker at a different altitude is painted on top.
-		yard.element.addEventListener(
+		// Track touch on pointerdown/touchstart because Safari/WebKit fires click as a plain MouseEvent without pointerType.
+		let touched = false;
+		effect.event(
+			yard.element,
+			"pointerdown",
+			(event) => {
+				touched = event.pointerType === "touch";
+			},
+			{ capture: true },
+		);
+		effect.event(
+			yard.element,
+			"touchstart",
+			() => {
+				touched = true;
+			},
+			{ capture: true, passive: true },
+		);
+		for (const type of ["pointercancel", "touchcancel"] as const) {
+			effect.event(
+				yard.element,
+				type,
+				() => {
+					touched = false;
+				},
+				{ capture: true },
+			);
+		}
+		effect.event(
+			yard.element,
 			"click",
 			(event) => {
-				if (event.pointerType !== "touch") return;
+				const touch = touched || ("pointerType" in event && event.pointerType === "touch");
+				touched = false;
+				if (!touch || event.detail === 0) return;
 				let nearest: HTMLButtonElement | undefined;
 				let radius = 22;
 				for (const { marker } of entries.values()) {
 					const rect = marker.getBoundingClientRect();
+					if (!rect.width && !rect.height) continue;
 					const distance = Math.hypot(
 						event.clientX - rect.left - rect.width / 2,
 						event.clientY - rect.top - rect.height / 2,

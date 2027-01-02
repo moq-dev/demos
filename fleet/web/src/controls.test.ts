@@ -138,3 +138,34 @@ test("control RTT survives repeated echoes until the lease changes", async () =>
 	control.start();
 	expect(control.rtt(first.sequence, first.sentMs)).toBeUndefined();
 });
+
+test("replugging a deflected pad into a previously centered slot does not claim until seen at rest", () => {
+	control.setGamepads([pad(0)]);
+	control.setGamepads([null]);
+	control.setGamepads([pad(1)]);
+	expect(control.viewer.peek()).toBeUndefined();
+	expect(control.isNeutral()).toBe(true);
+
+	control.setGamepads([pad(0)]);
+	control.setGamepads([pad(0.5)]);
+	expect(control.viewer.peek()).toBeDefined();
+	expect(control.current().forward).toBe(0.5);
+});
+
+test("temporary !canDrive stops driving without pruning connected pads, while disconnect still prunes", () => {
+	control.setGamepads([pad(0)]);
+	control.setGamepads([pad(0.5)]);
+	expect(control.current().forward).toBe(0.5);
+
+	// Brief stall while pad stays connected: stop driving, keep pad centered-verified.
+	control.setGamepads([pad(0.5)], false);
+	expect(control.isNeutral()).toBe(true);
+	control.setGamepads([pad(0.5)], true);
+	expect(control.current().forward).toBe(0.5);
+
+	// Disconnecting while !canDrive prunes the slot, so a deflected replug cannot drive.
+	control.setGamepads([null], false);
+	expect(control.isNeutral()).toBe(true);
+	control.setGamepads([pad(1)], true);
+	expect(control.isNeutral()).toBe(true);
+});

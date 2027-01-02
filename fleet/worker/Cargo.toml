@@ -18,6 +18,10 @@ vulkan-video = ["gpu-bridge/vulkan-video"]
 name = "moq-fleet-worker"
 path = "src/main.rs"
 
+[[example]]
+name = "fleet_probe"
+test = true
+
 [dependencies]
 anyhow = { version = "1", features = ["backtrace"] }
 
