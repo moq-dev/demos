@@ -20,13 +20,17 @@ Implementation guidance:
   - In `shared/ui/src/gamepad.ts`: skip `onPoll([])` on `focus`/`focusin`/`visibilitychange` when `!wasPolling && !pads.length` (`gamepad.ts:51-56`), guard `within.isConnected` before reading `getRootNode().activeElement` (`gamepad.ts:43`), and add `ShadowRoot` coverage to `shared/ui/src/gamepad.isolated.test.ts`.
   - In `gallery/`: add `gallery/public/_headers` (CSP + MIME/security headers), smoke `/assets/` worklet/WASM headers plus rendered `<moq-fleet>` state and featured-demo unpause in `gallery/smoke.ts`, and decouple element loading in `gallery/src/main.ts:10-23` so featured and auxiliary custom elements can coexist.
 - In `shared/ui/src/control.ts`: store `#lastActivity = now()` (or `undefined` when `held`) on `send()` and drive idle expiry with a single timer that checks `remaining = idle - now().since(#lastActivity)` on wake and reschedules only if `remaining > 0`. Add deterministic `@moq/clock` tests asserting zero timer recreation per `send()`.
-- In `shared/ui/src/graph.ts` & `stats.ts`: cache `w`/`h` in the existing `ResizeObserver` (zero `getBoundingClientRect` in `draw()`); read `getComputedStyle` once per tick shared across the 3 graphs (so live host theme class toggles still update sparkline colors immediately) and cache the `CanvasGradient` invalidated only on color or height change; replace `samples` + `runs` allocations with a fixed `Float64Array(120)` ring and single-pass min/max; keep persistent `Text`/`<b>` nodes in `#label` skipping unchanged writes; coalesce async `read()` and `draw()`.
+- In `shared/ui/src/graph.ts` & `stats.ts`: cache `(width, height)` standalone in `graph.ts`'s `ResizeObserver` from `ResizeObserverEntry` (falling back to `getBoundingClientRect()` only before first observation, updating on `0 × 0` hidden/detached transitions, and skipping unchanged `value.textContent` writes) so direct `graph()` callers like Hang's `Debug`/`NetworkDebug` (`hang/app/src/room/debug.ts:457-459, 573`) also get zero `getBoundingClientRect` in `draw()`; read `getComputedStyle` once per tick shared across the 3 graphs (so live host theme class toggles still update sparkline colors immediately) and cache the `CanvasGradient` invalidated only on color or height change; replace `samples` + `runs` allocations with a fixed `Float64Array(120)` ring and single-pass min/max; keep persistent `Text`/`<b>` nodes in `#label` skipping unchanged writes; coalesce async `read()` and `draw()`; verify the `@moq/demo-ui` version in `shared/ui/package.json` against `origin/release` (`shared/release.ts:134-182`; already bumped to `0.3.0` by `#220`).
 - In `gallery/src/main.ts` & `render.ts`: wire `enabled` driven by `!document.hidden` + `pagehide`/`pageshow` (and live-badge/featured demand) into `new Moq.Connection(...)`; replace sequential `for ... await load()` with `Promise.all(...)`; omit `/src/main.ts` on `404.html` and lazy-import `@moq/net` + `./live.ts` only when needed.
 - In `sites/lib/try.ts`, `sites/pub/src/main.ts`, and `sites/watch/src/main.ts`: compose `timeoutSignal(Duration.secs(10), { signal })` inside `request()`, add bounded retry for `Try.Unavailable`, and wire pre-expiry try-token renewal for `moq.watch` only (leaving `moq.pub` without renewal unless a same-broadcast renewal endpoint is added upstream).
 - **Measurement & hillclimb gate:** Verify forced layout count (`0` in `graph.ts`), `ControlPublisher` timer-count test (`1` vs `1,800`), gallery hidden-tab socket close, and `gallery` page load waterfall before and after. Keep only measured gains.
 
 Verification when executing:
 - Run `just ci`, `just check-pack-consumer`, `just sites-smoke`, and `just gallery-smoke`.
+
+## Closes
+
+- [#226](https://github.com/moq-dev/demos/issues/226)
 
 ## Related
 
