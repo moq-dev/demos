@@ -413,3 +413,79 @@ test("Debug fit() drops and restores overflowing rows from ResizeObserver entrie
 		globalThis.ResizeObserver = originalRO;
 	}
 });
+
+test("updating an open health evidence list uses cached tile and ResizeObserver bounds without forced layout reads", async () => {
+	Settings.debug.tracks.set(true);
+	const originalRO = globalThis.ResizeObserver;
+	const observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
+	globalThis.ResizeObserver = class {
+		readonly entry: { cb: ResizeObserverCallback; targets: Element[] };
+		constructor(cb: ResizeObserverCallback) {
+			this.entry = { cb, targets: [] };
+			observers.push(this.entry);
+		}
+		observe(el: Element) {
+			this.entry.targets.push(el);
+		}
+		unobserve() {}
+		disconnect() {}
+	};
+	let placeOverlay: ((tile: DOMRect, area: DOMRect, canvas: DOMRect) => void) | undefined;
+	const connection = network();
+	const { broadcast } = tile();
+	(broadcast as unknown as { overlay: Broadcast["overlay"] }).overlay = (_effect, _root, place) => {
+		placeOverlay = place;
+		return () => {};
+	};
+	(broadcast.source as unknown as { connection: typeof connection }).connection = connection;
+	const debug = new Debug(broadcast);
+	try {
+		await flush();
+		const pill = document.querySelector("button") as HTMLButtonElement | null;
+		if (!pill) throw new Error("missing health pill");
+		const list = document.getElementById(pill.getAttribute("aria-describedby") ?? "") as HTMLElement | null;
+		if (!list || !placeOverlay) throw new Error("missing health evidence list or overlay hook");
+
+		// Deliver the tile rect and ResizeObserver dimensions for pill and list.
+		const tileRect = new DOMRect(100, 80, 400, 300);
+		placeOverlay(tileRect, tileRect, new DOMRect(0, 0, 1280, 720));
+		const healthObserver = observers.find((o) => o.targets.includes(pill) && o.targets.includes(list));
+		if (!healthObserver) throw new Error("missing health ResizeObserver");
+		const boxEntry = (target: Element, w: number, h: number) =>
+			({
+				target,
+				borderBoxSize: [{ inlineSize: w, blockSize: h }],
+				contentRect: { width: w, height: h },
+			}) as unknown as ResizeObserverEntry;
+		healthObserver.cb([boxEntry(pill, 84, 24), boxEntry(list, 220, 96)], {} as ResizeObserver);
+
+		// Open the evidence popover and poison layout reads on pill and list.
+		pill.click();
+		await flush();
+		expect(list.hidden).toBe(false);
+
+		let forcedReads = 0;
+		pill.getBoundingClientRect = () => {
+			forcedReads++;
+			return new DOMRect(412, 84, 84, 24);
+		};
+		for (const prop of ["offsetWidth", "offsetHeight"] as const) {
+			Object.defineProperty(list, prop, {
+				configurable: true,
+				get: () => {
+					forcedReads++;
+					return 0;
+				},
+			});
+		}
+
+		// Grade refresh writes evidence text and calls place() without a tile argument.
+		connection.probe.set({ rtt: ms(180), estimatedRecvRate: 2_000_000 });
+		await clock.advance(Clock.Duration.secs(2));
+		expect(list.textContent).toContain("180 ms");
+		expect(forcedReads).toBe(0);
+	} finally {
+		debug.close();
+		globalThis.ResizeObserver = originalRO;
+	}
+});

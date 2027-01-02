@@ -36,8 +36,9 @@ const BOX = "px-2 py-1 rounded font-mono text-[11px] leading-snug whitespace-now
 const PANEL = `bg-black/75 text-white ${BOX}`;
 
 // @moq/ui's sparkline keeps its layout in a stylesheet made for MoQ's shadow roots, so lay it out here.
+// w-0 + min-w-full keeps the canvas's backing width attribute from inflating the w-max panel after hiding wider rows.
 const GRAPHS =
-	"flex flex-col gap-1 w-max min-w-40 [&_.graph-header]:flex [&_.graph-header]:justify-between [&_.graph-label]:text-white/50 [&_.graph-canvas]:block [&_.graph-canvas]:w-full [&_.graph-canvas]:h-6";
+	"flex flex-col gap-1 w-max min-w-40 [&_.graph-header]:flex [&_.graph-header]:justify-between [&_.graph-label]:text-white/50 [&_.graph-canvas]:block [&_.graph-canvas]:w-0 [&_.graph-canvas]:min-w-full [&_.graph-canvas]:h-6";
 
 // Milliseconds on the monotonic clock, for turning counters into rates.
 const at = () => now().since(Instant.ZERO).asMillis();
@@ -341,6 +342,7 @@ export class Debug {
 			place();
 		});
 
+		let lastTile: DOMRect | undefined;
 		let pillHeight = 0;
 		let listWidth = 0;
 		let listHeight = 0;
@@ -369,15 +371,17 @@ export class Debug {
 
 		// Below the pill and flush with its right edge, unless that would leave the window.
 		function place(tile?: DOMRect) {
+			if (tile) lastTile = tile;
 			if (list.hidden) return;
+			const rect = tile ?? lastTile;
 			let anchorRight: number;
 			let anchorBottom: number;
 			let width = listWidth;
 			let height = listHeight;
-			if (tile && pillHeight > 0 && width > 0 && height > 0) {
+			if (rect && pillHeight > 0 && width > 0 && height > 0) {
 				// `column` sits at `top-1 right-1` (4px inset) with `pill` as its first item.
-				anchorRight = Math.round(tile.x) + Math.round(tile.width) - 4;
-				anchorBottom = Math.round(tile.y) + 4 + pillHeight;
+				anchorRight = Math.round(rect.x) + Math.round(rect.width) - 4;
+				anchorBottom = Math.round(rect.y) + 4 + pillHeight;
 			} else {
 				// Read all layout metrics before writing any styles to avoid interleaved reflows.
 				const anchor = pill.getBoundingClientRect();

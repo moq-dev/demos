@@ -98,7 +98,16 @@ test("Deform.step mutates velocity in place without allocating", () => {
 	expect(deform.zoom).toBe(0);
 });
 
-test("repelInto matches repel across arbitrary bounds and scales", () => {
+test("repelInto matches the geometric Bounds.intersects reference across arbitrary bounds and scales", () => {
+	// Independent reference implementation using Bounds.intersects() and Bounds.middle().
+	const reference = (a: Bounds, b: Bounds): Vector | undefined => {
+		const overlap = a.intersects(b);
+		if (!overlap) return;
+		const strength = (2 * overlap.area()) / (a.area() + b.area());
+		let away = a.middle().sub(b.middle());
+		if (away.x === 0 && away.y === 0) away = Vector.create(1, 0);
+		return away.mult(strength);
+	};
 	const box = fc.record({
 		x: fc.integer({ min: -500, max: 500 }),
 		y: fc.integer({ min: -500, max: 500 }),
@@ -109,7 +118,7 @@ test("repelInto matches repel across arbitrary bounds and scales", () => {
 		fc.property(box, box, fc.constantFrom(1, 10), (ra, rb, scale) => {
 			const a = new Bounds(Vector.create(ra.x, ra.y), Vector.create(ra.w, ra.h));
 			const b = new Bounds(Vector.create(rb.x, rb.y), Vector.create(rb.w, rb.h));
-			const expected = repel(a, b);
+			const expected = reference(a, b);
 			const outA = Vector.create(3, -5);
 			const outB = Vector.create(-2, 7);
 			const hit = repelInto(a, b, scale, outA, outB);

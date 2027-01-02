@@ -111,21 +111,7 @@ export function repelInto(a: Bounds, b: Bounds, scale: number, outA: Vector, out
 
 /** The push on `a` away from an overlapping `b`, growing with the overlap; `b` gets the opposite push. */
 export function repel(a: Bounds, b: Bounds): Vector | undefined {
-	const left = Math.max(a.position.x, b.position.x);
-	const right = Math.min(a.position.x + a.size.x, b.position.x + b.size.x);
-	if (left >= right) return;
-
-	const top = Math.max(a.position.y, b.position.y);
-	const bottom = Math.min(a.position.y + a.size.y, b.position.y + b.size.y);
-	if (top >= bottom) return;
-
-	const overlapArea = (right - left) * (bottom - top);
-	const strength = (2 * overlapArea) / (a.area() + b.area());
-	let awayX = a.position.x + a.size.x * 0.5 - (b.position.x + b.size.x * 0.5);
-	const awayY = a.position.y + a.size.y * 0.5 - (b.position.y + b.size.y * 0.5);
-
-	// Tiles with identical centers have no direction between them, so split them horizontally.
-	if (awayX === 0 && awayY === 0) awayX = 1;
-
-	return Vector.create(awayX * strength, awayY * strength);
+	const outA = Vector.create(0, 0);
+	const outB = Vector.create(0, 0);
+	return repelInto(a, b, 1, outA, outB) ? outA : undefined;
 }

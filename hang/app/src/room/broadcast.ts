@@ -34,7 +34,7 @@ interface BroadcastProps<T extends BroadcastSource = BroadcastSource> {
 	area: Getter<Bounds | undefined>;
 	scale: Signal<number>;
 	/** Notifies the owning room when this tile's overlays need placement outside a frame. */
-	onOverlayDirty?: () => void;
+	onOverlayDirty: () => void;
 }
 
 // One tile in the room: a broadcast's placement, video, audio, chat, and name.
@@ -100,8 +100,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 	#overlays = new Set<(tile: DOMRect, area: DOMRect, canvas: DOMRect) => void>();
 	#overlaysDirty = false;
-	#onOverlayDirty?: () => void;
-	#standaloneFlush = false;
+	#onOverlayDirty: () => void;
 
 	signals = new Effect();
 
@@ -242,18 +241,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	markOverlaysDirty() {
 		if (this.#overlays.size === 0) return;
 		this.#overlaysDirty = true;
-		if (this.#onOverlayDirty) {
-			this.#onOverlayDirty();
-		} else if (!this.#standaloneFlush) {
-			this.#standaloneFlush = true;
-			queueMicrotask(() => {
-				this.#standaloneFlush = false;
-				if (!this.#overlaysDirty) return;
-				const canvas = this.canvas.rect.peek();
-				const area = this.#area.peek();
-				this.flushOverlays(canvas, area ? this.canvas.page(area, canvas) : canvas);
-			});
-		}
+		this.#onOverlayDirty();
 	}
 
 	/** Place all registered overlays for this tile using precomputed canvas and usable-area rectangles. */

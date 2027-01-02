@@ -84,8 +84,7 @@ export class Video {
 
 	// Render avatars at this size
 	#renderSize = new Signal<number>(128);
-	// Defer avatar rasterization and GPU upload while opaque video completely hides it.
-	#avatarVisible = new Signal(true);
+	// Track the last uploaded (image, textures, size) tuple so deferred uploads run once when visible.
 	#uploadedAvatar?: { image: HTMLImageElement; textures: Textures; size: number };
 
 	constructor(broadcast: Broadcast) {
@@ -149,7 +148,6 @@ export class Video {
 		effect.get(this.#avatarImage);
 		effect.get(this.textures);
 		effect.get(this.#renderSize);
-		if (!effect.get(this.#avatarVisible)) return;
 		this.#uploadAvatarNow();
 	}
 
@@ -205,7 +203,7 @@ export class Video {
 
 	#runRenderSize(effect: Effect) {
 		const scale = effect.get(Settings.render.scale);
-		const target = this.broadcast.size ? effect.get(this.broadcast.size) : effect.get(this.broadcast.bounds).size;
+		const target = effect.get(this.broadcast.size);
 		const size = Math.sqrt(target.x * target.y) * scale;
 		// Increase to the nearest power of 2
 		const power = Math.ceil(Math.log2(size));
@@ -215,8 +213,6 @@ export class Video {
 	// Update opacity values based on current time (called once per frame)
 	tick(now: DOMHighResTimeStamp) {
 		this.frameOpacity = fade(this.frameActive, this.#frameTransition, now);
-		const visible = this.frameOpacity < 1;
-		this.#avatarVisible.set(visible);
-		if (visible) this.#uploadAvatarNow();
+		if (this.frameOpacity < 1) this.#uploadAvatarNow();
 	}
 }

@@ -24,13 +24,14 @@ export class Chat {
 	}
 
 	#render(effect: Effect) {
-		// Position the outer wrapper with translate3d so the inner bubble's scale-110 transition never lags drags.
+		// Position the outer wrapper with translate3d so the inner bubble's scale and opacity
+		// transitions keep backdrop-blur active throughout fades without lagging drags.
 		const root = DOM.create("div", {
-			className: "fixed left-0 top-0 transition-opacity ease-out duration-200",
+			className: "fixed left-0 top-0 pointer-events-none",
 		});
 		const bubble = DOM.create("div", {
 			className:
-				"flex items-center gap-2 px-3 py-2 backdrop-blur-md rounded-lg transition-transform ease-out transform duration-200 shadow-lg bg-black/40 max-w-sm text-xl",
+				"flex items-center gap-2 px-3 py-2 backdrop-blur-md rounded-lg transition-transform transition-opacity ease-out transform duration-200 shadow-lg bg-black/40 max-w-sm text-xl",
 		});
 		root.append(bubble);
 
@@ -133,9 +134,9 @@ export class Chat {
 			const message = effect.get(this.broadcast.message);
 			const typing = effect.get(this.broadcast.source.chat.typing.active);
 			if (!message && !typing) {
-				DOM.setClass(effect, root, "opacity-0", "pointer-events-none");
+				DOM.setClass(effect, bubble, "opacity-0", "pointer-events-none");
 			} else {
-				DOM.setClass(effect, root, "opacity-100", "pointer-events-auto");
+				DOM.setClass(effect, bubble, "opacity-100", "pointer-events-auto");
 			}
 		});
 

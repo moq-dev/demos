@@ -77,7 +77,7 @@ function tile(url: string) {
 	const broadcast = {
 		signals,
 		canvas: { context },
-		bounds: new Signal({ size: Vector.create(128, 128) }),
+		size: new Signal(Vector.create(128, 128)),
 		source: {
 			role: "watch",
 			user: { avatar },
@@ -93,7 +93,7 @@ function tile(url: string) {
 		avatar,
 		context,
 		display: broadcast.source.video.display,
-		bounds: broadcast.bounds,
+		size: broadcast.size,
 		[Symbol.dispose]: () => signals.close(),
 	};
 }
@@ -150,7 +150,7 @@ test("bad displays fall back to the avatar, oversized displays keep their aspect
 		}
 	}
 	room.display.set({ width: 1e6, height: 5e5 });
-	room.bounds.set({ size: new Vector(0, 0) });
+	room.size.set(new Vector(0, 0));
 	await settle();
 	expect(room.video.targetSize.peek()).toEqual(new Vector(1920, 960));
 	expect(sizes.at(-1)).toBe(1);

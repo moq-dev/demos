@@ -198,7 +198,6 @@ export class Space {
 			tile.deform.reset();
 			if (tile.source.role === "watch") tile.source.audio.pan.set(0);
 		});
-		this.#flushOverlays();
 	}
 
 	#runRenderers(effect: Effect) {
@@ -712,13 +711,13 @@ export class Space {
 	}
 }
 
-// The handle a window publishes for peers to address its moves, if it takes any.
 function sameBounds(a: Bounds, b: Bounds): boolean {
 	return (
 		a.position.x === b.position.x && a.position.y === b.position.y && a.size.x === b.size.x && a.size.y === b.size.y
 	);
 }
 
+// The handle a window publishes for peers to address its moves, if it takes any.
 function handleOf(broadcast: Broadcast, effect: Effect): string | undefined {
 	const source = broadcast.source;
 	if (source.role !== "publish") return effect.get(source.location.window.handle);
