@@ -184,6 +184,33 @@ test("caller control outranks the microphone and drains after hangup, even for a
 	request.close();
 });
 
+test("hanging up returns to idle immediately so a second call starts while the first reader drains", async () => {
+	catalogReady = true;
+	const { session, call: first } = await live();
+	const request = first.relay.request(Net.Path.from(caller(ID)));
+	const broadcast = await request.broadcast();
+	const reader = new Json.Stream.Consumer<{ type: string }>({ track: broadcast.track(RTVI_TRACK).subscribe() });
+	expect((await reader.next())?.value.type).toBe("client-ready");
+
+	// Hang up and immediately start a second call before the first agent finishes reading RTVI.
+	session.stop();
+	expect(session.state.peek()).toBe("idle");
+	expect(first.closed).toBe(true);
+	expect(request.closed.peek()).toBeDefined();
+
+	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }));
+	void session.start();
+	const { call: second } = await pickup(session);
+	expect(second).not.toBe(first);
+	expect(session.state.peek()).toBe("live");
+
+	// The first call's stalled reader still drains session-ending and clean EOF.
+	expect((await reader.next())?.value.type).toBe("session-ending");
+	expect(await reader.next()).toBeUndefined();
+	reader.close();
+	request.close();
+});
+
 test("a default session freezes its reply, counts down, and can freeze again", async () => {
 	const { session } = await live();
 	expect(session.freezeAvailable.peek()).toBe(true);
@@ -464,6 +491,161 @@ test("a failed status read backs off, doubles the wait, then recovers on the sam
 	await manual.advance(Duration.millis(1));
 	await until(() => session.agent.peek());
 	expect(session.agent.peek()?.busy).toBe(false);
+});
+
+test("status clears stale capacity and recovers with backoff after clean track EOF", async () => {
+	using latest = spyOn(Json.Snapshot.Consumer.prototype, "latest");
+	const { connection, origin } = lend();
+	cleanups.push(() => origin.close());
+	const route = origin.route(Net.Path.from(STATUS));
+
+	const publishStatus = (state: { active: number; busy: boolean }) => {
+		const track = route.broadcast.createTrack("status");
+		if (!track) throw new Error("the status track already exists");
+		const producer = new Json.Snapshot.Producer({ track });
+		producer.update({ ...state, max: 4, budget_exhausted: false, max_duration_secs: 300 }, START);
+		return { track, producer };
+	};
+
+	const first = publishStatus({ active: 0, busy: false });
+	const session = createSession({ connection });
+	await until(() => session.agent.peek()?.busy === false);
+
+	// Ending the status track cleanly while the broadcast stays active clears stale capacity
+	// and retries with exponential backoff instead of leaving the status loop dead.
+	first.track.finish();
+	first.track.close();
+	route.broadcast.removeTrack("status");
+	const empty = route.broadcast.createTrack("status");
+	if (!empty) throw new Error("duplicate status track");
+	empty.finish();
+	empty.close();
+	await until(() => session.agent.peek() === undefined);
+
+	for (const wait of [1000, 2000]) {
+		latest.mockClear();
+		await manual.advance(Duration.millis(wait - 1));
+		for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(latest).not.toHaveBeenCalled();
+		await manual.advance(Duration.millis(1));
+		await until(() => latest.mock.calls.length === 1);
+		expect(session.agent.peek()).toBeUndefined();
+	}
+
+	// A replacement track on the same active broadcast recovers after the 4 s backoff.
+	route.broadcast.removeTrack("status");
+	const second = publishStatus({ active: 1, busy: true });
+	await manual.advance(Duration.secs(4));
+	await until(() => session.agent.peek()?.busy === true);
+	expect(session.agent.peek()?.active).toBe(1);
+
+	// Recovery resets the backoff back to 1 s.
+	second.track.finish();
+	second.track.close();
+	route.broadcast.removeTrack("status");
+	await until(() => session.agent.peek() === undefined);
+	const third = publishStatus({ active: 0, busy: false });
+	await manual.advance(Duration.secs(1));
+	await until(() => session.agent.peek()?.busy === false);
+
+	// Closing the broadcast mid-backoff stops all retries.
+	third.track.finish();
+	third.track.close();
+	route.broadcast.removeTrack("status");
+	await until(() => session.agent.peek() === undefined);
+	route.close();
+	for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	latest.mockClear();
+	await manual.advance(Duration.secs(60));
+	for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(latest).not.toHaveBeenCalled();
+});
+
+test("a stalled /voice/token fetch times out after 10 seconds and leaves minting cleanly", async () => {
+	using error = spyOn(console, "error").mockImplementation(() => {});
+	let signal: AbortSignal | undefined;
+	spyOn(globalThis, "fetch").mockImplementationOnce(((_url: unknown, init?: RequestInit) => {
+		signal = init?.signal ?? undefined;
+		return new Promise<Response>((_resolve, reject) => {
+			signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
+		});
+	}) as unknown as typeof fetch);
+
+	const session = createSession();
+	await until(() => session.agent.peek());
+	const pending = session.start();
+	await until(() => session.state.peek() === "minting" && signal);
+
+	await manual.advance(Duration.millis(9_999));
+	expect(session.state.peek()).toBe("minting");
+	expect(signal?.aborted).toBe(false);
+
+	await manual.advance(Duration.millis(1));
+	await pending;
+	expect(signal?.aborted).toBe(true);
+	expect((signal?.reason as { name?: string } | undefined)?.name).toBe("TimeoutError");
+	expect(session.state.peek()).toBe("idle");
+	expect(session.outcome.peek()).toBe("unavailable");
+	expect(error).toHaveBeenCalledTimes(1);
+
+	// A follow-up attempt succeeds once /voice/token responds again.
+	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }));
+	void session.start();
+	await pickup(session);
+	expect(session.state.peek()).toBe("live");
+});
+
+test("stopping during /voice/token minting aborts the fetch immediately without error", async () => {
+	using error = spyOn(console, "error").mockImplementation(() => {});
+	let signal: AbortSignal | undefined;
+	spyOn(globalThis, "fetch").mockImplementationOnce(((_url: unknown, init?: RequestInit) => {
+		signal = init?.signal ?? undefined;
+		return new Promise<Response>((_resolve, reject) => {
+			signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
+		});
+	}) as unknown as typeof fetch);
+
+	const session = createSession();
+	await until(() => session.agent.peek());
+	const pending = session.start();
+	await until(() => session.state.peek() === "minting" && signal);
+
+	session.stop();
+	await pending;
+	expect(signal?.aborted).toBe(true);
+	expect(session.state.peek()).toBe("idle");
+	expect(session.outcome.peek()).toBeUndefined();
+
+	await manual.advance(Duration.secs(15));
+	expect(error).not.toHaveBeenCalled();
+	expect(session.outcome.peek()).toBeUndefined();
+});
+
+test("bot-output segment deduplication stays bounded and evicts the least recently seen entry", async () => {
+	const { session, messages } = await live();
+	let seq = 0;
+	const say = (text: string, segment_id?: unknown) =>
+		messages.append({ type: "bot-output", seq: seq++, data: { text, segment_id } }, START);
+
+	// Fill the 256-entry deduplication window (0..255).
+	for (let i = 0; i < 256; i++) say(`s${i}`, i);
+	// Re-seeing segment 0 refreshes it while dropping the duplicate; segment 1 is now oldest.
+	say("dup0", 0);
+	// Adding segment 256 evicts segment 1 while retaining 0 and 2..256.
+	say("s256", 256);
+	say("still-dup0", 0);
+	say("still-dup256", 256);
+	// Segment 1 was evicted, so a new message with id 1 is accepted.
+	say("evicted1", 1);
+	// Non-primitive segment IDs are ignored for dedup without failing or retaining objects.
+	say("obj", { raw: true });
+
+	await until(() => session.transcript.peek()[0]?.text.endsWith("obj"));
+	const words = session.transcript.peek()[0]?.text.split(" ") ?? [];
+	expect(words).not.toContain("dup0");
+	expect(words).not.toContain("still-dup0");
+	expect(words).not.toContain("still-dup256");
+	expect(words.slice(-3)).toEqual(["s256", "evicted1", "obj"]);
 });
 
 for (const [elapsed, outcome] of [

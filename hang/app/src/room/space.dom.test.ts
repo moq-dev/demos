@@ -866,6 +866,19 @@ test("overlays keep updating while rAF is parked in static grid and speaker layo
 	}
 });
 
+test("the locator fades at 7 seconds and closes itself at 8 seconds", async () => {
+	const locator = () =>
+		Array.from(document.body.children).find((el) => el.textContent === "YOU") as HTMLElement | undefined;
+	expect(locator()).toBeDefined();
+	expect(locator()?.style.opacity).toBe("1");
+
+	await clock.advance(Clock.Duration.secs(7));
+	expect(locator()?.style.opacity).toBe("0");
+
+	await clock.advance(Clock.Duration.secs(1));
+	expect(locator()).toBeUndefined();
+});
+
 test("silent tiles skip AudioRenderer draws, programs bind once per layer, and u_projection uploads only on resize", async () => {
 	await peer("alice/camera");
 	await peer("bob/camera");
@@ -964,20 +977,72 @@ test("decoupled audio polling updates active speaker and mic meter while rAF is 
 		expect(invalidate).toHaveBeenCalled();
 		expect(focus()).toBe(bob.tile);
 
-		// Silence decays the ring back to 0 and stops waking the canvas.
+		// Silence snaps volume to exact 0 and stops waking the canvas.
 		bobCtx.sample = 128;
 		await clock.advance(Clock.Duration.secs(1));
-		expect(bob.tile.audio.volume).toBeLessThan(0.001);
+		expect(bob.tile.audio.volume).toBe(0);
 		invalidate.mockClear();
 		await clock.advance(Clock.Duration.millis(300));
 		expect(invalidate).not.toHaveBeenCalled();
 
-		// Detaching the analyser cleanly stops the timer.
+		// Detaching mid-speech lets #runAudio's hasDecaying() snap volume to exact 0, clear the ring, and stop polling.
+		bobCtx.sample = 255;
+		await clock.advance(Clock.Duration.millis(50));
+		expect(bob.tile.audio.volume).toBeGreaterThan(0.1);
 		bobRoot.set(undefined);
 		await settle();
 		expect(bob.tile.audio.active.peek()).toBe(false);
+		const tick = spyOn(bob.tile.audio, "tick");
+		invalidate.mockClear();
+		await clock.advance(Clock.Duration.millis(500));
+		expect(bob.tile.audio.volume).toBe(0);
+		expect(invalidate).toHaveBeenCalled();
+		tick.mockClear();
+		invalidate.mockClear();
+		await clock.advance(Clock.Duration.millis(200));
+		expect(tick).not.toHaveBeenCalled();
+		expect(invalidate).not.toHaveBeenCalled();
 	} finally {
 		Settings.layout.set(initialLayout);
+		globalThis.AnalyserNode = prevAnalyser;
+	}
+});
+
+test("spatial stalled catch-up frames never double-sample analysers driven by the 60 Hz audio timer", async () => {
+	class FakeContext {
+		sample = 140;
+	}
+	class FakeNode {
+		readonly context: FakeContext;
+		constructor(context: FakeContext) {
+			this.context = context;
+		}
+		connect() {}
+		disconnect() {}
+		getByteTimeDomainData(data: Uint8Array) {
+			data.fill(this.context.sample);
+		}
+	}
+	const prevAnalyser = globalThis.AnalyserNode;
+	Object.assign(globalThis, { AnalyserNode: FakeNode });
+	try {
+		const alice = await peer("alice/camera");
+		canvas.visible.set(true);
+		const aliceRoot = alice.source.player.audio.out.root as Signal<AudioNode | undefined>;
+		aliceRoot.set(new FakeNode(new FakeContext()) as unknown as AudioNode);
+		await settle();
+
+		const frame = () => canvas.scene.peek()?.(0);
+		frame();
+		const tick = spyOn(alice.tile.audio, "tick");
+
+		// Calling #frame() directly while #runAudio is active adds 0 ticks even on a 4-step stalled catch-up.
+		await clock.advance(Clock.Duration.millis(101));
+		const timerTicks = tick.mock.calls.length;
+		expect(timerTicks).toBe(6);
+		frame();
+		expect(tick).toHaveBeenCalledTimes(timerTicks);
+	} finally {
 		globalThis.AnalyserNode = prevAnalyser;
 	}
 });

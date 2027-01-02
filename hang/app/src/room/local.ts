@@ -205,7 +205,7 @@ export class HangLocalSource {
 	readonly audio: {
 		root: Getter<AudioNode | undefined>;
 		source: Getter<unknown>;
-		/** How loud we are, from 0 to 1, which our tile measures for as long as one shows this source. */
+		/** Quantized 0..1 microphone meter fill (a quarter of full scale reads as 1), measured while a tile shows this source. */
 		level: Signal<number>;
 	};
 	readonly enabled: Getter<boolean>;

@@ -26,6 +26,8 @@ export interface EmbedContract {
 	embed: string;
 	/** Set only when the demo has no full layout. */
 	compactOnly?: boolean;
+	/** Set only when the full layout stays active in a hidden tab (e.g. voice calls). */
+	backgroundAudio?: boolean;
 	/** A refused value for each of the demo's own attributes that validates. */
 	invalid?: Record<string, string>;
 }
@@ -302,12 +304,26 @@ async function lifecycle(contract: EmbedContract, lent: boolean): Promise<void> 
 		element.compact = false;
 		expect(element.hasAttribute("compact")).toBe(!!contract.compactOnly);
 		await check(true, "after requesting full layout");
+		const staysActive = !contract.compactOnly && !!contract.backgroundAudio;
 		hideTab(true);
-		await check(!contract.compactOnly, "hidden after requesting full layout");
+		await check(staysActive, "hidden after requesting full layout");
+		hideTab(false);
+		if (contract.compactOnly) scroll(element, true);
+		await check(true, "shown after hiding in full layout");
+		hideTab(true);
+		await check(staysActive, "hidden again in full layout");
 		element.compact = true;
 		expect(element.hasAttribute("compact")).toBe(true);
 		await check(false, "compact again in a hidden tab");
+		element.remove();
+		await check(false, "removed while hidden");
+		element.compact = false;
+		document.body.append(element);
+		await check(staysActive, "attached to a hidden tab in full layout");
 		hideTab(false);
+		if (contract.compactOnly) scroll(element, true);
+		await check(true, "shown after attaching to a hidden tab");
+		element.compact = true;
 		scroll(element, true);
 		await check(true, "compact again");
 		element.remove();

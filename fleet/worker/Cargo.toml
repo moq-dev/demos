@@ -20,6 +20,7 @@ path = "src/main.rs"
 
 [[example]]
 name = "fleet_probe"
+path = "examples/fleet_probe.rs"
 test = true
 
 [dependencies]

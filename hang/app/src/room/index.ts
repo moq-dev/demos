@@ -1,4 +1,3 @@
-import * as Clock from "@moq/clock";
 import type * as Moq from "@moq/net";
 import { Member, Room as MoqRoom, Paths, type Remote } from "@moq/room";
 import { type Dispose, Effect, Signal } from "@moq/signals";
@@ -118,10 +117,9 @@ export class Room {
 				const broadcast = this.space.add(path, source, source === local.share);
 				effect.cleanup(() => void this.space.remove(path));
 
-				// Point out the new tile, briefly.
+				// Point out the new tile, briefly; Locator closes itself once its fade finishes.
 				const locator = new Locator(broadcast);
 				effect.cleanup(() => locator.close());
-				effect.timer(() => locator.close(), Clock.Duration.millis(8000));
 			});
 		}
 	}

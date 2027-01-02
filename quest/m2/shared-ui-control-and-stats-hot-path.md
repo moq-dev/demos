@@ -30,5 +30,4 @@ Verification when executing:
 
 ## Related
 
-- [Park full-mode EmbedElement demos in hidden tabs](/quest/m2/embed-hidden-tab-parking.md) - separate published `EMBED.md` contract change for full-mode embeds
 - [Shrink moq.watch OBS recovery loops onto upstream @moq/watch and @moq/net primitives](/quest/m2/sites-shrink-obs-recovery.md) - replaces `obs.ts` separately once `@moq/*` `0.23` ships
