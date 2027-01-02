@@ -17,6 +17,12 @@ name = "moq-boy"
 path = "src/main.rs"
 required-features = ["openh264"]
 
+[[bench]]
+name = "hot_path"
+path = "benches/hot_path.rs"
+harness = false
+required-features = ["openh264"]
+
 [features]
 jemalloc = ["moq-tokio/jemalloc"]
 # The software H.264 encoder. moq-boy needs it at runtime (a 160x144 frame is
@@ -48,6 +54,7 @@ tracing = "0.1"
 usage-rs = { version = "7.3.0", features = ["completions", "config"] }
 
 [dev-dependencies]
+swole = "0.3"
 tokio = { version = "1", features = ["test-util"] }
 
 [lints]

@@ -5,8 +5,9 @@ use std::time::Duration;
 use anyhow::Result;
 use boytacean::gb::{AudioProvider, GameBoy, GameBoyMode};
 use boytacean::pad::PadKey;
+use bytes::Bytes;
 
-use super::{Button, Core, Held};
+use super::{Button, Core, Held, VIDEO_COLOR};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 144;
@@ -22,11 +23,11 @@ const FRAME_DURATION: Duration = Duration::from_nanos(16_742_706);
 /// `-9.8 ppm` (`-35 ms/hour`) of residual drift.
 const AUDIO_SAMPLE_RATE: u32 = 44_151;
 
-/// Gain from raw APU levels to 16-bit PCM.
+/// Gain from raw APU levels to normalized `f32` PCM (`[-1.0, 1.0]`).
 ///
 /// The APU emits the sum of four 4-bit channels (at most 60), not full-scale audio.
 /// Boytacean's web player treats 100 as full scale.
-const AUDIO_GAIN: i16 = i16::MAX / 100;
+const AUDIO_SCALE: f32 = 1.0 / 100.0;
 
 impl Button {
 	fn to_pad_key(self) -> PadKey {
@@ -91,6 +92,10 @@ impl Core for GameBoyCore {
 		AUDIO_SAMPLE_RATE
 	}
 
+	fn audio_layout(&self) -> moq_audio::Layout {
+		moq_audio::Layout::Stereo
+	}
+
 	fn controllers(&self) -> u8 {
 		1
 	}
@@ -105,26 +110,30 @@ impl Core for GameBoyCore {
 		Ok(())
 	}
 
-	fn framebuffer(&mut self) -> Vec<u8> {
+	fn frame_i420(&mut self) -> Result<moq_video::I420> {
 		let rgb = self.gb.frame_buffer();
-		let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
-
-		for pixel in rgb.as_chunks::<3>().0 {
-			rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
-		}
-
-		rgba
+		Ok(moq_video::I420::from_rgb(
+			rgb,
+			WIDTH * 3,
+			moq_video::Size::new(WIDTH, HEIGHT),
+			VIDEO_COLOR,
+		)?)
 	}
 
-	fn audio_samples(&mut self) -> Vec<i16> {
-		let samples = self
-			.gb
-			.audio_buffer()
-			.iter()
-			.map(|sample| sample.saturating_mul(AUDIO_GAIN))
-			.collect();
+	fn drain_audio(&mut self) -> Bytes {
+		let buf = self.gb.audio_buffer();
+		let mut out = Vec::with_capacity(buf.len() * std::mem::size_of::<f32>());
+		let (head, tail) = buf.as_slices();
+		for &s in head.iter().chain(tail.iter()) {
+			let sample = (f32::from(s) * AUDIO_SCALE).clamp(-1.0, 1.0);
+			out.extend_from_slice(&sample.to_le_bytes());
+		}
 		self.gb.clear_audio_buffer();
-		samples
+		Bytes::from(out)
+	}
+
+	fn clear_audio(&mut self) {
+		self.gb.clear_audio_buffer();
 	}
 
 	fn set_buttons(&mut self, _controller: u8, held: Held) {
@@ -149,12 +158,15 @@ mod tests {
 		assert_eq!((core.width(), core.height(), core.controllers()), (160, 144, 1));
 		assert_eq!(core.frame_duration(), Duration::from_nanos(16_742_706));
 		assert_eq!(core.audio_sample_rate(), 44_151);
+		assert_eq!(core.audio_layout(), moq_audio::Layout::Stereo);
 		core.tick().unwrap();
-		assert_eq!(core.framebuffer().len(), 160 * 144 * 4);
+		let i420 = core.frame_i420().unwrap();
+		assert_eq!(i420.data().len(), 160 * 144 * 3 / 2);
+		assert_eq!(i420.color(), Some(VIDEO_COLOR));
 	}
 
 	#[test]
-	fn audio_is_scaled_to_16_bit_pcm() {
+	fn audio_is_scaled_to_normalized_f32_pcm() {
 		let mut core = GameBoyCore::new(vec![0; 32 * 1024]).unwrap();
 
 		// Play a full-volume tone on channel 1: sound on, 50% duty, volume 15, trigger.
@@ -167,16 +179,31 @@ mod tests {
 		] {
 			core.gb.write_memory(register, value);
 		}
-		core.audio_samples();
+		core.clear_audio();
 		core.tick().unwrap();
-		let samples = core.audio_samples();
-		let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
+		let bytes = core.drain_audio();
+		let samples: Vec<f32> = bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|&b| f32::from_le_bytes(b))
+			.collect();
+		let peak = samples.iter().map(|sample| sample.abs()).fold(0.0f32, f32::max);
 		// One of four channels swings by 15 of the web player's 100 full scale.
-		assert!((3_000..=5_000).contains(&peak), "peak {peak}");
+		assert!((0.10..=0.20).contains(&peak), "peak {peak}");
 
-		// All four channels at full volume fit, and anything louder saturates instead of wrapping.
+		// All four channels at full volume fit, and anything louder clamps to [-1.0, 1.0].
 		core.gb.apu().audio_buffer_mut().extend([60, -60, 101, -101]);
-		assert_eq!(core.audio_samples(), [19_620, -19_620, i16::MAX, i16::MIN]);
-		assert!(core.audio_samples().is_empty());
+		let bytes = core.drain_audio();
+		let samples: Vec<f32> = bytes
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|&b| f32::from_le_bytes(b))
+			.collect();
+		for (&actual, expected) in samples.iter().zip([0.6f32, -0.6, 1.0, -1.0]) {
+			assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+		}
+		assert!(core.drain_audio().is_empty());
 	}
 }

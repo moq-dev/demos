@@ -15,6 +15,7 @@ exports = [
     "boy_core::input::impl-Batch::len",
     "boy_core::input::impl-Batch::is_empty",
     "boy_core::input::impl-Batch::pop_first",
+    "boy_core::input::impl-Batch::keys",
     "boy_core::input::impl-Queue::new",
     "boy_core::input::impl-Queue::accepting",
     "boy_core::input::impl-Queue::resume",
@@ -34,5 +35,6 @@ exports = [
     "boy_core::anarchy::impl-Crowd::reset",
     "boy_core::anarchy::impl-Crowd::frame",
     "boy_core::anarchy::impl-Crowd::union",
+    "boy_core::anarchy::impl-Crowd::player",
     "boy_core::anarchy::impl-Crowd::players",
 ]

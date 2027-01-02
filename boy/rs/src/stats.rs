@@ -13,6 +13,12 @@ pub fn nanos(at: Instant) -> u64 {
 
 pub struct Stats(boy_core::Stats);
 
+impl Default for Stats {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
 impl Stats {
 	pub fn new() -> Self {
 		Self(boy_core::Stats::new(nanos(Instant::now())))

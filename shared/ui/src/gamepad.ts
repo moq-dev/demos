@@ -6,21 +6,35 @@
 
 import type { Effect } from "@moq/signals";
 
-/** The connected pads, or none where the browser or the embedding page offers no gamepads. */
-export function connectedGamepads(): Gamepad[] {
+function fillConnectedGamepads(out: Gamepad[]): Gamepad[] {
+	out.length = 0;
 	try {
-		return [...(navigator.getGamepads?.() ?? [])].filter((pad) => pad?.connected) as Gamepad[];
+		const raw = navigator.getGamepads?.();
+		if (raw) {
+			for (let i = 0; i < raw.length; i++) {
+				const pad = raw[i];
+				if (pad?.connected) out.push(pad);
+			}
+		}
 	} catch {
 		// An iframe without the gamepad permission throws.
-		return [];
 	}
+	return out;
+}
+
+/** The connected pads, or none where the browser or the embedding page offers no gamepads. */
+export function connectedGamepads(): Gamepad[] {
+	return fillConnectedGamepads([]);
 }
 
 /** Options for {@link pollGamepads}. */
 export interface GamepadOptions {
 	/** Poll only while this element contains its root's focus. Unset, anywhere on the page outside a child frame counts. */
 	within?: HTMLElement;
-	/** Takes the connected pads every frame, and an empty list once the last one disconnects. */
+	/**
+	 * Takes the connected pads every frame, and an empty list once the last one disconnects.
+	 * The array is borrowed for the duration of the callback and reused across frames; copy it if retained.
+	 */
 	onPoll: (pads: readonly Gamepad[]) => void;
 	/** Let go of whatever the pads hold: focus left, the tab was hidden, or the effect closed. */
 	onStop: () => void;
@@ -47,10 +61,11 @@ export function pollGamepads(effect: Effect, { within, onPoll, onStop }: Gamepad
 		frame = undefined;
 		onStop();
 	};
+	const pads: Gamepad[] = [];
 	const poll = () => {
 		if (!aimed()) return stop();
 		if (frame !== undefined) cancelAnimationFrame(frame);
-		const pads = connectedGamepads();
+		fillConnectedGamepads(pads);
 		frame = pads.length ? requestAnimationFrame(poll) : undefined;
 		onPoll(pads);
 	};

@@ -5,7 +5,7 @@ import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import { type Effect, Signal } from "@moq/signals";
 import type { Game } from "../../game.ts";
 import { KEY_MAP } from "../../game.ts";
-import { Gamepads } from "../../gamepad.ts";
+import { GAMEPAD_BUTTONS, GamepadMask } from "../../gamepad.ts";
 import { type CardState, cardState } from "../state.ts";
 import { controls } from "./controls.ts";
 import { DETAILS_ID, statsPanel } from "./stats-panel.ts";
@@ -148,18 +148,25 @@ function keysAndPads(parent: Effect, { game, expanded }: CardState, scope?: HTML
 	parent.run((effect) => {
 		if (!effect.get(game.active)) return;
 
-		const pads = new Gamepads();
-		let last = new Set<string>();
-		const play = (next: Set<string>) => {
-			for (const button of last) if (!next.has(button)) drop(`gamepad:${button}`);
-			for (const button of next) if (!last.has(button)) hold(`gamepad:${button}`, button);
+		const pads = new GamepadMask();
+		let last = 0;
+		const play = (next: number) => {
+			const diff = last ^ next;
+			if (diff === 0) return;
+			for (let bit = 0; bit < GAMEPAD_BUTTONS.length; bit++) {
+				const mask = 1 << bit;
+				if ((diff & mask) === 0) continue;
+				const button = GAMEPAD_BUTTONS[bit];
+				if (next & mask) hold(`gamepad:${button}`, button);
+				else drop(`gamepad:${button}`);
+			}
 			last = next;
 		};
 		// Another window's game may be using the same pad, or another player on this page.
 		pollGamepads(effect, {
 			within: scope,
 			onPoll: (connected) => play(pads.poll(connected)),
-			onStop: () => play(new Set()),
+			onStop: () => play(0),
 		});
 	});
 }
@@ -188,6 +195,7 @@ const arrows = new Map([
 /** The same live inputs preview a game on the grid and identify players while playing. */
 function playerBar(parent: Effect, { game, expanded, players }: CardState): HTMLElement {
 	const mode = DOM.create("span", { className: "boy__mode" });
+	const hasStatus = parent.computed((effect) => effect.get(game.status) !== undefined);
 	parent.run((effect) => {
 		const { others, total, sharing } = effect.get(players);
 		const playing = effect.get(expanded);
@@ -197,7 +205,7 @@ function playerBar(parent: Effect, { game, expanded, players }: CardState): HTML
 		} else if (effect.get(game.controllers) > 1) {
 			mode.textContent = `P${effect.get(game.controller) + 1}${company(sharing)}`;
 		} else {
-			mode.textContent = effect.get(game.status) ? `Shared controls${company(others)}` : "Shared controls";
+			mode.textContent = effect.get(hasStatus) ? `Shared controls${company(others)}` : "Shared controls";
 		}
 	});
 

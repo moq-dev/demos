@@ -34,6 +34,9 @@ impl Core for FakeCore {
 	fn audio_sample_rate(&self) -> u32 {
 		48_000
 	}
+	fn audio_layout(&self) -> moq_audio::Layout {
+		moq_audio::Layout::Mono
+	}
 	fn controllers(&self) -> u8 {
 		self.controllers
 	}
@@ -44,12 +47,14 @@ impl Core for FakeCore {
 	fn tick(&mut self) -> Result<()> {
 		Ok(())
 	}
-	fn framebuffer(&mut self) -> Vec<u8> {
-		Vec::new()
+	fn frame_i420(&mut self) -> Result<moq_video::I420> {
+		let size = moq_video::Size::new(16, 16);
+		Ok(moq_video::I420::new(size, vec![0x80; moq_video::I420::len(size)?])?.with_color(VIDEO_COLOR))
 	}
-	fn audio_samples(&mut self) -> Vec<i16> {
-		Vec::new()
+	fn drain_audio(&mut self) -> Bytes {
+		Bytes::new()
 	}
+	fn clear_audio(&mut self) {}
 	fn set_buttons(&mut self, controller: u8, held: Held) {
 		let held = held.buttons();
 		self.log.lock().unwrap().held.insert(controller, held);
@@ -112,6 +117,7 @@ fn frame<const N: usize>(emu: &mut Emulator, now: Instant, status: &mut Status, 
 	}
 	emu.apply(queue.take(), now, Duration::ZERO, Duration::ZERO, status)
 		.unwrap()
+		.0
 }
 
 fn send(emu: &mut Emulator, id: &str, change: Command) {
@@ -410,20 +416,22 @@ fn nes_rom(region_byte: u8) -> Vec<u8> {
 }
 
 /// Tick a real core for `frames` steady-state frames (after 2 warmup frames) and
-/// return the total stereo audio frames emitted.
-fn measure_stereo_frames(core: &mut dyn Core, frames: u64) -> u64 {
+/// return the total per-channel audio frames emitted.
+fn measure_audio_frames(core: &mut dyn Core, frames: u64) -> u64 {
+	let channels = core.audio_layout().channels() as usize;
 	for _ in 0..2 {
 		core.tick().unwrap();
-		let _ = core.audio_samples();
+		core.clear_audio();
 	}
-	let mut stereo_frames = 0u64;
+	let mut audio_frames = 0u64;
+	let frame_bytes = channels * std::mem::size_of::<f32>();
 	for _ in 0..frames {
 		core.tick().unwrap();
-		let samples = core.audio_samples();
-		assert_eq!(samples.len() % 2, 0);
-		stereo_frames += (samples.len() / 2) as u64;
+		let pcm = core.drain_audio();
+		assert_eq!(pcm.len() % frame_bytes, 0);
+		audio_frames += (pcm.len() / frame_bytes) as u64;
 	}
-	stereo_frames
+	audio_frames
 }
 
 /// Simulate one hour of Game Boy and NES (NTSC, PAL, Dendy) frames using each core's
@@ -435,7 +443,7 @@ fn one_hour_av_clock_drift_stays_within_budget() {
 
 	// Game Boy (`boytacean`): 70,224 CPU cycles/frame, one stereo sample every 95 cycles.
 	let mut gb = game_boy::GameBoyCore::new(vec![0; 32 * 1024]).unwrap();
-	let gb_probe = measure_stereo_frames(&mut gb, PROBE_FRAMES);
+	let gb_probe = measure_audio_frames(&mut gb, PROBE_FRAMES);
 	let expected_gb_probe = PROBE_FRAMES * 70_224 / 95;
 	assert!(
 		gb_probe.abs_diff(expected_gb_probe) <= 1,
@@ -477,26 +485,26 @@ fn one_hour_av_clock_drift_stays_within_budget() {
 		let mut nes = nes::NesCore::new(nes_rom(region_byte), None).unwrap();
 
 		// Ground the model against the real `tetanes-core` emulator.
-		let probe = measure_stereo_frames(&mut nes, PROBE_FRAMES);
+		let probe = measure_audio_frames(&mut nes, PROBE_FRAMES);
 		let expected_probe = (PROBE_FRAMES * cycles_x2 * spc) >> (FRAC_BITS + 1);
 		assert!(
 			probe.abs_diff(expected_probe) <= 2,
-			"{label} emitted {probe} stereo frames over {PROBE_FRAMES} frames, expected {expected_probe}"
+			"{label} emitted {probe} mono frames over {PROBE_FRAMES} frames, expected {expected_probe}"
 		);
 
 		// Simulate 1 hour using `BandLimited`'s exact fixed-point accumulator.
 		// Even/odd frames alternate `cycles_x2 / 2` and `(cycles_x2 + 1) / 2` cycles.
 		let mut offset = 0u64;
-		let mut stereo = 0u64;
+		let mut audio_frames = 0u64;
 		for frame in 0..hour_frames {
 			let cycles = (cycles_x2 + (frame & 1)) / 2;
 			let end = offset + cycles * spc;
 			let count = end >> FRAC_BITS;
 			offset = end - (count << FRAC_BITS);
-			stereo += count;
+			audio_frames += count;
 		}
 		let video_s = hour_frames as f64 * nes.frame_duration().as_secs_f64();
-		let audio_s = stereo as f64 / f64::from(nes.audio_sample_rate());
+		let audio_s = audio_frames as f64 / f64::from(nes.audio_sample_rate());
 		let drift_ms = (audio_s - video_s).abs() * 1e3;
 		assert!(
 			drift_ms < 5.0,
@@ -505,11 +513,12 @@ fn one_hour_av_clock_drift_stays_within_budget() {
 	}
 }
 
-/// Verify `AudioEncoder` (`Clock::Samples`) accepts both cores' declared rates
-/// (`44,151 Hz` Game Boy and `48,000 Hz` NES) and publishes Opus packets whose
-/// timestamps stay aligned with video frames.
+/// Verify `AudioEncoder` (`Clock::Samples`) accepts both cores' declared rates and
+/// layouts (`44,151 Hz` stereo Game Boy and `48,000 Hz` mono NES), publishes Opus
+/// packets whose timestamps stay aligned with video frames, and resumes cleanly in
+/// sync without a burst of stale samples after a muted period using `clear_audio()`.
 #[tokio::test]
-async fn audio_encoder_tracks_emulator_clocks_under_clock_samples() {
+async fn audio_encoder_tracks_emulator_clocks_and_resumes_cleanly_after_mute() {
 	let cases: [(&str, Box<dyn Core>); 2] = [
 		(
 			"Game Boy",
@@ -522,27 +531,38 @@ async fn audio_encoder_tracks_emulator_clocks_under_clock_samples() {
 		// Warm up 2 frames so the NES short power-on frame is past.
 		for _ in 0..2 {
 			core.tick().unwrap();
-			let _ = core.audio_samples();
+			core.clear_audio();
 		}
 
 		let mut broadcast = moq_net::broadcast::Producer::new(Default::default());
 		let consumer = broadcast.consume();
 		let catalog = moq_mux::catalog::Producer::new(&mut broadcast, moq_mux::catalog::Config::default()).unwrap();
-		let mut encoder =
-			crate::audio::AudioEncoder::new(broadcast.clone(), catalog, core.audio_sample_rate()).unwrap();
+		let mut encoder = crate::audio::AudioEncoder::new(
+			broadcast.clone(),
+			catalog,
+			core.audio_sample_rate(),
+			core.audio_layout(),
+		)
+		.unwrap();
 		let track = consumer.track("audio").unwrap().subscribe(None).await.unwrap();
 		let mut reader =
 			moq_mux::container::Consumer::new(track, moq_mux::container::legacy::Wire(moq_mux::container::Kind::Audio));
 
-		let frames = 60u64;
 		let period = core.frame_duration();
+		let channels = core.audio_layout().channels() as usize;
+		let expected_frame_samples =
+			(period.as_secs_f64() * f64::from(core.audio_sample_rate())).round() as usize * channels;
 		let mut first_us = None;
 		let mut last_us = None;
-		for frame in 0..frames {
+		let mut frame_idx = 0u32;
+
+		// Phase 1: 60 frames unmuted.
+		for _ in 0..60 {
 			core.tick().unwrap();
-			let samples = core.audio_samples();
-			let elapsed = period * frame as u32;
-			encoder.push_samples(&samples, elapsed).unwrap();
+			let pcm = core.drain_audio();
+			let elapsed = period * frame_idx;
+			encoder.push_pcm(pcm, elapsed).unwrap();
+			frame_idx += 1;
 			while let std::task::Poll::Ready(Ok(Some(read))) = reader.poll_read(&kio::Waiter::noop()) {
 				if let moq_mux::container::Read::Frame { frame, .. } = read {
 					let ts = frame.timestamp.as_micros().unwrap();
@@ -571,12 +591,152 @@ async fn audio_encoder_tracks_emulator_clocks_under_clock_samples() {
 		}
 		let first_us = first_us.expect("at least one encoded audio packet");
 		let last_us = last_us.unwrap();
-		let expected_end_us = (period * (frames - 1) as u32).as_micros();
+		let expected_end_us = (period * (frame_idx - 1)).as_micros();
 		assert_eq!(first_us, 0, "{label}: audio timeline should anchor at 0");
-		// One Opus packet (20 ms) + resampler/frame buffering headroom.
 		assert!(
 			last_us.abs_diff(expected_end_us) < 40_000,
-			"{label}: final audio PTS {last_us} us diverged from video {expected_end_us} us"
+			"{label}: phase 1 audio PTS {last_us} us diverged from video {expected_end_us} us"
+		);
+
+		// Phase 2: 120 frames muted using the 0-allocation `clear_audio()` path.
+		for _ in 0..120 {
+			core.tick().unwrap();
+			core.clear_audio();
+			frame_idx += 1;
+		}
+
+		// Phase 3: unmute (`reanchor`) and verify no burst of stale samples + clean PTS sync.
+		encoder.reanchor();
+		let unmute_start_us = (period * frame_idx).as_micros();
+		let mut resumed_first_us = None;
+		let mut resumed_last_us = None;
+		for resumed_frame in 0..30 {
+			core.tick().unwrap();
+			let pcm = core.drain_audio();
+			let sample_count = pcm.len() / std::mem::size_of::<f32>();
+			if resumed_frame == 0 {
+				assert!(
+					sample_count.abs_diff(expected_frame_samples) <= channels * 4,
+					"{label}: first frame after unmute emitted {sample_count} samples, expected ~{expected_frame_samples} (stale burst?)"
+				);
+			}
+			let elapsed = period * frame_idx;
+			encoder.push_pcm(pcm, elapsed).unwrap();
+			frame_idx += 1;
+			while let std::task::Poll::Ready(Ok(Some(read))) = reader.poll_read(&kio::Waiter::noop()) {
+				if let moq_mux::container::Read::Frame { frame, .. } = read {
+					let ts = frame.timestamp.as_micros().unwrap();
+					resumed_first_us.get_or_insert(ts);
+					resumed_last_us = Some(ts);
+				}
+			}
+		}
+		encoder.discontinuity().unwrap();
+		while let Some(read) = std::future::poll_fn(|cx| {
+			let waiter = kio::Waiter::new(cx.waker().clone());
+			reader.poll_read(&waiter)
+		})
+		.await
+		.unwrap()
+		{
+			match read {
+				moq_mux::container::Read::Frame { frame, .. } => {
+					let ts = frame.timestamp.as_micros().unwrap();
+					resumed_first_us.get_or_insert(ts);
+					resumed_last_us = Some(ts);
+				}
+				moq_mux::container::Read::End { .. } => break,
+				_ => {}
+			}
+		}
+		let resumed_first_us = resumed_first_us.expect("audio packet after unmute");
+		let resumed_last_us = resumed_last_us.unwrap();
+		let expected_resumed_end_us = (period * (frame_idx - 1)).as_micros();
+		assert!(
+			resumed_first_us.abs_diff(unmute_start_us) < 5_000,
+			"{label}: resumed audio PTS {resumed_first_us} us did not re-anchor to {unmute_start_us} us"
+		);
+		assert!(
+			resumed_last_us.abs_diff(expected_resumed_end_us) < 40_000,
+			"{label}: resumed final audio PTS {resumed_last_us} us diverged from video {expected_resumed_end_us} us"
+		);
+	}
+}
+
+/// Mechanical equivalence proof: incremental `Status::sync_players` matches a full
+/// `Status::new` rebuild byte-for-byte in serialized JSON across randomized sequences of
+/// joins, button presses/releases, controller switches, invalid controllers, leaves,
+/// reset votes, passes, and parks.
+#[test]
+fn incremental_status_matches_full_rebuild_across_randomized_frames() {
+	let (mut emu, _) = emulator(4);
+	let stats = crate::stats::Stats::new().report();
+	let mut incremental = Status::new(&emu, stats, Some("test".into()));
+	let mut now = Instant::now();
+	let mut rng = 0x5eed_cafe_1234_5678u64;
+	let mut next_u64 = || {
+		rng ^= rng << 13;
+		rng ^= rng >> 7;
+		rng ^= rng << 17;
+		rng
+	};
+	let ids = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"];
+
+	for step in 0..400u64 {
+		now = now.saturating_add(Duration::from_millis((next_u64() % 500) + 1));
+		if step % 67 == 66 {
+			emu.park();
+			incremental.update_buttons(&emu);
+			incremental.reset = None;
+		} else {
+			let mut queue = Queue::new();
+			queue.resume();
+			let count = (next_u64() % 5) + 1;
+			for _ in 0..count {
+				let id = ids[(next_u64() as usize) % ids.len()];
+				let cmd = match next_u64() % 10 {
+					0 => Command::Left,
+					1 => Command::Reset,
+					_ => Command::Buttons(Buttons {
+						// Include controller 4 (invalid) to exercise eviction.
+						controller: (next_u64() % 5) as u8,
+						mask: (next_u64() % 256) as u8,
+						timestamps: boy_core::stages(if next_u64() % 2 == 0 {
+							vec![("rendered".into(), (step * 16) as f64)]
+						} else {
+							vec![]
+						}),
+						echo: (next_u64() % 3 != 0).then(|| boy_core::Echo {
+							seq: step as u32,
+							sent_ms: step * 16,
+						}),
+					}),
+				};
+				queue.record(id.into(), cmd);
+			}
+			let _ = emu
+				.apply(
+					queue.take(),
+					now,
+					Duration::from_millis(step * 16 + 50),
+					Duration::from_millis(2),
+					&mut incremental,
+				)
+				.unwrap();
+		}
+
+		let mut expected = Status::new(&emu, crate::stats::Stats::new().report(), Some("test".into()));
+		expected.stats = crate::stats::StatsReport {
+			video_secs: incremental.stats.video_secs,
+			audio_secs: incremental.stats.audio_secs,
+			emulation_secs: incremental.stats.emulation_secs,
+			wall_secs: incremental.stats.wall_secs,
+		};
+		expected.reset = incremental.reset;
+		assert_eq!(
+			serde_json::to_value(&incremental).unwrap(),
+			serde_json::to_value(&expected).unwrap(),
+			"diverged at step {step}"
 		);
 	}
 }

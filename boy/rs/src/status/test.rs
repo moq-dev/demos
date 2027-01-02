@@ -18,6 +18,7 @@ fn status() -> Status {
 			wall_secs: 0,
 		},
 		location: None,
+		player_slots: BTreeMap::new(),
 	}
 }
 
@@ -82,6 +83,29 @@ fn refresh_and_update_use_distinct_ticks() {
 	publisher.publish_at(&status, 100);
 
 	assert_eq!(publisher.track.largest().unwrap().group, 111);
+	let value = latest(&publisher);
+	assert_eq!(value.at, moq_net::Timestamp::from_millis(112).unwrap());
+	assert_eq!(value.value, serde_json::to_value(status).unwrap());
+}
+
+#[test]
+fn idle_poll_refresh_answers_joiners_without_serializing_and_preserves_tick_floor() {
+	let mut publisher = publisher();
+	let mut status = status();
+	for value in 0..=10 {
+		status.location = Some(value.to_string().repeat(1024));
+		publisher.publish_at(&status, 100);
+	}
+	assert_eq!(publisher.track.largest().unwrap().group, 100);
+	let _joiner = publisher.track.subscribe(None);
+
+	// Idle frames poll refresh without re-serializing status.
+	publisher.poll_refresh();
+	assert_eq!(publisher.track.largest().unwrap().group, 111);
+
+	// The next dirty update advances strictly past the refresh group.
+	status.location = Some("after-idle-refresh".into());
+	publisher.publish_at(&status, 100);
 	let value = latest(&publisher);
 	assert_eq!(value.at, moq_net::Timestamp::from_millis(112).unwrap());
 	assert_eq!(value.value, serde_json::to_value(status).unwrap());
