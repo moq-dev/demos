@@ -1,6 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { Duration, Wall } from "@moq/clock";
-import { align, CallLog, calculateBufferLead, Timeline } from "./call";
+import * as fc from "fast-check";
+import {
+	Aligner,
+	align,
+	type BufferedRange,
+	CallLog,
+	calculateBufferLead,
+	pruneTimeline,
+	Timeline,
+	timelineSize,
+	type Word,
+} from "./call";
 
 // Millisecond ticks, so media times read as written.
 const arrival = (capture: number, arrive: number) => ({
@@ -91,6 +102,50 @@ describe("buffer lead", () => {
 		expect(log.bufferLead).toBe(0);
 		log.playhead(1000);
 		expect(log.bufferLead).toBeCloseTo(4.2);
+	});
+
+	test("matches reference fixed-point calculation across random sorted and unsorted ranges", () => {
+		const referenceLead = (playhead: number, ranges: readonly BufferedRange[]) => {
+			const valid = ranges.filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start);
+			let end = playhead;
+			for (const range of valid) {
+				if (range.start <= playhead && playhead < range.end) end = Math.max(end, range.end);
+			}
+			if (end === playhead) return 0;
+			let extended = true;
+			while (extended) {
+				extended = false;
+				for (const range of valid) {
+					if (range.start <= end + 250 && range.end > end) {
+						end = range.end;
+						extended = true;
+					}
+				}
+			}
+			return Math.max(0, (end - playhead) / 1000);
+		};
+
+		const rangeArb = fc.record({
+			start: fc.oneof(
+				fc.integer({ min: 0, max: 5000 }),
+				fc.constant(Number.NaN),
+				fc.constant(Number.POSITIVE_INFINITY),
+			),
+			end: fc.oneof(fc.integer({ min: 0, max: 6000 }), fc.constant(Number.NaN), fc.constant(Number.NEGATIVE_INFINITY)),
+		});
+
+		fc.assert(
+			fc.property(fc.integer({ min: 0, max: 5000 }), fc.array(rangeArb, { maxLength: 16 }), (playhead, ranges) => {
+				const expected = referenceLead(playhead, ranges);
+				expect(calculateBufferLead(playhead, ranges, true)).toBeCloseTo(expected, 10);
+				const log = new CallLog();
+				log.replying(true, 0);
+				log.playhead(playhead);
+				log.buffer(ranges);
+				expect(log.bufferLead).toBeCloseTo(expected, 10);
+			}),
+			{ numRuns: 300 },
+		);
 	});
 });
 
@@ -486,6 +541,37 @@ describe("align", () => {
 
 		expect(log.userWords).toHaveLength(1);
 	});
+
+	test("incremental Aligner stays O(1) past an untimed filler word and still rewinds on a later bigram match", () => {
+		const aligner = new Aligner();
+		const words: Word[] = [];
+		const matched: (Word | undefined)[] = [];
+		const onChange = (i: number, w: Word | undefined) => {
+			matched[i] = w;
+		};
+
+		// Untimed filler "um" at index 0, followed by 300 matched words.
+		aligner.push("um");
+		matched.push(undefined);
+		for (let i = 0; i < 300; i++) {
+			const text = `word${i}`;
+			aligner.push(text);
+			matched.push(undefined);
+			words.push({ text, start: i * 100, end: i * 100 + 80 });
+			const inspected = aligner.align(words, onChange);
+			// Once the SKIP window (4) passes, each append inspects only the newly appended word.
+			if (i >= 10) expect(inspected).toBe(1);
+		}
+		expect(matched[0]).toBeUndefined();
+		expect(matched.slice(1).map((w) => w?.text)).toEqual(words.map((w) => w.text));
+
+		// If the exact 2-word lookahead bigram ("um", "word0") later appears, Aligner rewinds and
+		// matches the stateless full-recompute `align()` output identically.
+		words.push({ text: "um", start: 40_000, end: 40_080 }, { text: "word0", start: 40_100, end: 40_180 });
+		aligner.align(words, onChange);
+		const texts = ["um", ...Array.from({ length: 300 }, (_, i) => `word${i}`)];
+		expect(matched).toEqual(align(texts, words));
+	});
 });
 
 describe("timeline", () => {
@@ -531,6 +617,42 @@ describe("timeline", () => {
 			]),
 		).toEqual([2]);
 	});
+
+	test("pruning bounds retained entries while preserving group-header replay and producer restart detection", () => {
+		const timeline = new Timeline();
+		for (let i = 0; i < 2000; i++) {
+			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(true);
+		}
+		expect(timelineSize(timeline)).toBe(2000);
+
+		// Simulate a sliding window whose live offset is 1500, pruned with 1024-record group replay slack (floor = 476).
+		pruneTimeline(timeline, 1500 - 1024);
+		expect(timelineSize(timeline)).toBe(2000 - 476);
+
+		// A reconnect replaying the open group's header from offset 500 (behind live 1500, above slack floor 476)
+		// deduplicates every replayed record without triggering a false restart.
+		for (let i = 500; i < 2000; i++) {
+			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(false);
+		}
+		expect(timeline.accept(2000, arrival(40_000, 40_010))).toBe(true);
+
+		// A restarted producer starting at 0 (below pruned floor) resets cleanly and is never skipped,
+		// even if record 0 repeats and record 1 differs.
+		expect(timeline.accept(0, arrival(0, 10))).toBe(true);
+		expect(timeline.accept(1, arrival(9999, 10010))).toBe(true);
+		expect(timeline.accept(0, arrival(0, 10))).toBe(false);
+	});
+
+	test("a restarted producer repeating record 0 and changing record 1 past 4096 records is never skipped", () => {
+		const timeline = new Timeline();
+		for (let i = 0; i < 5000; i++) {
+			expect(timeline.accept(i, arrival(i * 20, i * 20 + 10))).toBe(true);
+		}
+		// Producer restarts from 0 with an identical genesis record but a different record 1.
+		expect(timeline.accept(0, arrival(0, 10))).toBe(false);
+		expect(timeline.accept(1, arrival(999_999, 1_000_010))).toBe(true);
+		expect(timeline.accept(2, arrival(999_999, 1_000_030))).toBe(true);
+	});
 });
 
 describe("reply playback", () => {
@@ -573,5 +695,25 @@ describe("reply playback", () => {
 		// and its predecessor, and the newly played frame.
 		expect(reads).toBeLessThanOrEqual(log.reply.length * (Math.ceil(Math.log2(log.publishes.length + 1)) + 4));
 		expect(log.reply.every((frame) => frame.played && frame.track === "voice")).toBe(true);
+	});
+
+	test("barge-in retire touches only the retired track without scanning earlier reply frames", () => {
+		const log = new CallLog();
+		for (let t = 0; t < 20; t++) {
+			const start = t * 2000;
+			log.agent(publish(`track-${t}`, start, start + 2000, start));
+			for (let m = start; m < start + 2000; m += 20) log.received(m, m + 10, false);
+		}
+		let reads = 0;
+		log.reply = new Proxy<typeof log.reply>(log.reply, {
+			get(target, key) {
+				if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+				return Reflect.get(target, key);
+			},
+		});
+		log.agent({ version: 2, type: "retire", track: "track-19" });
+		expect(reads).toBe(0);
+		expect(log.reply.filter((f) => f.track === "track-19").every((f) => f.discarded)).toBe(true);
+		expect(log.reply.filter((f) => f.track !== "track-19").every((f) => !f.discarded)).toBe(true);
 	});
 });

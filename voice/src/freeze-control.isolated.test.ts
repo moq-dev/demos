@@ -13,6 +13,21 @@ const { Net } = Publish;
 const page = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
 page.setURL("https://example.com/");
 
+function micStream() {
+	let stopped = 0;
+	const track = Object.assign(new EventTarget(), {
+		kind: "audio",
+		readyState: "live" as "live" | "ended",
+		getSettings: () => ({ deviceId: "mic", sampleRate: 48_000, channelCount: 1 }),
+		stop() {
+			stopped++;
+			this.readyState = "ended";
+		},
+	});
+	const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+	return { stream, track, stopped: () => stopped };
+}
+
 const getUserMedia = mock();
 Object.defineProperty(navigator, "mediaDevices", {
 	value: Object.assign(new EventTarget(), {
@@ -21,7 +36,35 @@ Object.defineProperty(navigator, "mediaDevices", {
 	}),
 	configurable: true,
 });
-Object.assign(globalThis, { isSecureContext: true, AudioWorkletNode: class {} });
+Object.assign(globalThis, {
+	isSecureContext: true,
+	AudioWorkletNode: class {},
+	AudioContext: class extends EventTarget {
+		state = "running";
+		sampleRate = 48_000;
+		audioWorklet = { addModule: () => new Promise<void>(() => {}) };
+		close() {
+			return Promise.resolve();
+		}
+	},
+	MediaStream: class {
+		tracks: MediaStreamTrack[];
+		constructor(tracks: MediaStreamTrack[] = []) {
+			this.tracks = tracks;
+		}
+		getTracks() {
+			return this.tracks;
+		}
+		getAudioTracks() {
+			return this.tracks;
+		}
+	},
+	MediaStreamAudioSourceNode: class {
+		channelCount = 1;
+		connect() {}
+		disconnect() {}
+	},
+});
 
 const ID = parseSessionId("a".repeat(16));
 const START = Net.Time.Timestamp.unscaled(0n);
@@ -85,9 +128,8 @@ beforeEach(() => {
 	CallConnection.last = undefined;
 	catalogReady = false;
 	getUserMedia.mockReset();
-	// The probe passes, then the call's own capture stays pending: no audio graph is needed.
-	getUserMedia.mockImplementation(() => new Promise<never>(() => {}));
-	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }));
+	// Each call acquires the microphone once through Publish.Source.Microphone.
+	getUserMedia.mockImplementation(async () => micStream().stream);
 	fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
 		Response.json({ project: "kit", id: ID, token: "token" })) as unknown as typeof fetch);
 	window.turnstile = {
@@ -198,7 +240,6 @@ test("hanging up returns to idle immediately so a second call starts while the f
 	expect(first.closed).toBe(true);
 	expect(request.closed.peek()).toBeDefined();
 
-	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }));
 	void session.start();
 	const { call: second } = await pickup(session);
 	expect(second).not.toBe(first);
@@ -589,7 +630,6 @@ test("a stalled /voice/token fetch times out after 10 seconds and leaves minting
 	expect(error).toHaveBeenCalledTimes(1);
 
 	// A follow-up attempt succeeds once /voice/token responds again.
-	getUserMedia.mockImplementationOnce(async () => ({ getTracks: () => [] }));
 	void session.start();
 	await pickup(session);
 	expect(session.state.peek()).toBe("live");
@@ -751,4 +791,251 @@ test("a failed timeline warns but a broken control stream ends the call", async 
 	control.mockRejectedValueOnce(new Error("control"));
 	messages.append({ type: "user-started-speaking" }, START);
 	await until(() => session.outcome.peek() === "dropped");
+});
+
+test("single microphone acquisition: denied permission fast-fails before Turnstile without getUserMedia", async () => {
+	const challenge = mock(async () => "passed");
+	const originalPermissions = navigator.permissions;
+	Object.defineProperty(navigator, "permissions", {
+		value: { query: mock(async () => ({ state: "denied" })) },
+		configurable: true,
+	});
+	try {
+		const session = createSession({ challenge });
+		await until(() => session.agent.peek());
+		await session.start();
+		expect(session.state.peek()).toBe("idle");
+		expect(session.outcome.peek()).toBe("microphone");
+		expect(getUserMedia).not.toHaveBeenCalled();
+		expect(challenge).not.toHaveBeenCalled();
+	} finally {
+		Object.defineProperty(navigator, "permissions", { value: originalPermissions, configurable: true });
+	}
+});
+
+for (const [label, permissionsValue] of [
+	["missing", undefined],
+	[
+		"synchronous throw",
+		{
+			query: () => {
+				throw new TypeError("unsupported");
+			},
+		},
+	],
+	[
+		"rejected promise",
+		{
+			query: async () => {
+				throw new TypeError("unsupported");
+			},
+		},
+	],
+	["prompt state", { query: async () => Object.assign(new EventTarget(), { state: "prompt" }) }],
+] as const) {
+	test(`permissions.query ${label} does not block a call and opens the microphone once`, async () => {
+		const originalPermissions = navigator.permissions;
+		Object.defineProperty(navigator, "permissions", { value: permissionsValue, configurable: true });
+		const streams: ReturnType<typeof micStream>[] = [];
+		getUserMedia.mockImplementation(async () => {
+			const next = micStream();
+			streams.push(next);
+			return next.stream;
+		});
+		try {
+			const { session } = await live();
+			expect(getUserMedia).toHaveBeenCalledTimes(1);
+			expect(streams[0]?.stopped()).toBe(0);
+			session.stop();
+			await Promise.resolve();
+			expect(streams[0]?.stopped()).toBe(1);
+		} finally {
+			Object.defineProperty(navigator, "permissions", { value: originalPermissions, configurable: true });
+		}
+	});
+}
+
+for (const [errorName, expectedOutcome] of [
+	["NotAllowedError", "microphone"],
+	["NotFoundError", "no_microphone"],
+	["OverconstrainedError", "no_microphone"],
+] as const) {
+	test(`getUserMedia ${errorName} refuses before Turnstile without retrying`, async () => {
+		const challenge = mock(async () => "passed");
+		getUserMedia.mockRejectedValueOnce(new DOMException("nope", errorName));
+		const session = createSession({ challenge });
+		await until(() => session.agent.peek());
+		await session.start();
+		expect(session.state.peek()).toBe("idle");
+		expect(session.outcome.peek()).toBe(expectedOutcome);
+		expect(getUserMedia).toHaveBeenCalledTimes(1);
+		expect(challenge).not.toHaveBeenCalled();
+	});
+}
+
+test("stopping while getUserMedia is pending cancels Turnstile and stops a late-resolving track", async () => {
+	const challenge = mock(async () => "passed");
+	const deferred = Promise.withResolvers<MediaStream>();
+	getUserMedia.mockImplementationOnce(() => deferred.promise);
+	const session = createSession({ challenge });
+	await until(() => session.agent.peek());
+	const pending = session.start();
+	await until(() => getUserMedia.mock.calls.length === 1);
+
+	session.stop();
+	await pending;
+	expect(session.state.peek()).toBe("idle");
+	expect(challenge).not.toHaveBeenCalled();
+
+	const late = micStream();
+	deferred.resolve(late.stream);
+	await until(() => late.stopped() === 1);
+	expect(late.track.readyState).toBe("ended");
+});
+
+test("Turnstile failure closes the opened microphone so the recording indicator turns off", async () => {
+	const opened = micStream();
+	getUserMedia.mockResolvedValueOnce(opened.stream);
+	const session = createSession({
+		challenge: async () => {
+			throw new Error("turnstile failed");
+		},
+	});
+	await until(() => session.agent.peek());
+	await session.start();
+	expect(session.state.peek()).toBe("idle");
+	expect(session.outcome.peek()).toBe("challenge");
+	expect(getUserMedia).toHaveBeenCalledTimes(1);
+	await Promise.resolve();
+	expect(opened.stopped()).toBe(1);
+	expect(opened.track.readyState).toBe("ended");
+});
+
+test("abort during Turnstile closes the opened microphone", async () => {
+	const opened = micStream();
+	getUserMedia.mockResolvedValueOnce(opened.stream);
+	const widgetReady = Promise.withResolvers<AbortSignal>();
+	const session = createSession({
+		challenge: (signal) => {
+			widgetReady.resolve(signal);
+			return new Promise<string>((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+			});
+		},
+	});
+	await until(() => session.agent.peek());
+	const pending = session.start();
+	const signal = await widgetReady.promise;
+	expect(opened.stopped()).toBe(0);
+
+	session.stop();
+	await pending;
+	expect(signal.aborted).toBe(true);
+	expect(session.state.peek()).toBe("idle");
+	await Promise.resolve();
+	expect(opened.stopped()).toBe(1);
+});
+
+test("microphone revocation during Turnstile aborts the widget and returns microphone outcome", async () => {
+	const opened = micStream();
+	getUserMedia.mockResolvedValueOnce(opened.stream);
+	getUserMedia.mockRejectedValueOnce(new DOMException("revoked", "NotAllowedError"));
+	const widgetReady = Promise.withResolvers<AbortSignal>();
+	const session = createSession({
+		challenge: (signal) => {
+			widgetReady.resolve(signal);
+			return new Promise<string>((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+			});
+		},
+	});
+	await until(() => session.agent.peek());
+	const pending = session.start();
+	const signal = await widgetReady.promise;
+
+	// Simulate the browser revoking/ending the track while the user is solving Turnstile.
+	opened.track.readyState = "ended";
+	opened.track.dispatchEvent(new Event("ended"));
+	await manual.advance(Duration.secs(1));
+	await pending;
+	expect(signal.aborted).toBe(true);
+	expect(session.state.peek()).toBe("idle");
+	expect(session.outcome.peek()).toBe("microphone");
+});
+
+test("/voice/token timeout, refusal, and abort during minting each close the microphone", async () => {
+	using _error = spyOn(console, "error").mockImplementation(() => {});
+
+	// 1. Token 10 s timeout
+	const timedOut = micStream();
+	getUserMedia.mockResolvedValueOnce(timedOut.stream);
+	let signal: AbortSignal | undefined;
+	spyOn(globalThis, "fetch").mockImplementationOnce(((_url: unknown, init?: RequestInit) => {
+		signal = init?.signal ?? undefined;
+		return new Promise<Response>((_resolve, reject) => {
+			signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
+		});
+	}) as unknown as typeof fetch);
+	const session = createSession();
+	await until(() => session.agent.peek());
+	const p1 = session.start();
+	await until(() => session.state.peek() === "minting" && signal);
+	await manual.advance(Duration.secs(10));
+	await p1;
+	expect(session.outcome.peek()).toBe("unavailable");
+	await Promise.resolve();
+	expect(timedOut.stopped()).toBe(1);
+
+	// 2. Token HTTP 429 refusal
+	const refused = micStream();
+	getUserMedia.mockResolvedValueOnce(refused.stream);
+	spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ error: "rate_limited" }, { status: 429 }));
+	await session.start();
+	expect(session.outcome.peek()).toBe("rate_limited");
+	await Promise.resolve();
+	expect(refused.stopped()).toBe(1);
+
+	// 3. Abort during minting
+	const aborted = micStream();
+	getUserMedia.mockResolvedValueOnce(aborted.stream);
+	let abortSignal: AbortSignal | undefined;
+	spyOn(globalThis, "fetch").mockImplementationOnce(((_url: unknown, init?: RequestInit) => {
+		abortSignal = init?.signal ?? undefined;
+		return new Promise<Response>((_resolve, reject) => {
+			abortSignal?.addEventListener("abort", () => reject(abortSignal?.reason), { once: true });
+		});
+	}) as unknown as typeof fetch);
+	const p3 = session.start();
+	await until(() => session.state.peek() === "minting" && abortSignal);
+	session.stop();
+	await p3;
+	await Promise.resolve();
+	expect(aborted.stopped()).toBe(1);
+});
+
+test("agent becoming busy after minting closes the microphone before dialing", async () => {
+	const { connection, origin } = lend();
+	cleanups.push(() => origin.close());
+	const track = origin.route(Net.Path.from(STATUS)).broadcast.createTrack("status");
+	if (!track) throw new Error("duplicate status track");
+	const producer = new Json.Snapshot.Producer({ track });
+	producer.update({ active: 0, max: 4, busy: false, budget_exhausted: false, max_duration_secs: 300 }, START);
+
+	const opened = micStream();
+	getUserMedia.mockResolvedValueOnce(opened.stream);
+	const session = createSession({
+		connection,
+		challenge: async () => {
+			producer.update({ active: 4, max: 4, busy: true, budget_exhausted: false, max_duration_secs: 300 }, START);
+			await until(() => session.agent.peek()?.busy === true);
+			return "passed";
+		},
+	});
+	await until(() => session.agent.peek()?.busy === false);
+	await session.start();
+	expect(session.state.peek()).toBe("idle");
+	expect(session.outcome.peek()).toBe("busy");
+	expect(CallConnection.last).toBeUndefined();
+	await Promise.resolve();
+	expect(opened.stopped()).toBe(1);
 });

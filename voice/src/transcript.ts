@@ -6,7 +6,16 @@
 import { create } from "@moq/demo-ui/dom";
 import { MediaClock } from "@moq/publish";
 import type { Effect } from "@moq/signals";
-import { align, type CallLog, FRAME_MS, type Packet, type Word } from "./call.ts";
+import {
+	Aligner,
+	type CallLog,
+	callMicRewind,
+	callMicTail,
+	callReplyRewind,
+	FRAME_MS,
+	type Packet,
+	type Word,
+} from "./call.ts";
 import type { Turn } from "./session.ts";
 
 const LEGEND: [Packet, string][] = [
@@ -40,38 +49,104 @@ function underline(element: HTMLElement, packets: Packet[]) {
 	element.classList.toggle("cut", packets.length > 0 && packets.every((packet) => packet === "interrupted"));
 }
 
-type Token = { text: string; span: HTMLElement; word?: Word; packets?: string };
+const EMPTY_PACKETS: Packet[] = [];
 
-// Re-align when either text or timing changes, never just because the playhead moved.
-// Finals append in place. A new interim result replaces its word array.
+function sentTerminal(packets: Packet[]): boolean {
+	for (let i = 0; i < packets.length; i++) {
+		if (packets[i] === "flight") return false;
+	}
+	return true;
+}
+
+function heardTerminal(packets: Packet[]): boolean {
+	for (let i = 0; i < packets.length; i++) {
+		const p = packets[i];
+		if (p === "buffered" || p === "flight") return false;
+	}
+	return true;
+}
+
+type Token = {
+	text: string;
+	span: HTMLElement;
+	word?: Word;
+	packets: string;
+};
+
+// Incrementally align and draw tokens so steady-state ticks and interim suffix edits do O(1) work
+// while staying identical to a full recompute over the entire call.
 class Line {
 	tokens: Token[] = [];
-	#timed?: Word[];
-	#count = 0;
+	#aligner = new Aligner();
+	#firstUnsettled = 0;
+	#lastRewindSeq = -1;
 
-	align(timed: Word[]) {
-		if (timed === this.#timed && timed.length === this.#count) return;
-		this.#timed = timed;
-		this.#count = timed.length;
-		const matched = align(
-			this.tokens.map((token) => token.text),
-			timed,
-		);
-		this.tokens.forEach((token, i) => {
-			token.word = matched[i];
+	push(text: string, span: HTMLElement) {
+		this.tokens.push({ text, span, packets: "" });
+		this.#aligner.push(text);
+	}
+
+	truncate(length: number) {
+		if (length >= this.tokens.length) return;
+		this.tokens.length = length;
+		this.#aligner.truncate(length);
+		if (this.#firstUnsettled > length) this.#firstUnsettled = length;
+	}
+
+	reset() {
+		this.tokens.length = 0;
+		this.#aligner.reset();
+		this.#firstUnsettled = 0;
+		this.#lastRewindSeq = -1;
+	}
+
+	rewindDraw() {
+		this.#firstUnsettled = 0;
+		this.#lastRewindSeq = -1;
+	}
+
+	align(timed: readonly Word[]) {
+		this.#aligner.align(timed, (index, word) => {
+			this.tokens[index].word = word;
+			if (index < this.#firstUnsettled) this.#firstUnsettled = index;
 		});
 	}
 
-	draw(packets: (word: Word) => Packet[]) {
-		for (const token of this.tokens) {
-			const next = token.word ? packets(token.word) : [];
-			const key = next.join();
-			if (token.packets === key) continue;
-			token.packets = key;
-			underline(token.span, next);
+	draw(packets: (word: Word) => Packet[], rewindSeq: number, isSettled: (word: Word, packets: Packet[]) => boolean) {
+		if (rewindSeq !== this.#lastRewindSeq) {
+			this.#lastRewindSeq = rewindSeq;
+			this.#firstUnsettled = 0;
 		}
+		const tokens = this.tokens;
+		let cursor = this.#firstUnsettled;
+		let advancing = true;
+		for (let i = cursor; i < tokens.length; i++) {
+			const token = tokens[i];
+			const next = token.word ? packets(token.word) : EMPTY_PACKETS;
+			const key = next.length ? next.join() : "";
+			if (token.packets !== key) {
+				token.packets = key;
+				underline(token.span, next);
+			}
+			const settled = !token.word || isSettled(token.word, next);
+			if (advancing) {
+				if (settled) cursor = i + 1;
+				else advancing = false;
+			}
+		}
+		this.#firstUnsettled = cursor;
 	}
 }
+
+type RowRecord = {
+	who: Turn["who"];
+	el: HTMLElement;
+	body: HTMLElement;
+	finalCount: number;
+	interimCount: number;
+	text: string;
+	interim: string;
+};
 
 function row(who: Turn["who"], body: HTMLElement) {
 	return create(
@@ -99,69 +174,185 @@ export function mountTranscript(effects: Effect, stage: HTMLElement) {
 	});
 
 	let previous: readonly Turn[] | undefined;
+	let previousLog: CallLog | undefined;
 	let pendingLength: number | undefined;
-	let lines = { you: new Line(), ai: new Line(), interim: new Line() };
+	let pendingKey = "";
+	let pendingWidth = "";
+	let sectionHidden = true;
+	let statsText = "";
+	const lines = { you: new Line(), ai: new Line(), interim: new Line() };
+	const rows: RowRecord[] = [];
 	const bar = create("span", { className: "pending", attributes: { "aria-hidden": "true" } }, "\u200b");
 	const opening = row("you", create("p", {}, bar));
 	let tail: HTMLElement | undefined;
 
+	const popRow = () => {
+		const removed = rows.pop();
+		if (!removed) return;
+		removed.el.remove();
+		lines[removed.who].truncate(lines[removed.who].tokens.length - removed.finalCount);
+		lines.interim.truncate(lines.interim.tokens.length - removed.interimCount);
+	};
+
+	const appendRow = (turn: Turn) => {
+		const body = create("p");
+		const finalWords = words(turn.text);
+		for (const text of finalWords) {
+			const span = create("span", {}, text);
+			lines[turn.who].push(text, span);
+			body.append(span);
+		}
+		const interimWords = words(turn.interim);
+		for (const text of interimWords) {
+			const span = create("span", { className: "voice__interim" }, text);
+			lines.interim.push(text, span);
+			body.append(span);
+		}
+		const el = row(turn.who, body);
+		list.append(el);
+		rows.push({
+			who: turn.who,
+			el,
+			body,
+			finalCount: finalWords.length,
+			interimCount: interimWords.length,
+			text: turn.text,
+			interim: turn.interim,
+		});
+	};
+
 	return (turns: readonly Turn[], log: CallLog | undefined, live: boolean) => {
+		if (log !== previousLog) {
+			previousLog = log;
+			lines.you.rewindDraw();
+			lines.ai.rewindDraw();
+			lines.interim.rewindDraw();
+		}
+
 		const changed = previous !== turns;
 		if (changed) {
-			// Keep all unchanged rows and replace only the suffix that speech revised.
+			// Keep all unchanged rows and update only the revised suffix without DOM walks.
 			let keep = 0;
-			while (keep < turns.length && previous?.[keep] === turns[keep]) keep++;
-			if (!keep) {
-				lines = { you: new Line(), ai: new Line(), interim: new Line() };
-				if (!turns.length || !previous?.length) following = true;
+			while (
+				keep < turns.length &&
+				keep < rows.length &&
+				(previous?.[keep] === turns[keep] ||
+					(rows[keep].who === turns[keep].who &&
+						rows[keep].text === turns[keep].text &&
+						rows[keep].interim === turns[keep].interim))
+			) {
+				keep++;
 			}
-			opening.remove();
-			bar.remove();
-			while (list.children.length > keep) list.lastElementChild?.remove();
-			for (const who of ["you", "ai", "interim"] as const) {
-				const line = new Line();
-				line.tokens = lines[who].tokens.filter(({ span }) => list.contains(span));
-				lines[who] = line;
-			}
-			tail = undefined;
-			for (const turn of turns.slice(keep)) {
-				const body = create("p");
-				for (const text of words(turn.text)) {
-					const span = create("span", {}, text);
-					lines[turn.who].tokens.push({ text, span });
-					body.append(span);
+			if (bar.parentElement) bar.remove();
+			if (opening.parentElement) opening.remove();
+
+			if (!turns.length || !previous?.length) following = true;
+			if (!keep && (!turns.length || !rows.length || rows[0].who !== turns[0].who)) {
+				if (rows.length) {
+					list.replaceChildren();
+					rows.length = 0;
+					lines.you.reset();
+					lines.ai.reset();
+					lines.interim.reset();
 				}
-				for (const text of words(turn.interim)) {
-					const span = create("span", { className: "voice__interim" }, text);
-					lines.interim.tokens.push({ text, span });
-					body.append(span);
+			} else {
+				// Pop any rows strictly past `keep` so `rows[keep]` (if present) owns the tail tokens.
+				while (rows.length > keep + 1) popRow();
+				if (rows.length === keep + 1 && keep < turns.length && rows[keep].who === turns[keep].who) {
+					// Patch the last kept row in place: preserve unchanged final word spans and Line tokens.
+					const target = rows[keep];
+					const turn = turns[keep];
+					// Drop old interim spans from the end of `target.body` and `lines.interim`.
+					for (let i = 0; i < target.interimCount; i++) target.body.lastElementChild?.remove();
+					lines.interim.truncate(lines.interim.tokens.length - target.interimCount);
+					target.interimCount = 0;
+					target.interim = "";
+
+					if (target.text !== turn.text) {
+						const line = lines[target.who];
+						const base = line.tokens.length - target.finalCount;
+						const nextFinal = words(turn.text);
+						let common = 0;
+						const maxCommon = Math.min(target.finalCount, nextFinal.length);
+						while (common < maxCommon && line.tokens[base + common].text === nextFinal[common]) common++;
+						const drop = target.finalCount - common;
+						for (let i = 0; i < drop; i++) target.body.lastElementChild?.remove();
+						line.truncate(base + common);
+						for (let i = common; i < nextFinal.length; i++) {
+							const span = create("span", {}, nextFinal[i]);
+							line.push(nextFinal[i], span);
+							target.body.append(span);
+						}
+						target.finalCount = nextFinal.length;
+						target.text = turn.text;
+					}
+
+					const nextInterim = words(turn.interim);
+					for (const text of nextInterim) {
+						const span = create("span", { className: "voice__interim" }, text);
+						lines.interim.push(text, span);
+						target.body.append(span);
+					}
+					target.interimCount = nextInterim.length;
+					target.interim = turn.interim;
+					keep++;
+				} else {
+					while (rows.length > keep) popRow();
 				}
-				list.append(row(turn.who, body));
 			}
-			if (turns.at(-1)?.who === "you") tail = list.lastElementChild?.querySelector("p") ?? undefined;
+
+			for (let i = keep; i < turns.length; i++) appendRow(turns[i]);
+			const lastRow = rows.at(-1);
+			tail = lastRow?.who === "you" ? lastRow.body : undefined;
 			previous = turns;
 		}
 		const pending = live ? log?.pending(MediaClock.now().asMillis()) : undefined;
-		section.hidden = !log || (!turns.length && !pending);
-		if (!log || section.hidden) return;
+		const nextHidden = !log || (!turns.length && !pending);
+		if (nextHidden !== sectionHidden) {
+			sectionHidden = nextHidden;
+			section.hidden = nextHidden;
+		}
+		if (!log || nextHidden) return;
 		lines.you.align(log.userWords);
 		lines.ai.align(log.agentWords);
 		lines.interim.align(log.interims);
-		lines.you.draw((word) => log.sent(word));
-		lines.ai.draw((word) => log.heard(word));
-		lines.interim.draw((word) => log.sent(word));
+		const micTail = callMicTail(log);
+		const micRewind = callMicRewind(log);
+		// A lost mic packet stays "flight" until a later-captured frame arrives; any subsequent
+		// out-of-order arrival bumps `micRewind` and rewinds the cursor.
+		const sentSettled = (word: Word, packets: Packet[]) =>
+			sentTerminal(packets) || (micTail !== undefined && word.end + FRAME_MS <= micTail);
+		lines.you.draw((word) => log.sent(word), micRewind, sentSettled);
+		lines.ai.draw(
+			(word) => log.heard(word),
+			callReplyRewind(log),
+			(_word, packets) => heardTerminal(packets),
+		);
+		lines.interim.draw((word) => log.sent(word), micRewind, sentSettled);
 		if (pending) {
-			underline(bar, pending);
-			bar.style.width = `${pending.length * FRAME_MS * PX_PER_MS}px`;
+			const nextPendingKey = pending.join();
+			if (nextPendingKey !== pendingKey) {
+				pendingKey = nextPendingKey;
+				underline(bar, pending);
+			}
+			const nextWidth = `${pending.length * FRAME_MS * PX_PER_MS}px`;
+			if (nextWidth !== pendingWidth) {
+				pendingWidth = nextWidth;
+				bar.style.width = nextWidth;
+			}
 			const parent = tail ?? opening.lastElementChild;
 			if (bar.parentElement !== parent) parent?.append(bar);
 			if (!tail && !opening.parentElement) list.append(opening);
 		} else {
-			bar.remove();
-			opening.remove();
+			if (bar.parentElement) bar.remove();
+			if (opening.parentElement) opening.remove();
 		}
 		const { late, skips, underruns, stalls } = log.audio;
-		stats.textContent = `Reply delivery is estimated. ${late} late frames · ${skips} skips · ${underruns} underruns · ${stalls} stalls`;
+		const nextStats = `Reply delivery is estimated. ${late} late frames · ${skips} skips · ${underruns} underruns · ${stalls} stalls`;
+		if (nextStats !== statsText) {
+			statsText = nextStats;
+			stats.textContent = nextStats;
+		}
 		if (following && (changed || pendingLength !== pending?.length)) list.scrollTop = list.scrollHeight;
 		pendingLength = pending?.length;
 	};
