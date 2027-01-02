@@ -1,11 +1,15 @@
-import { Effect } from "@moq/signals";
+import * as Clock from "@moq/clock";
+import { Effect, Signal } from "@moq/signals";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Camera, Microphone } from "./controls";
-import { Audio, meterLevel } from "./room/audio";
+import { Audio } from "./room/audio";
 import type { Local } from "./room/local";
 import Settings from "./settings";
 import { solid } from "./util/solid";
+
+// While silent on prejoin, probe at low frequency instead of spinning rAF every display refresh.
+const IDLE_POLL = Clock.Duration.millis(150);
 
 /** No grant or room until the visitor joins. The preview borrows the tracks owned by Local. */
 export function Prejoin(props: {
@@ -32,15 +36,25 @@ export function Prejoin(props: {
 	});
 
 	// Before WebGL takes over, drive the same microphone meter the room uses, without playing it back.
+	// Park off rAF during silence (probing intermittently to wake on speech) and stop when hidden or OS-muted.
 	const meter = new Effect((effect) => {
-		if (!effect.get(local.camera.audio.root)) return;
-		const audio = new Audio(local.camera);
-		effect.cleanup(() => audio.close());
-		const tick = () => {
-			audio.tick();
+		const visible = new Signal(document.visibilityState !== "hidden");
+		effect.event(document, "visibilitychange", () => visible.set(document.visibilityState !== "hidden"));
+
+		effect.run((effect) => {
+			if (!effect.get(visible) || effect.get(local.microphoneMuted) || !effect.get(local.camera.audio.root)) {
+				local.camera.audio.level.set(0);
+				return;
+			}
+			const audio = new Audio(local.camera);
+			effect.cleanup(() => audio.close());
+			const tick = () => {
+				audio.tick();
+				if (local.camera.audio.level.peek() > 0) effect.animate(tick);
+				else effect.timer(tick, IDLE_POLL);
+			};
 			effect.animate(tick);
-		};
-		effect.animate(tick);
+		});
 	});
 	onCleanup(() => meter.close());
 
@@ -73,13 +87,7 @@ export function Prejoin(props: {
 						<Camera local={local} preview />
 					</fieldset>
 					<Show when={mic()}>
-						<meter
-							class="absolute left-1/4 mt-2 w-1/2"
-							aria-label="Microphone level"
-							min="0"
-							max="1"
-							value={meterLevel(level())}
-						/>
+						<meter class="absolute left-1/4 mt-2 w-1/2" aria-label="Microphone level" min="0" max="1" value={level()} />
 					</Show>
 				</section>
 				<form
