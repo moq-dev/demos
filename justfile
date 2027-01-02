@@ -16,6 +16,7 @@ check: _check-js-deps
     #!/usr/bin/env bash
     set -euo pipefail
     .githooks/pre-push.test.sh
+    if command -v quest >/dev/null; then quest check; fi
     shellcheck -x shared/upload-version*.sh shared/build.sh shared/jobs.sh .githooks/{pre-push,docs-only,pre-push.test.sh} stage/run/*.sh stage/systemd/install-user-service.sh
     (cd sites && shellcheck -x build.sh)
     shared/upload-version.test.sh
@@ -90,7 +91,7 @@ stage-headless:
 # Exercise a deployed viewer and relay. The URL is the viewer page, with an
 # optional `url=` query parameter selecting its relay.
 stage-remote-smoke url:
-    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
+    if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; else nix develop --accept-flake-config .#smoke --command bun run --cwd stage/web remote-smoke.ts {{ quote(url) }}; fi
 
 # Full CI gate: checks + web builds. Cache only an unchanged clean checkout.
 ci mode="offline":
@@ -113,7 +114,7 @@ ci mode="offline":
     if [[ -z "$status" && "$(git rev-parse HEAD)" == "$start_head" ]]; then
         status=$(git status --porcelain --untracked-files=all)
         if [[ -z "$status" ]]; then
-            echo "$start_head" > "$stamp"
+            echo "$start_head {{ mode }}" > "$stamp"
         fi
     fi
 
@@ -122,6 +123,7 @@ fix:
     bunx biome check --write .
     cargo fmt
     cd shared/gpu-bridge && cargo fmt
+    ruff format stage/mujoco/moq_stage_mujoco stage/mujoco/tests fleet/run
     snek fmt rattle
 
 # Build all web apps and components.
@@ -248,7 +250,7 @@ gpu-bridge-check:
 [working-directory("shared/gpu-bridge")]
 gpu-bridge-miri:
     MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}" CARGO_TARGET_DIR=target/miri \
-        nix develop ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
+        nix develop --accept-flake-config ../..#miri --command cargo miri test --locked --lib --no-default-features -- \
         protocol:: capacity:: ffi::model:: --skip ffi::model::lifecycle_matches_its_model
 
 [working-directory("shared/gpu-bridge")]
@@ -335,7 +337,7 @@ boy-start rom url='http://localhost:4443' *args:
     cargo run --bin moq-boy --features openh264 -- --connect "{{ url }}" --rom "{{ rom }}" --location localhost {{ args }}
 
 boy-deploy:
-    nix develop .#web --command wrangler deploy --cwd boy/web
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd boy/web
 
 # Play a generated test ROM from headless Chromium through a private relay.
 boy-smoke: (_smoke-build "moq-boy")
@@ -346,7 +348,7 @@ _smoke directory script:
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
         bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
     else \
-        nix develop .#smoke --command bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
+        nix develop --accept-flake-config .#smoke --command bun run --cwd {{ quote(directory) }} {{ quote(script) }}; \
     fi
 
 # Run every live smoke: headless Chromium against real producers and private relays. JOBS caps how many run at once.
@@ -359,7 +361,7 @@ _smoke-suite suite: _check-js-deps (_smoke-build "moq-boy")
     if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then \
         just _smoke-pool {{ quote(suite) }}; \
     else \
-        nix develop .#smoke --command just _smoke-pool {{ quote(suite) }}; \
+        nix develop --accept-flake-config .#smoke --command just _smoke-pool {{ quote(suite) }}; \
     fi
 
 # Build producers with the default Rust toolchain before entering the Chromium shell.
@@ -397,7 +399,7 @@ stage-godot *args:
     cargo build -p moq-stage-godot --bin moq-stage-godot --example stage_probe
     if [[ -z "${GODOT_BIN:-}" ]] && ! command -v godot >/dev/null; then
         export GODOT_BIN
-        GODOT_BIN=$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230#godot^out')/bin/godot
+        GODOT_BIN=$(nix build --accept-flake-config --no-link --print-out-paths .#stage-godot)/bin/godot
     fi
     exec python3 stage/godot/run.py "$@"
 
@@ -427,7 +429,7 @@ hang-build:
 
 # Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-hang.yml.
 hang-deploy: hang-build
-    nix develop .#web --command wrangler deploy --cwd hang/app --env live
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd hang/app --env live
 
 # --- Voice AI ---
 
@@ -455,8 +457,8 @@ sites-build mode="staging":
 
 # Escape hatch: deploys straight to 100%, skipping the preview-URL smoke in deploy-sites.yml.
 sites-deploy mode="staging": (sites-build mode)
-    nix develop .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
-    nix develop .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd sites --config pub/wrangler.jsonc --env "{{ mode }}"
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd sites --config watch/wrangler.jsonc --env "{{ mode }}"
 
 
 # --- demo.moq.dev ---
@@ -476,7 +478,7 @@ gallery-build:
 
 # Escape hatch: deploys straight to live, skipping the preview-URL smoke in deploy-gallery.yml.
 gallery-deploy: gallery-build
-    nix develop .#web --command wrangler deploy --cwd gallery --env live
+    nix develop --accept-flake-config .#web --command wrangler deploy --cwd gallery --env live
 
 # Offline Godot bridge module and patch preflight. This deliberately has no
 # Godot or GPU dependency, so it remains part of just ci on every host.

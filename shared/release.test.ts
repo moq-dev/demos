@@ -1,4 +1,4 @@
-import { afterAll, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,9 +48,14 @@ test("preflight refuses downgrades and changed integrity", async () => {
 });
 
 const scratch = mkdtempSync(join(tmpdir(), "release-test-"));
-const log = spyOn(console, "log").mockImplementation(() => {});
-afterAll(() => {
+let log: ReturnType<typeof spyOn<typeof console, "log">>;
+beforeEach(() => {
+	log = spyOn(console, "log").mockImplementation(() => {});
+});
+afterEach(() => {
 	log.mockRestore();
+});
+afterAll(() => {
 	rmSync(scratch, { recursive: true });
 });
 let packed = 0;
@@ -71,7 +76,8 @@ function tarball(files: Contents, mode = 0o644) {
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const voice = { ...candidate, name: "@moq/demo-voice", manifest: manifest(workspace("voice")) };
 const unbumped = new Map([[voice.name, voice.version]]);
-// The UI went from 0.9.0 to 1.0.0, so packing Voice rewrites its range.
+// A compatible sibling bump (1.0.0 -> 1.1.0) moves Voice's packed range while 1.1.0 still satisfies ^1.0.0.
+const uiBumped = { ...candidate, version: "1.1.0" };
 const ranges = (ui: string) => ({ "@moq/demo-ui": ui, "@moq/net": "^0.22.3" });
 const contents = (ui: string, extra = {}): Contents => ({
 	"package.json": json({ name: voice.name, version: voice.version, dependencies: ranges(ui), ...extra }),
@@ -80,50 +86,88 @@ const contents = (ui: string, extra = {}): Contents => ({
 const registry = (spec: string) => (spec.startsWith(candidate.name) ? candidate.integrity : "sha512-published");
 
 /** Preflight an unbumped Voice whose npm tarball holds `before` and whose new one holds `after`. */
-function release(before: string, after: string) {
-	return preflight([candidate, { ...voice, integrity: "sha512-packed", tarball: after }], unbumped, registry, () =>
+function release(before: string, after: string, ui = uiBumped) {
+	return preflight([ui, { ...voice, integrity: "sha512-packed", tarball: after }], unbumped, registry, () =>
 		unpack(before),
 	);
 }
 
-test("preflight skips an unbumped package only when its sibling ranges alone moved", async () => {
-	const before = tarball(contents("^0.9.0"));
+async function expectBumpRequired(promise: Promise<unknown>, file: string, why: string) {
+	let error: unknown;
+	try {
+		await promise;
+	} catch (caught) {
+		error = caught;
+	}
+	expect(error, why).toBeInstanceOf(Error);
+	const message = error instanceof Error ? error.message : String(error);
+	expect(message, why).toContain("Bump the version");
+	expect(message, why).toContain(file);
+}
+
+test("preflight skips an unbumped package only when semver-compatible sibling ranges alone moved", async () => {
+	const before = tarball(contents("^1.0.0"));
 	log.mockClear();
-	expect(await release(before, tarball(contents("^1.0.0")))).toEqual({});
+	expect(await release(before, tarball(contents("^1.1.0")))).toEqual({});
 	expect(log.mock.calls.join()).toContain("::warning::Skipping @moq/demo-voice@1.0.0");
 
-	const moved = contents("^1.0.0");
+	const moved = contents("^1.1.0");
+	const movedTar = tarball(moved);
 	const refused: [why: string, file: string, after: string][] = [
 		["a hidden source change", "src/element.js", tarball({ ...moved, "src/element.js": "export const now = 2;" })],
-		["a source change alone", "src/element.js", tarball({ ...contents("^0.9.0"), "src/element.js": "1;" })],
+		["a source change alone", "src/element.js", tarball({ ...contents("^1.0.0"), "src/element.js": "1;" })],
 		["a new file", "src/new.js", tarball({ ...moved, "src/new.js": "" })],
 		["a removed file", "src/element.js", tarball({ "package.json": moved["package.json"] })],
 		["new modes", "src/element.js", tarball(moved, 0o755)],
-		["another field", "package.json", tarball(contents("^1.0.0", { sideEffects: false }))],
+		["another field", "package.json", tarball(contents("^1.1.0", { sideEffects: false }))],
 		[
 			"another range",
 			"package.json",
-			tarball(contents("^1.0.0", { dependencies: { ...ranges("^1.0.0"), "@moq/net": "^0.23.0" } })),
+			tarball(contents("^1.1.0", { dependencies: { ...ranges("^1.1.0"), "@moq/net": "^0.23.0" } })),
 		],
 		[
 			"a new sibling",
 			"package.json",
-			tarball(contents("^1.0.0", { dependencies: { ...ranges("^1.0.0"), "@moq/demo-boy": "^1.0.0" } })),
+			tarball(contents("^1.1.0", { dependencies: { ...ranges("^1.1.0"), "@moq/demo-boy": "^1.0.0" } })),
 		],
-		["a dropped sibling", "package.json", tarball(contents("^1.0.0", { dependencies: { "@moq/net": "^0.22.3" } }))],
-		["a handwritten sibling range", "package.json", tarball(contents(">=0.9.0"))],
+		["a dropped sibling", "package.json", tarball(contents("^1.1.0", { dependencies: { "@moq/net": "^0.22.3" } }))],
+		["a handwritten sibling range", "package.json", tarball(contents(">=1.0.0"))],
 		["a range for no sibling version", "package.json", tarball(contents("^2.0.0"))],
-		["nothing but the archive", "tarball metadata", tarball(contents("^0.9.0"))],
+		["nothing but the archive", "tarball metadata", tarball(contents("^1.0.0"))],
 	];
 	for (const [why, file, after] of refused) {
-		await expect(release(before, after), why).rejects.toThrow("Bump the version");
-		await expect(release(before, after), why).rejects.toThrow(file);
+		await expectBumpRequired(release(before, after), file, why);
 	}
 	// Parsing would hide a change of formatting.
-	const compact = JSON.stringify(JSON.parse(contents("^0.9.0")["package.json"]));
-	await expect(release(tarball({ ...moved, "package.json": compact }), tarball(moved))).rejects.toThrow("package.json");
+	const compact = JSON.stringify(JSON.parse(contents("^1.0.0")["package.json"]));
+	await expectBumpRequired(
+		release(tarball({ ...moved, "package.json": compact }), movedTar),
+		"package.json",
+		"reformatted manifest",
+	);
 	// The published range was handwritten, so becoming `workspace:` was a source change.
-	await expect(release(tarball(contents(">=0.9.0")), tarball(moved))).rejects.toThrow("package.json");
+	await expectBumpRequired(release(tarball(contents(">=1.0.0")), movedTar), "package.json", "handwritten range");
+});
+
+test("preflight refuses semver-incompatible sibling bumps while allowing compatible 0.x patch bumps", async () => {
+	// Compatible 0.x patch bump (0.2.0 -> 0.2.1) is safe to skip.
+	expect(
+		await release(tarball(contents("^0.2.0")), tarball(contents("^0.2.1")), { ...candidate, version: "0.2.1" }),
+	).toEqual({});
+
+	// Semver-incompatible sibling bumps must fail closed so consumers never get duplicate @moq/demo-ui trees.
+	for (const [why, fromRange, toVersion] of [
+		["0.x minor bump", "^0.2.0", "0.3.0"],
+		["0.x to 1.0 major bump", "^0.9.0", "1.0.0"],
+		["major bump", "^1.0.0", "2.0.0"],
+		["0.0.x patch bump", "^0.0.1", "0.0.2"],
+	] as const) {
+		await expectBumpRequired(
+			release(tarball(contents(fromRange)), tarball(contents(`^${toVersion}`)), { ...candidate, version: toVersion }),
+			"package.json",
+			why,
+		);
+	}
 });
 
 test("preflight names every package that needs a bump", async () => {
@@ -143,16 +187,16 @@ test("preflight names every package that needs a bump", async () => {
 });
 
 test("preflight refuses a new package that depends on a skipped one", async () => {
-	const skipped = { ...voice, integrity: "sha512-packed", tarball: tarball(contents("^1.0.0")) };
+	const skipped = { ...voice, integrity: "sha512-packed", tarball: tarball(contents("^1.1.0")) };
 	const dependent = {
 		...voice,
 		name: "@moq/demo-new",
 		manifest: { ...voice.manifest, dependencies: { [voice.name]: "^1.0.0" } },
 	};
-	const before = tarball(contents("^0.9.0"));
+	const before = tarball(contents("^1.0.0"));
 	await expect(
 		preflight(
-			[dependent, skipped, candidate],
+			[dependent, skipped, uiBumped],
 			unbumped,
 			(spec) => (spec.startsWith(dependent.name) ? undefined : registry(spec)),
 			() => unpack(before),
@@ -208,12 +252,40 @@ test("a dry run checks every range but publishes nothing", async () => {
 	expect(sent).toEqual([]);
 });
 
-test("baseline skips a package added since the last release but refuses an unreadable base", async () => {
+test("publishAll skips checkDependencies for packages not in publish", async () => {
+	const checked: string[] = [];
+	const sent: string[] = [];
+	for (const dry of [false, true]) {
+		checked.length = 0;
+		sent.length = 0;
+		await publishAll(
+			[node("a"), node("b", ["missing"])],
+			{ "@moq/demo-a@1.0.0": "a.tgz" },
+			dry,
+			(file) => sent.push(file),
+			(spec) => {
+				checked.push(spec);
+				return false;
+			},
+			[],
+		);
+		expect(checked).toEqual([]);
+		expect(sent).toEqual(dry ? [] : ["a.tgz"]);
+	}
+});
+
+test("baseline skips a package added since the last release and hints when origin/release is missing", async () => {
 	const packages = [{ path: "shared/ui" }, { path: "not/a/package" }];
 	expect([...(await baseline("HEAD", packages, false)).keys()]).toEqual(["@moq/demo-ui"]);
 	expect((await baseline("0".repeat(40), packages, false)).size).toBe(0);
+	expect((await baseline("", packages, true)).size).toBe(0);
 	await expect(baseline("f".repeat(40), packages, false)).rejects.toThrow("baseline");
-	expect((await baseline("f".repeat(40), packages, true)).size).toBe(0);
+	await expect(baseline("f".repeat(40), packages, true)).rejects.toThrow("baseline");
+
+	const emptyRepo = join(scratch, "no-release-ref");
+	mkdirSync(emptyRepo, { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: emptyRepo });
+	await expect(baseline("origin/release", packages, true, emptyRepo)).rejects.toThrow("git fetch origin release");
 });
 
 test("baseline reads this repository inside a hook, which exports its own", async () => {
@@ -415,7 +487,7 @@ test("preflight and checkDependencies issue registry lookups concurrently", asyn
 	const seen: string[] = [];
 	await publishAll(
 		[node("a"), node("b", ["a"]), node("c", ["a"])],
-		{},
+		{ "@moq/demo-a@1.0.0": "a", "@moq/demo-b@1.0.0": "b", "@moq/demo-c@1.0.0": "c" },
 		true,
 		() => {},
 		async (spec) => {
