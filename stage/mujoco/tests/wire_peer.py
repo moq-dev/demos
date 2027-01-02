@@ -25,10 +25,14 @@ def bits(*values: float) -> list[int]:
 def parse(frame: dict[str, Any]) -> StateFrame:
     entities = []
     for entity_id, flags, packed in frame["entities"]:
+        if flags not in (0, 1):
+            raise ValueError("invalid entity flags")
         x, y, z, qx, qy, qz, qw, scale = floats(packed)
         entities.append(EntityPose(entity_id, Transform((x, y, z), (qx, qy, qz, qw), scale), bool(flags)))
     cameras = []
     for index, flags, packed in frame["cameras"]:
+        if flags not in (0, 1):
+            raise ValueError("invalid camera flags")
         x, y, z, qx, qy, qz, qw, fov, near, far = floats(packed)
         cameras.append(CameraPose(index, Transform((x, y, z), (qx, qy, qz, qw)), fov, near, far, bool(flags)))
     return StateFrame(
@@ -59,7 +63,13 @@ def render(frame: StateFrame) -> dict[str, Any]:
 def run(case: dict[str, Any]) -> Any:
     if case["op"] == "delta":
         stream = Stream()
-        return [encode_state(stream.filter(parse(frame))).hex() for frame in case["frames"]]
+        out: list[str | None] = []
+        for frame in case["frames"]:
+            try:
+                out.append(stream.encode(parse(frame)).hex())
+            except ValueError:
+                out.append(None)
+        return out
     try:
         if case["op"] == "encode":
             return encode_state(parse(case["frame"])).hex()

@@ -142,7 +142,7 @@ export function StreamButton(props: { name: string; room: Room }): JSX.Element {
 				aria-label="Stream from OBS or the CLI"
 				title="Stream from OBS or the CLI"
 				aria-haspopup="dialog"
-				class="hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto backdrop-blur-sm bg-transparent rounded"
+				class="hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto bg-black/60 rounded"
 			>
 				<span class="icon-[mdi--video-input-antenna]" />
 			</button>

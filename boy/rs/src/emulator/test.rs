@@ -388,3 +388,195 @@ fn takeover_invalid_controller_and_vote_settle_against_the_whole_frame() {
 		[("b", vote())]
 	));
 }
+
+/// A minimal mapper-0 NES ROM that enables PPU rendering (`$2001 = 0x1e`, so NTSC
+/// runs the real-game 89,341.5-dot average frame) and runs a tight loop.
+fn nes_rom(region_byte: u8) -> Vec<u8> {
+	const PROGRAM: [u8; 13] = [
+		0xa9, 0x01, 0x8d, 0x15, 0x40, // LDA #$01, STA $4015 (enable pulse 1)
+		0xa9, 0x1e, 0x8d, 0x01, 0x20, // LDA #$1E, STA $2001 (enable BG + sprites)
+		0x4c, 0x0a, 0x80, // JMP $800A
+	];
+	let mut rom = vec![0; 16];
+	rom[..6].copy_from_slice(b"NES\x1a\x01\x01");
+	rom[7] = 0x08;
+	rom[12] = region_byte;
+	let mut prg = vec![0xea; 16 * 1024];
+	prg[..PROGRAM.len()].copy_from_slice(&PROGRAM);
+	prg[0x3ffc..0x3ffe].copy_from_slice(&[0x00, 0x80]);
+	rom.extend(prg);
+	rom.extend(vec![0; 8 * 1024]);
+	rom
+}
+
+/// Tick a real core for `frames` steady-state frames (after 2 warmup frames) and
+/// return the total stereo audio frames emitted.
+fn measure_stereo_frames(core: &mut dyn Core, frames: u64) -> u64 {
+	for _ in 0..2 {
+		core.tick().unwrap();
+		let _ = core.audio_samples();
+	}
+	let mut stereo_frames = 0u64;
+	for _ in 0..frames {
+		core.tick().unwrap();
+		let samples = core.audio_samples();
+		assert_eq!(samples.len() % 2, 0);
+		stereo_frames += (samples.len() / 2) as u64;
+	}
+	stereo_frames
+}
+
+/// Simulate one hour of Game Boy and NES (NTSC, PAL, Dendy) frames using each core's
+/// `frame_duration()` and `audio_sample_rate()`, grounded against the real emulator
+/// cores' emitted sample counts.
+#[test]
+fn one_hour_av_clock_drift_stays_within_budget() {
+	const PROBE_FRAMES: u64 = 100;
+
+	// Game Boy (`boytacean`): 70,224 CPU cycles/frame, one stereo sample every 95 cycles.
+	let mut gb = game_boy::GameBoyCore::new(vec![0; 32 * 1024]).unwrap();
+	let gb_probe = measure_stereo_frames(&mut gb, PROBE_FRAMES);
+	let expected_gb_probe = PROBE_FRAMES * 70_224 / 95;
+	assert!(
+		gb_probe.abs_diff(expected_gb_probe) <= 1,
+		"boytacean emitted {gb_probe} stereo frames over {PROBE_FRAMES} frames, expected {expected_gb_probe}"
+	);
+
+	// Simulate 1 hour (215,019 frames) with boytacean's exact 95-cycle divider.
+	let gb_hour_frames = 215_019u64;
+	let mut gb_timer = 0u64;
+	let mut gb_stereo = 0u64;
+	for _ in 0..gb_hour_frames {
+		gb_timer += 70_224;
+		let emitted = gb_timer / 95;
+		gb_timer %= 95;
+		gb_stereo += emitted;
+	}
+	let gb_video_s = gb_hour_frames as f64 * gb.frame_duration().as_secs_f64();
+	let gb_audio_s = gb_stereo as f64 / f64::from(gb.audio_sample_rate());
+	let gb_drift_ms = (gb_audio_s - gb_video_s).abs() * 1e3;
+	assert!(
+		gb_drift_ms < 40.0,
+		"Game Boy 1-hour A/V drift {gb_drift_ms:.3} ms exceeds 40 ms budget"
+	);
+
+	// NES (`tetanes-core`): 20-bit fixed-point `BandLimited` synthesizer (`FRAC_BITS = 20`).
+	// Each entry: (label, iNES2 region byte, doubled CPU cycles/frame to stay integer,
+	// `BandLimited` `samples_per_cycle`, 1-hour frame count).
+	const FRAC_BITS: u32 = 20;
+	const NES_CASES: [(&str, u8, u64, u64, u64); 3] = [
+		// NTSC (rendering on): 89,341.5 PPU dots = 29,780.5 CPU cycles/frame; spc = 28,121.
+		("NES NTSC", 0, 59_561, 28_121, 216_356),
+		// PAL: 106,392 PPU dots = 33,247.5 CPU cycles/frame; spc = 30,272.
+		("NES PAL", 1, 66_495, 30_272, 180_025),
+		// Dendy: 106,392 PPU dots = 35,464 CPU cycles/frame; spc = 28,380.
+		("NES Dendy", 3, 70_928, 28_380, 180_025),
+	];
+
+	for (label, region_byte, cycles_x2, spc, hour_frames) in NES_CASES {
+		let mut nes = nes::NesCore::new(nes_rom(region_byte), None).unwrap();
+
+		// Ground the model against the real `tetanes-core` emulator.
+		let probe = measure_stereo_frames(&mut nes, PROBE_FRAMES);
+		let expected_probe = (PROBE_FRAMES * cycles_x2 * spc) >> (FRAC_BITS + 1);
+		assert!(
+			probe.abs_diff(expected_probe) <= 2,
+			"{label} emitted {probe} stereo frames over {PROBE_FRAMES} frames, expected {expected_probe}"
+		);
+
+		// Simulate 1 hour using `BandLimited`'s exact fixed-point accumulator.
+		// Even/odd frames alternate `cycles_x2 / 2` and `(cycles_x2 + 1) / 2` cycles.
+		let mut offset = 0u64;
+		let mut stereo = 0u64;
+		for frame in 0..hour_frames {
+			let cycles = (cycles_x2 + (frame & 1)) / 2;
+			let end = offset + cycles * spc;
+			let count = end >> FRAC_BITS;
+			offset = end - (count << FRAC_BITS);
+			stereo += count;
+		}
+		let video_s = hour_frames as f64 * nes.frame_duration().as_secs_f64();
+		let audio_s = stereo as f64 / f64::from(nes.audio_sample_rate());
+		let drift_ms = (audio_s - video_s).abs() * 1e3;
+		assert!(
+			drift_ms < 5.0,
+			"{label} 1-hour A/V drift {drift_ms:.3} ms exceeds 5 ms budget"
+		);
+	}
+}
+
+/// Verify `AudioEncoder` (`Clock::Samples`) accepts both cores' declared rates
+/// (`44,151 Hz` Game Boy and `48,000 Hz` NES) and publishes Opus packets whose
+/// timestamps stay aligned with video frames.
+#[tokio::test]
+async fn audio_encoder_tracks_emulator_clocks_under_clock_samples() {
+	let cases: [(&str, Box<dyn Core>); 2] = [
+		(
+			"Game Boy",
+			Box::new(game_boy::GameBoyCore::new(vec![0; 32 * 1024]).unwrap()),
+		),
+		("NES NTSC", Box::new(nes::NesCore::new(nes_rom(0), None).unwrap())),
+	];
+
+	for (label, mut core) in cases {
+		// Warm up 2 frames so the NES short power-on frame is past.
+		for _ in 0..2 {
+			core.tick().unwrap();
+			let _ = core.audio_samples();
+		}
+
+		let mut broadcast = moq_net::broadcast::Producer::new(Default::default());
+		let consumer = broadcast.consume();
+		let catalog = moq_mux::catalog::Producer::new(&mut broadcast, moq_mux::catalog::Config::default()).unwrap();
+		let mut encoder =
+			crate::audio::AudioEncoder::new(broadcast.clone(), catalog, core.audio_sample_rate()).unwrap();
+		let track = consumer.track("audio").unwrap().subscribe(None).await.unwrap();
+		let mut reader =
+			moq_mux::container::Consumer::new(track, moq_mux::container::legacy::Wire(moq_mux::container::Kind::Audio));
+
+		let frames = 60u64;
+		let period = core.frame_duration();
+		let mut first_us = None;
+		let mut last_us = None;
+		for frame in 0..frames {
+			core.tick().unwrap();
+			let samples = core.audio_samples();
+			let elapsed = period * frame as u32;
+			encoder.push_samples(&samples, elapsed).unwrap();
+			while let std::task::Poll::Ready(Ok(Some(read))) = reader.poll_read(&kio::Waiter::noop()) {
+				if let moq_mux::container::Read::Frame { frame, .. } = read {
+					let ts = frame.timestamp.as_micros().unwrap();
+					first_us.get_or_insert(ts);
+					last_us = Some(ts);
+				}
+			}
+		}
+		encoder.discontinuity().unwrap();
+		while let Some(read) = std::future::poll_fn(|cx| {
+			let waiter = kio::Waiter::new(cx.waker().clone());
+			reader.poll_read(&waiter)
+		})
+		.await
+		.unwrap()
+		{
+			match read {
+				moq_mux::container::Read::Frame { frame, .. } => {
+					let ts = frame.timestamp.as_micros().unwrap();
+					first_us.get_or_insert(ts);
+					last_us = Some(ts);
+				}
+				moq_mux::container::Read::End { .. } => break,
+				_ => {}
+			}
+		}
+		let first_us = first_us.expect("at least one encoded audio packet");
+		let last_us = last_us.unwrap();
+		let expected_end_us = (period * (frames - 1) as u32).as_micros();
+		assert_eq!(first_us, 0, "{label}: audio timeline should anchor at 0");
+		// One Opus packet (20 ms) + resampler/frame buffering headroom.
+		assert!(
+			last_us.abs_diff(expected_end_us) < 40_000,
+			"{label}: final audio PTS {last_us} us diverged from video {expected_end_us} us"
+		);
+	}
+}

@@ -294,7 +294,7 @@ function Device(props: {
 				aria-label={`Toggle ${name}`}
 				title={state() === "unavailable" ? `No ${name} found` : enabled() ? `Disable ${name}` : `Enable ${name}`}
 				class={[
-					"relative border hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded",
+					"relative border hover:bg-gray-700 transition-all cursor-pointer p-2 bg-black/60 rounded",
 					{
 						"border-amber-400 text-amber-400": muted(),
 						"border-white": !muted() && outlined(),
@@ -328,7 +328,7 @@ function Device(props: {
 					onClick={() => setShowMenu(!showMenu())}
 					onKeyDown={keydown}
 					aria-haspopup="dialog"
-					class="text-xs hover:bg-white/10 transition-all cursor-pointer p-1 backdrop-blur-sm bg-transparent rounded mt-1"
+					class="text-xs hover:bg-white/10 transition-all cursor-pointer p-1 bg-black/60 rounded mt-1"
 					aria-label={`${kind} settings`}
 					title={`${kind} settings`}
 					aria-expanded={`${showMenu()}`}
@@ -516,7 +516,7 @@ export function Screen(props: { local: Local }): JSX.Element {
 					aria-label="Toggle screen sharing"
 					title={media() ? "Disable screen sharing" : "Enable screen sharing"}
 					class={[
-						"relative border hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded",
+						"relative border hover:bg-gray-700 transition-all cursor-pointer p-2 bg-black/60 rounded",
 						{
 							"border-white": !!media(),
 							"border-transparent": !media(),

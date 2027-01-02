@@ -1,7 +1,6 @@
 import * as Clock from "@moq/clock";
 import { Effect, type Getter, Signal } from "@moq/signals";
 import Settings from "../settings";
-import { animate } from "./animate";
 import { type Bounds, Vector } from "./geometry";
 import { BackgroundRenderer } from "./gl/background";
 import { Camera } from "./gl/camera";
@@ -12,8 +11,8 @@ export function timestamp(): DOMHighResTimeStamp {
 	return Clock.now().since(Clock.Instant.ZERO).asMillis();
 }
 
-// How long a tile or its video takes to fade in or out, in milliseconds.
-const FADE = 300;
+/** How long a tile or its video takes to fade in or out, in milliseconds. */
+export const FADE = 300;
 
 /** The opacity at `now` of something fading in while `active`, or out otherwise, since `since`. */
 export function fade(active: boolean, since: DOMHighResTimeStamp, now: DOMHighResTimeStamp): number {
@@ -43,8 +42,11 @@ export class Canvas {
 		this.context.set(undefined);
 	}
 
-	/** Draws over the background every frame; while unset, the background is drawn once instead of animated. */
-	readonly scene = new Signal<((now: DOMHighResTimeStamp) => void) | undefined>(undefined);
+	/**
+	 * Draws over the background on demand; returns whether another animation frame is needed immediately.
+	 * While unset, the background is drawn once instead of animated.
+	 */
+	readonly scene = new Signal<((now: DOMHighResTimeStamp) => boolean | undefined) | undefined>(undefined);
 
 	readonly camera = new Camera();
 
@@ -53,8 +55,17 @@ export class Canvas {
 
 	// Draws one frame now, while there is a context.
 	#draw?: (now: DOMHighResTimeStamp) => void;
+	// Schedules the next animation frame when dirty, while visible with a live scene.
+	#schedule?: () => void;
+	#dirty = false;
 
 	#signals = new Effect();
+
+	/** Request a redraw on the next animation frame when visible. */
+	invalidate() {
+		this.#dirty = true;
+		this.#schedule?.();
+	}
 
 	get element() {
 		return this.#canvas;
@@ -181,32 +192,68 @@ export class Canvas {
 			if (!effect.get(this.visible)) return;
 
 			const scene = effect.get(this.scene);
-			const draw = (now: DOMHighResTimeStamp) => {
+			const draw = (now: DOMHighResTimeStamp): boolean => {
 				const spatial = Settings.layout.peek() === "spatial";
 				context.clear(spatial);
 				if (spatial) background.render(now);
-				scene?.(now);
+				const active = scene?.(now);
+				return spatial || active === true;
 			};
-
-			this.#draw = draw;
-			effect.cleanup(() => {
-				this.#draw = undefined;
-			});
 
 			// Without a scene, redraw the still background only on resize or layout changes.
 			if (!scene) {
+				this.#draw = (now) => {
+					draw(now);
+				};
+				effect.cleanup(() => {
+					this.#draw = undefined;
+				});
 				effect.get(Settings.layout);
 				draw(timestamp());
 				return;
 			}
 
-			animate(effect, (now) => {
+			let frame: number | undefined;
+			let drawing = false;
+			const schedule = () => {
+				if (drawing || frame !== undefined) return;
+				frame = requestAnimationFrame(render);
+			};
+			const step = (now: DOMHighResTimeStamp) => {
+				this.#dirty = false;
+				drawing = true;
+				// In spatial mode, keep the loop alive across a transient draw error instead of parking.
+				let active = Settings.layout.peek() === "spatial";
 				try {
-					draw(now);
+					active = draw(now);
 				} catch (err) {
 					console.error("render error", err);
+				} finally {
+					drawing = false;
 				}
+				if (active || this.#dirty) {
+					schedule();
+				} else if (frame !== undefined) {
+					cancelAnimationFrame(frame);
+					frame = undefined;
+				}
+			};
+			const render = (now: DOMHighResTimeStamp) => {
+				frame = undefined;
+				step(now);
+			};
+
+			this.#draw = step;
+			this.#schedule = schedule;
+			effect.cleanup(() => {
+				this.#draw = undefined;
+				this.#schedule = undefined;
+				if (frame !== undefined) cancelAnimationFrame(frame);
+				frame = undefined;
 			});
+
+			// Redraw immediately on enter and whenever the layout switches (e.g., spatial <-> grid/speaker).
+			effect.watch(Settings.layout, schedule);
 		});
 	}
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Signal } from "@moq/signals";
-import { Audio, detach, meterLevel } from "./audio";
+import { Audio, detach, meterLevel, ringVisible } from "./audio";
 import type { BroadcastSource } from "./broadcast";
 
 // A source node whose `disconnect` records the target and optionally throws.
@@ -140,4 +140,15 @@ test("level quantizes to 1% meter steps and suppresses redundant notifications",
 		unsub();
 		audio.close();
 	}
+});
+
+test("ringVisible rejects silent and fully-clipped thumbnail rings while keeping audible ones", () => {
+	expect(ringVisible(0, 1, 12)).toBe(false);
+	expect(ringVisible(0.5, 0, 12)).toBe(false);
+	// A 3px thumbnail border with 0.01 RMS noise has opacity 0.4, but audio.frag clips everything inside 2px.
+	expect(ringVisible(0.01, 1, 3)).toBe(false);
+	// The same thumbnail with loud speech expands past the 2px inner cutoff.
+	expect(ringVisible(0.25, 1, 3)).toBe(true);
+	// A normal 7px border with 0.01 RMS reaches past 2px and remains visible.
+	expect(ringVisible(0.01, 1, 7)).toBe(true);
 });

@@ -35,10 +35,6 @@ Implementation guidance:
 Verification when executing:
 - Run `just prove` / `snek upload --check` (if `rattle/boy_core` changed), `just ci`, `just check-pack-consumer`, and `just boy-smoke`.
 
-## Required
-
-- [Fix MoQ Boy A/V clock drift at the source sample rate and frame period](/quest/m2/boy-fix-av-clock-drift.md) - prerequisite A/V drift root-cause fix touching `boy/rs/src/{audio.rs,emulator/{game_boy,nes}.rs}`
-
 ## Related
 
 - [Prove bounded waiting paths in rattle/demos_follower with overflow recovery](/quest/m2/demos-follower-bounded-paths.md) - bounds waiting/tracked announcement maps shared with `boy/rs`

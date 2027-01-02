@@ -8,6 +8,8 @@ pub const MAX_CAMERAS: usize = 64;
 pub const HEADER_BYTES: usize = 20;
 pub const ENTITY_BYTES: usize = 32;
 pub const CAMERA_BYTES: usize = 36;
+/// At 30 Hz (33,333 us/frame), firing one tick before 1 s keeps keyframes at least once per second.
+const KEYFRAME_INTERVAL_US: u64 = 1_000_000 - 33_333;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Pose {
@@ -74,16 +76,21 @@ fn quantize(value: f64) -> i16 {
 	scaled.round().clamp(-32767.0, 32767.0) as i16
 }
 
-fn put_pose(out: &mut Vec<u8>, pose: &Pose) -> Result<()> {
-	ensure!(
-		finite(&pose.pos) && pose.uniform_scale.is_finite() && pose.uniform_scale > 0.0 && pose.flags & !1 == 0,
-		"invalid entity pose"
-	);
-	out.extend(pose.pos.into_iter().flat_map(f32::to_le_bytes));
-	let quat = quaternion(pose.quat)?;
-	for component in quat {
+fn put_pos_quat(out: &mut Vec<u8>, pos: [f32; 3], quat: [f32; 4]) -> Result<()> {
+	ensure!(finite(&pos), "invalid position");
+	out.extend(pos.into_iter().flat_map(f32::to_le_bytes));
+	for component in quaternion(quat)? {
 		out.extend(quantize(component).to_le_bytes());
 	}
+	Ok(())
+}
+
+fn put_pose(out: &mut Vec<u8>, pose: &Pose) -> Result<()> {
+	ensure!(
+		pose.uniform_scale.is_finite() && pose.uniform_scale > 0.0 && pose.flags & !1 == 0,
+		"invalid entity pose"
+	);
+	put_pos_quat(out, pose.pos, pose.quat)?;
 	out.extend(pose.uniform_scale.to_le_bytes());
 	out.extend(pose.flags.to_le_bytes());
 	Ok(())
@@ -154,22 +161,10 @@ fn pack(frame: &StateFrame) -> Result<Vec<u8>> {
 		ensure!(usize::from(camera.index) < MAX_CAMERAS, "invalid camera index");
 		out.extend(camera.index.to_le_bytes());
 		out.extend(camera.flags.to_le_bytes());
-		put_pose(
-			&mut out,
-			&Pose {
-				pos: camera.pos,
-				quat: camera.quat,
-				uniform_scale: 1.0,
-				flags: 0,
-			},
-		)?;
-		// Camera records omit scale and visibility. Remove the four bytes put_pose added for scale.
-		let scale_start = out.len() - 8;
-		let scale_and_flags = out.split_off(scale_start);
+		put_pos_quat(&mut out, camera.pos, camera.quat)?;
 		out.extend(camera.fov_deg.to_le_bytes());
 		out.extend(camera.near.to_le_bytes());
 		out.extend(camera.far.to_le_bytes());
-		debug_assert_eq!(scale_and_flags.len(), 8);
 	}
 	Ok(out)
 }
@@ -297,7 +292,7 @@ impl StateEncoder {
 			|| self.revision != Some(input.revision)
 			|| self
 				.last_keyframe_us
-				.is_none_or(|last| input.timestamp_us.saturating_sub(last) >= 1_000_000);
+				.is_none_or(|last| input.timestamp_us.saturating_sub(last) >= KEYFRAME_INTERVAL_US);
 		validate(input)?;
 		let entities = if keyframe {
 			input.entities.clone()
@@ -830,5 +825,20 @@ pub(crate) mod test {
 		let sent = decode(&encoder.encode(&frame).unwrap()).unwrap();
 		assert!(!sent.keyframe);
 		assert_eq!(sent.entities.len(), all.len());
+	}
+
+	#[test]
+	fn periodic_keyframe_fires_within_one_second_at_30hz() {
+		let mut frame = decode(&fixture("state-keyframe.bin")).unwrap();
+		frame.timestamp_us = 0;
+		frame.keyframe = false;
+		let mut encoder = StateEncoder::default();
+		assert!(decode(&encoder.encode(&frame).unwrap()).unwrap().keyframe);
+		frame.timestamp_us = KEYFRAME_INTERVAL_US - 1;
+		assert!(!decode(&encoder.encode(&frame).unwrap()).unwrap().keyframe);
+		frame.timestamp_us = KEYFRAME_INTERVAL_US;
+		assert!(decode(&encoder.encode(&frame).unwrap()).unwrap().keyframe);
+		frame.timestamp_us = KEYFRAME_INTERVAL_US + 30 * 33_333;
+		assert!(decode(&encoder.encode(&frame).unwrap()).unwrap().keyframe);
 	}
 }

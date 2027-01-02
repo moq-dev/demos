@@ -1,8 +1,9 @@
 import * as Clock from "@moq/clock";
 import { Effect, Signal } from "@moq/signals";
 import Settings from "../settings";
+import { ringVisible } from "./audio";
 import { Broadcast, type BroadcastSource } from "./broadcast";
-import type { Canvas } from "./canvas";
+import { type Canvas, FADE } from "./canvas";
 import { Cursor } from "./cursor";
 import { Debug } from "./debug";
 import * as Demo from "./demo";
@@ -17,6 +18,9 @@ import type { HangLocalSource } from "./local";
 import { LIVE_EXPIRY, type Point, type Position } from "./metadata";
 import { translation } from "./peers";
 import * as Physics from "./physics";
+
+// Audio analyser polling cadence when decoupled from the WebGL render loop, matching Audio's 60 Hz smoothing.
+const AUDIO_INTERVAL = Clock.Duration.millis(1000 / 60);
 
 // The tiles laid out in the room: their order, physics, and drag and touch input.
 export class Space {
@@ -48,6 +52,8 @@ export class Space {
 	#renderers?: Renderers;
 
 	#stepper = new Physics.Stepper();
+	// True while the decoupled audio timer is driving tile.audio.tick() and Speaker.update().
+	#audioPolling = false;
 
 	#signals = new Effect();
 
@@ -61,6 +67,7 @@ export class Space {
 		});
 
 		this.#signals.run(this.#runRenderers.bind(this));
+		this.#signals.run(this.#runAudio.bind(this));
 
 		this.#signals.run(this.#arrange.bind(this));
 		this.#signals.event(canvas.element, "mousemove", this.#onMouseMove.bind(this));
@@ -133,6 +140,7 @@ export class Space {
 
 	#arrange(effect: Effect) {
 		const mode = effect.get(Settings.layout);
+		if (mode !== "speaker") this.#activity.update(undefined);
 		if (mode === "spatial") {
 			for (const tile of this.lookup.values()) tile.slot.set(undefined);
 			return;
@@ -171,6 +179,7 @@ export class Space {
 			tile.deform = new Physics.Deform();
 			if (tile.source.role === "watch") tile.source.audio.pan.set(0);
 		});
+		this.canvas.invalidate();
 	}
 
 	#runRenderers(effect: Effect) {
@@ -185,10 +194,62 @@ export class Space {
 			return;
 		}
 		this.#renderers = renderers;
+		this.canvas.invalidate();
 		effect.cleanup(() => {
 			this.#renderers = undefined;
 			renderers.close();
 		});
+	}
+
+	// Sample AnalyserNodes and update active-speaker state off the WebGL rAF loop so parking rAF
+	// in camera-off grid/speaker layouts never stalls active-speaker switching or the mic meter.
+	#runAudio(effect: Effect) {
+		if (!effect.get(this.canvas.visible)) return;
+		const tiles = effect.get(this.ordered);
+		const active = tiles.some((tile) => effect.get(tile.audio.active));
+		const hasDecaying = () => {
+			for (const tile of this.lookup.values()) {
+				if (tile.audio.volume > 0) return true;
+			}
+			return false;
+		};
+		if (!active && !hasDecaying()) return;
+
+		this.#audioPolling = true;
+		effect.cleanup(() => {
+			this.#audioPolling = false;
+		});
+
+		const poll = () => {
+			if (this.#sampleAudio()) this.canvas.invalidate();
+			if (active || hasDecaying()) effect.timer(poll, AUDIO_INTERVAL);
+			else this.#audioPolling = false;
+		};
+		effect.timer(poll, AUDIO_INTERVAL);
+	}
+
+	#sampleAudio(): boolean {
+		const mode = Settings.layout.peek();
+		let ringChanged = false;
+		let loudest: Broadcast | undefined;
+		for (const tile of this.#rip) tile.audio.tick();
+		for (const tile of this.lookup.values()) {
+			const border = tile.border;
+			const hadRing = ringVisible(tile.audio.volume, tile.opacity, border);
+			tile.audio.tick();
+			const hasRing = ringVisible(tile.audio.volume, tile.opacity, border);
+			if (hasRing || hadRing) ringChanged = true;
+			if (mode !== "speaker" || tile.screen || tile.path === Demo.PATH) continue;
+			if (tile.source.role !== "watch" || tile.source.muted.peek()) continue;
+			if (tile.audio.volume > (loudest?.audio.volume ?? 0.0125)) loudest = tile;
+		}
+		if (mode === "speaker") {
+			const speaker = this.#activity.update(loudest);
+			if (speaker && speaker !== this.#speaker.peek()) this.#speaker.set(speaker);
+		} else {
+			this.#activity.update(undefined);
+		}
+		return ringChanged;
 	}
 
 	#onMouseDown(e: MouseEvent) {
@@ -319,6 +380,8 @@ export class Space {
 		// Append the broadcast; the effect below keeps the list sorted by z-index.
 		this.ordered.update((prev) => [...prev, broadcast]);
 		if (!this.canvas.scene.peek()) this.canvas.scene.set(this.#frame.bind(this));
+		this.canvas.invalidate();
+		broadcast.signals.watch(broadcast.bounds, () => this.canvas.invalidate());
 
 		// Resort the broadcasts when the z-index changes.
 		broadcast.signals.run((effect) => {
@@ -336,6 +399,7 @@ export class Space {
 					(a, b) => a.z.peek() - b.z.peek(),
 				),
 			);
+			this.canvas.invalidate();
 		});
 
 		if (source.role === "publish") {
@@ -422,14 +486,16 @@ export class Space {
 		if (Settings.layout.peek() !== "spatial") {
 			broadcast.close();
 			this.#rest();
+			this.canvas.invalidate();
 			return broadcast.source;
 		}
 		this.#rip.push(broadcast);
+		this.canvas.invalidate();
 
-		// Keep the source for the fade, unless the entire space closes first.
+		// Retire the tile as soon as its fade-out finishes, unless the entire space closes first.
 		const signal = this.#signals.abort;
 		try {
-			await Clock.sleep(Clock.Duration.secs(1), { signal });
+			await Clock.sleep(Clock.Duration.millis(FADE), { signal });
 		} catch (error) {
 			if (error !== signal.reason) throw error;
 		}
@@ -440,6 +506,7 @@ export class Space {
 
 		this.#rip.splice(index, 1);
 		this.#rest();
+		this.canvas.invalidate();
 		broadcast.close();
 
 		return broadcast.source;
@@ -530,35 +597,37 @@ export class Space {
 	}
 
 	// Step the physics for the time since the last frame, then draw it.
-	#frame(now: DOMHighResTimeStamp) {
+	// Returns true while animation must continue on the next display refresh.
+	#frame(now: DOMHighResTimeStamp): boolean {
 		const mode = Settings.layout.peek();
 		const steps = this.#stepper.advance();
 		if (mode === "spatial") {
 			this.#stream();
 			for (let i = 0; i < steps; i++) this.#step();
-			// Sample analysers at most once per frame, aligned to the 60 Hz step cadence so high-refresh displays
-			// do not oversample or speed up ring decay, and departing tiles still settle during fade-out.
-			if (steps > 0) {
-				for (const tile of this.lookup.values()) tile.audio.tick();
-				for (const tile of this.#rip) tile.audio.tick();
-			}
-		} else {
-			// No collisions or panning in a fixed layout. Keep the same analysers and volume rings.
-			let loudest: Broadcast | undefined;
-			for (const tile of this.lookup.values()) {
-				tile.audio.tick();
-				if (mode !== "speaker" || tile.screen || tile.path === Demo.PATH) continue;
-				if (tile.source.role !== "watch" || tile.source.muted.peek()) continue;
-				if (tile.audio.volume > (loudest?.audio.volume ?? 0.0125)) loudest = tile;
-			}
-			const speaker = this.#activity.update(loudest);
-			if (speaker && speaker !== this.#speaker.peek()) this.#speaker.set(speaker);
+		}
+		// When no AnalyserNode timer is active (e.g. direct test ticks), still advance decay and speaker state.
+		if (!this.#audioPolling && (mode !== "spatial" || steps > 0)) {
+			this.#sampleAudio();
 		}
 
 		for (const broadcast of this.#rip) broadcast.tick(now);
-		for (const broadcast of this.ordered.peek()) broadcast.tick(now);
+		const ordered = this.ordered.peek();
+		let active = mode === "spatial" || this.#rip.length > 0;
+		for (const broadcast of ordered) {
+			broadcast.tick(now);
+			if (active) continue;
+			if (
+				broadcast.fading ||
+				broadcast.video.fading ||
+				broadcast.deform.active ||
+				ringVisible(broadcast.audio.volume, broadcast.opacity, broadcast.border)
+			) {
+				active = true;
+			}
+		}
 
 		this.#render(now);
+		return active;
 	}
 
 	#step() {
@@ -598,10 +667,20 @@ export class Space {
 		const renderers = this.#renderers;
 		if (!renderers) return;
 
+		const ordered = this.ordered.peek();
+		for (const tile of ordered) {
+			if (tile.opacity <= 0) continue;
+			try {
+				tile.video.upload();
+			} catch (err) {
+				console.error("render error: video upload failed", err);
+			}
+		}
+
 		const draw = (tiles: Broadcast[], dragging?: Broadcast) => {
 			const camera = this.canvas.camera;
 			const top = this.#stack.top;
-			for (const tile of tiles) renderers.border.render(tile, camera, top);
+			for (const tile of tiles) renderers.border.render(tile, camera, top, { filled: tile === dragging });
 			for (const tile of tiles) renderers.audio.render(tile, camera, top, now);
 			for (const tile of tiles) {
 				if (tile !== dragging) renderers.broadcast.render(tile, camera, top);
@@ -609,7 +688,7 @@ export class Space {
 			if (dragging) renderers.broadcast.render(dragging, camera, top, { dragging: true });
 		};
 
-		draw(this.ordered.peek(), this.#gesture.dragging);
+		draw(ordered, this.#gesture.dragging);
 		// Blend departures over the live scene without occluding anything behind them.
 		if (!this.#rip.length) return;
 		const gl = renderers.gl;
