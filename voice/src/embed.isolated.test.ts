@@ -174,6 +174,82 @@ for (const end of ["stop", "close"] as const) {
 	});
 }
 
+test("call hangup relies on the pooled connection linger while a fresh call starts immediately", async () => {
+	using host = relay();
+	const ticket1 = { project: "kit", id: parseSessionId("aaaaaaaaaaaaaaaa"), token: "ticket-one" };
+	const ticket2 = { project: "kit", id: parseSessionId("bbbbbbbbbbbbbbbb"), token: "ticket-two" };
+	let mint = 0;
+	let probe = 0;
+	const captures = [Promise.withResolvers<MediaStream>(), Promise.withResolvers<MediaStream>()];
+	const devices = Object.assign(new EventTarget(), {
+		enumerateDevices: async () => [{ kind: "audioinput", deviceId: "mic" }],
+		getUserMedia: async () => {
+			if (probe++ % 2 === 0) return { getTracks: () => [] };
+			return captures[Math.floor((probe - 1) / 2)].promise;
+		},
+	});
+	using _globals = stubGlobals({
+		isSecureContext: true,
+		navigator: { mediaDevices: devices },
+		AudioWorkletNode: class {},
+		WebTransport: undefined,
+		WebSocket: class extends EventTarget {
+			close() {}
+		},
+		fetch: mock(async () => Response.json(mint++ === 0 ? ticket1 : ticket2)),
+	});
+	const clock = new Manual();
+	const installed = clock.install();
+	const origins = [new Net.Origin.Producer(), new Net.Origin.Producer()];
+	const calls: Net.Connection[] = [];
+	const session = new VoiceSession({
+		connection: host.connection,
+		challenge: async () => "passed",
+		tokenUrl: "/test/token",
+		replyOrigin: (_scope, call) => {
+			calls.push(call);
+			return origins[calls.length - 1];
+		},
+	});
+	try {
+		await session.agent.changed();
+		await session.start();
+		const first = calls[0];
+		if (!first) throw new Error("first call never dialed");
+		while (!first.origin.peek()) await first.origin.changed();
+		const firstOrigin = first.origin.peek();
+		if (!firstOrigin) throw new Error("first call has no pooled origin");
+
+		// Hanging up releases the handle synchronously while the shared pool keeps the underlying
+		// origin alive for its 2 s linger window so session-ending and withdrawal can flush.
+		session.stop();
+		expect(session.state.peek()).toBe("idle");
+		expect(first.closed.peek()).toBeNull();
+		expect(firstOrigin.closed.peek()).toBeUndefined();
+
+		// A second call mints a distinct ?jwt= URL and starts immediately on its own pooled origin.
+		await session.start();
+		const second = calls[1];
+		if (!second) throw new Error("second call never dialed");
+		while (!second.origin.peek()) await second.origin.changed();
+		const secondOrigin = second.origin.peek();
+		expect(secondOrigin).toBeDefined();
+		expect(secondOrigin).not.toBe(firstOrigin);
+
+		await clock.advance(Duration.millis(1999));
+		expect(firstOrigin.closed.peek()).toBeUndefined();
+		expect(secondOrigin?.closed.peek()).toBeUndefined();
+		await clock.advance(Duration.millis(1));
+		expect(firstOrigin.closed.peek()).toBeNull();
+		expect(secondOrigin?.closed.peek()).toBeUndefined();
+	} finally {
+		session.close();
+		await clock.advance(Duration.secs(3));
+		for (const origin of origins) origin.close();
+		installed.close();
+	}
+});
+
 test("Stop during a challenge cancels the widget and ignores a late solution", async () => {
 	using host = relay();
 	using browser = inputs();
