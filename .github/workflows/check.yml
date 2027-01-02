@@ -14,6 +14,7 @@ jobs:
     outputs:
       code: ${{ steps.paths.outputs.code }}
       boy: ${{ steps.paths.outputs.boy }}
+      quest: ${{ steps.paths.outputs.quest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,12 +35,17 @@ jobs:
             ':(glob)rattle/demos_follower/src/**/*.rs' ':(glob)rattle/demos_follower/generated/**/*.rs' \
             ':(glob)rattle/demos_lease/src/**/*.rs' ':(glob)rattle/demos_lease/generated/**/*.rs' \
             Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml flake.nix flake.lock .github/workflows/check.yml; then boy=false; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "boy=$boy" >> "$GITHUB_OUTPUT"
+          quest=true
+          if git diff --quiet "$BEFORE" "$SHA" -- quest quest.toml; then quest=false; fi
+          {
+            echo "code=$code"
+            echo "boy=$boy"
+            echo "quest=$quest"
+          } >> "$GITHUB_OUTPUT"
 
   quest:
     needs: changes
-    if: needs.changes.outputs.code == 'false'
+    if: needs.changes.outputs.code == 'false' || needs.changes.outputs.quest == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

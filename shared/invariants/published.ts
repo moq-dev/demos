@@ -103,7 +103,7 @@ const localCrates = new Map([
 	["moq-demos-common", "shared/rs"],
 ]);
 const vendored = (name: string, path: string) =>
-	/^(?:moq(?:-|$)|libmoq$|hang$)/.test(name) && localCrates.get(name) !== path;
+	/^(?:moq(?:-|$)|libmoq$|hang(?:-|$)|kio$|web-transport(?:-|$)|qmux$)/.test(name) && localCrates.get(name) !== path;
 
 /** Local moq dependencies of a `Cargo.toml` or Cargo config. */
 export function cargo(file: string, text: string): string[] {
@@ -191,6 +191,55 @@ export function python(file: string, text: string): string[] {
 	return found;
 }
 
+/** Requirements files (`requirements*.txt`) must also use published PyPI packages. */
+export function requirements(file: string, text: string): string[] {
+	const found: string[] = [];
+	const moqName = /^moq(?:[-_.]+(?:rs|ffi))?(?=\s|\[|@|[<>=!~;]|$)/i;
+	const moqRef = /(?:^|[^a-z0-9])moq(?:[-_.]+(?:rs|ffi))?(?:[^a-z0-9]|$)/i;
+	const rawLines = text.split(/\r?\n/);
+	let logical = "";
+	let startLine = 1;
+	const flush = () => {
+		const line = logical
+			.replace(/^\s*#.*$/, "")
+			.replace(/\s+#.*$/, "")
+			.trim();
+		logical = "";
+		if (!line) return;
+		const findLinks = /^(?:-f|--find-links)(?:\s+|=)(.+)$/.exec(line);
+		if (findLinks) {
+			const target = findLinks[1].trim();
+			if (inMoq(target) || !ours(locate(file, target)))
+				found.push(`${file}:${startLine}: non-PyPI find-links "${line}"`);
+			return;
+		}
+		const editable = /^(?:-e|--editable)(?:\s+|=)(.+)$/.exec(line);
+		const spec = (editable ? editable[1] : line).split(";")[0].trim();
+		if (!spec || spec.startsWith("-")) return;
+		if (moqName.test(spec) && spec.includes("@")) {
+			found.push(`${file}:${startLine}: non-PyPI dependency "${line}"`);
+			return;
+		}
+		const direct =
+			Boolean(editable) ||
+			/^(?:(?:git|hg|svn|bzr)\+|https?:|file:|\/|\.\.?\/|~\/)/i.test(spec) ||
+			/\.(?:whl|tar\.gz|tgz|zip)(?:[#?].*)?$/i.test(spec);
+		if (direct && (inMoq(spec.split("#")[0]) || moqRef.test(spec)))
+			found.push(`${file}:${startLine}: non-PyPI dependency "${line}"`);
+	};
+	for (const [index, raw] of rawLines.entries()) {
+		if (!logical) startLine = index + 1;
+		if (raw.endsWith("\\")) {
+			logical += raw.slice(0, -1);
+		} else {
+			logical += raw;
+			flush();
+		}
+	}
+	if (logical) flush();
+	return found;
+}
+
 /** Quoted paths into a published package's `src` or `dist`, which its `exports` do not offer. */
 export function imports(file: string, text: string): string[] {
 	const found: string[] = [];
@@ -232,9 +281,11 @@ export async function check(root: string): Promise<string[]> {
 						? cargo
 						: /(^|\/)pyproject\.toml$/.test(file)
 							? python
-							: /\.([cm]?[jt]sx?|css|html)$/.test(file)
-								? imports
-								: undefined;
+							: /(^|\/)requirements[^/]*\.txt$/.test(file)
+								? requirements
+								: /\.([cm]?[jt]sx?|css|html)$/.test(file)
+									? imports
+									: undefined;
 		// A file deleted but not yet staged is still listed.
 		if (rule && existsSync(join(root, file))) found.push(...rule(file, await Bun.file(join(root, file)).text()));
 	}
