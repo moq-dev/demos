@@ -24,7 +24,7 @@ export function Volume(): JSX.Element {
 				aria-label="Toggle mute"
 				title={enabled() ? "Disable audio" : "Enable audio"}
 				class={[
-					"hover:bg-gray-700 transition-all cursor-pointer p-2 backdrop-blur-sm bg-transparent rounded",
+					"hover:bg-gray-700 transition-all cursor-pointer p-2 bg-black/60 rounded",
 					{ "text-red-500": !enabled() },
 				]}
 			>
@@ -40,7 +40,7 @@ export function Volume(): JSX.Element {
 				max={Speaker.VOLUME_RANGE.max}
 				value={enabled() ? volume() : 0}
 				onInput={(e) => Settings.audio.setVolume(Number(e.currentTarget.value))}
-				class="absolute bottom-full z-50 cursor-pointer backdrop-blur-sm bg-transparent rounded py-1 px-2 outline-offset-2 focus-visible:outline-2 focus-visible:outline-white invisible opacity-0 transition-[opacity,visibility] duration-300 group-[:hover]:visible group-[:hover]:opacity-100 group-focus-within:visible group-focus-within:opacity-100 group-focus-within:transition-none"
+				class="absolute bottom-full z-50 cursor-pointer bg-black/75 rounded py-1 px-2 outline-offset-2 focus-visible:outline-2 focus-visible:outline-white invisible opacity-0 transition-[opacity,visibility] duration-300 group-[:hover]:visible group-[:hover]:opacity-100 group-focus-within:visible group-focus-within:opacity-100 group-focus-within:transition-none"
 				aria-label="Output Volume"
 				style={{
 					"writing-mode": "vertical-rl",
@@ -64,7 +64,7 @@ export function Inspect(props: { canvas: Canvas }): JSX.Element {
 			title={enabled() ? "Hide MoQ telemetry" : "Show live MoQ tracks and simulcast switches"}
 			onClick={() => Settings.debug.tracks.update((prev) => !prev)}
 			class={[
-				"flex items-center gap-2 border hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto backdrop-blur-sm bg-transparent rounded text-base",
+				"flex items-center gap-2 border hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto bg-black/60 rounded text-base",
 				{
 					"border-link-hue text-link-hue": enabled(),
 					"border-white/30": !enabled(),
@@ -106,7 +106,7 @@ export function Advanced(): JSX.Element {
 				title="Settings"
 				aria-expanded={`${showSettings()}`}
 				aria-haspopup="dialog"
-				class="hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto backdrop-blur-sm bg-transparent rounded"
+				class="hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto bg-black/60 rounded"
 			>
 				<span class="icon-[mdi--cog]" />
 			</button>
@@ -152,7 +152,7 @@ export function Fullscreen(props: { canvas: Canvas }): JSX.Element {
 			onClick={toggle}
 			aria-label="Toggle fullscreen"
 			title={isFullscreen() ? "Exit fullscreen" : "Enter fullscreen"}
-			class="hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto backdrop-blur-sm bg-transparent rounded"
+			class="hover:bg-gray-700 transition-all cursor-pointer p-2 pointer-events-auto bg-black/60 rounded"
 		>
 			<span class="icon-[mdi--fullscreen]" />
 		</button>

@@ -113,6 +113,7 @@ export default class MoqVoice extends EmbedElement<typeof attributes> {
 			css,
 			attributes,
 			layout: "compact-default",
+			backgroundAudio: true,
 			connect: (enabled) => new Net.Connection({ enabled }),
 			play: (stage) => {
 				const container = create("div", { slot: "challenge" });

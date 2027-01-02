@@ -81,6 +81,20 @@ test("a compact-only demo keeps its visibility gate through a full layout reques
 	await lent({ ...contract, compactOnly: true });
 });
 
+test("full-layout backgroundAudio must match the declared contract", async () => {
+	const background = demo({ backgroundAudio: true });
+	await expect(own(background)).rejects.toThrow();
+	await own({ ...background, backgroundAudio: true });
+	await lent({ ...background, backgroundAudio: true });
+
+	const parked = demo();
+	await expect(own({ ...parked, backgroundAudio: true })).rejects.toThrow();
+
+	const compact = demo({ layout: "compact-only", backgroundAudio: true });
+	await own({ ...compact, compactOnly: true });
+	await lent({ ...compact, compactOnly: true });
+});
+
 test("a page landmark in either layout is refused", async () => {
 	for (const compact of [true, false]) {
 		const contract = demo({

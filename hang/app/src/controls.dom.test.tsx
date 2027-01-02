@@ -265,6 +265,12 @@ test("plugging in the first camera and unplugging the second are both announced"
 	await settle();
 	expect(button("Camera settings")).toBeNull();
 	expect(text()).toBe("Camera disconnected");
+
+	// The toast clears on @moq/clock after 5 seconds.
+	await settle(4999);
+	expect(text()).toBe("Camera disconnected");
+	await settle(1);
+	expect(text()).toBe("");
 });
 
 test("a failed microphone says why in words, and offers a retry only where one could help", async () => {
@@ -361,6 +367,89 @@ test("a slow start asks for no tap, but audio interrupted for good does", async 
 	expect(state()).toBe("live");
 	await settle(100);
 	expect(state()).toBe("suspended");
+});
+
+test("a microphone whose AudioContext suspends reports it immediately via statechange even when root clears", async () => {
+	class FakeAudioContext extends EventTarget {
+		state: AudioContextState = "running";
+		setState(next: AudioContextState) {
+			this.state = next;
+			this.dispatchEvent(new Event("statechange"));
+		}
+	}
+	const prev = globalThis.AudioContext;
+	Object.assign(globalThis, { AudioContext: FakeAudioContext });
+	try {
+		pressed(true);
+		const local = fake();
+		const context = new FakeAudioContext();
+		show(Microphone, local);
+		const state = () => button("Toggle microphone")?.dataset.state;
+
+		local.microphone.out.source.set({});
+		local.camera.audio.root.set({ context } as unknown as AudioNode);
+		await settle();
+		expect(state()).toBe("live");
+
+		// Match `@moq/publish` 0.22.2: suspending clears `audio.root` at the same time.
+		context.setState("suspended");
+		local.camera.audio.root.set(undefined);
+		await settle();
+		expect(state()).toBe("suspended");
+
+		// Resuming clears the warning immediately as the graph returns.
+		context.setState("running");
+		local.camera.audio.root.set({ context } as unknown as AudioNode);
+		await settle();
+		expect(state()).toBe("live");
+
+		// Closing the old graph (e.g. sample-rate rebuild) drops the retained context instead of flashing suspended.
+		context.setState("closed");
+		local.camera.audio.root.set(undefined);
+		await settle(900);
+		expect(state()).toBe("live");
+		await settle(100);
+		expect(state()).toBe("suspended");
+
+		// A replacement context takes over once the new graph starts.
+		const replacement = new FakeAudioContext();
+		local.camera.audio.root.set({ context: replacement } as unknown as AudioNode);
+		await settle();
+		expect(state()).toBe("live");
+		replacement.setState("suspended");
+		local.camera.audio.root.set(undefined);
+		await settle();
+		expect(state()).toBe("suspended");
+	} finally {
+		Object.assign(globalThis, { AudioContext: prev });
+	}
+});
+
+test("the microphone meter scales via compositor-only transform and opacity with a static fill", async () => {
+	const local = fake();
+	show(Microphone, local);
+	await settle();
+	const toggle = button("Toggle microphone");
+	const meter = toggle?.querySelector<HTMLDivElement>("div");
+	if (!meter) throw new Error("missing microphone meter");
+
+	expect(meter.className).toContain("origin-bottom");
+	expect(meter.style.top).toBe("");
+	expect(meter.style.backgroundColor).toBe("");
+	expect(meter.style.transform).toBe("scaleY(0)");
+	expect(meter.style.opacity).toBe("0");
+
+	local.camera.audio.level.set(0.42);
+	await settle();
+	expect(meter.style.top).toBe("");
+	expect(meter.style.backgroundColor).toBe("");
+	expect(meter.style.transform).toBe("scaleY(0.42)");
+	expect(Number(meter.style.opacity)).toBeCloseTo(0.3 + 0.42 * 0.4);
+
+	local.camera.audio.level.set(1.5);
+	await settle();
+	expect(meter.style.transform).toBe("scaleY(1)");
+	expect(Number(meter.style.opacity)).toBeCloseTo(0.7);
 });
 
 test("choosing the default microphone in use turns it off instead of pinning it", async () => {

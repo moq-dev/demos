@@ -70,7 +70,7 @@ export function Chat(props: { local: Local }): JSX.Element {
 					onInput={(e) => setMessage(e.currentTarget.value)}
 					aria-label="Chat message"
 					tabindex={0}
-					class="w-full pointer-events-auto backdrop-blur-sm bg-transparent rounded py-2 px-2 outline-offset-2 focus-visible:outline-2 focus-visible:outline-white text-center placeholder:text-center"
+					class="w-full pointer-events-auto bg-black/60 rounded py-2 px-2 outline-offset-2 focus-visible:outline-2 focus-visible:outline-white text-center placeholder:text-center"
 				/>
 			</form>
 		</div>

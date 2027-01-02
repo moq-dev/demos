@@ -44,3 +44,24 @@ test("new files need scoped guide imports, isolated global tests, and real embed
 		rmSync(root, { recursive: true });
 	}
 });
+
+test("Cargo targets need an explicit path, which a build without that member's sources cannot infer", async () => {
+	const root = mkdtempSync(join(tmpdir(), "hygiene-"));
+	try {
+		await git(root, "init", "--quiet");
+		writeFileSync(join(root, "package.json"), '{"workspaces":[]}');
+		const manifest = (path: string) =>
+			["bin", "example", "test", "bench"].map((kind) => `[[${kind}]]\nname = "${kind}-target"\n${path}`).join("\n");
+		writeFileSync(join(root, "Cargo.toml"), manifest('path = "src/target.rs"\n'));
+		expect(await hygiene(root)).toEqual([]);
+		writeFileSync(join(root, "Cargo.toml"), manifest(""));
+		expect(await hygiene(root)).toEqual([
+			"Cargo.toml: add a path to [[bin]] bin-target",
+			"Cargo.toml: add a path to [[example]] example-target",
+			"Cargo.toml: add a path to [[test]] test-target",
+			"Cargo.toml: add a path to [[bench]] bench-target",
+		]);
+	} finally {
+		rmSync(root, { recursive: true });
+	}
+});

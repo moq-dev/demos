@@ -175,10 +175,11 @@ test("a card keeps its nodes while other games come and go, and releases its but
 	using _dom = stubDom();
 
 	const connection = new Moq.Connection({ enabled: false });
+	const borrowed = { ...borrow(connection), status: new Signal<"connected">("connected") };
 	const origin = new Moq.Origin.Producer();
 	const expanded = new Signal<string | undefined>(undefined);
 	const create = (sessionId: string) =>
-		new Game({ sessionId, connection, origin, expanded, gamePrefix: "game", viewerPrefix: "viewer" });
+		new Game({ sessionId, connection: borrowed, origin, expanded, gamePrefix: "game", viewerPrefix: "viewer" });
 	const [a, b, c] = [create("a"), create("b"), create("c")];
 
 	const games = new Signal<ReadonlyMap<string, InstanceType<typeof Game>>>(new Map());
@@ -187,7 +188,7 @@ test("a card keeps its nodes while other games come and go, and releases its but
 		const element: unknown = grid(effect, {
 			games,
 			expanded,
-			connection: { ...borrow(connection), status: new Signal<"connected">("connected") },
+			connection: borrowed,
 		});
 		if (!(element instanceof FakeNode)) throw new Error("not built on the fake document");
 		const names = () => element.find("boy__name").map((name) => name.children[0]?.textContent);
@@ -291,15 +292,23 @@ test("a multiplayer game offers its controllers, and a gamepad plays the active 
 	using dom = stubDom({ getGamepads: () => [pad] });
 
 	const connection = new Moq.Connection({ enabled: false });
+	const borrowed = { ...borrow(connection), status: new Signal<"connected">("connected") };
 	const origin = new Moq.Origin.Producer();
 	const expanded = new Signal<string | undefined>("nes");
-	const game = new Game({ sessionId: "nes", connection, origin, expanded, gamePrefix: "game", viewerPrefix: "viewer" });
+	const game = new Game({
+		sessionId: "nes",
+		connection: borrowed,
+		origin,
+		expanded,
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
 	const effect = new Effect();
 	try {
 		const element: unknown = grid(effect, {
 			games: new Signal<ReadonlyMap<string, InstanceType<typeof Game>>>(new Map([["nes", game]])),
 			expanded,
-			connection: { ...borrow(connection), status: new Signal<"connected">("connected") },
+			connection: borrowed,
 		});
 		if (!(element instanceof FakeNode)) throw new Error("not built on the fake document");
 		await settle();

@@ -39,7 +39,8 @@ async function mount() {
 	const effect = new Effect();
 	const video = { frames: 0, bytes: 0, late: 2, stalls: 3, stalled: Duration.millis(120) };
 	const media = mock((): MediaStats => ({ video }));
-	const { element } = new NetworkStatsHud(effect, { connection: () => link, media });
+	const hud = new NetworkStatsHud(effect, { connection: () => link, media });
+	const { element } = hud;
 	document.body.append(element);
 	const button = element.querySelector("button");
 	if (!button) throw new Error("missing pill");
@@ -53,11 +54,12 @@ async function mount() {
 	const advance = (ms = 0) => clock.advance(Duration.millis(ms));
 	scroll(button, true);
 	await advance();
-	return { button, element, effect, media, video, stats, status, probe, sample, advance, clock };
+	return { hud, button, element, effect, media, video, stats, status, probe, sample, advance, clock };
 }
 
 test("one probe subscription at 1 Hz, transport and sparklines only at 4 Hz while open", async () => {
-	const { button, element, media, video, stats, probe, sample, advance } = await mount();
+	const { hud, button, element, media, video, stats, probe, sample, advance } = await mount();
+	expect(hud.open.peek()).toBe(false);
 	const reads = media.mock.calls.length;
 	expect([probe.active, sample.active]).toEqual([1, 0]);
 	expect(button.textContent).toContain("Relay 12 ms");
@@ -71,6 +73,7 @@ test("one probe subscription at 1 Hz, transport and sparklines only at 4 Hz whil
 	expect(element.querySelector("canvas")).toBeNull();
 	button.click();
 	await advance();
+	expect(hud.open.peek()).toBe(true);
 	expect(element.querySelectorAll("canvas")).toHaveLength(3);
 	expect([probe.active, sample.active]).toEqual([1, 1]);
 	expect(stats).toHaveBeenCalledTimes(1);

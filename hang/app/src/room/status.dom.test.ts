@@ -3,7 +3,9 @@ import * as Clock from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import { Effect, type Getter, Signal } from "@moq/signals";
 import type * as Watch from "@moq/watch";
-import { type Trouble, trouble } from "./status";
+import type { Broadcast } from "./broadcast";
+import { badge, type Trouble, trouble } from "./status";
+import type { WatchBroadcast } from "./watch";
 
 let clock: Manual;
 let installed: Clock.Installed;
@@ -147,4 +149,44 @@ test("a refused broadcast can be retried, and one that is offline is no trouble"
 	source.video.error.set(new Error("decode"));
 	source.status.set("offline");
 	expect(await after(1000)).toBeUndefined();
+});
+
+test("badge applies animate-spin only while buffering, never on healthy or stopped tiles", async () => {
+	const visible = new Signal(true);
+	const tile = {
+		path: "alice/camera",
+		visible,
+		overlay: () => () => {},
+	} as unknown as Broadcast;
+	const watch = {
+		...source,
+		user: { name: new Signal<string | undefined>("Alice") },
+		retry() {},
+	} as unknown as WatchBroadcast;
+	// Start healthy (frame received, not stalled).
+	source.video.frame.set(picture(1));
+	source.video.stalled.set(false);
+	const mounted = new Effect();
+	badge(mounted, tile, watch);
+	try {
+		await after(0);
+		const icon = document.body.querySelector("[aria-hidden='true']");
+		if (!icon) throw new Error("missing badge icon");
+		expect(icon.className).not.toContain("animate-spin");
+
+		source.video.stalled.set(true);
+		await after(0);
+		expect(icon.className).toContain("animate-spin");
+
+		source.video.error.set(new Error("decode"));
+		await after(0);
+		expect(icon.className).not.toContain("animate-spin");
+
+		source.video.error.set(undefined);
+		source.video.stalled.set(false);
+		await after(0);
+		expect(icon.className).not.toContain("animate-spin");
+	} finally {
+		mounted.close();
+	}
 });

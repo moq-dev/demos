@@ -118,7 +118,13 @@ export function badge(effect: Effect, tile: Broadcast, source: WatchBroadcast) {
 		text.textContent = now?.kind === "stopped" ? now.text : "";
 		buffering.hidden = now?.kind !== "buffering";
 		retry.hidden = !(now?.kind === "stopped" && now.retry);
-		icon.className = `shrink-0 text-base ${now?.kind === "stopped" ? "icon-[mdi--alert-circle-outline] text-red-400" : "icon-[mdi--loading] animate-spin"}`;
+		icon.className = `shrink-0 text-base ${
+			now?.kind === "stopped"
+				? "icon-[mdi--alert-circle-outline] text-red-400"
+				: now?.kind === "buffering"
+					? "icon-[mdi--loading] animate-spin"
+					: ""
+		}`;
 	});
 
 	tile.overlay(effect, root, (rect, area) => {

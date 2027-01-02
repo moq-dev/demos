@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { type Installed, yieldNow } from "@moq/clock";
 import { Manual } from "@moq/clock/test";
 import * as Moq from "@moq/net";
@@ -74,7 +74,7 @@ function add(attributes = "", parent: Element = document.body): Demo {
 const dialing = (demo: Demo) => demo.connection.enabled.peek();
 const button = (demo: Demo) => demo.shadowRoot?.querySelector<HTMLButtonElement>(".embed__play");
 
-test("a full element plays whenever it is in a document", () => {
+test("a full element plays in a visible tab, parks when hidden, and respects tabs that start hidden", () => {
 	const demo = add('url="https://relay.example.com/demo"');
 	expect(demo.url?.href).toBe("https://relay.example.com/demo");
 	expect(dialing(demo)).toBe(true);
@@ -82,11 +82,20 @@ test("a full element plays whenever it is in a document", () => {
 	expect(stage?.connection).not.toBe(demo.connection);
 	expect(stage?.connection.url.peek()?.href).toBe(demo.url?.href);
 
+	hideTab(true);
+	expect(dialing(demo)).toBe(false);
+	hideTab(false);
+	expect(dialing(demo)).toBe(true);
+
 	demo.remove();
 	expect(dialing(demo)).toBe(false);
+	// Attaching while the tab is already hidden stays parked until shown.
+	hideTab(true);
 	document.body.append(demo);
+	expect(dialing(demo)).toBe(false);
+	hideTab(false);
 	expect(dialing(demo)).toBe(true);
-	expect(log).toEqual(["play", "stop", "play"]);
+	expect(log).toEqual(["play", "stop", "play", "stop", "play"]);
 });
 
 test("a compact element is idle until it is on screen in a visible tab", () => {
@@ -161,6 +170,7 @@ test("a lent connection is played over but never touched", async () => {
 	expect((await changed)?.pathname).toBe("/other");
 	lent.url.set(url);
 	expect(own.enabled.peek()).toBe(false);
+	expect(own.closed.peek()).toBeNull();
 
 	// Neither the url attribute nor idling reaches it.
 	demo.setAttribute("url", "https://relay.example.com/demo");
@@ -172,8 +182,11 @@ test("a lent connection is played over but never touched", async () => {
 
 	document.body.append(demo);
 	demo.connection = undefined;
-	expect(stage?.connection.url.peek()?.href).toBe(own.url.peek()?.href);
-	expect(own.enabled.peek()).toBe(true);
+	expect(demo.connection).not.toBe(lent);
+	expect(demo.connection).not.toBe(own);
+	expect(stage?.connection.url.peek()?.href).toBe("https://relay.example.com/demo");
+	expect(demo.connection.url.peek()?.href).toBe("https://relay.example.com/demo");
+	expect(demo.connection.enabled.peek()).toBe(true);
 	lent.close();
 });
 
@@ -420,4 +433,285 @@ test("full wins on HTML upgrade, but the last detached layout write wins after c
 	expect(detached.hasAttribute("full")).toBe(false);
 	document.body.append(detached);
 	expect(dialing(detached)).toBe(false);
+});
+
+test("own connection is created lazily and closed on disconnect or replacement", () => {
+	const created: Moq.Connection[] = [];
+	const lent = new Moq.Connection({ enabled: false });
+	const borrowed = new Demo({
+		connect: (enabled) => {
+			const conn = new Moq.Connection({ enabled });
+			created.push(conn);
+			return conn;
+		},
+	});
+	borrowed.setAttribute("url", "https://relay.example.com/unused");
+	expect(borrowed.url?.href).toBe("https://relay.example.com/unused");
+	borrowed.connection = lent;
+	document.body.append(borrowed);
+	hideTab(true);
+	hideTab(false);
+	borrowed.paused = true;
+	borrowed.paused = false;
+	borrowed.remove();
+	expect(created).toHaveLength(0);
+
+	// A paused or hidden element does not allocate its own connection until it plays.
+	hideTab(true);
+	const lazy = new Demo({
+		connect: (enabled) => {
+			const conn = new Moq.Connection({ enabled });
+			created.push(conn);
+			return conn;
+		},
+	});
+	lazy.url = "https://relay.example.com/lazy";
+	document.body.append(lazy);
+	expect(created).toHaveLength(0);
+	hideTab(false);
+	expect(created).toHaveLength(1);
+	expect(created[0].url.peek()?.href).toBe("https://relay.example.com/lazy");
+	expect(created[0].enabled.peek()).toBe(true);
+
+	// Disabling the page's own connection survives disconnect + lazy recreation.
+	lazy.connection.enabled.set(false);
+	lazy.remove();
+	expect(created[0].closed.peek()).toBeNull();
+	document.body.append(lazy);
+	expect(created).toHaveLength(2);
+	expect(created[1].url.peek()?.href).toBe("https://relay.example.com/lazy");
+	expect(created[1].enabled.peek()).toBe(false);
+	lazy.connection.enabled.set(true);
+	expect(created[1].enabled.peek()).toBe(true);
+
+	// Replacing with a lent connection closes the own connection cleanly.
+	lazy.connection = lent;
+	expect(created[1].closed.peek()).toBeNull();
+	lazy.remove();
+	lent.close();
+});
+
+test("re-entrant lending during play closes the replaced own connection after stop", () => {
+	const created: Moq.Connection[] = [];
+	const lent = new Moq.Connection({ enabled: false });
+	let first = true;
+	const demo = new Demo({
+		connect: (enabled) => {
+			const conn = new Moq.Connection({ enabled });
+			created.push(conn);
+			return conn;
+		},
+		play: () => {
+			log.push("play");
+			if (first) {
+				first = false;
+				demo.connection = lent;
+			}
+			return () => {
+				log.push(created[0]?.closed.peek() === undefined ? "stop-open" : "stop-closed");
+			};
+		},
+	});
+	document.body.append(demo);
+	expect(created).toHaveLength(1);
+	expect(created[0].closed.peek()).toBeNull();
+	expect(demo.connection).toBe(lent);
+	expect(log).toEqual(["play", "stop-open", "play"]);
+	demo.remove();
+	lent.close();
+});
+
+test("stylesheet token checks are memoized per CSS string", () => {
+	const unique = ".memoized-demo-rule { color: var(--_ink); }";
+	const scan = spyOn(String.prototype, "matchAll");
+	try {
+		new Demo({ css: unique });
+		const afterFirst = scan.mock.calls.length;
+		expect(afterFirst).toBeGreaterThan(0);
+		new Demo({ css: unique });
+		new Demo({ css: unique });
+		expect(scan.mock.calls.length).toBe(afterFirst);
+	} finally {
+		scan.mockRestore();
+	}
+});
+
+test("full-layout backgroundAudio keeps static and reactive embeds active in hidden tabs", async () => {
+	hideTab(true);
+	const always = new Demo({ backgroundAudio: true });
+	document.body.append(always);
+	expect(dialing(always)).toBe(true);
+	expect(log).toEqual(["play"]);
+	hideTab(false);
+	hideTab(true);
+	expect(log).toEqual(["play"]);
+	// Switching to compact while hidden immediately parks even with backgroundAudio.
+	always.compact = true;
+	expect(dialing(always)).toBe(false);
+	always.compact = false;
+	expect(dialing(always)).toBe(true);
+	always.remove();
+	expect(log).toEqual(["play", "stop", "play", "stop"]);
+
+	log.length = 0;
+	const sound = new Moq.Signals.Signal(false);
+	const reactive = new Demo({ backgroundAudio: sound });
+	document.body.append(reactive);
+	// Tab starts hidden with sound off -> parked.
+	expect(dialing(reactive)).toBe(false);
+	expect(log).toEqual([]);
+	hideTab(false);
+	expect(dialing(reactive)).toBe(true);
+	expect(log).toEqual(["play"]);
+
+	// Same-turn true -> hide -> false coalesces in Signal without notifying subscribers, yet still parks.
+	sound.set(true);
+	hideTab(true);
+	expect(dialing(reactive)).toBe(true);
+	expect(log).toEqual(["play"]);
+	sound.set(false);
+	await yieldNow();
+	expect(dialing(reactive)).toBe(false);
+	expect(log).toEqual(["play", "stop"]);
+
+	// Turn sound back on while hidden -> resumes on flush, then turns off after settling -> parks.
+	sound.set(true);
+	await yieldNow();
+	expect(dialing(reactive)).toBe(true);
+	expect(log).toEqual(["play", "stop", "play"]);
+	sound.set(false);
+	await yieldNow();
+	expect(dialing(reactive)).toBe(false);
+	expect(log).toEqual(["play", "stop", "play", "stop"]);
+
+	// Detached element drops its backgroundAudio subscription.
+	reactive.remove();
+	expect(dialing(reactive)).toBe(false);
+	sound.set(true);
+	await yieldNow();
+	expect(log).toEqual(["play", "stop", "play", "stop"]);
+});
+
+test("visibility, layout, backgroundAudio and connection state machine matches its reference model", async () => {
+	const audio = new Moq.Signals.Signal(false);
+	const lent = new Moq.Connection({ enabled: false });
+	const owned: Moq.Connection[] = [];
+	let activePlayers = 0;
+	let activeCompact = false;
+	let activeConnection: Moq.Connection | undefined;
+
+	const demo = new Demo({
+		backgroundAudio: audio,
+		connect: (enabled) => {
+			const conn = new Moq.Connection({ enabled });
+			owned.push(conn);
+			return conn;
+		},
+		play: ({ root, compact }) => {
+			expect(activePlayers).toBe(0);
+			activePlayers++;
+			activeCompact = compact;
+			activeConnection = demo.connection;
+			root.append(document.createElement("div"));
+			return () => {
+				expect(activePlayers).toBe(1);
+				activePlayers--;
+				activeConnection = undefined;
+			};
+		},
+	});
+
+	const model = {
+		attached: false,
+		paused: false,
+		refused: false,
+		compact: false,
+		intersecting: false,
+		hidden: false,
+		audio: false,
+		lent: false,
+	};
+	const shouldPlay = () => {
+		const visible = model.compact ? model.intersecting && !model.hidden : !model.hidden || model.audio;
+		return model.attached && !model.paused && !model.refused && visible;
+	};
+	const check = () => {
+		const playing = shouldPlay();
+		expect(activePlayers).toBe(playing ? 1 : 0);
+		if (playing) {
+			expect(activeCompact).toBe(model.compact);
+			expect(activeConnection).toBe(model.lent ? lent : owned.at(-1));
+		}
+		if (owned.length) {
+			const latest = owned.at(-1);
+			expect(latest?.enabled.peek()).toBe(playing && !model.lent);
+		}
+		if (!model.attached) {
+			expect(demo.shadowRoot?.childNodes.length ?? 0).toBe(0);
+			for (const conn of owned) expect(conn.closed.peek()).toBeNull();
+		} else if (model.paused) {
+			expect(button(demo)).not.toBeNull();
+		}
+	};
+
+	// Deterministic pseudo-random walk covering every boolean state dimension and edge transition.
+	let seed = 0x5eed1234;
+	const next = (max: number) => {
+		seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+		return seed % max;
+	};
+	try {
+		for (let step = 0; step < 300; step++) {
+			switch (next(8)) {
+				case 0:
+					model.attached = !model.attached;
+					if (model.attached) document.body.append(demo);
+					else {
+						demo.remove();
+						model.intersecting = false;
+					}
+					break;
+				case 1:
+					model.paused = !model.paused;
+					demo.paused = model.paused;
+					break;
+				case 2:
+					model.refused = !model.refused;
+					if (model.refused) expect(() => demo.attributeChangedCallback("channel", null, "/bad")).toThrow();
+					else demo.removeAttribute("channel");
+					break;
+				case 3:
+					model.compact = !model.compact;
+					demo.compact = model.compact;
+					if (!model.compact) model.intersecting = false;
+					break;
+				case 4:
+					if (model.attached && model.compact) {
+						model.intersecting = !model.intersecting;
+						scroll(demo, model.intersecting);
+					}
+					break;
+				case 5:
+					model.hidden = !model.hidden;
+					hideTab(model.hidden);
+					break;
+				case 6:
+					model.audio = !model.audio;
+					audio.set(model.audio);
+					await yieldNow();
+					break;
+				case 7:
+					model.lent = !model.lent;
+					demo.connection = model.lent ? lent : undefined;
+					if (model.lent) {
+						for (const conn of owned) expect(conn.closed.peek()).toBeNull();
+					}
+					break;
+			}
+			check();
+		}
+	} finally {
+		demo.remove();
+		lent.close();
+	}
 });

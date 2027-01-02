@@ -1,7 +1,7 @@
 import { Effect, type Getter, Signal } from "@moq/signals";
 import Settings from "../settings";
 import { Audio } from "./audio";
-import { type Canvas, fade, timestamp } from "./canvas";
+import { type Canvas, FADE, fade, timestamp } from "./canvas";
 import { Chat, text } from "./chat";
 import { Bounds, targetPixels, Vector } from "./geometry";
 import { pixels, type Slot } from "./layout";
@@ -73,7 +73,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	zoomCenter = new Signal<Vector>(Vector.create(0.5, 0.5));
 
 	visible = new Signal(true);
-	#visibleTransition: DOMHighResTimeStamp = 0;
+	#visibleTransition: DOMHighResTimeStamp = -FADE;
 
 	// The target position of the broadcast, while bounds contains the actual position.
 	// This is separate from the source's location window so we can temporarily use our own value.
@@ -200,6 +200,11 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		effect.set(source.video.target, { pixels: targetPixels(display, scale, zoom, ratio) });
 	}
 
+	/** Whether this tile's opacity is still transitioning. */
+	get fading(): boolean {
+		return this.visible.peek() ? this.opacity < 1 : this.opacity > 0;
+	}
+
 	// Update the time-based fades for a frame at `now`.
 	tick(now: DOMHighResTimeStamp) {
 		this.video.tick(now);
@@ -240,7 +245,6 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 	// Advance the physics by one fixed step.
 	step() {
-		this.audio.tick();
 		this.deform.step();
 
 		const bounds = this.bounds.peek();

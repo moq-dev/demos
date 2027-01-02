@@ -92,7 +92,7 @@ impl Sensor {
 		&mut self,
 		timebase: &Timebase,
 		capture: Timestamp,
-		encode: impl FnOnce(u64) -> Result<Vec<u8>>,
+		encode: impl FnOnce(u64) -> Result<Option<Vec<u8>>>,
 	) -> Result<()> {
 		if !self.active || !self.demand.wanted() {
 			return Ok(());
@@ -103,7 +103,10 @@ impl Sensor {
 		}
 		let micros = u64::try_from(timestamp.as_micros()?)?;
 		ensure!(micros < 1 << 53, "unsafe sensor timestamp");
-		self.track.write_frame(frame::Frame::new(timestamp, encode(micros)?))?;
+		let Some(payload) = encode(micros)? else {
+			return Ok(());
+		};
+		self.track.write_frame(frame::Frame::new(timestamp, payload))?;
 		self.newest = Some(timestamp);
 		Ok(())
 	}

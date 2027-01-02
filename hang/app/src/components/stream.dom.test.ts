@@ -152,3 +152,37 @@ test("only broadcasts on the room's own relay can be recorded", async () => {
 	const options = [...root.querySelectorAll("option")].map((option) => option.value);
 	expect(options).toEqual(["alice/camera"]);
 });
+
+test("expired minted entries are evicted and Copy feedback resets on @moq/clock", async () => {
+	const writeText = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+	try {
+		const close = mount("evict-room");
+		press();
+		mints[0]?.resolve(minted("first"));
+		await settle();
+		expect(shows("first")).toBe(true);
+
+		const copyBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Copy Relay URL"]');
+		if (!copyBtn) throw new Error("missing copy button");
+		copyBtn.click();
+		await settle();
+		expect(copyBtn.querySelector("span")?.className).toContain("icon-[mdi--check]");
+
+		await clock.advance(Clock.Duration.millis(1999));
+		expect(copyBtn.querySelector("span")?.className).toContain("icon-[mdi--check]");
+		await clock.advance(Clock.Duration.millis(1));
+		expect(copyBtn.querySelector("span")?.className).toContain("icon-[mdi--content-copy]");
+
+		// Unmount before expiry, advance past lifetime so proactive eviction runs, then reopen.
+		close();
+		await clock.advance(Clock.Duration.secs(LIFETIME));
+		mount("evict-room");
+		press();
+		expect(mints.length).toBe(2);
+		mints[1]?.resolve(minted("second"));
+		await settle();
+		expect(shows("second")).toBe(true);
+	} finally {
+		writeText.mockRestore();
+	}
+});

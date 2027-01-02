@@ -34,6 +34,7 @@ export function exercise() {
 			const own = el.connection;
 			if (!(el instanceof EmbedElement && own instanceof Moq.Connection)) throw new Error("Duplicate UI or net module");
 			el.connection = connection;
+			if (own.closed.peek() !== null) throw new Error("Failed to close replaced own connection");
 			el.compact = false;
 			document.body.append(el);
 			if (el.connection !== connection || own.enabled.peek()) throw new Error("Failed to borrow");
@@ -41,7 +42,9 @@ export function exercise() {
 			if (!css?.includes("--_bg:") || css.includes("@import")) throw new Error("Unresolved stage CSS");
 			el.remove();
 			el.connection = undefined;
-			if (el.connection !== own) throw new Error("Failed to release");
+			const released = el.connection;
+			if (released === connection || !(released instanceof Moq.Connection)) throw new Error("Failed to release");
+			released.close();
 		}
 	} finally {
 		close();

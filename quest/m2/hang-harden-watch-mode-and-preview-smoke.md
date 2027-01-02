@@ -29,10 +29,6 @@ Implementation guidance:
 Verification when executing:
 - Run `just ci`, `just hang-smoke`, and `just hang-test-media`.
 
-## Required
-
-- [Coalesce Hang WebGL2 uploads, park idle rAF, and fix compositor starvation](/quest/m2/hang-webgl-upload-and-compositor-starvation.md) - resolves `#207`'s SwiftShader `"Toggle microphone"` click timeout before enabling `--watch` in `deploy-hang.yml`'s preview-URL deploy gate
-
 ## Related
 
 - [#184](https://github.com/moq-dev/demos/issues/184) - post-rollout live audience walkthrough for `?watch`
