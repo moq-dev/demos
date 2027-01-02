@@ -20,6 +20,7 @@ Context:
 
 Implementation guidance:
 - Once production moq.dev uses `0.3.0`, at a time the maintainer approved, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and compare CARLA's frame rate with the host's load before and after.
+- Once `nixos` has LiDAR, add it to Fleet's copy in `gallery/src/demos.ts`, which deploys to demo.moq.dev on merge: switch to **3D LiDAR** to drag-orbit and scroll-zoom, layer **LiDAR overlay** and **Path/Radar** onto the video and map, and scans and overlays are only generated while somebody watches them.
 - Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR and **Path/Radar** works on `car-01`. The smoke skips the overlay when the worker does not advertise it.
 
 ## Waiting

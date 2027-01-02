@@ -1,7 +1,7 @@
 /** Network diagnostics for an active embed. */
 import { Duration, now } from "@moq/clock";
 import type * as Moq from "@moq/net";
-import { type Effect, Signal } from "@moq/signals";
+import { type Effect, type Getter, Signal } from "@moq/signals";
 import type { BorrowedConnection } from "./connection.ts";
 import { create, render } from "./dom.ts";
 import { formatBitrate, formatFps, formatMillis } from "./format.ts";
@@ -120,6 +120,11 @@ export class NetworkStatsHud {
 		this.#label,
 	);
 	readonly #open = new Signal(false);
+
+	/** Whether the details popover is open. */
+	get open(): Getter<boolean> {
+		return this.#open;
+	}
 
 	constructor(parent: Effect, props: NetworkStatsProps) {
 		this.element.append(create("style", { textContent: css }), this.#button);

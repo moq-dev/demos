@@ -2,7 +2,7 @@ import { type Effect, Signal } from "@moq/signals";
 import { randomAvatar } from "../random";
 import Settings from "../settings";
 import type { Broadcast } from "./broadcast";
-import { fade, timestamp } from "./canvas";
+import { FADE, fade, timestamp } from "./canvas";
 import { Vector } from "./geometry";
 import type { GLContext } from "./gl/context";
 import * as Sanitize from "./sanitize";
@@ -16,6 +16,29 @@ export function displaySize(display: { width: number; height: number } | undefin
 	return { width: Math.max(1, width * scale), height: Math.max(1, height * scale) };
 }
 
+/** The pixel dimensions WebGL2 uploads for `source`, or undefined when unknown. */
+function sourceSize(source: TexImageSource): { width: number; height: number } | undefined {
+	if (typeof VideoFrame !== "undefined" && source instanceof VideoFrame) {
+		return source.displayWidth > 0 && source.displayHeight > 0
+			? { width: source.displayWidth, height: source.displayHeight }
+			: undefined;
+	}
+	if ("videoWidth" in source) {
+		return source.videoWidth > 0 && source.videoHeight > 0
+			? { width: source.videoWidth, height: source.videoHeight }
+			: undefined;
+	}
+	if ("naturalWidth" in source) {
+		const width = source.naturalWidth || source.width;
+		const height = source.naturalHeight || source.height;
+		return width > 0 && height > 0 ? { width, height } : undefined;
+	}
+	if ("width" in source && "height" in source && source.width > 0 && source.height > 0) {
+		return { width: source.width, height: source.height };
+	}
+	return undefined;
+}
+
 /** One tile's textures on a live GL context. */
 export class Textures {
 	gl: WebGL2RenderingContext;
@@ -23,6 +46,7 @@ export class Textures {
 	frame: WebGLTexture;
 	/** The avatar shown without video. */
 	avatar: WebGLTexture;
+	#sizes = new WeakMap<WebGLTexture, { width: number; height: number }>();
 
 	constructor(context: GLContext) {
 		const gl = context.gl;
@@ -39,15 +63,24 @@ export class Textures {
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+			this.#sizes.set(texture, { width: 1, height: 1 });
 		}
 		gl.bindTexture(gl.TEXTURE_2D, null);
 	}
 
-	/** Replace a texture's contents with `source`. */
+	/** Replace a texture's contents with `source`, reusing GPU storage via `texSubImage2D` when dimensions match. */
 	upload(texture: WebGLTexture, source: TexImageSource) {
 		const gl = this.gl;
+		const size = sourceSize(source);
+		const current = this.#sizes.get(texture);
 		gl.bindTexture(gl.TEXTURE_2D, texture);
-		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+		if (size && current && current.width === size.width && current.height === size.height) {
+			gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+		} else {
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+			if (size) this.#sizes.set(texture, size);
+			else this.#sizes.delete(texture);
+		}
 		gl.bindTexture(gl.TEXTURE_2D, null);
 	}
 
@@ -72,12 +105,16 @@ export class Video {
 	// The desired size of the video in pixels.
 	targetSize = new Signal<Vector>(Vector.create(128, 128));
 
-	// Time-based transition tracking (in milliseconds)
-	#frameTransition: DOMHighResTimeStamp = 0;
+	// Time-based transition tracking (in milliseconds); initialized settled even at t = 0.
+	#frameTransition: DOMHighResTimeStamp = -FADE;
 	frameActive: boolean = false;
 
 	// Computed opacity values (calculated once per frame instead of per pixel)
 	frameOpacity: number = 0;
+
+	// Last uploaded VideoFrame and texture set, so #render() uploads at most once per unique frame.
+	#uploadedFrame?: VideoFrame;
+	#uploadedTextures?: Textures;
 
 	/** This tile's textures on the live GL context, unset while it is lost. */
 	textures = new Signal<Textures | undefined>(undefined);
@@ -96,8 +133,18 @@ export class Video {
 		this.broadcast.signals.run(this.#runAvatar.bind(this));
 		this.broadcast.signals.run(this.#uploadAvatar.bind(this));
 		this.broadcast.signals.run(this.#runTargetSize.bind(this));
-
 		this.broadcast.signals.run(this.#runRenderSize.bind(this));
+		this.broadcast.signals.watch(this.broadcast.source.video.flip, () => this.broadcast.canvas.invalidate());
+		this.broadcast.signals.cleanup(() => {
+			this.#uploadedFrame = undefined;
+			this.#uploadedTextures = undefined;
+			this.#uploadedAvatar = undefined;
+		});
+	}
+
+	/** Whether `frameOpacity` is still transitioning between avatar and video. */
+	get fading(): boolean {
+		return this.frameActive ? this.frameOpacity < 1 : this.frameOpacity > 0;
 	}
 
 	// Each new context needs its own textures, which the upload effects then fill again.
@@ -106,8 +153,16 @@ export class Video {
 		if (!context) return;
 
 		const textures = new Textures(context);
-		effect.cleanup(() => textures.close());
+		this.#uploadedFrame = undefined;
+		this.#uploadedTextures = undefined;
+		effect.cleanup(() => {
+			this.#uploadedFrame = undefined;
+			this.#uploadedTextures = undefined;
+			this.#uploadedAvatar = undefined;
+			textures.close();
+		});
 		effect.set(this.textures, textures);
+		this.broadcast.canvas.invalidate();
 	}
 
 	#runAvatar(effect: Effect) {
@@ -148,10 +203,10 @@ export class Video {
 		effect.get(this.#avatarImage);
 		effect.get(this.textures);
 		effect.get(this.#renderSize);
-		this.#uploadAvatarNow();
+		this.#uploadAvatarNow(true);
 	}
 
-	#uploadAvatarNow() {
+	#uploadAvatarNow(invalidate: boolean) {
 		if (this.frameOpacity >= 1) return;
 		const image = this.#avatarImage.peek();
 		const textures = this.textures.peek();
@@ -169,6 +224,7 @@ export class Video {
 		if (!ctx) throw new Error("Failed to get context");
 		ctx.drawImage(image, 0, 0, size, size);
 		textures.upload(textures.avatar, canvas);
+		if (invalidate) this.broadcast.canvas.invalidate();
 	}
 
 	#runTargetSize(effect: Effect) {
@@ -197,8 +253,27 @@ export class Video {
 			this.frameActive = !!frame;
 		}
 
-		const textures = effect.get(this.textures);
-		if (frame && textures) textures.upload(textures.frame, frame);
+		// Drop the previous uploaded reference immediately so closed frames are never retained.
+		if (frame !== this.#uploadedFrame) {
+			this.#uploadedFrame = undefined;
+			this.#uploadedTextures = undefined;
+		}
+
+		// Coalesce uploads into #render() instead of uploading every incoming frame outside rAF.
+		this.broadcast.canvas.invalidate();
+	}
+
+	/** Upload the latest video frame inside #render(), at most once per unique frame while visible. */
+	upload() {
+		if (!this.broadcast.canvas.visible.peek()) return;
+		const frame = this.broadcast.source.video.frame.peek();
+		const textures = this.textures.peek();
+		if (!frame || !textures) return;
+		if (frame === this.#uploadedFrame && textures === this.#uploadedTextures) return;
+
+		textures.upload(textures.frame, frame);
+		this.#uploadedFrame = frame;
+		this.#uploadedTextures = textures;
 	}
 
 	#runRenderSize(effect: Effect) {
@@ -213,6 +288,6 @@ export class Video {
 	// Update opacity values based on current time (called once per frame)
 	tick(now: DOMHighResTimeStamp) {
 		this.frameOpacity = fade(this.frameActive, this.#frameTransition, now);
-		if (this.frameOpacity < 1) this.#uploadAvatarNow();
+		if (this.frameOpacity < 1) this.#uploadAvatarNow(false);
 	}
 }

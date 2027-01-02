@@ -1,10 +1,13 @@
 //! Audio: stereo signed-16-bit PCM (the console's APU) -> Opus -> MoQ.
 //!
-//! A thin wrapper over [`moq_audio::encode::Producer`], which resamples to
-//! 48 kHz, encodes Opus, and anchors timestamps to a wall clock so audio stays
-//! in sync with video. `push_samples` stamps each buffer with the shared
-//! emulator clock; `reanchor` re-anchors on pause/resume so the gap lands in
-//! the PTS.
+//! A thin wrapper over [`moq_audio::encode::Producer`] using its default
+//! [`moq_audio::encode::Clock::Samples`]: it resamples from the console's
+//! declared APU rate to 48 kHz when they differ, encodes Opus, and advances
+//! PTS by emitted sample count from an anchor rather than dynamically
+//! resampling to the host clock. `push_samples` passes the shared emulator
+//! clock as that anchor on start and after `reanchor` (pause/resume or a
+//! stalled tick), so A/V sync depends on declaring each core's true output
+//! rate and pacing frames accurately.
 
 use std::time::Duration;
 

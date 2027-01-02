@@ -7,7 +7,7 @@ import * as Moq from "@moq/net";
 import { Metadata } from "@moq/room";
 import { Signal } from "@moq/signals";
 import Settings from "../settings";
-import { Canvas } from "./canvas";
+import { Canvas, FADE } from "./canvas";
 import { Bounds, Vector } from "./geometry";
 import { GLContext } from "./gl/context";
 import { Room } from "./index";
@@ -25,7 +25,7 @@ let room: Room;
 let participant: Local;
 let canvas: Canvas;
 const settle = () => clock.advance(Clock.Duration.ZERO);
-const fade = Clock.Duration.secs(1);
+const fade = Clock.Duration.millis(FADE);
 
 beforeEach(async () => {
 	clock = new Manual();
@@ -799,4 +799,269 @@ test("post-step overlay batching flushes dirty tiles once per frame with zero ge
 		| HTMLElement
 		| undefined;
 	expect(cursorEl?.style.transform).toMatch(/^translate3d\(\d+px, \d+px, 0\)$/);
+});
+
+test("overlays keep updating while rAF is parked in static grid and speaker layouts", async () => {
+	const { tile: alice } = await peer("alice/camera");
+	const { tile: bob } = await peer("bob/camera");
+	const initialLayout = Settings.layout.peek();
+	const initialDebug = Settings.debug.tracks.peek();
+	const realRaf = globalThis.requestAnimationFrame;
+	let rafCalls = 0;
+	// Never fire rAF callbacks: every overlay update below must succeed while rAF is parked.
+	globalThis.requestAnimationFrame = () => ++rafCalls;
+	try {
+		const placed: DOMRect[] = [];
+		alice.overlay(alice.signals, document.createElement("div"), (tile) => placed.push(tile));
+		placed.length = 0;
+
+		// 1. Switching to grid lays out tiles and flushes overlays via microtask with 0 rAF ticks.
+		Settings.layout.set("grid");
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+		const gridRect = placed.at(-1);
+		expect(gridRect?.width).toBeGreaterThan(0);
+
+		// 2. Switching to speaker repositions tiles and flushes overlays without rAF.
+		placed.length = 0;
+		Settings.layout.set("speaker");
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+		expect(placed.at(-1)).not.toEqual(gridRect);
+
+		// 3. Updating cached canvas rect (scroll/resize) flushes overlays without rAF.
+		placed.length = 0;
+		canvas.element.getBoundingClientRect = () => new DOMRect(40, 25, 1000, 1000);
+		window.dispatchEvent(new Event("scroll"));
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+		expect(placed.at(-1)?.left).toBeCloseTo(alice.bounds.peek().position.x + 40);
+
+		// 4. Updating usable room area flushes overlays without rAF.
+		placed.length = 0;
+		room.space.area.set(new Bounds(Vector.create(0, 60), Vector.create(1000, 880)));
+		await settle();
+		expect(placed.length).toBeGreaterThanOrEqual(1);
+
+		// 5. External bounds change flushes already-mounted overlays without rAF.
+		const bobPlaced: DOMRect[] = [];
+		bob.overlay(bob.signals, document.createElement("div"), (tile) => bobPlaced.push(tile));
+		bobPlaced.length = 0;
+		bob.bounds.set(new Bounds(Vector.create(100, 120), Vector.create(300, 200)));
+		await settle();
+		expect(bobPlaced).toHaveLength(1);
+		expect(bobPlaced[0].left).toBeCloseTo(140);
+		expect(bobPlaced[0].top).toBeCloseTo(145);
+
+		// 6. Toggling Inspect MoQ ON while parked places the debug overlay immediately without rAF.
+		Settings.debug.tracks.set(true);
+		await settle();
+		const debugRoot = document.querySelector(".\\@container") as HTMLElement | null;
+		expect(debugRoot?.style.transform).toMatch(/^translate3d\(-?\d+px, -?\d+px, 0\)$/);
+	} finally {
+		Settings.debug.tracks.set(initialDebug);
+		Settings.layout.set(initialLayout);
+		globalThis.requestAnimationFrame = realRaf;
+		await settle();
+	}
+});
+
+test("silent tiles skip AudioRenderer draws, programs bind once per layer, and u_projection uploads only on resize", async () => {
+	await peer("alice/camera");
+	await peer("bob/camera");
+	let draws = 0;
+	let programBinds = 0;
+	let projectionUploads = 0;
+	const gl = new Proxy(
+		{
+			getUniformLocation: (_: unknown, name: string) => name,
+			getAttribLocation: () => 0,
+			useProgram: () => {
+				programBinds++;
+			},
+			uniformMatrix4fv: (loc: unknown) => {
+				if (loc === "u_projection") projectionUploads++;
+			},
+			drawElements: () => {
+				draws++;
+			},
+		},
+		{ get: (target, key) => Reflect.get(target, key) ?? (() => ({})) },
+	) as unknown as WebGL2RenderingContext;
+	canvas.element.getContext = (() => gl) as unknown as typeof canvas.element.getContext;
+	const context = GLContext.create(canvas.element, canvas.viewport);
+	canvas.context.set(context);
+	await settle();
+	try {
+		const frame = () => canvas.scene.peek()?.(1000);
+		// 3 tiles (self + alice + bob), all silent: only border + broadcast layers (2 * 3 = 6 draws, 2 useProgram).
+		programBinds = draws = projectionUploads = 0;
+		frame();
+		expect(draws).toBe(6);
+		expect(programBinds).toBe(2);
+		expect(projectionUploads).toBe(2);
+
+		// Steady-state frame: 0 u_projection uploads; still 2 useProgram across 3 tiles.
+		programBinds = draws = projectionUploads = 0;
+		frame();
+		expect(draws).toBe(6);
+		expect(programBinds).toBe(2);
+		expect(projectionUploads).toBe(0);
+
+		// Resize increments camera version, re-uploading u_projection once per active shader.
+		canvas.camera.updateOrtho(Vector.create(800, 600));
+		programBinds = draws = projectionUploads = 0;
+		frame();
+		expect(projectionUploads).toBe(2);
+	} finally {
+		canvas.context.set(undefined);
+		context?.close();
+	}
+});
+
+test("decoupled audio polling updates active speaker and mic meter while rAF is parked and stays idle on silence", async () => {
+	class FakeContext {
+		sample = 128;
+	}
+	class FakeNode {
+		readonly context: FakeContext;
+		constructor(context: FakeContext) {
+			this.context = context;
+		}
+		connect() {}
+		disconnect() {}
+		getByteTimeDomainData(data: Uint8Array) {
+			data.fill(this.context.sample);
+		}
+	}
+	const prevAnalyser = globalThis.AnalyserNode;
+	Object.assign(globalThis, { AnalyserNode: FakeNode });
+
+	const alice = await peer("alice/camera");
+	const bob = await peer("bob/camera");
+	const initialLayout = Settings.layout.peek();
+	try {
+		Settings.layout.set("speaker");
+		canvas.visible.set(true);
+		await settle();
+
+		const focus = () => room.space.ordered.peek().find((tile) => tile.slot.peek()?.strip === false);
+		expect(focus()).toBe(alice.tile);
+
+		// Attach a silent AnalyserNode to bob: polling runs without waking the canvas.
+		const bobCtx = new FakeContext();
+		const bobRoot = bob.source.player.audio.out.root as Signal<AudioNode | undefined>;
+		bobRoot.set(new FakeNode(bobCtx) as unknown as AudioNode);
+		await settle();
+		using invalidate = spyOn(canvas, "invalidate");
+		await clock.advance(Clock.Duration.millis(200));
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(focus()).toBe(alice.tile);
+
+		// Sustained speech from bob wakes the canvas and promotes bob to stage focus without any rAF tick.
+		bobCtx.sample = 255;
+		await clock.advance(Clock.Duration.millis(450));
+		expect(invalidate).toHaveBeenCalled();
+		expect(focus()).toBe(bob.tile);
+
+		// Silence decays the ring back to 0 and stops waking the canvas.
+		bobCtx.sample = 128;
+		await clock.advance(Clock.Duration.secs(1));
+		expect(bob.tile.audio.volume).toBeLessThan(0.001);
+		invalidate.mockClear();
+		await clock.advance(Clock.Duration.millis(300));
+		expect(invalidate).not.toHaveBeenCalled();
+
+		// Detaching the analyser cleanly stops the timer.
+		bobRoot.set(undefined);
+		await settle();
+		expect(bob.tile.audio.active.peek()).toBe(false);
+	} finally {
+		Settings.layout.set(initialLayout);
+		globalThis.AnalyserNode = prevAnalyser;
+	}
+});
+
+test("border stays filled while dragging or wobbling and hollow when settled, and clipped rings never sustain rAF", async () => {
+	const { tile } = await peer("alice/camera");
+	const filled: number[] = [];
+	const gl = new Proxy(
+		{
+			getUniformLocation: (_: unknown, name: string) => name,
+			getAttribLocation: () => 0,
+			uniform1i: (loc: unknown, value: number) => {
+				if (loc === "u_filled") filled.push(value);
+			},
+		},
+		{ get: (target, key) => Reflect.get(target, key) ?? (() => ({})) },
+	) as unknown as WebGL2RenderingContext;
+	canvas.element.getContext = (() => gl) as unknown as typeof canvas.element.getContext;
+	const context = GLContext.create(canvas.element, canvas.viewport);
+	canvas.context.set(context);
+	await settle();
+	const initialLayout = Settings.layout.peek();
+	try {
+		const frame = () => canvas.scene.peek()?.(1000);
+		// Settled tiles use the hollow border.
+		filled.length = 0;
+		frame();
+		expect(filled).toEqual([0, 0]);
+
+		// Dragged tile keeps the filled black interior so 0.7 video opacity dims evenly toward black.
+		mouse("mousedown");
+		filled.length = 0;
+		frame();
+		expect(filled).toEqual([0, 1]);
+		mouse("mouseup");
+
+		// Wobbling tile (deform.active) keeps the filled interior so border/video edges cannot split.
+		tile.deform.zoom = 1;
+		filled.length = 0;
+		frame();
+		expect(filled).toEqual([0, 1]);
+		tile.deform.zoom = 0;
+
+		// A tiny speaker thumbnail (border <= 3px) with quiet noise is clipped by audio.frag and must not sustain rAF.
+		Settings.layout.set("grid");
+		await settle();
+		tile.slot.set({ bounds: new Bounds(Vector.create(0, 0), Vector.create(36, 36)), strip: true });
+		tile.audio.volume = 0.01;
+		expect(frame()).toBe(false);
+	} finally {
+		Settings.layout.set(initialLayout);
+		canvas.context.set(undefined);
+		context?.close();
+	}
+});
+
+test("switching through grid clears an unfinished speaker candidate", async () => {
+	const alice = await peer("alice/camera");
+	const bob = await peer("bob/camera");
+	const frame = () => canvas.scene.peek()?.(1000);
+	const focus = () => room.space.ordered.peek().find((tile) => tile.slot.peek()?.strip === false);
+	const initialLayout = Settings.layout.peek();
+	try {
+		Settings.layout.set("speaker");
+		await settle();
+		expect(focus()).toBe(alice.tile);
+
+		// Bob starts speaking, but we switch to grid before 350 ms elapse.
+		bob.tile.audio.volume = 0.5;
+		frame();
+		await clock.advance(Clock.Duration.millis(200));
+		Settings.layout.set("grid");
+		await settle();
+		await clock.advance(Clock.Duration.secs(5));
+
+		// Returning to speaker with a brief sound from Bob must start a fresh 350 ms window.
+		Settings.layout.set("speaker");
+		await settle();
+		bob.tile.audio.volume = 0.5;
+		frame();
+		await settle();
+		expect(focus()).toBe(alice.tile);
+	} finally {
+		Settings.layout.set(initialLayout);
+		await settle();
+	}
 });

@@ -25,13 +25,13 @@ export class Chat {
 
 	#render(effect: Effect) {
 		// Position the outer wrapper with translate3d so the inner bubble's scale and opacity
-		// transitions keep backdrop-blur active throughout fades without lagging drags.
+		// transitions animate independently without lagging drags.
 		const root = DOM.create("div", {
 			className: "fixed left-0 top-0 pointer-events-none",
 		});
 		const bubble = DOM.create("div", {
 			className:
-				"flex items-center gap-2 px-3 py-2 backdrop-blur-md rounded-lg transition-transform transition-opacity ease-out transform duration-200 shadow-lg bg-black/40 max-w-sm text-xl",
+				"flex items-center gap-2 px-3 py-2 rounded-lg transition-transform transition-opacity ease-out transform duration-200 shadow-lg bg-black/75 max-w-sm text-xl",
 		});
 		root.append(bubble);
 

@@ -8,6 +8,7 @@ import { Video } from "./video";
 const requests: string[] = [];
 const uploads: string[] = [];
 const sizes: number[] = [];
+const glCalls: { kind: "texImage2D" | "texSubImage2D"; source: unknown }[] = [];
 const broken = new Set<string>();
 
 // Complete even cached loads inside the src setter.
@@ -40,16 +41,25 @@ const gl = {
 	bindTexture() {},
 	texParameteri() {},
 	texImage2D(...args: unknown[]) {
-		const canvas = args.at(-1);
-		if (canvas instanceof HTMLCanvasElement) {
+		const source = args.at(-1);
+		if (!(source instanceof Uint8Array)) glCalls.push({ kind: "texImage2D", source });
+		if (source instanceof HTMLCanvasElement) {
 			uploads.push(drawn);
-			sizes.push(canvas.width);
+			sizes.push(source.width);
+		}
+	},
+	texSubImage2D(...args: unknown[]) {
+		const source = args.at(-1);
+		glCalls.push({ kind: "texSubImage2D", source });
+		if (source instanceof HTMLCanvasElement) {
+			uploads.push(drawn);
+			sizes.push(source.width);
 		}
 	},
 };
 
 beforeEach(() => {
-	requests.length = uploads.length = sizes.length = 0;
+	requests.length = uploads.length = sizes.length = glCalls.length = 0;
 	broken.clear();
 	page.setURL("https://hang.test/");
 	globalThis.Image = TestImage as unknown as typeof Image;
@@ -74,16 +84,25 @@ function tile(url: string) {
 	const signals = new Effect();
 	const avatar = new Signal<string | undefined>(url);
 	const context = new Signal<Pick<GLContext, "gl"> | undefined>({ gl: gl as unknown as WebGL2RenderingContext });
+	const visible = new Signal(true);
+	let invalidations = 0;
 	const broadcast = {
 		signals,
-		canvas: { context },
+		canvas: {
+			context,
+			visible,
+			invalidate() {
+				invalidations++;
+			},
+		},
 		size: new Signal(Vector.create(128, 128)),
 		source: {
 			role: "watch",
 			user: { avatar },
 			video: {
-				frame: new Signal(undefined),
+				frame: new Signal<VideoFrame | undefined>(undefined),
 				display: new Signal<{ width: number; height: number } | undefined>(undefined),
+				flip: new Signal(false),
 			},
 		},
 	};
@@ -92,8 +111,12 @@ function tile(url: string) {
 		video,
 		avatar,
 		context,
+		visible,
+		frame: broadcast.source.video.frame,
 		display: broadcast.source.video.display,
+		flip: broadcast.source.video.flip,
 		size: broadcast.size,
+		invalidations: () => invalidations,
 		[Symbol.dispose]: () => signals.close(),
 	};
 }
@@ -157,57 +180,106 @@ test("bad displays fall back to the avatar, oversized displays keep their aspect
 });
 
 test("avatar upload is deferred while opaque video hides it and resumes as video fades out", async () => {
-	const signals = new Effect();
-	const avatar = new Signal<string | undefined>("/avatar/1.svg");
-	const context = new Signal<Pick<GLContext, "gl"> | undefined>({ gl: gl as unknown as WebGL2RenderingContext });
-	const frame = new Signal<VideoFrame | undefined>(undefined);
-	const size = new Signal(Vector.create(128, 128));
-	const bounds = new Signal({ position: Vector.create(0, 0), size: Vector.create(128, 128) });
-	const broadcast = {
-		signals,
-		canvas: { context },
-		bounds,
-		size,
-		source: {
-			role: "watch",
-			user: { avatar },
-			video: {
-				frame,
-				display: new Signal<{ width: number; height: number } | undefined>(undefined),
-			},
-		},
-	};
-	const video = new Video(broadcast as unknown as Broadcast);
+	using room = tile("/avatar/1.svg");
+	await settle();
+	expect(uploads).toEqual(["/avatar/1.svg"]);
+	uploads.length = 0;
+
+	// Activate video and advance past the 300ms fade so frameOpacity === 1.
+	room.frame.set({} as VideoFrame);
+	await settle();
+	room.video.tick(performance.now() + 10_000);
+	expect(room.video.frameOpacity).toBe(1);
+
+	// While live video completely occludes the avatar, resizing and avatar URL changes do not upload.
+	room.size.set(Vector.create(512, 512));
+	room.avatar.set("/avatar/2.svg");
+	await settle();
+	expect(uploads).toEqual([]);
+
+	// Once video turns off and tick() drops frameOpacity below 1, the deferred avatar uploads immediately
+	// without triggering a redundant extra invalidation inside the render frame.
+	room.frame.set(undefined);
+	await settle();
+	const beforeTick = room.invalidations();
+	room.video.tick(performance.now() + 50);
+	expect(room.video.frameOpacity).toBeLessThan(1);
+	expect(uploads).toEqual(["/avatar/2.svg"]);
+	expect(sizes.at(-1)).toBe(512);
+	expect(room.invalidations()).toBe(beforeTick);
+});
+
+test("video frames coalesce until upload(), reuse GPU storage via texSubImage2D, and skip uploads while hidden", async () => {
+	class FakeVideoFrame {
+		readonly displayWidth: number;
+		readonly displayHeight: number;
+		constructor(displayWidth: number, displayHeight: number) {
+			this.displayWidth = displayWidth;
+			this.displayHeight = displayHeight;
+		}
+	}
+	const prevVideoFrame = globalThis.VideoFrame;
+	globalThis.VideoFrame = FakeVideoFrame as unknown as typeof VideoFrame;
 	try {
+		using room = tile("/avatar/1.svg");
 		await settle();
-		expect(uploads).toEqual(["/avatar/1.svg"]);
-		uploads.length = 0;
+		glCalls.length = 0;
 
-		// Position-only bounds change does not rerun renderSize or re-upload the avatar.
-		bounds.set({ position: Vector.create(300, 200), size: Vector.create(128, 128) });
-		await settle();
-		expect(uploads).toEqual([]);
+		const f1 = new FakeVideoFrame(640, 360) as unknown as VideoFrame;
+		const f2 = new FakeVideoFrame(640, 360) as unknown as VideoFrame;
+		const f3 = new FakeVideoFrame(640, 360) as unknown as VideoFrame;
+		const f4 = new FakeVideoFrame(1280, 720) as unknown as VideoFrame;
 
-		// Activate video and advance past the 300ms fade so frameOpacity === 1.
-		frame.set({} as VideoFrame);
+		const beforeInvalidations = room.invalidations();
+		room.frame.set(f1);
+		room.frame.set(f2);
 		await settle();
-		video.tick(performance.now() + 10_000);
-		expect(video.frameOpacity).toBe(1);
+		// Incoming frames never upload outside #render(); they only invalidate the canvas.
+		expect(glCalls).toEqual([]);
+		expect(room.invalidations()).toBeGreaterThan(beforeInvalidations);
 
-		// While live video completely occludes the avatar, resizing and avatar URL changes do not upload.
-		size.set(Vector.create(512, 512));
-		avatar.set("/avatar/2.svg");
-		await settle();
-		expect(uploads).toEqual([]);
+		// First render upload allocates via texImage2D with the latest coalesced frame only.
+		room.video.upload();
+		expect(glCalls).toEqual([{ kind: "texImage2D", source: f2 }]);
 
-		// Once video turns off and tick() drops frameOpacity below 1, the deferred avatar uploads immediately.
-		frame.set(undefined);
+		// Re-rendering without a new frame performs zero texture uploads.
+		room.video.upload();
+		expect(glCalls).toHaveLength(1);
+
+		// Same-dimension next frame reuses texture storage via texSubImage2D.
+		room.frame.set(f3);
 		await settle();
-		video.tick(performance.now() + 50);
-		expect(video.frameOpacity).toBeLessThan(1);
-		expect(uploads).toEqual(["/avatar/2.svg"]);
-		expect(sizes.at(-1)).toBe(512);
+		room.video.upload();
+		expect(glCalls.at(-1)).toEqual({ kind: "texSubImage2D", source: f3 });
+
+		// Dimension change reallocates via texImage2D, then subsequent same-size frames use texSubImage2D.
+		room.frame.set(f4);
+		await settle();
+		room.video.upload();
+		expect(glCalls.at(-1)).toEqual({ kind: "texImage2D", source: f4 });
+
+		// Hidden canvas performs zero uploads, then catches up once visible again.
+		const f5 = new FakeVideoFrame(1280, 720) as unknown as VideoFrame;
+		room.visible.set(false);
+		room.frame.set(f5);
+		await settle();
+		const countBeforeHidden = glCalls.length;
+		room.video.upload();
+		expect(glCalls).toHaveLength(countBeforeHidden);
+		room.visible.set(true);
+		room.video.upload();
+		expect(glCalls.at(-1)).toEqual({ kind: "texSubImage2D", source: f5 });
+
+		// Restoring the WebGL context re-uploads the held frame into the fresh texture via texImage2D.
+		const ctx = room.context.peek();
+		room.context.set(undefined);
+		await settle();
+		room.context.set(ctx);
+		await settle();
+		glCalls.length = 0;
+		room.video.upload();
+		expect(glCalls).toEqual([{ kind: "texImage2D", source: f5 }]);
 	} finally {
-		signals.close();
+		globalThis.VideoFrame = prevVideoFrame;
 	}
 });

@@ -57,3 +57,35 @@ test("strict snapshots and commands", () => {
 	invalid.assets.bay.lods.coarse.track = "assets/wrong";
 	expect(manifestSchema.safeParse(invalid).success).toBe(false);
 });
+
+test("compares agent workspace bounds structurally regardless of key order", () => {
+	const reordered = structuredClone(manifest);
+	const arm = reordered.entities.find((e) => e.controllable?.agentId === "arm");
+	const bounds = arm?.controllable?.bounds;
+	if (!arm || !bounds) throw new Error("expected controllable arm with bounds");
+	const second = structuredClone(arm);
+	second.id = 999;
+	second.name = "arm_tip";
+	second.controllable = {
+		agentId: "arm",
+		kind: "ik_target",
+		bounds: { max: [...bounds.max], min: [...bounds.min] } as typeof bounds,
+	};
+	reordered.entities.push(second);
+	expect(manifestSchema.safeParse(reordered).success).toBe(true);
+
+	const mismatched = structuredClone(reordered);
+	const mismatchedSecond = mismatched.entities.find((e) => e.id === 999);
+	if (!mismatchedSecond?.controllable) throw new Error("expected second arm entity");
+	mismatchedSecond.controllable.bounds = {
+		min: [...bounds.min],
+		max: [bounds.max[0] + 1, bounds.max[1], bounds.max[2]],
+	};
+	expect(manifestSchema.safeParse(mismatched).success).toBe(false);
+
+	const missing = structuredClone(reordered);
+	const missingSecond = missing.entities.find((e) => e.id === 999);
+	if (!missingSecond?.controllable) throw new Error("expected second arm entity");
+	delete missingSecond.controllable.bounds;
+	expect(manifestSchema.safeParse(missing).success).toBe(false);
+});

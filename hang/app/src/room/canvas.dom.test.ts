@@ -301,3 +301,114 @@ test("failure in the last tile renderer releases the whole partially built scene
 		logged.mockRestore();
 	}
 });
+
+test("GLContext disables hardware MSAA and Canvas parks rAF when static in grid/speaker until invalidated", async () => {
+	const element = document.createElement("canvas");
+	let requestedAttrs: WebGLContextAttributes | undefined;
+	element.getContext = ((_type: string, attrs?: WebGLContextAttributes) => {
+		requestedAttrs = attrs;
+		return gl;
+	}) as unknown as typeof element.getContext;
+
+	const realRaf = globalThis.requestAnimationFrame;
+	const realCancel = globalThis.cancelAnimationFrame;
+	const queued = new Map<number, FrameRequestCallback>();
+	let nextId = 1;
+	globalThis.requestAnimationFrame = (cb) => {
+		const id = nextId++;
+		queued.set(id, cb);
+		return id;
+	};
+	globalThis.cancelAnimationFrame = (id) => {
+		queued.delete(id);
+	};
+
+	const initialLayout = Settings.layout.peek();
+	try {
+		Settings.layout.set("grid");
+		canvas = new Canvas(element);
+		expect(requestedAttrs?.antialias).toBe(false);
+
+		let keepAnimating = false;
+		let draws = 0;
+		canvas.visible.set(true);
+		canvas.scene.set(() => {
+			draws++;
+			return keepAnimating;
+		});
+		await yieldNow();
+
+		// Initial draw is scheduled once.
+		expect(queued.size).toBe(1);
+		const flush = () => {
+			const entries = [...queued.entries()];
+			queued.clear();
+			for (const [, cb] of entries) cb(1000);
+		};
+
+		// Static grid scene draws once and parks rAF (0 pending callbacks).
+		flush();
+		expect(draws).toBe(1);
+		expect(queued.size).toBe(0);
+
+		// Multiple invalidations coalesce into a single rAF, draw once, and re-park.
+		canvas.invalidate();
+		canvas.invalidate();
+		canvas.invalidate();
+		expect(queued.size).toBe(1);
+		flush();
+		expect(draws).toBe(2);
+		expect(queued.size).toBe(0);
+
+		// Active transition (scene returns true) keeps rAF running until it settles.
+		keepAnimating = true;
+		canvas.invalidate();
+		flush();
+		expect(draws).toBe(3);
+		expect(queued.size).toBe(1);
+		keepAnimating = false;
+		flush();
+		expect(draws).toBe(4);
+		expect(queued.size).toBe(0);
+
+		// Spatial layout keeps rAF running for the animated background, even after a transient draw error.
+		Settings.layout.set("spatial");
+		await yieldNow();
+		expect(queued.size).toBe(1);
+		flush();
+		expect(queued.size).toBe(1);
+
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			canvas.scene.set(() => {
+				throw new Error("transient");
+			});
+			await yieldNow();
+			flush();
+			expect(logged).toHaveBeenCalledTimes(1);
+			expect(queued.size).toBe(1);
+		} finally {
+			logged.mockRestore();
+		}
+
+		canvas.scene.set(() => {
+			draws++;
+			return keepAnimating;
+		});
+		Settings.layout.set("grid");
+		await yieldNow();
+		flush();
+		expect(queued.size).toBe(0);
+
+		// Hiding cancels any queued rAF.
+		canvas.invalidate();
+		expect(queued.size).toBe(1);
+		canvas.visible.set(false);
+		await yieldNow();
+		expect(queued.size).toBe(0);
+	} finally {
+		Settings.layout.set(initialLayout);
+		globalThis.requestAnimationFrame = realRaf;
+		globalThis.cancelAnimationFrame = realCancel;
+	}
+});

@@ -27,9 +27,7 @@ export class Locator {
 		const root = DOM.create("div", {
 			className: "fixed left-0 top-0 pointer-events-none transition-opacity duration-1000",
 		});
-		const inner = DOM.create("div", {
-			className: "animate-throb",
-		});
+		const inner = DOM.create("div");
 		root.appendChild(inner);
 
 		// Arrow pointing down
@@ -75,10 +73,11 @@ export class Locator {
 			}
 		});
 
-		// Control opacity based on visible signal
+		// Control opacity and animation based on visible signal so hidden locators don't animate.
 		effect.run((effect) => {
 			const visible = effect.get(this.#visible) && !effect.get(this.broadcast.slot);
 			root.style.opacity = visible ? "1" : "0";
+			inner.classList.toggle("animate-throb", visible);
 		});
 
 		DOM.render(effect, document.body, root);
