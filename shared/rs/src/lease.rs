@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use demos_lease::{self as core, LeaseCommand as Command, MotionUpdate, Time};
+use demos_lease::{self as core, LeaseCommand as Command, MotionUpdate};
 use kio::clock::Instant;
 
 use crate::{Departure, Viewer};
@@ -28,13 +28,9 @@ pub struct AcceptResult {
 	pub applied: bool,
 }
 
-// Instant spans u64 nanoseconds. Even a saturated duration in microseconds is
-// longer than any representable interval. Keep the remainder for exact cutoffs.
-fn time(duration: Duration) -> Time {
-	Time {
-		us: duration.as_micros().try_into().unwrap_or(u64::MAX),
-		sub_us: (duration.subsec_nanos() % 1000) as u16,
-	}
+// Pass exact u128 nanoseconds matching boy_core; Duration::MAX.as_nanos() fits in u128.
+fn time(duration: Duration) -> u128 {
+	duration.as_nanos()
 }
 
 /// One agent's arbitration state. Call [`Self::expire`] on simulation ticks even
@@ -136,10 +132,16 @@ impl<Id: PartialEq> ExclusiveLease<Id> {
 			previous == motion.as_ref(),
 			time(now - Instant::ZERO),
 		);
-		self.handback(result.expiry);
-		if result.applied && self.pilot.is_none() {
-			self.parked.remove(viewer);
-			self.pilot = Some(viewer.clone());
+		if result.expiry.expired && owner && result.applied {
+			// The expiring pilot immediately reclaimed with a fresh command; skip parking only to unpark.
+			self.motion = None;
+			debug_assert!(!self.parked.contains_key(viewer));
+		} else {
+			self.handback(result.expiry);
+			if result.applied && self.pilot.is_none() {
+				self.parked.remove(viewer);
+				self.pilot = Some(viewer.clone());
+			}
 		}
 		match result.motion {
 			MotionUpdate::Keep => {}

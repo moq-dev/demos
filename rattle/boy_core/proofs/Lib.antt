@@ -1,15 +1,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.boy_core.crate.needs use
-    anarchy-insert-returns-clause-others-goal, anarchy-remove-returns-clause-others-goal,
-    anarchy-replace-returns-in-Some-clause-others-goal
-from Rattle.boy_core.specs use has, released, text_cmp
-from Rattle.boy_core.types use anarchy-Player as Player
+    anarchy-insert_player-returns-clause-others-goal,
+    anarchy-insert_player-returns-clause-target-goal,
+    anarchy-record_vote-returns-clause-others-goal, anarchy-record_vote-returns-clause-target-goal,
+    anarchy-remove_player-returns-clause-others-goal,
+    anarchy-remove_vote-returns-clause-others-goal,
+    anarchy-replace_player-returns-in-Some-clause-others-goal,
+    anarchy-replace_player-returns-in-Some-clause-replaced-goal,
+    input-impl-Queue-record-returns-clause-active-goal
+from Rattle.boy_core.specs use
+    coalesce, default_change, empty_change, expired_keys, has, in_list, live, lookup, released,
+    text_cmp
+from Rattle.boy_core.types use anarchy-Player as Player, input-Change as Change
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
-from Rattle.std.specs.Collections.BTree use Lends
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq
+from Rattle.std.specs.Collections.BTree use Ascends, Each, Lends
+from Rattle.std.specs.Collections.Entries use Gives
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed, lookup-replaced
-from RattleGenerated.Prelude use List, [], refl, ℕ, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, inl, inr, refl, true, ℕ, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
 from std.Path use subst
 
@@ -19,26 +30,130 @@ pub same_paths : (id : List ℕ) (players : List (List ℕ × Player))
 same_paths _ [] = refl
 same_paths id (_ ∷ rest) = grind only (same_paths id rest)
 
-pub ruleset default_tactic = (auto, append_assoc, append-nil, same_paths)
+pub text_cmp_refl : (x : List ℕ) → text_cmp x x ≡ Equal
+text_cmp_refl x = grind only (text_total.antisymm x x)
 
-pub anarchy-remove-returns-clause-others {𝓁} : anarchy-remove-returns-clause-others-goal {𝓁}
-anarchy-remove-returns-clause-others it other absent =
+pub lookup_congr : {V : Type 0} (a b : List ℕ) (xs : List (List ℕ × V))
+    → is_eq (text_cmp a b) ≡ true
+    → lookup (text_cmp a) xs ≡ lookup (text_cmp b) xs
+lookup_congr _ _ [] _ = refl
+lookup_congr a b (entry ∷ rest) eq =
+    let step = text_total.congr a b entry.0 (grind only eq) in
+    grind only (step, lookup_congr a b rest eq)
+
+-- A key strictly less than every key in a list cannot appear in expired_keys of that list.
+pub lt_not_in_expired : (now : ℕ) (k : List ℕ) (xs : List (List ℕ × ℕ))
+    → Each (λ (e : List ℕ × ℕ). text_cmp k e.0 ≡ Less) xs
+    → in_list k (expired_keys now xs) ≡ false
+lt_not_in_expired _ _ [] _ = refl
+lt_not_in_expired now k (e ∷ rest) (lt, each_rest) =
+    grind only (lt, lt_not_in_expired now k rest each_rest)
+
+-- Transfer Each (text_cmp a _ == Less) across text_cmp k a == Equal.
+pub each_congr : (k a : List ℕ) (xs : List (List ℕ × ℕ))
+    → text_cmp k a ≡ Equal
+    → Each (λ (e : List ℕ × ℕ). text_cmp a e.0 ≡ Less) xs
+    → Each (λ (e : List ℕ × ℕ). text_cmp k e.0 ≡ Less) xs
+each_congr _ _ [] _ _ = tt
+each_congr k a (e ∷ rest) eq (lt, each_rest) =
+    (grind only (text_total.congr k a e.0 eq, lt), each_congr k a rest eq each_rest)
+
+live_not_in_expired_step :
+    (now : ℕ) (k : List ℕ) (at : ℕ) (e : List ℕ × ℕ) (rest : List (List ℕ × ℕ)) (ord : Ordering)
+    → text_cmp k e.0 ≡ ord
+    → Each (λ (x : List ℕ × ℕ). text_cmp e.0 x.0 ≡ Less) rest
+    → Ascends text_cmp rest
+    → lookup (text_cmp k) (e ∷ rest) ≡ Some at
+    → live now at ≡ true
+    → ((lookup (text_cmp k) rest ≡ Some at) → in_list k (expired_keys now rest) ≡ false)
+    → in_list k (expired_keys now (e ∷ rest)) ≡ false
+live_not_in_expired_step _ _ _ _ _ Less cmp_is _ _ found _ _ = grind only (cmp_is, found)
+live_not_in_expired_step now k at e rest Equal cmp_is each_lt _ found is_live _ =
+    let rest_lt = each_congr k e.0 rest cmp_is each_lt in
+    grind only (cmp_is, found, is_live, lt_not_in_expired now k rest rest_lt)
+live_not_in_expired_step now k at e rest Greater cmp_is _ _ found _ ih =
+    let found_rest : lookup (text_cmp k) rest ≡ Some at = grind only (cmp_is, found) in
+    grind only (cmp_is, ih found_rest)
+
+-- A live vote in an ascending map never appears in expired_keys.
+pub live_not_in_expired : (now : ℕ) (k : List ℕ) (at : ℕ) (xs : List (List ℕ × ℕ))
+    → Ascends text_cmp xs
+    → lookup (text_cmp k) xs ≡ Some at
+    → live now at ≡ true
+    → in_list k (expired_keys now xs) ≡ false
+live_not_in_expired _ _ _ [] _ found _ = grind only found
+live_not_in_expired now k at (e ∷ rest) (each_lt, asc_rest) found is_live =
+    live_not_in_expired_step now k at e rest (text_cmp k e.0) refl each_lt asc_rest found is_live
+      λ found_rest. live_not_in_expired now k at rest asc_rest found_rest is_live
+
+expired_in_list_step :
+    (now : ℕ) (k : List ℕ) (at : ℕ) (e : List ℕ × ℕ) (rest : List (List ℕ × ℕ)) (ord : Ordering)
+    → text_cmp k e.0 ≡ ord
+    → lookup (text_cmp k) (e ∷ rest) ≡ Some at
+    → live now at ≡ false
+    → ((lookup (text_cmp k) rest ≡ Some at) → in_list k (expired_keys now rest) ≡ true)
+    → in_list k (expired_keys now (e ∷ rest)) ≡ true
+expired_in_list_step _ _ _ _ _ Less cmp_is found _ _ = grind only (cmp_is, found)
+expired_in_list_step _ _ _ _ _ Equal cmp_is found not_live _ = grind only (cmp_is, found, not_live)
+expired_in_list_step _ k at _ rest Greater cmp_is found _ ih =
+    let found_rest : lookup (text_cmp k) rest ≡ Some at = grind only (cmp_is, found) in
+    grind only (cmp_is, ih found_rest)
+
+-- An expired vote in a map always appears in expired_keys.
+pub expired_in_list : (now : ℕ) (k : List ℕ) (at : ℕ) (xs : List (List ℕ × ℕ))
+    → lookup (text_cmp k) xs ≡ Some at
+    → live now at ≡ false
+    → in_list k (expired_keys now xs) ≡ true
+expired_in_list _ _ _ [] found _ = grind only found
+expired_in_list now k at (e ∷ rest) found not_live =
+    expired_in_list_step now k at e rest (text_cmp k e.0) refl found not_live
+      λ found_rest. expired_in_list now k at rest found_rest not_live
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil, same_paths, text_cmp_refl,
+    lookup_congr, live_not_in_expired, expired_in_list)
+
+pub anarchy-remove_player-returns-clause-others {𝓁} :
+    anarchy-remove_player-returns-clause-others-goal {𝓁}
+anarchy-remove_player-returns-clause-others it other different =
     let alters = it.remove.ensures.removes.1 in
     let finds =
       lookup-removed text_total it.args.id.now other it.args.players.old (alters.0).0.ascends in
-    grind only (finds, alters.1, absent)
+    grind only (finds, alters.1, different)
 
-pub anarchy-insert-returns-clause-others {𝓁} : anarchy-insert-returns-clause-others-goal {𝓁}
-anarchy-insert-returns-clause-others it other different absent =
+pub anarchy-insert_player-returns-clause-target {𝓁} :
+    anarchy-insert_player-returns-clause-target-goal {𝓁}
+anarchy-insert_player-returns-clause-target it =
+    let alters = it.insert.ensures.value.1 in
+    let finds =
+      lookup-inserted text_total it.args.id it.args.player it.args.id it.args.players.old
+        (alters.0).0.ascends in
+    grind only (finds, alters.1, text_cmp_refl it.args.id)
+
+pub anarchy-insert_player-returns-clause-others {𝓁} :
+    anarchy-insert_player-returns-clause-others-goal {𝓁}
+anarchy-insert_player-returns-clause-others it other different =
     let alters = it.insert.ensures.value.1 in
     let finds =
       lookup-inserted text_total it.args.id it.args.player other it.args.players.old
         (alters.0).0.ascends in
-    grind only (finds, alters.1, absent, different)
+    grind only (finds, alters.1, different)
 
-pub anarchy-replace-returns-in-Some-clause-others {𝓁} :
-    anarchy-replace-returns-in-Some-clause-others-goal {𝓁}
-anarchy-replace-returns-in-Some-clause-others it other different absent =
+pub anarchy-replace_player-returns-in-Some-clause-replaced {𝓁} :
+    anarchy-replace_player-returns-in-Some-clause-replaced-goal {𝓁}
+anarchy-replace_player-returns-in-Some-clause-replaced it _ =
+    let lends =
+      subst
+        (λ r. Lends text_cmp it.args.players.old it.args.players.new (text_cmp it.args.id.now) r)
+        it.in-Some.is it.get_mut.ensures.value in
+    let alters = lends.1 in
+    let finds =
+      lookup-replaced text_total it.args.id.now it.in-Some.field-0.old it.in-Some.field-0.new
+        it.args.id.now it.args.players.old (alters.0).0.ascends lends.0 in
+    grind only (finds, alters.1, text_cmp_refl it.args.id.now, it.end-existing)
+
+pub anarchy-replace_player-returns-in-Some-clause-others {𝓁} :
+    anarchy-replace_player-returns-in-Some-clause-others-goal {𝓁}
+anarchy-replace_player-returns-in-Some-clause-others it other different =
     let lends =
       subst
         (λ r. Lends text_cmp it.args.players.old it.args.players.new (text_cmp it.args.id.now) r)
@@ -47,4 +162,87 @@ anarchy-replace-returns-in-Some-clause-others it other different absent =
     let finds =
       lookup-replaced text_total it.args.id.now it.in-Some.field-0.old it.in-Some.field-0.new other
         it.args.players.old (alters.0).0.ascends lends.0 in
-    grind only (finds, alters.1, absent, different, it.end-existing)
+    grind only (finds, alters.1, different, it.end-existing)
+
+pub anarchy-remove_vote-returns-clause-others {𝓁} :
+    anarchy-remove_vote-returns-clause-others-goal {𝓁}
+anarchy-remove_vote-returns-clause-others it other different =
+    let alters = it.remove.ensures.removes.1 in
+    let finds =
+      lookup-removed text_total it.args.id.now other it.args.votes.old (alters.0).0.ascends in
+    grind only (finds, alters.1, different)
+
+record_vote_value : (id : List ℕ) (now : ℕ) (old : List (List ℕ × ℕ)) (val : ℕ) (was : Option ℕ)
+    → lookup (text_cmp id) old ≡ was
+    → ((had : ℕ) → lookup (text_cmp id) old ≡ Some had → val ≡ had)
+    → (lookup (text_cmp id) old ≡ None → val ≡ now)
+    → val ≡ elim was [ None ↦ now | Some prev ↦ prev ]
+record_vote_value _ _ _ _ None is_none _ if_absent = if_absent is_none
+record_vote_value _ _ _ _ (Some prev) is_some if_present _ = if_present prev is_some
+
+pub anarchy-record_vote-returns-clause-target {𝓁} :
+    anarchy-record_vote-returns-clause-target-goal {𝓁}
+anarchy-record_vote-returns-clause-target it =
+    let gives =
+      subst (λ m. Gives text_cmp it.args.id (λ v. v ≡ it.args.now) m it.or_insert.result)
+        it.entry.ensures.lends (it.or_insert.ensures.value it.args.id it.entry.ensures.is_for) in
+    let alters = gives.alters in
+    let finds =
+      lookup-inserted text_total it.args.id it.or_insert.result.new it.args.id it.args.votes.old
+        (alters.0).0.ascends in
+    let val_eq =
+      record_vote_value it.args.id it.args.now it.args.votes.old it.or_insert.result.old
+        (lookup (text_cmp it.args.id) it.args.votes.old) refl gives.if_present gives.if_absent in
+    grind only (finds, alters.1, text_cmp_refl it.args.id, val_eq, it.end-value)
+
+pub anarchy-record_vote-returns-clause-others {𝓁} :
+    anarchy-record_vote-returns-clause-others-goal {𝓁}
+anarchy-record_vote-returns-clause-others it other different =
+    let gives =
+      subst (λ m. Gives text_cmp it.args.id (λ v. v ≡ it.args.now) m it.or_insert.result)
+        it.entry.ensures.lends (it.or_insert.ensures.value it.args.id it.entry.ensures.is_for) in
+    let alters = gives.alters in
+    let finds =
+      lookup-inserted text_total it.args.id it.or_insert.result.new other it.args.votes.old
+        (alters.0).0.ascends in
+    grind only (finds, alters.1, different)
+
+record_change_value :
+    (id : List ℕ) (old : List (List ℕ × Change)) (val : Change) (was : Option Change)
+    → lookup (text_cmp id) old ≡ was
+    → ((had : Change) → lookup (text_cmp id) old ≡ Some had → val ≡ had)
+    → (lookup (text_cmp id) old ≡ None → val ≡ empty_change)
+    → val ≡ default_change was
+record_change_value _ _ _ None is_none _ if_absent = if_absent is_none
+record_change_value _ _ _ (Some prev) is_some if_present _ = if_present prev is_some
+
+pub input-impl-Queue-record-returns-clause-active {𝓁} :
+    input-impl-Queue-record-returns-clause-active-goal {𝓁}
+input-impl-Queue-record-returns-clause-active it old old_is = elim it.after-match-pending.branch [
+  | inr none_way ↦ grind only (old_is, none_way.in-None.is)
+  | inl some_way ↦
+      let gives =
+        subst
+          (λ m.
+            Gives text_cmp it.args.id (λ v. v ≡ empty_change) m some_way.or_insert-change.result)
+          some_way.entry.ensures.lends
+          (some_way.or_insert-change.ensures.value it.args.id some_way.entry.ensures.is_for) in
+      let alters = gives.alters in
+      let target_finds =
+        lookup-inserted text_total it.args.id some_way.or_insert-change.result.new it.args.id
+          some_way.in-Some.field-0.changes (alters.0).0.ascends in
+      let val_eq =
+        record_change_value it.args.id some_way.in-Some.field-0.changes
+          some_way.or_insert-change.result.old
+          (lookup (text_cmp it.args.id) some_way.in-Some.field-0.changes) refl gives.if_present
+          gives.if_absent in
+      (some_way.borrow-batch.new, grind only (it.end-self, some_way.end-value),
+        grind only (old_is, some_way.in-Some.is, some_way.end-batch, target_finds, alters.1,
+          text_cmp_refl it.args.id, val_eq, some_way.coalesce-change.ensures.value,
+          some_way.end-change),
+        λ other different.
+          let finds =
+            lookup-inserted text_total it.args.id some_way.or_insert-change.result.new other
+              some_way.in-Some.field-0.changes (alters.0).0.ascends in
+          grind only (old_is, some_way.in-Some.is, some_way.end-batch, finds, alters.1, different))
+]

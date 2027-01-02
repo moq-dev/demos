@@ -1,0 +1,14 @@
+{"call":"new","result":{"object":"lease"}}
+{"call":"pilot","result":false}
+{"call":"estopped","result":false}
+{"call":"accept","result":{"applied":true,"expired":false}}
+{"call":"pilot","result":true}
+{"call":"estopped","result":true}
+{"call":"accept","result":{"applied":false,"expired":false}}
+{"call":"accept","result":false}
+{"call":"expire","result":{"expired":true,"parked":true}}
+{"call":"expire","result":false}
+{"call":"accept","result":false}
+{"call":"accept","result":true}
+{"call":"left","result":false}
+{"call":"left","result":true}

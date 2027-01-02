@@ -1,35 +1,39 @@
-from Rattle.demos_lease.types use ExclusiveLease, Holder, LeaseCommand, MotionUpdate, Parked, Time
+from Rattle.demos_lease.types use ExclusiveLease, Holder, Parked
+pub from Rattle.demos_lease.types use LeaseCommand, MotionUpdate
 from RattleGenerated.Prelude use
-    Bool, None, Option, Some, cond, false, leb, not, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌||◌, ◌≡◌
-
-abbrev pub nanos : Time → ℕ
-nanos t = t.us * 1000 + t.sub_us
+    Bool, None, Option, Some, cond, false, leb, not, true, ℕ, ◌&&◌, ◌-◌, ◌||◌, ◌≡◌
 
 abbrev pub stop : LeaseCommand → Bool
 stop LeaseCommand.Estop = true
 stop _ = false
 
-abbrev pub idle_due : ExclusiveLease → Time → Holder → Bool
-idle_due lease now h = leb (nanos lease.idle) (nanos now - nanos h.changed)
+abbrev pub present : ExclusiveLease → Bool
+present lease = elim lease.holder [ None ↦ false | Some _ ↦ true ]
 
-abbrev pub lapsed : ExclusiveLease → Time → Bool
+abbrev pub estopped : ExclusiveLease → Bool
+estopped lease = elim lease.holder [ None ↦ false | Some h ↦ stop h.sending.command ]
+
+abbrev pub changed : ExclusiveLease → Option ℕ
+changed lease = elim lease.holder [ None ↦ None | Some h ↦ Some h.changed ]
+
+abbrev pub idle_due : ExclusiveLease → ℕ → Holder → Bool
+idle_due lease now h = leb lease.idle (now - h.changed)
+
+abbrev pub lapsed : ExclusiveLease → ℕ → Bool
 lapsed lease now = elim lease.holder [
   | None ↦ false
-  | Some h ↦ idle_due lease now h || leb (nanos lease.watchdog) (nanos now - nanos h.heartbeat)
+  | Some h ↦ idle_due lease now h || leb lease.watchdog (now - h.heartbeat)
 ]
 
 -- Idleness wins even if the watchdog also ran out. A takeover cancels parking.
-abbrev pub park : ExclusiveLease → Time → Option Parked
+abbrev pub park : ExclusiveLease → ℕ → Option Parked
 park lease now = elim lease.holder [
   | None ↦ None
   | Some h ↦ cond (idle_due lease now h && not h.replaced) (Some h.sending) None
 ]
 
-abbrev pub after_expiry : ExclusiveLease → Time → ExclusiveLease
+abbrev pub after_expiry : ExclusiveLease → ℕ → ExclusiveLease
 after_expiry lease now = cond (lapsed lease now) (record lease { holder = None }) lease
-
-abbrev pub present : ExclusiveLease → Bool
-present lease = elim lease.holder [ None ↦ false | Some _ ↦ true ]
 
 abbrev pub departure : ExclusiveLease → Bool → Bool → ExclusiveLease
 departure lease owner takeover =
@@ -64,7 +68,7 @@ ignored h c = stop h.sending.command && motion c
 
 -- A stopped pilot still feeds the watchdog. Neither motion nor a repeated
 -- stop advances 'changed', and a repeated stop retains the ignored motion.
-abbrev pub refreshed : Holder → LeaseCommand → Bool → Time → Holder
+abbrev pub refreshed : Holder → LeaseCommand → Bool → ℕ → Holder
 refreshed h c same now = record {
   sending =
       cond (ignored h c) (record h.sending { ignored = true })
@@ -78,7 +82,7 @@ abbrev pub applies : Option Holder → Bool → Option Parked → LeaseCommand �
 applies None _ p c same = not (blocked p c same)
 applies (Some h) owner _ c _ = owner && not (ignored h c)
 
-abbrev pub next : Option Holder → Bool → Option Parked → LeaseCommand → Bool → Time → Option Holder
+abbrev pub next : Option Holder → Bool → Option Parked → LeaseCommand → Bool → ℕ → Option Holder
 next None _ p c same now = cond (blocked p c same) None (
     Some (record {
       sending = record { command = c; ignored = false };
@@ -89,7 +93,7 @@ next None _ p c same now = cond (blocked p c same) None (
 next (Some h) owner _ c same now = cond owner (Some (refreshed h c same now)) (Some h)
 
 -- An idling owner's new parked record is visible to this very command.
-abbrev pub pending : ExclusiveLease → Time → Bool → Option Parked → Option Parked
+abbrev pub pending : ExclusiveLease → ℕ → Bool → Option Parked → Option Parked
 pending lease now owner p = cond (owner && lapsed lease now) (park lease now) p
 
 -- A live owner retains a repeated active value. Ignored motion always

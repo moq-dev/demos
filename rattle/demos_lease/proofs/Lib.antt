@@ -1,3 +1,105 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.demos_lease.specs use
+    after_expiry, applies, blocked, changed, departure, estopped, idle_due, lapsed, next, park,
+    pending, present, refreshed, repeats, update
+from Rattle.demos_lease.types use ExclusiveLease, Holder, LeaseCommand, MotionUpdate, Parked
+from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, ℕ, ◌≡◌
+
+-- Exclusivity: a non-owner cannot apply, modify, or depart an active lease.
+pub exclusivity_active :
+    (lease : ExclusiveLease) (h : Holder) (p : Option Parked) (c : LeaseCommand) (same : Bool)
+    (now : ℕ)
+    → lease.holder ≡ Some h
+    → lapsed lease now ≡ false
+    → (applies (after_expiry lease now).holder false (pending lease now false p) c same ≡ false)
+      × (next (after_expiry lease now).holder false (pending lease now false p) c same now
+          ≡ lease.holder)
+      × (update (after_expiry lease now).holder false c same false ≡ MotionUpdate.Keep)
+exclusivity_active lease h p c same now has active = grind
+
+pub exclusivity_departure :
+    (lease : ExclusiveLease) (takeover : Bool) → departure lease false takeover ≡ lease
+exclusivity_departure lease takeover = grind
+
+-- Estop blocks motion, freezes 'changed', stays estopped, and latches 'ignored'.
+pub estop_blocks_motion : (h : Holder) (same : Bool) (now : ℕ)
+    → h.sending.command ≡ LeaseCommand.Estop
+    → (applies (Some h) true None LeaseCommand.Motion same ≡ false)
+      × ((refreshed h LeaseCommand.Motion same now).changed ≡ h.changed)
+      × ((refreshed h LeaseCommand.Motion same now).sending.command ≡ LeaseCommand.Estop)
+      × ((refreshed h LeaseCommand.Motion same now).sending.ignored ≡ true)
+estop_blocks_motion h same now stopped = grind
+
+-- A repeated Estop also freezes 'changed' and retains any previously ignored motion.
+pub estop_repeat_freezes_changed : (h : Holder) (same : Bool) (now : ℕ)
+    → h.sending.command ≡ LeaseCommand.Estop
+    → ((refreshed h LeaseCommand.Estop same now).changed ≡ h.changed)
+      × ((refreshed h LeaseCommand.Estop same now).sending.ignored ≡ h.sending.ignored)
+estop_repeat_freezes_changed h same now stopped = grind
+
+-- Expiry clears both pilot and emergency stop.
+pub expiry_clears_pilot_and_estop : (lease : ExclusiveLease) (now : ℕ)
+    → lapsed lease now ≡ true
+    → (present (after_expiry lease now) ≡ false)
+      × (estopped (after_expiry lease now) ≡ false)
+      × ((after_expiry lease now).holder ≡ None)
+expiry_clears_pilot_and_estop lease now due = grind
+
+-- Expiry is idempotent at the same timestamp, and once lapsed stays clear at any later timestamp.
+pub expiry_idempotent : (lease : ExclusiveLease) (now : ℕ)
+    → (lapsed (after_expiry lease now) now ≡ false)
+      × (park (after_expiry lease now) now ≡ None)
+      × (after_expiry (after_expiry lease now) now ≡ after_expiry lease now)
+expiry_idempotent lease now = grind
+
+pub expiry_lapsed_stays_clear : (lease : ExclusiveLease) (now later : ℕ)
+    → lapsed lease now ≡ true
+    → (lapsed (after_expiry lease now) later ≡ false)
+      × (after_expiry (after_expiry lease now) later ≡ after_expiry lease now)
+expiry_lapsed_stays_clear lease now later due = grind
+
+-- Repeated idled commands never reclaim, both on the expiring accept and on later accepts.
+pub idled_repeat_never_reclaims_same_step :
+    (lease : ExclusiveLease) (h : Holder) (p : Option Parked) (c : LeaseCommand) (same : Bool)
+    (now : ℕ)
+    → lease.holder ≡ Some h
+    → idle_due lease now h ≡ true
+    → h.replaced ≡ false
+    → repeats h.sending.command c same ≡ true
+    → (lapsed lease now ≡ true)
+      × (applies (after_expiry lease now).holder true (pending lease now true p) c same ≡ false)
+      × (next (after_expiry lease now).holder true (pending lease now true p) c same now ≡ None)
+idled_repeat_never_reclaims_same_step lease h p c same now has idled not_replaced rep = grind
+
+pub idled_repeat_never_reclaims_later :
+    (lease : ExclusiveLease) (h : Holder) (owner : Bool) (c : LeaseCommand) (same : Bool)
+    (now later : ℕ)
+    → lease.holder ≡ Some h
+    → idle_due lease now h ≡ true
+    → h.replaced ≡ false
+    → blocked (Some h.sending) c same ≡ true
+    → let freed = after_expiry lease now in
+      let parked = park lease now in
+      (applies freed.holder owner parked c same ≡ false)
+      × (next freed.holder owner parked c same later ≡ None)
+idled_repeat_never_reclaims_later lease h owner c same now later has idled not_replaced blk = grind
+
+-- Multi-step: motion ignored under estop freezes 'changed', and after idle expiry
+-- neither a repeated Estop nor the same ignored Motion can reclaim the free lease.
+pub estopped_ignored_motion_blocked_after_idle :
+    (lease : ExclusiveLease) (h : Holder) (t1 t2 t3 : ℕ) (owner : Bool)
+    → lease.holder ≡ Some h
+    → h.sending.command ≡ LeaseCommand.Estop
+    → let h1 = refreshed h LeaseCommand.Motion false t1 in
+      let after_motion = record lease { holder = Some h1 } in
+      idle_due after_motion t2 h1 ≡ true
+      → let freed = after_expiry after_motion t2 in
+        let parked = park after_motion t2 in
+        (h1.changed ≡ h.changed)
+        × (applies freed.holder owner parked LeaseCommand.Motion true ≡ false)
+        × (next freed.holder owner parked LeaseCommand.Motion true t3 ≡ None)
+        × (applies freed.holder owner parked LeaseCommand.Estop false ≡ false)
+        × (next freed.holder owner parked LeaseCommand.Estop false t3 ≡ None)
+estopped_ignored_motion_blocked_after_idle lease h t1 t2 t3 owner has stopped idled = grind

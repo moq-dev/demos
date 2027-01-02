@@ -1,0 +1,457 @@
+//! Interpreter cross-check driver for boy_core, exercising all exported
+//! transitions including BTreeMap<String, Player/u64/Change> splits, removals, and drops.
+use std::num::NonZero;
+use crate::anarchy::{Crowd, held, press};
+use crate::input::{Buttons, Command, Queue, accepts, echo, max_command, stages};
+use crate::playback::{Track, Wake, playing, reanchor, skipped, wake};
+use crate::stats::Stats;
+use crate::status::{Label, breakdown, tick};
+
+fn fold(hash: u64, word: u64) -> u64 {
+    (hash ^ word).wrapping_mul(0x100000001b3)
+}
+
+fn label_tag(l: Label) -> u64 {
+    match l {
+        Label::Encode => 1,
+        Label::Received => 2,
+        Label::Decoded => 3,
+        Label::Rendered => 4,
+        Label::Input => 5,
+    }
+}
+
+fn wake_tag(w: Wake) -> u64 {
+    match w {
+        Wake::Resume => 1,
+        Wake::Wait => 2,
+        Wake::End => 3,
+    }
+}
+
+fn viewer_name(idx: u8) -> String {
+    let mut s = String::from("p");
+    let hi = (idx / 10) % 10;
+    let lo = idx % 10;
+    s.push((b'0'.wrapping_add(hi)) as char);
+    s.push((b'0'.wrapping_add(lo)) as char);
+    s
+}
+
+fn make_buttons(arg: u8, now: u64) -> Buttons {
+    let controller = arg % 3;
+    let mut mask = 0u8;
+    mask = press(mask, arg % 9);
+    mask = press(mask, arg.wrapping_add(3) % 8);
+    let mut raw: Vec<(String, f64)> = Vec::new();
+    if arg & 1 != 0 {
+        raw.push((String::from("received"), 10.0));
+    }
+    if arg & 2 != 0 {
+        raw.push((String::from("decoded"), 20.0));
+    }
+    if arg & 4 != 0 {
+        raw.push((String::from("rendered"), 30.0));
+    }
+    let ts = stages(raw);
+    let ec = echo(Some(arg as u32), Some(now / 1_000_000));
+    Buttons {
+        controller,
+        mask,
+        timestamps: ts,
+        echo: ec,
+    }
+}
+
+pub fn boy_cases(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut video = Track::Idle;
+    let mut audio = Track::Idle;
+    let mut queue = Queue::new();
+    let mut stats = Stats::new(0);
+    let two = match NonZero::new(2u8) {
+        Some(n) => n,
+        None => return 0,
+    };
+    let one = match NonZero::new(1u8) {
+        Some(n) => n,
+        None => return 0,
+    };
+    let mut crowd = Crowd::new(two);
+    let mut now: u64 = 0;
+    let mut last_tick: Option<u64> = None;
+
+    queue.resume();
+    hash = fold(hash, max_command() as u64);
+
+    for byte in bytes {
+        let b = *byte;
+        now = now.saturating_add(((b as u64) & 7).wrapping_mul(6_000_000_000));
+        let op = b & 15;
+        let arg = b >> 4;
+
+        match op {
+            0 => {
+                video = video.update((arg & 1) != 0);
+                audio = audio.update((arg & 2) != 0);
+                let sk = skipped((arg as u128).wrapping_mul(10), 50);
+                hash = fold(hash, if video.active() { 1 } else { 0 });
+                hash = fold(hash, if audio.active() { 2 } else { 0 });
+                hash = fold(hash, if playing(video, audio) { 4 } else { 0 });
+                hash = fold(hash, if sk { 8 } else { 0 });
+                hash = fold(hash, if reanchor(audio, sk) { 16 } else { 0 });
+                hash = fold(hash, wake_tag(wake((arg & 4) != 0, (arg & 8) != 0)));
+            }
+            1 => {
+                if arg & 1 == 0 {
+                    queue.resume();
+                } else {
+                    queue.park();
+                }
+                hash = fold(hash, if queue.accepting() { 11 } else { 10 });
+            }
+            2 | 3 => {
+                let id = viewer_name(arg);
+                let btns = make_buttons(arg, now);
+                hash = fold(hash, if held(btns.mask, arg % 9) { 1 } else { 0 });
+                hash = fold(hash, if accepts(&id) { 2 } else { 0 });
+                queue.record(id, Command::Buttons(btns));
+            }
+            4 => {
+                queue.record(viewer_name(arg), Command::Reset);
+            }
+            5 => {
+                queue.record(viewer_name(arg), Command::Left);
+            }
+            6 | 7 => {
+                let batch = queue.take();
+                hash = fold(hash, batch.len() as u64);
+                hash = fold(hash, if batch.is_empty() { 1 } else { 0 });
+                hash = fold(hash, batch.keys().len() as u64);
+                let tally = crowd.frame(batch, now, 100_000_000, 5_000_000);
+                hash = fold(hash, tally.votes);
+                hash = fold(hash, tally.needed);
+                hash = fold(hash, if tally.passed() { 1 } else { 0 });
+                hash = fold(hash, crowd.union(None) as u64);
+                hash = fold(hash, crowd.union(Some(0)) as u64);
+                hash = fold(hash, crowd.union(Some(1)) as u64);
+                let probe = viewer_name(arg);
+                if let Some(p) = crowd.player(&probe) {
+                    hash = fold(hash, p.buttons.controller as u64);
+                    hash = fold(hash, p.buttons.mask as u64);
+                }
+                hash = fold(hash, crowd.players().len() as u64);
+            }
+            8 => {
+                let mut batch = queue.take();
+                for _ in 0..4usize {
+                    match batch.pop_first() {
+                        None => break,
+                        Some((id, ch)) => {
+                            hash = fold(hash, id.len() as u64);
+                            hash = fold(hash, if ch.left { 1 } else { 0 });
+                            hash = fold(hash, if ch.reset { 2 } else { 0 });
+                            if let Some(bt) = ch.buttons {
+                                hash = fold(hash, bt.mask as u64);
+                            }
+                        }
+                    }
+                }
+            }
+            9 => {
+                if arg % 3 == 0 {
+                    crowd.reset();
+                } else if arg % 3 == 1 {
+                    crowd.park();
+                } else {
+                    crowd = Crowd::new(if arg & 1 == 0 { one } else { two });
+                }
+                hash = fold(hash, crowd.players().len() as u64);
+            }
+            10 => {
+                if arg & 4 != 0 {
+                    stats.resume(now);
+                }
+                stats.frame(
+                    now.saturating_add(500_000_000),
+                    (arg & 1) != 0,
+                    (arg & 2) != 0,
+                );
+                let rep = stats.report(now.saturating_add(1_500_000_000));
+                hash = fold(hash, rep.video_secs);
+                hash = fold(hash, rep.audio_secs);
+                hash = fold(hash, rep.emulation_secs);
+                hash = fold(hash, rep.wall_secs);
+            }
+            11 => {
+                let group = if arg & 1 != 0 {
+                    Some((arg as u64).wrapping_mul(10))
+                } else {
+                    None
+                };
+                last_tick = tick(last_tick, group, (arg as u64).wrapping_mul(7));
+                hash = fold(hash, last_tick.unwrap_or(999));
+                let btns = make_buttons(arg, now);
+                let parts = breakdown(3_000_000, 50_000_000, btns.timestamps);
+                hash = fold(hash, parts.len() as u64);
+                for part in parts {
+                    hash = fold(hash, label_tag(part.label));
+                    hash = fold(hash, part.ms as u64);
+                }
+            }
+            12 => {
+                queue.resume();
+                for i in 0..16u8 {
+                    let id = viewer_name(i);
+                    let btns = make_buttons(i & 1, now);
+                    queue.record(id.clone(), Command::Buttons(btns));
+                    if i % 2 == 0 {
+                        queue.record(id, Command::Reset);
+                    }
+                }
+                let batch = queue.take();
+                let tally = crowd.frame(batch, now, 80_000_000, 2_000_000);
+                hash = fold(hash, tally.votes);
+                hash = fold(hash, tally.needed);
+                hash = fold(hash, crowd.players().len() as u64);
+                now = now.saturating_add(31_000_000_000);
+                let empty = queue.take();
+                let after = crowd.frame(empty, now, 80_000_000, 2_000_000);
+                hash = fold(hash, after.votes);
+                hash = fold(hash, after.needed);
+            }
+            13 => {
+                hash = fold(hash, if accepts("") { 1 } else { 0 });
+                hash = fold(hash, if accepts("a/b") { 2 } else { 0 });
+                hash = fold(hash, if accepts("a\\b") { 4 } else { 0 });
+                hash = fold(hash, if accepts("alice") { 8 } else { 0 });
+                let ok = echo(Some(1), Some((1u64 << 53) - 1));
+                let bad = echo(Some(1), Some(1u64 << 53));
+                hash = fold(hash, if ok.is_some() { 16 } else { 0 });
+                hash = fold(hash, if bad.is_some() { 32 } else { 0 });
+                let mut raw = Vec::new();
+                raw.push((String::from("decoded"), -1.0));
+                raw.push((String::from("decoded"), 5.0));
+                raw.push((String::from("rendered"), 15.0));
+                raw.push((String::from("unknown"), 99.0));
+                let st = stages(raw);
+                hash = fold(hash, if st.received.is_some() { 1 } else { 0 });
+                hash = fold(hash, if st.decoded.is_some() { 2 } else { 0 });
+                hash = fold(hash, if st.rendered.is_some() { 4 } else { 0 });
+            }
+            _ => {
+                let id = viewer_name(arg);
+                queue.record(id.clone(), Command::Buttons(make_buttons(0, now)));
+                queue.record(id.clone(), Command::Reset);
+                if arg & 1 != 0 {
+                    queue.record(id.clone(), Command::Left);
+                }
+                if arg & 2 != 0 {
+                    queue.record(id, Command::Buttons(make_buttons(1, now)));
+                }
+                hash = fold(hash, 99);
+            }
+        }
+    }
+
+    hash
+}
+
+fn push_line(out: &mut String, name: &str, result: &str) {
+    out.push_str("{\"call\":\"");
+    out.push_str(name);
+    out.push_str("\",\"result\":");
+    out.push_str(result);
+    out.push_str("}\n");
+}
+
+fn push_u64(out: &mut String, mut n: u64) {
+    if n == 0 {
+        out.push('0');
+        return;
+    }
+    let mut digits = Vec::new();
+    for _ in 0..20usize {
+        if n == 0 {
+            break;
+        }
+        digits.push((b'0'.wrapping_add((n % 10) as u8)) as char);
+        n /= 10;
+    }
+    for _ in 0..20usize {
+        match digits.pop() {
+            Some(c) => out.push(c),
+            None => break,
+        }
+    }
+}
+
+fn u64_json(n: u64) -> String {
+    let mut s = String::new();
+    push_u64(&mut s, n);
+    s
+}
+
+pub fn recorded_calls() -> String {
+    let mut out = String::new();
+
+    // playback
+    let v = Track::Idle.update(true);
+    push_line(
+        &mut out,
+        "Track::update",
+        if v.active() { "true" } else { "false" },
+    );
+    push_line(
+        &mut out,
+        "Track::active",
+        if v.active() { "true" } else { "false" },
+    );
+    push_line(
+        &mut out,
+        "playing",
+        if playing(v, Track::Idle) {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    push_line(&mut out, "wake", &u64_json(wake_tag(wake(false, true))));
+    let sk = skipped(20, 16);
+    push_line(&mut out, "skipped", if sk { "true" } else { "false" });
+    push_line(
+        &mut out,
+        "reanchor",
+        if reanchor(Track::Playing, sk) {
+            "true"
+        } else {
+            "false"
+        },
+    );
+
+    // input + Batch + Queue
+    push_line(&mut out, "max_command", &u64_json(max_command() as u64));
+    push_line(
+        &mut out,
+        "accepts",
+        if accepts("alice") { "true" } else { "false" },
+    );
+    let ec = echo(Some(7), Some(1234));
+    push_line(
+        &mut out,
+        "echo",
+        if ec.is_some() { "true" } else { "false" },
+    );
+    let mut raw = Vec::new();
+    raw.push((String::from("received"), 10.0));
+    raw.push((String::from("rendered"), 25.0));
+    let st = stages(raw);
+    push_line(
+        &mut out,
+        "stages",
+        if st.rendered.is_some() {
+            "true"
+        } else {
+            "false"
+        },
+    );
+
+    let mut q = Queue::new();
+    push_line(&mut out, "Queue::new", "{\"object\":\"queue\"}");
+    push_line(
+        &mut out,
+        "Queue::accepting",
+        if q.accepting() { "true" } else { "false" },
+    );
+    q.resume();
+    push_line(&mut out, "Queue::resume", "null");
+    for i in 0..14u8 {
+        q.record(
+            viewer_name(i),
+            Command::Buttons(make_buttons(i & 1, 1_000_000)),
+        );
+    }
+    push_line(&mut out, "Queue::record", "null");
+    let mut batch1 = q.take();
+    push_line(&mut out, "Queue::take", "{\"object\":\"batch\"}");
+    push_line(&mut out, "Batch::len", &u64_json(batch1.len() as u64));
+    push_line(
+        &mut out,
+        "Batch::is_empty",
+        if batch1.is_empty() { "true" } else { "false" },
+    );
+    push_line(
+        &mut out,
+        "Batch::keys",
+        &u64_json(batch1.keys().len() as u64),
+    );
+    let popped = batch1.pop_first();
+    push_line(
+        &mut out,
+        "Batch::pop_first",
+        if popped.is_some() { "true" } else { "false" },
+    );
+
+    // status
+    let t = tick(Some(10), Some(12), 11);
+    push_line(&mut out, "tick", &u64_json(t.unwrap_or(0)));
+    let bd = breakdown(2_000_000, 40_000_000, st);
+    push_line(&mut out, "breakdown", &u64_json(bd.len() as u64));
+
+    // stats
+    let mut stats = Stats::new(0);
+    push_line(&mut out, "Stats::new", "{\"object\":\"stats\"}");
+    stats.frame(500_000_000, true, false);
+    push_line(&mut out, "Stats::frame", "null");
+    stats.resume(2_500_000_000);
+    push_line(&mut out, "Stats::resume", "null");
+    stats.frame(3_000_000_000, false, true);
+    let rep = stats.report(3_000_000_000);
+    push_line(&mut out, "Stats::report", &u64_json(rep.wall_secs));
+
+    // anarchy
+    let m = press(0, 4);
+    push_line(&mut out, "press", &u64_json(m as u64));
+    push_line(&mut out, "held", if held(m, 4) { "true" } else { "false" });
+
+    let two = match NonZero::new(2u8) {
+        Some(n) => n,
+        None => return out,
+    };
+    let mut crowd = Crowd::new(two);
+    push_line(&mut out, "Crowd::new", "{\"object\":\"crowd\"}");
+    let tally = crowd.frame(batch1, 1_000_000, 40_000_000, 2_000_000);
+    push_line(&mut out, "Crowd::frame", &u64_json(tally.needed));
+    push_line(
+        &mut out,
+        "Tally::passed",
+        if tally.passed() { "true" } else { "false" },
+    );
+    push_line(
+        &mut out,
+        "Crowd::union",
+        &u64_json(crowd.union(None) as u64),
+    );
+    push_line(
+        &mut out,
+        "Crowd::player",
+        if crowd.player("p01").is_some() {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    push_line(
+        &mut out,
+        "Crowd::players",
+        &u64_json(crowd.players().len() as u64),
+    );
+    crowd.reset();
+    push_line(&mut out, "Crowd::reset", "null");
+    crowd.park();
+    push_line(&mut out, "Crowd::park", "null");
+    q.park();
+    push_line(&mut out, "Queue::park", "null");
+
+    out
+}

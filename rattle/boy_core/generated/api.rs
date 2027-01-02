@@ -264,10 +264,10 @@ pub fn passed(self) -> bool {
 impl Crowd {
 /// `boy_core::anarchy::impl-Crowd::new`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
-pub fn new(controllers: u8) -> Self {
+pub fn new(controllers: core::num::NonZero<u8>) -> Self {
     let (a0,) = (controllers,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Crowd(core::cell::UnsafeCell::new(mir::f29_new(a0)), core::marker::PhantomData) }
+    unsafe { Crowd(core::cell::UnsafeCell::new(mir::f29_new(T42_NonZero { f0: T43_InnerU8 { f0: a0.get() } })), core::marker::PhantomData) }
 }
 }
 
@@ -305,7 +305,7 @@ impl Crowd {
 pub fn union(&self, controller: Option<u8>) -> u8 {
     let (a0,) = (controller,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f33_union(core::ptr::from_ref(self).cast_mut().cast::<u8>(), match a0 { None => T59_Option::v0(), Some(it) => T59_Option::v1(it) }) }
+    unsafe { mir::f33_union(core::ptr::from_ref(self).cast_mut().cast::<u8>(), match a0 { None => T61_Option::v0(), Some(it) => T61_Option::v1(it) }) }
 }
 }
 
@@ -315,7 +315,7 @@ impl Crowd {
 pub fn player(&self, id: &str) -> Option<Player> {
     let (a0,) = (id,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { { let it: T60_Option = mir::f34_player(core::ptr::from_ref(self).cast_mut().cast::<u8>(), T3_RefStr { f0: T4_RefSlice { f1: a0.len(), f0: a0.as_ptr().cast_mut() } }); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Player__from_mir(rt::field::<_, T61_Player>(&it, 1, 0))) } } }
+    unsafe { { let it: T62_Option = mir::f34_player(core::ptr::from_ref(self).cast_mut().cast::<u8>(), T3_RefStr { f0: T4_RefSlice { f1: a0.len(), f0: a0.as_ptr().cast_mut() } }); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Player__from_mir(rt::field::<_, T63_Player>(&it, 1, 0))) } } }
 }
 }
 
@@ -324,8 +324,16 @@ impl Crowd {
 #[inline]
 pub fn players(&self) -> Vec<(String, Player)> {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { { let it = mir::f35_players(core::ptr::from_ref(self).cast_mut().cast::<u8>()).f0; rt::vec_from::<T64_generated_5515cc7a453fbe40>(it.f0, it.f1, it.f2).into_iter().map(|it| { let all: T64_generated_5515cc7a453fbe40 = it; (String::from_utf8_unchecked({ let it = all.f0.f0.f0; rt::vec_from::<u8>(it.f0, it.f1, it.f2) }), Player__from_mir(all.f1)) }).collect::<Vec<_>>() } }
+    unsafe { { let it = mir::f35_players(core::ptr::from_ref(self).cast_mut().cast::<u8>()).f0; rt::vec_from::<T66_generated_5515cc7a453fbe40>(it.f0, it.f1, it.f2).into_iter().map(|it| { let all: T66_generated_5515cc7a453fbe40 = it; (String::from_utf8_unchecked({ let it = all.f0.f0.f0; rt::vec_from::<u8>(it.f0, it.f1, it.f2) }), Player__from_mir(all.f1)) }).collect::<Vec<_>>() } }
 }
+}
+
+/// `boy_core::cases::boy_cases`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn boy_cases(bytes: &[u8]) -> u64 {
+    let (a0,) = (bytes,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f36_boy_cases(T4_RefSlice { f1: a0.len(), f0: a0.as_ptr().cast_mut().cast() }) }
 }
 
 /// `boy_core::playback::Track`. It has no invariant, so any value will do.
@@ -488,7 +496,7 @@ impl Drop for Batch {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f36_drop(self.0.get().cast()) }
+        unsafe { mir::f37_drop(self.0.get().cast()) }
     }
 }
 
@@ -537,7 +545,7 @@ impl Drop for Queue {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f37_drop(self.0.get().cast()) }
+        unsafe { mir::f38_drop(self.0.get().cast()) }
     }
 }
 
@@ -600,16 +608,16 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Component__into_mir(it: Component) -> mir::T66_Component {
+unsafe fn Component__into_mir(it: Component) -> mir::T68_Component {
     match it {
-        Component { label: f0, ms: f1 } => T66_Component { f0: Label__into_mir(f0), f1: f1 },
+        Component { label: f0, ms: f1 } => T68_Component { f0: Label__into_mir(f0), f1: f1 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Component__from_mir(it: mir::T66_Component) -> Component {
+unsafe fn Component__from_mir(it: mir::T68_Component) -> Component {
     match 0 {
         0 => Component { label: Label__from_mir(it.f0), ms: it.f1 },
         _ => rt::unreachable(),
@@ -701,13 +709,13 @@ unsafe fn Tally__from_mir(it: mir::T41_Tally) -> Tally {
 
 /// `boy_core::anarchy::Crowd`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[repr(transparent)]
-pub struct Crowd(core::cell::UnsafeCell<mir::T42_Crowd>, core::marker::PhantomData<(*mut (),)>);
+pub struct Crowd(core::cell::UnsafeCell<mir::T44_Crowd>, core::marker::PhantomData<(*mut (),)>);
 
 impl Drop for Crowd {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f38_drop(self.0.get().cast()) }
+        unsafe { mir::f39_drop(self.0.get().cast()) }
     }
 }
 
@@ -732,16 +740,16 @@ pub struct Player {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Player__into_mir(it: Player) -> mir::T61_Player {
+unsafe fn Player__into_mir(it: Player) -> mir::T63_Player {
     match it {
-        Player { buttons: f0, elapsed: f1, encode: f2 } => T61_Player { f0: Buttons__into_mir(f0), a1: [], f1: f1, a2: [], f2: f2 },
+        Player { buttons: f0, elapsed: f1, encode: f2 } => T63_Player { f0: Buttons__into_mir(f0), a1: [], f1: f1, a2: [], f2: f2 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Player__from_mir(it: mir::T61_Player) -> Player {
+unsafe fn Player__from_mir(it: mir::T63_Player) -> Player {
     match 0 {
         0 => Player { buttons: Buttons__from_mir(it.f0), elapsed: it.f1, encode: it.f2 },
         _ => rt::unreachable(),
@@ -805,20 +813,20 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Label__into_mir(it: Label) -> mir::T65_Label {
+unsafe fn Label__into_mir(it: Label) -> mir::T67_Label {
     match it {
-        Label::Encode => T65_Label::v0(),
-        Label::Received => T65_Label::v1(),
-        Label::Decoded => T65_Label::v2(),
-        Label::Rendered => T65_Label::v3(),
-        Label::Input => T65_Label::v4(),
+        Label::Encode => T67_Label::v0(),
+        Label::Received => T67_Label::v1(),
+        Label::Decoded => T67_Label::v2(),
+        Label::Rendered => T67_Label::v3(),
+        Label::Input => T67_Label::v4(),
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Label__from_mir(it: mir::T65_Label) -> Label {
+unsafe fn Label__from_mir(it: mir::T67_Label) -> Label {
     match rt::Enum::variant_of(&it) {
         0 => Label::Encode,
         1 => Label::Received,
