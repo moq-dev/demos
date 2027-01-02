@@ -124,12 +124,21 @@ pub fn pop_first(&mut self) -> Option<(String, Change)> {
 }
 }
 
+impl Batch {
+/// `boy_core::input::impl-Batch::keys`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn keys(&self) -> Vec<String> {
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { { let it = mir::f14_keys(core::ptr::from_ref(self).cast_mut().cast::<u8>()).f0; rt::vec_from::<T12_String>(it.f0, it.f1, it.f2).into_iter().map(|it| String::from_utf8_unchecked({ let it = it.f0.f0; rt::vec_from::<u8>(it.f0, it.f1, it.f2) })).collect::<Vec<_>>() } }
+}
+}
+
 impl Queue {
 /// `boy_core::input::impl-Queue::new`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
 pub fn new() -> Self {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Queue(core::cell::UnsafeCell::new(mir::f14_new()), core::marker::PhantomData) }
+    unsafe { Queue(core::cell::UnsafeCell::new(mir::f15_new()), core::marker::PhantomData) }
 }
 }
 
@@ -138,7 +147,7 @@ impl Queue {
 #[inline]
 pub fn accepting(&self) -> bool {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f15_accepting(core::ptr::from_ref(self).cast_mut().cast::<u8>()) }
+    unsafe { mir::f16_accepting(core::ptr::from_ref(self).cast_mut().cast::<u8>()) }
 }
 }
 
@@ -147,7 +156,7 @@ impl Queue {
 #[inline]
 pub fn resume(&mut self) -> () {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f16_resume(core::ptr::from_mut(self).cast::<u8>()) }
+    unsafe { mir::f17_resume(core::ptr::from_mut(self).cast::<u8>()) }
 }
 }
 
@@ -156,7 +165,7 @@ impl Queue {
 #[inline]
 pub fn park(&mut self) -> () {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f17_park(core::ptr::from_mut(self).cast::<u8>()) }
+    unsafe { mir::f18_park(core::ptr::from_mut(self).cast::<u8>()) }
 }
 }
 
@@ -165,7 +174,7 @@ impl Queue {
 #[inline]
 pub fn take(&mut self) -> Batch {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Batch(core::cell::UnsafeCell::new(mir::f18_take(core::ptr::from_mut(self).cast::<u8>())), core::marker::PhantomData) }
+    unsafe { Batch(core::cell::UnsafeCell::new(mir::f19_take(core::ptr::from_mut(self).cast::<u8>())), core::marker::PhantomData) }
 }
 }
 
@@ -175,7 +184,7 @@ impl Queue {
 pub fn record(&mut self, id: String, command: Command) -> () {
     let (a0, a1,) = (id, command,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f19_record(core::ptr::from_mut(self).cast::<u8>(), T12_String { f0: { let (block, capacity, len) = rt::vec_parts::<u8>(a0.into_bytes()); T8_Vec { f0: T9_Header { f0: block as *mut u8, f1: capacity, f2: len }, f1: T10_Global {} } } }, Command__into_mir(a1)) }
+    unsafe { mir::f20_record(core::ptr::from_mut(self).cast::<u8>(), T12_String { f0: { let (block, capacity, len) = rt::vec_parts::<u8>(a0.into_bytes()); T8_Vec { f0: T9_Header { f0: block as *mut u8, f1: capacity, f2: len }, f1: T10_Global {} } } }, Command__into_mir(a1)) }
 }
 }
 
@@ -184,7 +193,7 @@ pub fn record(&mut self, id: String, command: Command) -> () {
 pub fn breakdown(encode: u128, elapsed: u128, stamps: Stages) -> Vec<Component> {
     let (a0, a1, a2,) = (encode, elapsed, stamps,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { { let it = mir::f20_breakdown(a0, a1, Stages__into_mir(a2)).f0; rt::vec_from::<Component>(it.f0, it.f1, it.f2) } }
+    unsafe { { let it = mir::f21_breakdown(a0, a1, Stages__into_mir(a2)).f0; rt::vec_from::<Component>(it.f0, it.f1, it.f2) } }
 }
 
 impl Stats {
@@ -193,7 +202,7 @@ impl Stats {
 pub fn new(now: u64) -> Self {
     let (a0,) = (now,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Stats(mir::f21_new(a0), core::marker::PhantomData) }
+    unsafe { Stats(mir::f22_new(a0), core::marker::PhantomData) }
 }
 }
 
@@ -203,7 +212,7 @@ impl Stats {
 pub fn resume(&mut self, now: u64) -> () {
     let (a0,) = (now,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f22_resume(core::ptr::from_mut(self).cast::<u8>(), a0) }
+    unsafe { mir::f23_resume(core::ptr::from_mut(self).cast::<u8>(), a0) }
 }
 }
 
@@ -213,7 +222,7 @@ impl Stats {
 pub fn frame(&mut self, now: u64, video: bool, audio: bool) -> () {
     let (a0, a1, a2,) = (now, video, audio,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f23_frame(core::ptr::from_mut(self).cast::<u8>(), a0, a1, a2) }
+    unsafe { mir::f24_frame(core::ptr::from_mut(self).cast::<u8>(), a0, a1, a2) }
 }
 }
 
@@ -223,7 +232,7 @@ impl Stats {
 pub fn report(self, now: u64) -> Report {
     let (a0,) = (now,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Report__from_mir(mir::f24_report(self.0, a0)) }
+    unsafe { Report__from_mir(mir::f25_report(self.0, a0)) }
 }
 }
 
@@ -232,7 +241,7 @@ pub fn report(self, now: u64) -> Report {
 pub fn press(mask: u8, index: u8) -> u8 {
     let (a0, a1,) = (mask, index,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f25_press(a0, a1) }
+    unsafe { mir::f26_press(a0, a1) }
 }
 
 /// `boy_core::anarchy::held`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -240,7 +249,7 @@ pub fn press(mask: u8, index: u8) -> u8 {
 pub fn held(mask: u8, index: u8) -> bool {
     let (a0, a1,) = (mask, index,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f26_held(a0, a1) }
+    unsafe { mir::f27_held(a0, a1) }
 }
 
 impl Tally {
@@ -248,7 +257,7 @@ impl Tally {
 #[inline]
 pub fn passed(self) -> bool {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f27_passed(Tally__into_mir(self)) }
+    unsafe { mir::f28_passed(Tally__into_mir(self)) }
 }
 }
 
@@ -258,7 +267,7 @@ impl Crowd {
 pub fn new(controllers: u8) -> Self {
     let (a0,) = (controllers,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Crowd(core::cell::UnsafeCell::new(mir::f28_new(a0)), core::marker::PhantomData) }
+    unsafe { Crowd(core::cell::UnsafeCell::new(mir::f29_new(a0)), core::marker::PhantomData) }
 }
 }
 
@@ -267,7 +276,7 @@ impl Crowd {
 #[inline]
 pub fn park(&mut self) -> () {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f29_park(core::ptr::from_mut(self).cast::<u8>()) }
+    unsafe { mir::f30_park(core::ptr::from_mut(self).cast::<u8>()) }
 }
 }
 
@@ -276,7 +285,7 @@ impl Crowd {
 #[inline]
 pub fn reset(&mut self) -> () {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f30_reset(core::ptr::from_mut(self).cast::<u8>()) }
+    unsafe { mir::f31_reset(core::ptr::from_mut(self).cast::<u8>()) }
 }
 }
 
@@ -286,7 +295,7 @@ impl Crowd {
 pub fn frame(&mut self, changes: Batch, now: u64, elapsed: u128, encode: u128) -> Tally {
     let (a0, a1, a2, a3,) = (changes, now, elapsed, encode,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Tally__from_mir(mir::f31_frame(core::ptr::from_mut(self).cast::<u8>(), core::mem::ManuallyDrop::new(a0).0.get().read(), a1, a2, a3)) }
+    unsafe { Tally__from_mir(mir::f32_frame(core::ptr::from_mut(self).cast::<u8>(), core::mem::ManuallyDrop::new(a0).0.get().read(), a1, a2, a3)) }
 }
 }
 
@@ -296,7 +305,17 @@ impl Crowd {
 pub fn union(&self, controller: Option<u8>) -> u8 {
     let (a0,) = (controller,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f32_union(core::ptr::from_ref(self).cast_mut().cast::<u8>(), match a0 { None => T57_Option::v0(), Some(it) => T57_Option::v1(it) }) }
+    unsafe { mir::f33_union(core::ptr::from_ref(self).cast_mut().cast::<u8>(), match a0 { None => T59_Option::v0(), Some(it) => T59_Option::v1(it) }) }
+}
+}
+
+impl Crowd {
+/// `boy_core::anarchy::impl-Crowd::player`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn player(&self, id: &str) -> Option<Player> {
+    let (a0,) = (id,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { { let it: T60_Option = mir::f34_player(core::ptr::from_ref(self).cast_mut().cast::<u8>(), T3_RefStr { f0: T4_RefSlice { f1: a0.len(), f0: a0.as_ptr().cast_mut() } }); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Player__from_mir(rt::field::<_, T61_Player>(&it, 1, 0))) } } }
 }
 }
 
@@ -305,7 +324,7 @@ impl Crowd {
 #[inline]
 pub fn players(&self) -> Vec<(String, Player)> {
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { { let it = mir::f33_players(core::ptr::from_ref(self).cast_mut().cast::<u8>()).f0; rt::vec_from::<T60_generated_5515cc7a453fbe40>(it.f0, it.f1, it.f2).into_iter().map(|it| { let all: T60_generated_5515cc7a453fbe40 = it; (String::from_utf8_unchecked({ let it = all.f0.f0.f0; rt::vec_from::<u8>(it.f0, it.f1, it.f2) }), Player__from_mir(all.f1)) }).collect::<Vec<_>>() } }
+    unsafe { { let it = mir::f35_players(core::ptr::from_ref(self).cast_mut().cast::<u8>()).f0; rt::vec_from::<T64_generated_5515cc7a453fbe40>(it.f0, it.f1, it.f2).into_iter().map(|it| { let all: T64_generated_5515cc7a453fbe40 = it; (String::from_utf8_unchecked({ let it = all.f0.f0.f0; rt::vec_from::<u8>(it.f0, it.f1, it.f2) }), Player__from_mir(all.f1)) }).collect::<Vec<_>>() } }
 }
 }
 
@@ -463,13 +482,13 @@ unsafe fn Stages__from_mir(it: mir::T15_Stages) -> Stages {
 
 /// `boy_core::input::Batch`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[repr(transparent)]
-pub struct Batch(core::cell::UnsafeCell<mir::T24_Batch>, core::marker::PhantomData<(*mut (),)>);
+pub struct Batch(core::cell::UnsafeCell<mir::T26_Batch>, core::marker::PhantomData<(*mut (),)>);
 
 impl Drop for Batch {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f34_drop(self.0.get().cast()) }
+        unsafe { mir::f36_drop(self.0.get().cast()) }
     }
 }
 
@@ -512,13 +531,13 @@ unsafe fn Change__from_mir(it: mir::T19_Change) -> Change {
 
 /// `boy_core::input::Queue`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[repr(transparent)]
-pub struct Queue(core::cell::UnsafeCell<mir::T22_Queue>, core::marker::PhantomData<(*mut (),)>);
+pub struct Queue(core::cell::UnsafeCell<mir::T24_Queue>, core::marker::PhantomData<(*mut (),)>);
 
 impl Drop for Queue {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f35_drop(self.0.get().cast()) }
+        unsafe { mir::f37_drop(self.0.get().cast()) }
     }
 }
 
@@ -543,18 +562,18 @@ pub enum Command {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Command__into_mir(it: Command) -> mir::T34_Command {
+unsafe fn Command__into_mir(it: Command) -> mir::T36_Command {
     match it {
-        Command::Left => T34_Command::v0(),
-        Command::Reset => T34_Command::v1(),
-        Command::Buttons(f0) => T34_Command::v2(Buttons__into_mir(f0)),
+        Command::Left => T36_Command::v0(),
+        Command::Reset => T36_Command::v1(),
+        Command::Buttons(f0) => T36_Command::v2(Buttons__into_mir(f0)),
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Command__from_mir(it: mir::T34_Command) -> Command {
+unsafe fn Command__from_mir(it: mir::T36_Command) -> Command {
     match rt::Enum::variant_of(&it) {
         0 => Command::Left,
         1 => Command::Reset,
@@ -581,16 +600,16 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Component__into_mir(it: Component) -> mir::T63_Component {
+unsafe fn Component__into_mir(it: Component) -> mir::T66_Component {
     match it {
-        Component { label: f0, ms: f1 } => T63_Component { f0: Label__into_mir(f0), f1: f1 },
+        Component { label: f0, ms: f1 } => T66_Component { f0: Label__into_mir(f0), f1: f1 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Component__from_mir(it: mir::T63_Component) -> Component {
+unsafe fn Component__from_mir(it: mir::T66_Component) -> Component {
     match 0 {
         0 => Component { label: Label__from_mir(it.f0), ms: it.f1 },
         _ => rt::unreachable(),
@@ -600,7 +619,7 @@ unsafe fn Component__from_mir(it: mir::T63_Component) -> Component {
 /// `boy_core::stats::Stats`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct Stats(mir::T37_Stats, core::marker::PhantomData<(*mut (),)>);
+pub struct Stats(mir::T39_Stats, core::marker::PhantomData<(*mut (),)>);
 
 // SAFETY: Rattle's compiler found this of the type's fields, or its proof of the type's own impl covers it.
 unsafe impl Send for Stats {}
@@ -630,16 +649,16 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Report__into_mir(it: Report) -> mir::T38_Report {
+unsafe fn Report__into_mir(it: Report) -> mir::T40_Report {
     match it {
-        Report { video_secs: f0, audio_secs: f1, emulation_secs: f2, wall_secs: f3 } => T38_Report { f0: f0, f1: f1, f2: f2, f3: f3 },
+        Report { video_secs: f0, audio_secs: f1, emulation_secs: f2, wall_secs: f3 } => T40_Report { f0: f0, f1: f1, f2: f2, f3: f3 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Report__from_mir(it: mir::T38_Report) -> Report {
+unsafe fn Report__from_mir(it: mir::T40_Report) -> Report {
     match 0 {
         0 => Report { video_secs: it.f0, audio_secs: it.f1, emulation_secs: it.f2, wall_secs: it.f3 },
         _ => rt::unreachable(),
@@ -664,16 +683,16 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Tally__into_mir(it: Tally) -> mir::T39_Tally {
+unsafe fn Tally__into_mir(it: Tally) -> mir::T41_Tally {
     match it {
-        Tally { votes: f0, needed: f1 } => T39_Tally { f0: f0, f1: f1 },
+        Tally { votes: f0, needed: f1 } => T41_Tally { f0: f0, f1: f1 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Tally__from_mir(it: mir::T39_Tally) -> Tally {
+unsafe fn Tally__from_mir(it: mir::T41_Tally) -> Tally {
     match 0 {
         0 => Tally { votes: it.f0, needed: it.f1 },
         _ => rt::unreachable(),
@@ -682,13 +701,13 @@ unsafe fn Tally__from_mir(it: mir::T39_Tally) -> Tally {
 
 /// `boy_core::anarchy::Crowd`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[repr(transparent)]
-pub struct Crowd(core::cell::UnsafeCell<mir::T40_Crowd>, core::marker::PhantomData<(*mut (),)>);
+pub struct Crowd(core::cell::UnsafeCell<mir::T42_Crowd>, core::marker::PhantomData<(*mut (),)>);
 
 impl Drop for Crowd {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f36_drop(self.0.get().cast()) }
+        unsafe { mir::f38_drop(self.0.get().cast()) }
     }
 }
 
@@ -786,20 +805,20 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Label__into_mir(it: Label) -> mir::T62_Label {
+unsafe fn Label__into_mir(it: Label) -> mir::T65_Label {
     match it {
-        Label::Encode => T62_Label::v0(),
-        Label::Received => T62_Label::v1(),
-        Label::Decoded => T62_Label::v2(),
-        Label::Rendered => T62_Label::v3(),
-        Label::Input => T62_Label::v4(),
+        Label::Encode => T65_Label::v0(),
+        Label::Received => T65_Label::v1(),
+        Label::Decoded => T65_Label::v2(),
+        Label::Rendered => T65_Label::v3(),
+        Label::Input => T65_Label::v4(),
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Label__from_mir(it: mir::T62_Label) -> Label {
+unsafe fn Label__from_mir(it: mir::T65_Label) -> Label {
     match rt::Enum::variant_of(&it) {
         0 => Label::Encode,
         1 => Label::Received,

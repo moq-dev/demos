@@ -25,6 +25,8 @@ license = "MIT OR Apache-2.0"
 [workspace.lints.clippy]
 allow_attributes_without_reason = "warn"
 
-# Keep workspace crates debuggable without linking dependency debuginfo.
+# Keep workspace crates debuggable without linking dependency debuginfo,
+# while optimizing dependencies (emulators, codecs, resampler, YUV) so dev/smoke stays real-time.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2

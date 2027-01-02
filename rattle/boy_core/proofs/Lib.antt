@@ -1,14 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.boy_core.crate.needs use
-    anarchy-insert-returns-clause-others-goal, anarchy-remove-returns-clause-others-goal
+    anarchy-insert-returns-clause-others-goal, anarchy-remove-returns-clause-others-goal,
+    anarchy-replace-returns-in-Some-clause-others-goal
 from Rattle.boy_core.specs use has, released, text_cmp
 from Rattle.boy_core.types use anarchy-Player as Player
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
-from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
+from Rattle.std.specs.Collections.BTree use Lends
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed, lookup-replaced
 from RattleGenerated.Prelude use List, [], refl, ℕ, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
+from std.Path use subst
 
 -- A reset cannot reintroduce an evicted player.
 pub same_paths : (id : List ℕ) (players : List (List ℕ × Player))
@@ -32,3 +35,16 @@ anarchy-insert-returns-clause-others it other different absent =
       lookup-inserted text_total it.args.id it.args.player other it.args.players.old
         (alters.0).0.ascends in
     grind only (finds, alters.1, absent, different)
+
+pub anarchy-replace-returns-in-Some-clause-others {𝓁} :
+    anarchy-replace-returns-in-Some-clause-others-goal {𝓁}
+anarchy-replace-returns-in-Some-clause-others it other different absent =
+    let lends =
+      subst
+        (λ r. Lends text_cmp it.args.players.old it.args.players.new (text_cmp it.args.id.now) r)
+        it.in-Some.is it.get_mut.ensures.value in
+    let alters = lends.1 in
+    let finds =
+      lookup-replaced text_total it.args.id.now it.in-Some.field-0.old it.in-Some.field-0.new other
+        it.args.players.old (alters.0).0.ascends lends.0 in
+    grind only (finds, alters.1, absent, different, it.end-existing)

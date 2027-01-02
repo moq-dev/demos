@@ -28,6 +28,7 @@ rustPlatform.buildRustPackage {
         ../../Cargo.toml
         ../../Cargo.lock
         ./src
+        ./benches
         ../wire.json
         ../../shared/rs/src
         ../../shared/gpu-bridge/Cargo.toml
