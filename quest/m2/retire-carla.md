@@ -14,7 +14,7 @@ Implementation guidance:
   - Remove the entire `carla/` directory (`carla/build/`, `carla/include/carla_bridge.h`, `carla/sim/`, `carla/web/`).
   - Before deleting `check-carla` and `carla-sim-check` from `justfile`, move the shared-script checks that still apply after CARLA's removal—`shellcheck -x shared/python/*.sh shared/python/systemd/*.sh`, `shared/python/systemd/install-user-service.test.sh`, `shared/python/python.test.sh`, and `shared/gpu-bridge/gpu.test.sh`—into a surviving recipe run by `just check` (e.g., `check-shared` / `gpu-bridge-check`) so `stage-mujoco-venv` and `shared/gpu-bridge/gpu.sh` remain tested in `just ci`.
   - Remove `"carla/web"` from root `package.json`, `shared/build.sh`, `justfile` (`check-js`, `check-carla`, all `carla-*` recipes, and the `run_group carla just check-carla` dispatch in `check`), `biome.jsonc` (`!carla/build`), `shared/ui/EMBED.md`, and the `carla/web` mentions in `biome.jsonc` and `shared/invariants/clock.test.ts`.
-  - Remove the temporary `directories.delete("carla")` exception in `gallery/src/demos.test.ts` (and remove CARLA from `gallery/src/demos.ts`, its poster, and `gallery/local-smoke.ts` if [`unlist-carla-from-gallery.md`](/quest/m2/unlist-carla-from-gallery.md) has not already done so), plus its entries on moq.dev/demo and kixel.ai.
+  - Remove the temporary `directories.delete("carla")` exception in `gallery/src/demos.test.ts`, plus its entries on moq.dev/demo and kixel.ai.
   - Refresh `bun.lock` (`bun install`) after removing the `carla/web` workspace.
 - **Collapse `shared/gpu-bridge` into the root Cargo workspace:**
   - Delete `shared/gpu-bridge/src/ffi/carla.rs` and remove `mod carla;` + any v1-only helpers (`Source::import`, `Source::acquire`, `Source::submit`, `Source::cancel` if unused outside v1/standin—update `tests/standin` to use the v2 lease API if needed) and remove `"cdylib"` from `shared/gpu-bridge/Cargo.toml`'s `crate-type` (keeping `["rlib", "staticlib"]` for Godot Fleet and Rust tests).
@@ -34,5 +34,4 @@ Implementation guidance:
 
 ## Related
 
-- [Unlist CARLA from demo.moq.dev ahead of moq.dev #505 release](/quest/m2/unlist-carla-from-gallery.md) - unlists CARLA from `demos.json` before `#505` promotes
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - sequenced after this quest so `gpu-bridge` cleanup needs no CARLA v1 compat framing

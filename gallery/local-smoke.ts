@@ -10,6 +10,11 @@ import { createServer } from "vite";
 import { chromiumOptions } from "../shared/test/chromium.ts";
 import { testRom } from "../shared/test/rom.ts";
 import { smoke } from "../shared/test/smoke.ts";
+import { demos } from "./src/demos.ts";
+
+/** The listed broadcast that this stands in for, then stops. */
+const stopped = demos.find(({ slug }) => slug === "watch")?.broadcast;
+assert(stopped);
 
 /** Hide or show a tab. Playwright keeps every real one visible. */
 const hide = (page: Page, hidden: boolean) =>
@@ -37,7 +42,7 @@ await smoke(async (t) => {
 	t.defer(() => connection.close());
 	const relayOrigin = connection.origin.peek() ?? (await connection.origin.changed());
 	assert(relayOrigin);
-	const demo = relayOrigin.route(Moq.Path.from("carla"));
+	const demo = relayOrigin.route(Moq.Path.from(stopped));
 	assert(demo);
 
 	const browser = await t.open(() => chromium.launch(chromiumOptions("--enable-unsafe-swiftshader")));
@@ -46,7 +51,7 @@ await smoke(async (t) => {
 		t.observe(name, page);
 		await page.goto(origin);
 		const badge = (path: string) => page.locator(`[data-broadcast="${path}"]`);
-		await Promise.all([badge("carla").waitFor(), badge("boy").waitFor()]);
+		await Promise.all([badge(stopped).waitFor(), badge("boy").waitFor()]);
 		return { page, badge };
 	};
 	const [parked, watching] = await Promise.all([open("parked"), open("watching")]);
@@ -59,7 +64,7 @@ await smoke(async (t) => {
 			return el?.connection?.enabled.peek() === false && el.connection.status.peek() === "disconnected";
 		});
 		demo.close();
-		await watching.badge("carla").waitFor({ state: "hidden" });
+		await watching.badge(stopped).waitFor({ state: "hidden" });
 		// Round-trip a fresh announcement through the same relay to prove a hidden tab
 		// neither drops stale badges nor receives subsequent announcements.
 		const probe = relayOrigin.route(Moq.Path.from("fleet/status"));
@@ -75,7 +80,7 @@ await smoke(async (t) => {
 				return el?.connection?.enabled.peek() === false && el.connection.status.peek() === "disconnected";
 			});
 			assert(disconnected);
-			assert(await parked.badge("carla").isVisible());
+			assert(await parked.badge(stopped).isVisible());
 			assert(!(await parked.badge("fleet/status").isVisible()));
 		} finally {
 			probe.close();
@@ -90,7 +95,7 @@ await smoke(async (t) => {
 			>(".featured > [url]");
 			return el?.connection?.enabled.peek() === true && el.connection.status.peek() === "connected";
 		});
-		await parked.badge("carla").waitFor({ state: "hidden" });
+		await parked.badge(stopped).waitFor({ state: "hidden" });
 		assert(await parked.badge("boy").isVisible());
 	});
 	await t.step("pagehide closes the socket and pageshow reconnects", async () => {
