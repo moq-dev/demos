@@ -13,7 +13,6 @@ import {
 	Show,
 	Switch,
 } from "solid-js";
-import { meterLevel } from "../room/audio";
 import type { Local } from "../room/local";
 import Settings from "../settings";
 import { onClickOutside, solid } from "../util/solid";
@@ -24,8 +23,8 @@ type Kind = "Microphone" | "Camera";
 // Briefly announces a device being plugged in or removed, returning the message or an empty string.
 function deviceToast(available: () => MediaDeviceInfo[] | undefined, kind: Kind): Accessor<string> {
 	const [message, setMessage] = createSignal("");
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	onCleanup(() => clearTimeout(timer));
+	let pending: Effect | undefined;
+	onCleanup(() => pending?.close());
 
 	createEffect(
 		() => available()?.length,
@@ -33,8 +32,9 @@ function deviceToast(available: () => MediaDeviceInfo[] | undefined, kind: Kind)
 			// Permission discovery supplies the first list. A known empty list can gain a device.
 			if (count === undefined || previous === undefined || count === previous) return;
 			setMessage(count > previous ? `New ${kind.toLowerCase()} detected` : `${kind} disconnected`);
-			clearTimeout(timer);
-			timer = setTimeout(() => setMessage(""), 5000);
+			pending?.close();
+			pending = new Effect();
+			pending.timer(() => setMessage(""), Clock.Duration.secs(5));
 		},
 	);
 
@@ -118,7 +118,7 @@ function explain(kind: Kind, error: Error): string {
 	}
 }
 
-// Long enough for a browser to start audio or recover from a device change without a false warning.
+// Fallback settle window while `@moq/publish` withholds `audio.root` until its `AudioContext` is running.
 const SETTLE = Clock.Duration.secs(1);
 
 /** Whether a captured microphone sends silence until the page receives a user activation. */
@@ -129,8 +129,16 @@ function suspended(local: Local): Accessor<boolean> {
 		if (!effect.get(local.microphone.out.source)) return;
 		let started = false;
 		effect.run((effect) => {
-			if (effect.get(local.camera.audio.root)) {
+			const root = effect.get(local.camera.audio.root);
+			if (root) {
 				started = true;
+				const context = root.context;
+				if (typeof AudioContext !== "undefined" && context instanceof AudioContext) {
+					const update = () => silent.set(context.state !== "running" && context.state !== "closed");
+					effect.event(context, "statechange", update);
+					effect.cleanup(() => silent.set(false));
+					update();
+				}
 				return;
 			}
 			effect.timer(() => {
@@ -407,7 +415,7 @@ export function Microphone(props: { local: Local; preview?: boolean }): JSX.Elem
 			suspended={suspendedMic}
 			menu={() => enabled()}
 			missing="No microphone found. Connect one to be heard."
-			meter={!props.preview && <Meter level={meterLevel(level())} />}
+			meter={!props.preview && <Meter level={level()} />}
 			extra={
 				<>
 					<div class="flex items-center gap-2">
@@ -503,16 +511,15 @@ export function Screen(props: { local: Local }): JSX.Element {
 	);
 }
 
-// Fills the button behind its icon up to `level`, from 0 to 1.
+// Fills the button behind its icon up to `level`, from 0 to 1, using compositor-only transform.
 function Meter(props: { level: number }): JSX.Element {
+	const level = () => Math.min(1, Math.max(0, props.level));
 	return (
 		<div
-			class="absolute bottom-0 left-0 w-full rounded"
+			class="pointer-events-none absolute inset-0 origin-bottom rounded"
 			style={{
-				top: `${Math.round(Math.max(0, 100 - props.level * 100))}%`,
-				"background-color": props.level
-					? `hsla(${180 + props.level * 120}, 80%, 40%, ${0.3 + props.level * 0.4})`
-					: "transparent",
+				transform: `scaleY(${level()})`,
+				"background-color": level() ? `hsla(${180 + level() * 120}, 80%, 40%, ${0.3 + level() * 0.4})` : "transparent",
 			}}
 		/>
 	);

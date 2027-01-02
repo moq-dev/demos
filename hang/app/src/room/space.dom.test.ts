@@ -740,3 +740,30 @@ test("all live layers write depth before departures blend, and even a failed dra
 		context?.close();
 	}
 });
+
+test("spatial mode samples analysers at most once per frame even during multi-step physics catch-up", async () => {
+	const self = room.space.lookup.get(participant.camera.name.peek());
+	if (!self) throw new Error("missing local camera");
+	const tick = spyOn(self.audio, "tick");
+	const frame = () => canvas.scene.peek()?.(0);
+	frame();
+	tick.mockClear();
+
+	// Advance 100 ms so Stepper runs 4 physics sub-steps in a single frame.
+	await clock.advance(Clock.Duration.millis(100));
+	frame();
+	expect(tick).toHaveBeenCalledTimes(1);
+});
+
+test("the locator fades at 7 seconds and closes itself at 8 seconds", async () => {
+	const locator = () =>
+		Array.from(document.body.children).find((el) => el.textContent === "YOU") as HTMLElement | undefined;
+	expect(locator()).toBeDefined();
+	expect(locator()?.style.opacity).toBe("1");
+
+	await clock.advance(Clock.Duration.secs(7));
+	expect(locator()?.style.opacity).toBe("0");
+
+	await clock.advance(Clock.Duration.secs(1));
+	expect(locator()).toBeUndefined();
+});

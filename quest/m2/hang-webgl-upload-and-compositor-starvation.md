@@ -31,4 +31,3 @@ Verification when executing:
 
 - [moq-dev/demos#207](https://github.com/moq-dev/demos/issues/207) - Hang smoke `"Toggle microphone"` stability timeout under SwiftShader contention
 - [Eliminate Hang forced DOM reflows and batch tile overlays](/quest/m2/hang-dom-layout-and-overlay-batching.md) - sibling Hang DOM/layout hot-path quest
-- [Fix Hang audio-meter sub-step churn and live datagram timer/Zod overhead](/quest/m2/hang-audio-meter-and-live-datagrams.md) - sibling Hang audio/datagram hot-path quest

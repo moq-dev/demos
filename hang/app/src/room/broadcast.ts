@@ -240,7 +240,6 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 	// Advance the physics by one fixed step.
 	step() {
-		this.audio.tick();
 		this.deform.step();
 
 		const bounds = this.bounds.peek();
