@@ -14,12 +14,17 @@ export class GLContext {
 	quad: Mesh;
 	/** The subdivided grid a wobbling tile draws with. */
 	grid: Mesh;
+	/** The hollow frame non-wobbling borders and audio rings draw with, avoiding interior rasterization. */
+	ring: Mesh;
+
+	#program?: WebGLProgram;
+	#vao: WebGLVertexArrayObject | null = null;
 
 	/** Create a context when the browser supports WebGL2, also after the previous one was restored. */
 	static create(canvas: HTMLCanvasElement, viewport: Signal<Vector>): GLContext | undefined {
 		const gl = canvas.getContext("webgl2", {
 			alpha: false,
-			antialias: true,
+			antialias: false,
 			depth: true,
 			premultipliedAlpha: false,
 		});
@@ -45,6 +50,21 @@ export class GLContext {
 
 		this.quad = new Mesh(gl, 1);
 		this.grid = new Mesh(gl, GRID_CELLS);
+		this.ring = Mesh.ring(gl);
+	}
+
+	/** Bind `program` only when it differs from the context's active program. */
+	useProgram(program: WebGLProgram) {
+		if (this.#program === program) return;
+		this.#program = program;
+		this.gl.useProgram(program);
+	}
+
+	/** Bind `vao` only when it differs from the context's active vertex array. */
+	bindVertexArray(vao: WebGLVertexArrayObject | null) {
+		if (this.#vao === vao) return;
+		this.#vao = vao;
+		this.gl.bindVertexArray(vao);
 	}
 
 	clear(spatial: boolean) {
@@ -62,5 +82,6 @@ export class GLContext {
 	close() {
 		this.quad.close();
 		this.grid.close();
+		this.ring.close();
 	}
 }

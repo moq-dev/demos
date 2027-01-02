@@ -3,6 +3,8 @@ import type { Vector } from "../geometry";
 // The projection from canvas pixels to WebGL clip space.
 export class Camera {
 	projection: Float32Array;
+	/** Incremented whenever `projection` changes, so shaders upload `u_projection` only on resize. */
+	version = 0;
 
 	constructor() {
 		this.projection = new Float32Array(16);
@@ -10,6 +12,7 @@ export class Camera {
 
 	// Create a 2D orthographic projection matrix
 	updateOrtho(viewport: Vector) {
+		this.version++;
 		const left = 0;
 		const right = viewport.x;
 		const bottom = viewport.y;
