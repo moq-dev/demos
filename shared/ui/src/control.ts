@@ -53,7 +53,8 @@ export class ControlPublisher<T> {
 	readonly #props: ControlProps<T>;
 	readonly #session = new Moq.Signals.Signal<Session<T> | undefined>(undefined);
 	readonly #effects = new Moq.Signals.Effect();
-	readonly #activity = new Moq.Signals.Signal<number | undefined>(0);
+	readonly #held = new Moq.Signals.Signal(false);
+	#lastActivity: Instant | undefined;
 	#starting = false;
 	#sequence = 0;
 	#micros = 0;
@@ -76,9 +77,20 @@ export class ControlPublisher<T> {
 			}
 			if (props.heartbeat) effect.interval(() => this.#publish(session, props.snapshot), HEARTBEAT);
 		});
+		const idle = props.idle ?? Duration.secs(30);
 		this.#effects.run((effect) => {
-			if (!effect.get(this.#session) || effect.get(this.#activity) === undefined) return;
-			effect.timer(() => this.stop(), props.idle ?? Duration.secs(30));
+			const session = effect.get(this.#session);
+			if (!session || effect.get(this.#held)) return;
+			const arm = (delay: Duration) => {
+				effect.timer(() => {
+					if (this.#session.peek() !== session || this.#held.peek() || this.#lastActivity === undefined) return;
+					const remaining = idle.saturatingSub(now().since(this.#lastActivity));
+					if (remaining.isZero()) this.stop();
+					else arm(remaining);
+				}, delay);
+			};
+			const initial = this.#lastActivity === undefined ? idle : idle.saturatingSub(now().since(this.#lastActivity));
+			arm(initial);
 		});
 	}
 
@@ -105,11 +117,12 @@ export class ControlPublisher<T> {
 			if (!track) throw new Error("the control track already exists");
 			const producer = new Json.Snapshot.Producer<T>({ track, deltas: this.#props.deltas ?? false });
 			const session = { id, origin, prefix, route, producer, pending: new Map<number, Instant>() };
-			const stamp = this.#write(session, this.#props.snapshot);
+			const { sent } = this.#write(session, this.#props.snapshot);
 			if (this.#closed || !this.#current(session)) return;
 			route.announce();
+			this.#lastActivity = options.held ? undefined : sent;
+			this.#held.set(Boolean(options.held));
 			this.#session.set(session);
-			this.#activity.set(options.held ? undefined : stamp.sequence);
 		} finally {
 			this.#starting = false;
 			if (this.#session.peek()?.route !== route) route.close();
@@ -123,9 +136,11 @@ export class ControlPublisher<T> {
 	send(options: { once?: (stamp: Stamp) => T; held?: boolean } = {}): Stamp | undefined {
 		const session = this.#session.peek();
 		if (!session) return;
-		const stamp = this.#publish(session, options.once ?? this.#props.snapshot);
-		if (stamp) this.#activity.set(options.held ? undefined : stamp.sequence);
-		return stamp;
+		const written = this.#publish(session, options.once ?? this.#props.snapshot);
+		if (!written) return;
+		this.#lastActivity = options.held ? undefined : written.sent;
+		this.#held.set(Boolean(options.held));
+		return written.stamp;
 	}
 
 	#current(session: Session<T>): boolean {
@@ -136,7 +151,7 @@ export class ControlPublisher<T> {
 		);
 	}
 
-	#publish(session: Session<T>, snapshot: (stamp: Stamp) => T): Stamp | undefined {
+	#publish(session: Session<T>, snapshot: (stamp: Stamp) => T): { stamp: Stamp; sent: Instant } | undefined {
 		if (session !== this.#session.peek()) return;
 		if (!this.#current(session)) {
 			this.stop();
@@ -145,7 +160,7 @@ export class ControlPublisher<T> {
 		return this.#write(session, snapshot);
 	}
 
-	#write(session: Session<T>, snapshot: (stamp: Stamp) => T): Stamp {
+	#write(session: Session<T>, snapshot: (stamp: Stamp) => T): { stamp: Stamp; sent: Instant } {
 		// Keep the u32 sequence across restarts.
 		this.#sequence = (this.#sequence + 1) >>> 0;
 		const sequence = this.#sequence;
@@ -167,7 +182,7 @@ export class ControlPublisher<T> {
 			const oldest = session.pending.keys().next();
 			if (!oldest.done) session.pending.delete(oldest.value);
 		}
-		return stamp;
+		return { stamp, sent };
 	}
 
 	/** Match a sentMs or sentUs echo once and return RTT in milliseconds on the local clock. */
@@ -191,8 +206,9 @@ export class ControlPublisher<T> {
 	stop(): void {
 		const session = this.#session.peek();
 		if (!session) return;
+		this.#lastActivity = undefined;
+		this.#held.set(false);
 		this.#session.set(undefined);
-		this.#activity.set(0);
 		try {
 			session.producer.finish();
 		} finally {

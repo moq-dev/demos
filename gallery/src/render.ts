@@ -35,9 +35,11 @@ interface Meta {
 	path?: string;
 	image: string;
 	current?: Page;
+	/** Omit the JS entrypoint on static pages such as 404.html. Defaults to true. */
+	script?: boolean;
 }
 
-function layout({ title, description, path, image, current }: Meta, body: string): string {
+function layout({ title, description, path, image, current, script = true }: Meta, body: string): string {
 	const url = path === undefined ? undefined : esc(SITE + path);
 	return `<!doctype html>
 <html lang="en">
@@ -64,8 +66,7 @@ ${url ? `<link rel="canonical" href="${url}">\n<meta property="og:url" content="
 <a class="out" href="${REPO}">GitHub</a>
 </header>
 ${body}
-<script type="module" src="/src/main.ts"></script>
-</body>
+${script ? '<script type="module" src="/src/main.ts"></script>\n' : ""}</body>
 </html>
 `;
 }
@@ -151,7 +152,7 @@ export function render(relay: string): Map<string, string> {
 	files.set(
 		"404.html",
 		layout(
-			{ title: "Not found · MoQ Demos", description: "No such demo.", image: poster(featured) },
+			{ title: "Not found · MoQ Demos", description: "No such demo.", image: poster(featured), script: false },
 			'<main class="index"><h1>Not found</h1><p class="lede">There is no demo here. <a href="/">See all of them</a>.</p></main>',
 		),
 	);

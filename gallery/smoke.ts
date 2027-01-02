@@ -2,6 +2,8 @@
 // and raises no error. The sites we link to are unreachable here, so an outage of theirs cannot fail a deploy. Run it
 // locally with `just gallery-smoke`, or pass an origin.
 import { strict as assert } from "node:assert";
+import { extname } from "node:path";
+import { prebuilt } from "@moq/demo-ui/vite-plugin-moq-assets";
 import { type Browser, chromium, type Page } from "playwright";
 import { chromiumOptions } from "../shared/test/chromium.ts";
 import { awaitPropagation } from "../shared/test/propagation.ts";
@@ -48,6 +50,19 @@ async function index(page: Page): Promise<void> {
 	const featured = demos.find((demo) => demo.kind === "page");
 	assert(featured);
 	await connects(page, featured.tag);
+	// Featured demo must unpause automatically and render its stage instead of staying behind its play button.
+	await page.waitForFunction((tag) => {
+		const element = document.querySelector<HTMLElement & { paused?: boolean }>(tag);
+		const root = element?.shadowRoot;
+		return Boolean(
+			element &&
+				!element.hasAttribute("paused") &&
+				!element.paused &&
+				root &&
+				!root.querySelector(".embed__play") &&
+				root.querySelector("canvas"),
+		);
+	}, featured.tag);
 	// At least one demo is running, so the relay's announcements reach the badges.
 	await page.locator(".live:visible").first().waitFor();
 	const missing = await page.evaluate(async () => {
@@ -69,6 +84,17 @@ async function index(page: Page): Promise<void> {
 async function lists(page: Page): Promise<void> {
 	await connects(page, "moq-boy");
 	await page.locator("moq-boy .boy__name").first().waitFor();
+}
+
+/** Fleet renders its POV stage, map, roster, and network stats HUD once active. */
+async function fleet(page: Page): Promise<void> {
+	await connects(page, "moq-fleet");
+	await page.waitForFunction(() => {
+		const root = document.querySelector("moq-fleet")?.shadowRoot;
+		return Boolean(
+			root?.querySelector(".board") && root.querySelector(".fleet-pov canvas") && root.querySelector(".network-stats"),
+		);
+	});
 }
 
 /** Fetch `path` until `valid` accepts the answer, since some Cloudflare machines lack a just-uploaded version. */
@@ -93,11 +119,30 @@ try {
 	await visit(browser, "/", index);
 	// One at a time, since each may draw 3D on the CPU.
 	for (const demo of demos)
-		if (demo.kind === "page")
-			await visit(browser, `/${demo.slug}`, demo.tag === "moq-boy" ? lists : (page) => connects(page, demo.tag));
+		if (demo.kind === "page") {
+			const check =
+				demo.tag === "moq-boy" ? lists : demo.tag === "moq-fleet" ? fleet : (page: Page) => connects(page, demo.tag);
+			await visit(browser, `/${demo.slug}`, check);
+		}
 	await served("/demos.json", async (r) => r.ok && (await r.text()) === json());
-	if (deployed)
+	// Verify every prebuilt @moq/watch worklet and WASM asset serves with its required MIME type.
+	const assets = prebuilt(import.meta.dir, ["@moq/watch"]);
+	await Promise.all(
+		[...assets.keys()].map((name) => {
+			const expected = extname(name) === ".wasm" ? /^application\/wasm\b/i : /^(text|application)\/javascript\b/i;
+			return served(`/assets/${name}`, async (r) => r.ok && expected.test(r.headers.get("content-type") ?? ""));
+		}),
+	);
+	if (deployed) {
+		await served(
+			"/",
+			async (r) =>
+				r.ok &&
+				Boolean(r.headers.get("content-security-policy")) &&
+				r.headers.get("x-content-type-options") === "nosniff",
+		);
 		await served("/no-such-demo", async (r) => r.status === 404 && /There is no demo here/.test(await r.text()));
+	}
 	console.info("smoke passed");
 } finally {
 	await browser.close();

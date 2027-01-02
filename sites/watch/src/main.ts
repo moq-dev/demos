@@ -3,7 +3,8 @@
 // Everything that isn't part of the broadcast's identity stays in the query:
 //   ?relay=<url>          Relay server URL (default: the relay this site was built for)
 //   ?jwt=<token>          Appended to the relay URL as ?jwt=<token>
-import { assets } from "@moq/watch";
+import { Duration, sleep, type Wall, wall } from "@moq/clock";
+import * as Watch from "@moq/watch";
 import "@moq/watch/element";
 import "@moq/watch/ui";
 
@@ -14,7 +15,7 @@ import * as Try from "../../lib/try";
 const DEFAULT_RELAY = import.meta.env.PUBLIC_RELAY_URL ?? "https://cdn.kixel.ai";
 
 // Load the worklets the build emits to /assets/ rather than blob: URLs.
-assets("/assets/");
+Watch.assets("/assets/");
 
 const broadcast = Broadcast.parse(location.pathname);
 if (broadcast) {
@@ -32,19 +33,111 @@ if (broadcast) {
 
 async function mount(broadcast: Broadcast.Broadcast) {
 	Message.loading("Loading broadcast…");
-	const params = await Try.watch(import.meta.env.PUBLIC_API_URL, broadcast, new URLSearchParams(location.search));
-	const relay = Broadcast.relay(broadcast, params, DEFAULT_RELAY);
+	const baseParams = new URLSearchParams(location.search);
+	const relay = Broadcast.relay(broadcast, baseParams, DEFAULT_RELAY);
 	if (!relay) throw new Error("Invalid relay configuration.");
 
-	const watch = document.createElement("moq-watch");
-	watch.setAttribute("url", relay.toString());
+	const api = import.meta.env.PUBLIC_API_URL;
+	const needsTry = Try.needsWatchToken(broadcast, baseParams);
+	let minted: Try.TryWatch | undefined;
+	if (needsTry) {
+		minted = await Try.withPageLifecycle((signal) => Try.watchToken(api, broadcast, signal));
+		if (!minted) return;
+	}
+
+	const watch = document.createElement("moq-watch") as HTMLElement & { connection?: Watch.Net.Connection };
 	watch.setAttribute("name", broadcast.name);
 	watch.appendChild(document.createElement("canvas"));
+
+	let connection: Watch.Net.Connection | undefined;
+	let tokens: Watch.Signals.Signal<readonly string[]> | undefined;
+	if (minted) {
+		// Lend a Connection with a JWT-free URL and reactive tokens so renewal happens in band
+		// without changing the connection key or dropping a healthy session.
+		tokens = new Watch.Signals.Signal<readonly string[]>([minted.watchToken]);
+		connection = new Watch.Net.Connection({ url: relay, tokens });
+		watch.connection = connection;
+	} else {
+		watch.setAttribute("url", relay.toString());
+	}
 
 	const ui = document.createElement("moq-watch-ui");
 	ui.appendChild(watch);
 
 	document.body.replaceChildren(ui);
+
+	if (minted && connection && tokens) {
+		startRenewal(watch, connection, tokens, api, broadcast, minted.expiresAt);
+	}
+}
+
+function startRenewal(
+	watch: HTMLElement,
+	connection: Watch.Net.Connection,
+	tokens: Watch.Signals.Signal<readonly string[]>,
+	api: string,
+	broadcast: Broadcast.Broadcast,
+	initialExpiry: Wall,
+): void {
+	// A wall-clock deadline, since the monotonic clock behind a timer can stop while the device sleeps.
+	let renewAt = wall().add(Try.renewalDelay(initialExpiry));
+	let active: AbortController | undefined;
+	let stopped = false;
+	let recheck: (() => void) | undefined;
+	// Waking from sleep with an expired token ends or refuses the session, so look at the deadline again.
+	const unsubscribe = connection.failure.subscribe(() => recheck?.());
+
+	const run = async (signal: AbortSignal): Promise<void> => {
+		const live = () => !signal.aborted && !stopped && watch.isConnected;
+		while (live()) {
+			if (renewAt.gt(wall())) {
+				const early = new AbortController();
+				recheck = () => early.abort();
+				const either = AbortSignal.any([signal, early.signal]);
+				await sleep(renewAt.since(wall()), { signal: either, ref: false }).catch(() => {});
+				continue;
+			}
+			try {
+				const fresh = await Try.retry(() => Try.watchToken(api, broadcast, signal), { signal });
+				if (!live()) return;
+				tokens.set([fresh.watchToken]);
+				renewAt = wall().add(Try.renewalDelay(fresh.expiresAt));
+			} catch (error) {
+				if (!live()) return;
+				if (!Try.isRetryable(error)) {
+					console.error("Failed to renew watch token:", error);
+					return;
+				}
+				await sleep(Duration.secs(5), { signal, ref: false }).catch(() => {});
+			}
+		}
+	};
+
+	const launch = () => {
+		if (stopped || !watch.isConnected) return;
+		active?.abort();
+		active = new AbortController();
+		void run(active.signal);
+	};
+
+	const onPageShow = (event: Event) => {
+		if ("persisted" in event && (event as PageTransitionEvent).persisted) launch();
+	};
+	const onPageHide = (event: Event) => {
+		active?.abort();
+		active = undefined;
+		if (!("persisted" in event && (event as PageTransitionEvent).persisted)) {
+			stopped = true;
+			unsubscribe();
+			connection.close();
+			window.removeEventListener("pagehide", onPageHide);
+			window.removeEventListener("pageshow", onPageShow);
+		}
+	};
+
+	window.addEventListener("pagehide", onPageHide);
+	window.addEventListener("pageshow", onPageShow);
+	launch();
 }
 
 // Nothing in the path to watch, so say what one looks like.

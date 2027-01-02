@@ -112,6 +112,7 @@ export function mountStage(effects: Effect, { root, compact, connection }: Stage
 		connection: (effect) => effect.get(session.callConnection) ?? connection,
 		media: () => session.mediaStats(),
 		audioOnly: true,
+		audioLabels: { sent: "Caller audio", received: "Agent audio" },
 	});
 	stage.append(hud.element);
 	root.append(stage);

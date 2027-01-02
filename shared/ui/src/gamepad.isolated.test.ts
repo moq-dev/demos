@@ -175,3 +175,74 @@ for (const scoped of [false, true]) {
 		expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 0, held: 0 });
 	});
 }
+
+test("idle focus and visibility events do not call onPoll when no gamepad is connected", () => {
+	const frames = stubFrames();
+	const pads = stubPads();
+	document.body.innerHTML = "<div><input></div>";
+	const input = document.querySelector("input");
+	if (!input) throw new Error("missing input");
+	const effect = new Effect();
+	onTestFinished(() => effect.close());
+	const calls: number[] = [];
+	pollGamepads(effect, {
+		within: input.parentElement ?? undefined,
+		onPoll: (connected) => calls.push(connected.length),
+		onStop: () => {},
+	});
+	input.focus();
+	window.dispatchEvent(new Event("focus"));
+	hideTab(true);
+	hideTab(false);
+	expect(calls).toEqual([]);
+	expect(frames.pending).toBe(0);
+
+	// Connecting a pad polls, and disconnecting the last one notifies onPoll([]) exactly once.
+	const pad = pressed(0);
+	pads.plug(pad);
+	expect(calls).toEqual([1]);
+	pads.unplug(pad);
+	expect(calls).toEqual([1, 0]);
+	window.dispatchEvent(new Event("focus"));
+	hideTab(true);
+	hideTab(false);
+	expect(calls).toEqual([1, 0]);
+});
+
+test("scoped polling tracks focus inside a ShadowRoot and ignores detached containers", () => {
+	const frames = stubFrames();
+	stubPads(pressed(0));
+	const host = document.createElement("div");
+	const shadow = host.attachShadow({ mode: "open" });
+	const scope = document.createElement("div");
+	const inner = document.createElement("button");
+	const outsideShadow = document.createElement("button");
+	scope.append(inner);
+	shadow.append(scope, outsideShadow);
+	document.body.append(host);
+
+	const effect = new Effect();
+	onTestFinished(() => effect.close());
+	const held = new Set<number>();
+	pollGamepads(effect, {
+		within: scope,
+		onPoll: (pads) => {
+			held.clear();
+			for (const pad of pads) if (pad.buttons[0].pressed) held.add(pad.index);
+		},
+		onStop: () => held.clear(),
+	});
+
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 0, held: 0 });
+	inner.focus();
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 1, held: 1 });
+	outsideShadow.focus();
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 0, held: 0 });
+	inner.focus();
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 1, held: 1 });
+
+	// Detaching the host stops polling even if focus events fire afterwards.
+	host.remove();
+	window.dispatchEvent(new Event("focus"));
+	expect({ frames: frames.pending, held: held.size }).toEqual({ frames: 0, held: 0 });
+});

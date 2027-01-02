@@ -289,3 +289,72 @@ for (const failure of ["snapshot", "announce"]) {
 		expect([closes, stops]).toEqual([1, 1]);
 	});
 }
+
+test("rapid send() calls reuse one idle timer per window and expire accurately after the last send", async () => {
+	let timers = 0;
+	const original = Moq.Signals.Effect.prototype.timer;
+	Moq.Signals.Effect.prototype.timer = function (fn, duration) {
+		timers++;
+		return original.call(this, fn, duration);
+	};
+	const publisher = new ControlPublisher({
+		origin: new Moq.Signals.Signal(origin),
+		viewerPrefix: new Moq.Signals.Signal(PREFIX),
+		snapshot: drive,
+	});
+	try {
+		publisher.start();
+		await yieldNow();
+		expect(timers).toBe(1);
+		// 1,800 sends across 28.8 s (~62.5 Hz) must not recreate the idle timer.
+		for (let i = 0; i < 1800; i++) {
+			await clock.advance(Duration.millis(16));
+			publisher.send();
+		}
+		expect(timers).toBe(1);
+		expect(publisher.viewer.peek()).toBeDefined();
+		// At 30 s the single timer wakes and reschedules once for the remaining 28.8 s.
+		await clock.advance(Duration.millis(1200));
+		expect(timers).toBe(2);
+		expect(publisher.viewer.peek()).toBeDefined();
+		// Still alive 1 ms before the rescheduled deadline, stopped at the exact deadline.
+		await clock.advance(Duration.millis(28_799));
+		expect(publisher.viewer.peek()).toBeDefined();
+		await clock.advance(Duration.millis(1));
+		expect(publisher.viewer.peek()).toBeUndefined();
+		expect(timers).toBe(2);
+	} finally {
+		publisher.close();
+		Moq.Signals.Effect.prototype.timer = original;
+	}
+});
+
+test("start({ held: true }) suspends idle expiry with zero timers until an unheld send", async () => {
+	let timers = 0;
+	const original = Moq.Signals.Effect.prototype.timer;
+	Moq.Signals.Effect.prototype.timer = function (fn, duration) {
+		timers++;
+		return original.call(this, fn, duration);
+	};
+	const publisher = new ControlPublisher({
+		origin: new Moq.Signals.Signal(origin),
+		viewerPrefix: new Moq.Signals.Signal(PREFIX),
+		snapshot: drive,
+	});
+	try {
+		publisher.start({ held: true });
+		await clock.advance(Duration.secs(60));
+		expect(timers).toBe(0);
+		expect(publisher.viewer.peek()).toBeDefined();
+		publisher.send();
+		await yieldNow();
+		expect(timers).toBe(1);
+		await clock.advance(Duration.secs(29));
+		expect(publisher.viewer.peek()).toBeDefined();
+		await clock.advance(Duration.secs(1));
+		expect(publisher.viewer.peek()).toBeUndefined();
+	} finally {
+		publisher.close();
+		Moq.Signals.Effect.prototype.timer = original;
+	}
+});
