@@ -51,26 +51,67 @@ export class Deform {
 
 	/** Whether the wobble is strong enough to draw on the subdivided mesh. */
 	get active(): boolean {
-		return this.velocity.length() > DRAG_THRESHOLD || Math.abs(this.zoom) > ZOOM_THRESHOLD;
+		const vx = this.velocity.x;
+		const vy = this.velocity.y;
+		return vx * vx + vy * vy > DRAG_THRESHOLD * DRAG_THRESHOLD || Math.abs(this.zoom) > ZOOM_THRESHOLD;
+	}
+
+	/** Snap the wobble to rest without allocating. */
+	reset() {
+		this.velocity.x = 0;
+		this.velocity.y = 0;
+		this.zoom = 0;
 	}
 
 	/** Decay the wobble by one step. */
 	step() {
-		this.velocity = this.velocity.length() > REST ? this.velocity.mult(DRAG_DECAY) : Vector.create(0, 0);
-		this.zoom = Math.abs(this.zoom) > REST ? this.zoom * ZOOM_DECAY : 0;
+		const vx = this.velocity.x;
+		const vy = this.velocity.y;
+		if (vx !== 0 || vy !== 0) {
+			if (vx * vx + vy * vy > REST * REST) {
+				this.velocity.x = vx * DRAG_DECAY;
+				this.velocity.y = vy * DRAG_DECAY;
+			} else {
+				this.velocity.x = 0;
+				this.velocity.y = 0;
+			}
+		}
+		if (this.zoom !== 0) {
+			this.zoom = Math.abs(this.zoom) > REST ? this.zoom * ZOOM_DECAY : 0;
+		}
 	}
+}
+
+/** Add scaled separation force between overlapping `a` and `b` directly into `outA` and `outB`. */
+export function repelInto(a: Bounds, b: Bounds, scale: number, outA: Vector, outB: Vector): boolean {
+	const left = Math.max(a.position.x, b.position.x);
+	const right = Math.min(a.position.x + a.size.x, b.position.x + b.size.x);
+	if (left >= right) return false;
+
+	const top = Math.max(a.position.y, b.position.y);
+	const bottom = Math.min(a.position.y + a.size.y, b.position.y + b.size.y);
+	if (top >= bottom) return false;
+
+	const overlapArea = (right - left) * (bottom - top);
+	const strength = ((2 * overlapArea) / (a.area() + b.area())) * scale;
+	let awayX = a.position.x + a.size.x * 0.5 - (b.position.x + b.size.x * 0.5);
+	const awayY = a.position.y + a.size.y * 0.5 - (b.position.y + b.size.y * 0.5);
+
+	// Tiles with identical centers have no direction between them, so split them horizontally.
+	if (awayX === 0 && awayY === 0) awayX = 1;
+
+	const fx = awayX * strength;
+	const fy = awayY * strength;
+	outA.x += fx;
+	outA.y += fy;
+	outB.x -= fx;
+	outB.y -= fy;
+	return true;
 }
 
 /** The push on `a` away from an overlapping `b`, growing with the overlap; `b` gets the opposite push. */
 export function repel(a: Bounds, b: Bounds): Vector | undefined {
-	const overlap = a.intersects(b);
-	if (!overlap) return;
-
-	const strength = (2 * overlap.area()) / (a.area() + b.area());
-	let away = a.middle().sub(b.middle());
-
-	// Tiles with identical centers have no direction between them, so split them horizontally.
-	if (away.x === 0 && away.y === 0) away = Vector.create(1, 0);
-
-	return away.mult(strength);
+	const outA = Vector.create(0, 0);
+	const outB = Vector.create(0, 0);
+	return repelInto(a, b, 1, outA, outB) ? outA : undefined;
 }

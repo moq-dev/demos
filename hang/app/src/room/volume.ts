@@ -94,7 +94,7 @@ export class Volume {
 		const root = DOM.create(
 			"div",
 			{
-				className: "fixed select-none transition-opacity duration-200",
+				className: "fixed left-0 top-0 select-none transition-opacity duration-200",
 				style: { width: `${VOLUME_SIZE}px`, height: `${VOLUME_SIZE}px` },
 			},
 			button,
@@ -133,6 +133,8 @@ export class Volume {
 		parent.run((effect) => {
 			DOM.setClass(effect, panel, effect.get(side) === "left" ? "right-full" : "left-full");
 		});
+		let lastX = Number.NaN;
+		let lastY = Number.NaN;
 		this.#broadcast.overlay(parent, root, (tile, area, canvas) => {
 			const left = Math.max(area.left, Math.min(tile.right, area.right) - INSET - VOLUME_SIZE);
 			// Prefer the tile, but stay above the toolbar even on a very short stage.
@@ -144,8 +146,13 @@ export class Volume {
 			const detached =
 				top + VOLUME_SIZE < tile.top || top > tile.bottom || left + VOLUME_SIZE < tile.left || left > tile.right;
 			this.#detached.set(onscreen && detached);
-			root.style.left = `${Math.round(left)}px`;
-			root.style.top = `${Math.round(top)}px`;
+			const x = Math.round(left);
+			const y = Math.round(top);
+			if (x !== lastX || y !== lastY) {
+				lastX = x;
+				lastY = y;
+				root.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+			}
 			side.set(left - SLIDER < area.left ? "right" : "left");
 		});
 
