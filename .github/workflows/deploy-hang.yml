@@ -42,30 +42,30 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - name: Setup Nix environment
+        run: |
+          env_json=$(nix print-dev-env --json .#deploy)
+          jq -er '.variables.PATH.value | split(":") | map(select(length > 0)) | reverse | .[]' <<< "$env_json" >> "$GITHUB_PATH"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$(jq -er '.variables.PLAYWRIGHT_BROWSERS_PATH.value | select(length > 0)' <<< "$env_json")" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          nix develop .#web --command bash -euo pipefail -c '
-            bun install --frozen-lockfile
-            just hang-build
-          '
+          bun install --frozen-lockfile
+          just hang-build
       # An upload does not apply routes or `preview_urls`, and its preview URL needs the latter.
       - name: Upload version
         id: version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          # shellcheck disable=SC2016 # Expand GITHUB_OUTPUT in the Nix shell.
-          nix develop .#web --command bash -euo pipefail -c '
-            wrangler triggers deploy --cwd hang/app --env live
-            shared/upload-version.sh --cwd hang/app --env live >> "$GITHUB_OUTPUT"
-          '
+          wrangler triggers deploy --cwd hang/app --env live
+          shared/upload-version.sh --cwd hang/app --env live >> "$GITHUB_OUTPUT"
       # A failure here ends the job, so visitors stay on the previous version.
       - name: Smoke the preview URL
         env:
           PREVIEW_URL: ${{ steps.version.outputs.preview_url }}
-        run: nix develop .#smoke --command bun run --cwd hang/app smoke "$PREVIEW_URL" dist/index.html
+        run: bun run --cwd hang/app smoke "$PREVIEW_URL" dist/index.html
       - name: Promote to 100%
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           VERSION_ID: ${{ steps.version.outputs.version_id }}
-        run: nix develop .#web --command wrangler versions deploy "$VERSION_ID@100%" --cwd hang/app --env live --yes
+        run: wrangler versions deploy "$VERSION_ID@100%" --cwd hang/app --env live --yes

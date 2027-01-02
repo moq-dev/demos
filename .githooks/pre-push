@@ -20,6 +20,14 @@ docs_only() {
     fi
 }
 
+touches_rattle() {
+    local base=$1 tip=$2 remote=$3
+    if [[ $base =~ ^0+$ ]] || ! git merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+        base=$(git merge-base "refs/remotes/$remote/HEAD" "$tip") || return 0
+    fi
+    [[ -n $(git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" -- rattle snek.toml) ]]
+}
+
 stamp=$(git rev-parse --git-dir)/ci-passed-head
 passed=
 if [[ -f $stamp ]]; then read -r passed < "$stamp" || passed=; fi
@@ -33,9 +41,27 @@ done
 # A push that only deletes refs carries no commits to check.
 ((${#ranges[@]})) || exit 0
 
+rattle=false
+if [[ -f snek.toml ]]; then
+    for pair in "${ranges[@]}"; do
+        if touches_rattle "${pair%:*}" "${pair#*:}" "${1:-origin}"; then
+            rattle=true
+            break
+        fi
+    done
+fi
+
+in_dev_shell() {
+    [[ -n ${IN_NIX_SHELL:-} ]] && command -v just && command -v cargo && command -v bun && command -v snek
+}
+
 if [[ -n $passed && $passed == "$(git rev-parse HEAD)" ]] &&
     status=$(git status --porcelain --untracked-files=all) && [[ -z $status ]]; then
-    exit 0
+    if ! $rattle; then exit 0; fi
+    if [[ -f flake.nix ]] && ! in_dev_shell >/dev/null; then
+        exec nix develop --command snek upload --check
+    fi
+    exec snek upload --check
 fi
 
 docs=true
@@ -55,10 +81,14 @@ if ! grep -Eq '^ci([[:space:]]|:)' justfile 2>/dev/null; then
     echo "pre-push: this checkout has no just ci recipe; merge the default branch to check pushes here" >&2
     exit 0
 fi
-in_dev_shell() {
-    [[ -n ${IN_NIX_SHELL:-} ]] && command -v just && command -v cargo && command -v bun && command -v snek
-}
 if [[ -f flake.nix ]] && ! in_dev_shell >/dev/null; then
+    if $rattle; then
+        exec nix develop --command bash -euo pipefail -c 'just ci && snek upload --check'
+    fi
     exec nix develop --command just ci
+fi
+if $rattle; then
+    just ci
+    exec snek upload --check
 fi
 exec just ci

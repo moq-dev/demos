@@ -29,8 +29,11 @@ jobs:
           if .githooks/docs-only "$BEFORE" "$SHA"; then code=false; fi
           # Every input of boy/rs/default.nix. An unknown base makes git fail, which builds the package.
           boy=true
-          if git diff --quiet "$BEFORE" "$SHA" -- boy/rs boy/wire.json shared/rs rattle snek.toml Cargo.lock \
-            ':(glob)**/Cargo.toml' rust-toolchain.toml flake.nix flake.lock .github/workflows/check.yml; then boy=false; fi
+          if git diff --quiet "$BEFORE" "$SHA" -- boy/rs boy/wire.json shared/rs/src \
+            ':(glob)rattle/boy_core/src/**/*.rs' ':(glob)rattle/boy_core/generated/**/*.rs' \
+            ':(glob)rattle/demos_follower/src/**/*.rs' ':(glob)rattle/demos_follower/generated/**/*.rs' \
+            ':(glob)rattle/demos_lease/src/**/*.rs' ':(glob)rattle/demos_lease/generated/**/*.rs' \
+            Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml flake.nix flake.lock .github/workflows/check.yml; then boy=false; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "boy=$boy" >> "$GITHUB_OUTPUT"
 
@@ -73,6 +76,20 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+      - name: Cache npm consumer packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/package.json', 'bun.lock') }}
+          restore-keys: |
+            npm-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache snek toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/snek/rattle
+            ~/.cache/snek/runners
+          key: snek-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('snek.toml') }}
       - name: Cache Cargo dependencies and builds
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -82,7 +99,9 @@ jobs:
             ~/.cargo/git/db
             target
             shared/gpu-bridge/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-
       - name: Check and build
         env:
           CARGO_INCREMENTAL: "0"
@@ -90,6 +109,7 @@ jobs:
           nix develop --command bash -euo pipefail -c '
             bun install --frozen-lockfile
             just ci consumer
+            cargo build --features openh264 --bin moq-boy
             snek upload --check
           '
 
@@ -115,22 +135,24 @@ jobs:
       - *checkout
       - *nix
       - *bun-cache
-      - name: Cache Cargo dependencies and builds
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo dependencies and builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-smoke-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', '**/Cargo.lock', '**/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml') }}-
       - name: Smoke
         env:
           CARGO_INCREMENTAL: "0"
           # Each smoke renders video in software, so more than this starves them on a hosted runner.
           JOBS: "2"
         run: |
-          nix develop --command bash -euo pipefail -c '
+          nix develop .#smoke-ci --command bash -euo pipefail -c '
             bun install --frozen-lockfile
             just smoke-fast
           '

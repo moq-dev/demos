@@ -37,5 +37,4 @@ Verification when executing:
 
 ## Related
 
-- [Eliminate redundant Nix evals, split check/smoke CI caches, and serial npm view spawns](/quest/m2/ci-workflows-and-release-speed.md) - caches the 450 MB `snek` toolchain and narrows `rattle/` Nix filesets and CI triggers
 - [Rewrite gpu-bridge protocol, capacity, and slot-lifecycle cores in native Rattle](/quest/m5/gpu-bridge-rattle-core.md) - sequenced after this quest so remaining Wave 1 crates inherit the strengthened proof and interpreter bar

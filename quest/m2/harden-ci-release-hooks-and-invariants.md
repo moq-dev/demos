@@ -33,4 +33,3 @@ Verification when executing:
 ## Related
 
 - [Parallelize local just check, just ci, npm packaging, and smoke helpers](/quest/m2/local-check-and-pack-parallelism.md) - sibling `justfile` and `shared/pack-smoke.ts` speed quest
-- [Eliminate redundant Nix evals, split check/smoke CI caches, and serial npm view spawns](/quest/m2/ci-workflows-and-release-speed.md) - sibling `.github/workflows/` and `shared/release.ts` speed quest
