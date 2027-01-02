@@ -32,6 +32,8 @@ const RTVI_TRACK = Voice.RTVI_TRACK;
 const TIMELINE_TRACK = Voice.TIMELINE_TRACK;
 const RTVI_VERSION = Voice.RTVI_VERSION;
 
+// How long to wait for POST /voice/token to mint a one-call ticket before failing out of "minting".
+const TOKEN_TIMEOUT_MS = 10_000;
 // How long to wait for the worker to announce our reply broadcast after we start publishing.
 const PICKUP_TIMEOUT_MS = 20_000;
 // A hangup this close to the limit is the limit: the agent stops at its own start time, which
@@ -43,6 +45,9 @@ const RECONNECT_GRACE_MS = 5_000;
 // How soon to read the status again after a read fails, doubling up to the max.
 const STATUS_RETRY_MS = 1_000;
 const STATUS_RETRY_MAX_MS = 30_000;
+// Bounded deduplication window for bot-output segment IDs: covers a full 5-minute call while
+// preventing a runaway or hostile peer from growing memory without bound.
+const MAX_SEGMENTS = 256;
 // Keep the visual scale in line with the watcher's maximum lookahead.
 export const BUFFER_LEAD_WINDOW_SECS = 30;
 
@@ -199,7 +204,8 @@ export class VoiceSession {
 			const active = effect.get(status.out.active);
 			if (!active) return;
 			effect.cleanup(() => this.#agent.set(undefined));
-			// A read can fail while the broadcast is still up. Retry until it goes away.
+			// A read can fail or reach clean EOF while the broadcast is still up. Clear stale capacity
+			// and retry with backoff until the broadcast goes away.
 			let consumer: Json.Snapshot.Consumer<unknown> | undefined;
 			effect.cleanup(() => consumer?.close());
 			effect.spawn(async () => {
@@ -209,7 +215,10 @@ export class VoiceSession {
 						for (;;) {
 							const next = await consumer.latest();
 							if (effect.abort.aborted) return;
-							if (!next) return this.#agent.set(undefined);
+							if (!next) {
+								this.#agent.set(undefined);
+								break;
+							}
 							this.#agent.set(Voice.parseAgentStatus(next.value));
 							backoff = STATUS_RETRY_MS;
 						}
@@ -269,15 +278,20 @@ export class VoiceSession {
 		}
 		if (call.abort.aborted) return;
 		this.#state.set("minting");
+		const done = new AbortController();
 		try {
+			const signal = Clock.timeoutSignal(Clock.Duration.millis(TOKEN_TIMEOUT_MS), {
+				signal: AbortSignal.any([call.abort, done.signal]),
+			});
 			const res = await fetch(getter(this.#props.tokenUrl).peek() ?? "/voice/token", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ challenge: token }),
-				signal: call.abort,
+				signal,
 			});
 			const body: unknown = await res.json().catch(() => undefined);
 			if (call.abort.aborted) return;
+			if (signal.aborted) throw signal.reason;
 			if (!res.ok) return this.#finish(refusal(body));
 			const ticket = Voice.parseTicket(body, project);
 			const latest = this.agent.peek();
@@ -289,6 +303,8 @@ export class VoiceSession {
 			if (call.abort.aborted) return;
 			console.error("voice: could not start call", error);
 			this.#finish("unavailable");
+		} finally {
+			done.abort();
 		}
 	}
 
@@ -322,6 +338,10 @@ export class VoiceSession {
 		this.#state.set("dialing");
 		const log = new CallLog();
 		this.#log.set(log);
+		// Keep the per-call connection pooled (no private options): closing the handle returns the UI
+		// to idle immediately without blocking a fresh call (whose unique ?jwt= token gets its own pool
+		// entry), while @moq/net's 2 s pool linger plus 1 s session drain flush session-ending and
+		// route withdrawal over the wire.
 		const connection = new Net.Connection({ url });
 		call.cleanup(() => connection.close());
 		const link = borrow(connection);
@@ -443,8 +463,10 @@ export class VoiceSession {
 			if (!track) throw new Error(`the track ${RTVI_TRACK} already exists`);
 			const producer = new Json.Stream.Producer<Message>({ track });
 			const at = Net.Time.Timestamp.unscaled(0n);
-			// Effects unwind in reverse registration order. Finish the log synchronously
-			// before releasing its broadcast and finally the call's connection.
+			// Effects unwind in reverse registration order. Finish the log synchronously before releasing
+			// its broadcast and finally the call's connection: Broadcast.Producer.close() keeps finished
+			// tracks readable while the pooled connection lingers and drains. Under WAN loss past that
+			// transport drain bound, broadcast withdrawal is the authoritative hangup signal.
 			effect.cleanup(() => {
 				try {
 					if (call.abort.aborted)
@@ -470,7 +492,7 @@ export class VoiceSession {
 		// Keep both tracks' replay cursors across reconnections.
 		let epoch: string | undefined;
 		let seq = -1;
-		const segments = new Set<unknown>();
+		const segments = new Set<string | number>();
 		const timeline = new Timeline();
 		call.run((effect) => {
 			const active = effect.get(player.broadcast.out.active);
@@ -551,8 +573,16 @@ export class VoiceSession {
 							case "bot-output":
 								if (typeof text === "string") {
 									const id = data?.segment_id;
-									if (id !== undefined) {
-										if (segments.has(id)) continue;
+									if (typeof id === "string" || typeof id === "number") {
+										if (segments.has(id)) {
+											segments.delete(id);
+											segments.add(id);
+											continue;
+										}
+										if (segments.size >= MAX_SEGMENTS) {
+											const oldest = segments.values().next().value;
+											if (oldest !== undefined) segments.delete(oldest);
+										}
 										segments.add(id);
 									}
 									this.#say("ai", text, true);

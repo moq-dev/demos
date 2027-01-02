@@ -201,7 +201,8 @@ export class Game {
 		this.#signals.cleanup(() => this.#publisher.close());
 		this.#signals.run((effect) => this.viewerId.set(effect.get(this.#publisher.viewer)));
 
-		// Derive active state from expanded + hovered.
+		// Derive active state from expanded + hovered, starting from their current values.
+		this.active.set(this.#isActive());
 		this.#signals.run(this.#runActive.bind(this));
 
 		// Filter equal policies so expanding a visible tile never restarts its IntersectionObserver.
@@ -259,6 +260,10 @@ export class Game {
 
 	/** Send a button state update. */
 	sendButtons() {
+		if (!this.#canSend()) {
+			this.#clearButtons();
+			return;
+		}
 		const buttons = [...this.heldButtons];
 		this.localButtons.set(buttons);
 		// Named only where there is a choice, so a single-controller game's commands stay as they always were.
@@ -295,11 +300,26 @@ export class Game {
 		this.sendButtons();
 	}
 
-	/** Send a command to the emulator. Dropped while disconnected, since it would land late and out of context. */
+	/** Send a command to the emulator. Dropped while disconnected or inactive, since it would land late and out of context. */
 	sendCommand(cmd: Record<string, unknown>) {
-		if (this.#connection.status.peek() !== "connected") return;
+		if (!this.#canSend()) return;
 
 		this.#command.set({ cmd, timestamps: this.#timestamps() }, true);
+	}
+
+	#isActive(): boolean {
+		const exp = this.expanded.peek();
+		return exp === undefined ? this.hovered.peek() : exp === this.sessionId;
+	}
+
+	#canSend(): boolean {
+		return this.#connection.status.peek() === "connected" && this.#isActive();
+	}
+
+	#clearButtons() {
+		this.#holds.clear();
+		this.heldButtons.clear();
+		if (this.localButtons.peek().length > 0) this.localButtons.set([]);
 	}
 
 	/** Collect media timestamps, in milliseconds, at each pipeline stage for latency measurement. */
@@ -316,9 +336,7 @@ export class Game {
 
 	/** Stop playback and input for this session. */
 	close() {
-		this.#holds.clear();
-		this.heldButtons.clear();
-		this.localButtons.set([]);
+		this.#clearButtons();
 		this.#signals.close();
 		this.viewerId.set(undefined);
 	}
@@ -363,8 +381,9 @@ export class Game {
 			return;
 		}
 
-		// A read can fail while the broadcast is still up, from a status that fails the schema or a track
-		// closed with an error. Keep the last good status and retry until the broadcast goes away.
+		// A read can fail or reach clean EOF while the broadcast is still up, from a status that fails
+		// the schema or a track that was replaced or closed. Keep the last good status on read errors,
+		// clear stale status on clean EOF, and retry until the broadcast goes away.
 		let consumer: Json.Snapshot.Consumer<GameStatus> | undefined;
 		// Unblocks a pending latest(), which then returns undefined.
 		effect.cleanup(() => consumer?.close());
@@ -378,9 +397,15 @@ export class Game {
 				});
 				try {
 					for (;;) {
-						const status = (await consumer.latest())?.value;
-						if (effect.abort.aborted || !status) return;
-						this.#updateStatus(status);
+						const next = await consumer.latest();
+						if (effect.abort.aborted) return;
+						if (!next) {
+							this.status.set(undefined);
+							this.controlMs.set(undefined);
+							this.#statusRead = false;
+							break;
+						}
+						this.#updateStatus(next.value);
 						backoff = STATUS_RETRY_MS;
 					}
 				} catch (error) {
@@ -415,10 +440,11 @@ export class Game {
 	#runCommands(connection: BorrowedConnection, effect: Moq.Signals.Effect) {
 		// Publishing goes through the origin, but gate on a live connection anyway: a command broadcast
 		// for a game nobody is connected to is feedback into the void. Losing it or deactivating drops
-		// pending input, which would otherwise replay on the next broadcast.
+		// pending input and clears local button state, which would otherwise linger or replay later.
 		if (effect.get(connection.status) !== "connected" || !effect.get(this.active)) {
 			this.#publisher.stop();
 			this.#command.set(undefined);
+			this.#clearButtons();
 			return;
 		}
 
