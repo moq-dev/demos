@@ -741,7 +741,8 @@ test("all live layers write depth before departures blend, and even a failed dra
 	}
 });
 
-test("spatial mode samples analysers at most once per frame even during multi-step physics catch-up", async () => {
+test("spatial mode aligns audio sampling to the 60 Hz step cadence, caps catch-up to once per frame, and decays departing tiles", async () => {
+	const { publisher, tile } = await peer();
 	const self = room.space.lookup.get(participant.camera.name.peek());
 	if (!self) throw new Error("missing local camera");
 	const tick = spyOn(self.audio, "tick");
@@ -749,10 +750,21 @@ test("spatial mode samples analysers at most once per frame even during multi-st
 	frame();
 	tick.mockClear();
 
-	// Advance 100 ms so Stepper runs 4 physics sub-steps in a single frame.
+	// High-refresh sub-step frames (steps === 0) must not oversample or speed up decay.
+	await clock.advance(Clock.Duration.millis(8));
+	frame();
+	expect(tick).not.toHaveBeenCalled();
+
+	// Departing tile retains a speaking ring until audio ticks decay it during fade-out.
+	tile.audio.volume = 0.25;
+	publisher.close();
+	await settle();
+
+	// Advance 100 ms so Stepper runs 4 physics sub-steps in a single frame: audio still samples once.
 	await clock.advance(Clock.Duration.millis(100));
 	frame();
 	expect(tick).toHaveBeenCalledTimes(1);
+	expect(tile.audio.volume).toBeCloseTo(0.25 * 0.7);
 });
 
 test("the locator fades at 7 seconds and closes itself at 8 seconds", async () => {

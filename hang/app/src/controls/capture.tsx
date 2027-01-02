@@ -118,7 +118,7 @@ function explain(kind: Kind, error: Error): string {
 	}
 }
 
-// Fallback settle window while `@moq/publish` withholds `audio.root` until its `AudioContext` is running.
+// Fallback settle window while `@moq/publish` withholds `audio.root` before the first running `AudioContext`.
 const SETTLE = Clock.Duration.secs(1);
 
 /** Whether a captured microphone sends silence until the page receives a user activation. */
@@ -128,23 +128,42 @@ function suspended(local: Local): Accessor<boolean> {
 	signals.run((effect) => {
 		if (!effect.get(local.microphone.out.source)) return;
 		let started = false;
+		// Retain the observed AudioContext across root withdrawal for the lifetime of this capture source:
+		// `@moq/publish` clears `audio.root` as soon as the context leaves `"running"`, so keeping the
+		// context here lets `"statechange"` report suspension immediately without waiting on SETTLE.
+		const context = new Signal<AudioContext | undefined>(undefined);
+		effect.cleanup(() => silent.set(false));
+
 		effect.run((effect) => {
 			const root = effect.get(local.camera.audio.root);
 			if (root) {
 				started = true;
-				const context = root.context;
-				if (typeof AudioContext !== "undefined" && context instanceof AudioContext) {
-					const update = () => silent.set(context.state !== "running" && context.state !== "closed");
-					effect.event(context, "statechange", update);
-					effect.cleanup(() => silent.set(false));
-					update();
+				if (typeof AudioContext !== "undefined" && root.context instanceof AudioContext) {
+					context.set(root.context);
 				}
 				return;
 			}
+			if (effect.get(context)) return;
 			effect.timer(() => {
 				if (started || !navigator.userActivation?.hasBeenActive) silent.set(true);
 			}, SETTLE);
 			effect.cleanup(() => silent.set(false));
+		});
+
+		effect.run((effect) => {
+			const ctx = effect.get(context);
+			if (!ctx) return;
+			const update = () => {
+				if (ctx.state === "closed") {
+					context.set(undefined);
+					silent.set(false);
+					return;
+				}
+				silent.set(ctx.state !== "running");
+			};
+			effect.event(ctx, "statechange", update);
+			effect.cleanup(() => silent.set(false));
+			update();
 		});
 	});
 	onCleanup(() => signals.close());
@@ -511,15 +530,15 @@ export function Screen(props: { local: Local }): JSX.Element {
 	);
 }
 
-// Fills the button behind its icon up to `level`, from 0 to 1, using compositor-only transform.
+// Fills the button behind its icon up to `level` (0 to 1) with a static gradient and compositor-only transform/opacity.
 function Meter(props: { level: number }): JSX.Element {
 	const level = () => Math.min(1, Math.max(0, props.level));
 	return (
 		<div
-			class="pointer-events-none absolute inset-0 origin-bottom rounded"
+			class="pointer-events-none absolute inset-0 origin-bottom rounded bg-[linear-gradient(to_top,hsl(180_80%_40%),hsl(300_80%_40%))]"
 			style={{
 				transform: `scaleY(${level()})`,
-				"background-color": level() ? `hsla(${180 + level() * 120}, 80%, 40%, ${0.3 + level() * 0.4})` : "transparent",
+				opacity: level() ? `${0.3 + level() * 0.4}` : "0",
 			}}
 		/>
 	);

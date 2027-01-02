@@ -536,8 +536,12 @@ export class Space {
 		if (mode === "spatial") {
 			this.#stream();
 			for (let i = 0; i < steps; i++) this.#step();
-			// Sample analysers once per visual frame rather than per physics sub-step.
-			for (const tile of this.lookup.values()) tile.audio.tick();
+			// Sample analysers at most once per frame, aligned to the 60 Hz step cadence so high-refresh displays
+			// do not oversample or speed up ring decay, and departing tiles still settle during fade-out.
+			if (steps > 0) {
+				for (const tile of this.lookup.values()) tile.audio.tick();
+				for (const tile of this.#rip) tile.audio.tick();
+			}
 		} else {
 			// No collisions or panning in a fixed layout. Keep the same analysers and volume rings.
 			let loudest: Broadcast | undefined;
