@@ -155,12 +155,36 @@
               wrangler
             ];
           };
+          # Single-shell deploy environment: builds, uploads, smokes preview URLs, and promotes with one Nix eval.
+          devShells.deploy = pkgs.mkShellNoCC {
+            inherit PLAYWRIGHT_BROWSERS_PATH;
+            packages = with pkgs; [
+              bun
+              jq
+              just
+              wrangler
+            ];
+          };
           devShells.smoke = pkgs.mkShell {
             inherit PLAYWRIGHT_BROWSERS_PATH;
             nativeBuildInputs = moqTools ++ [
               pkgs.bun
               pkgs.just
             ];
+          };
+          # Single-shell CI smoke environment: builds moq-boy and runs Playwright smokes without nesting nix develop.
+          devShells.smoke-ci = pkgs.mkShell {
+            inherit PLAYWRIGHT_BROWSERS_PATH;
+            packages =
+              moqTools
+              ++ [
+                rustToolchain
+                pkgs.bun
+                pkgs.just
+                pkgs.pkg-config
+                pkgs.cmake
+                pkgs.clang
+              ];
           };
         };
     };

@@ -170,50 +170,70 @@ let
   '';
 
   # The relay worker, and the probe `just fleet-acceptance` measures it with.
-  fleet-worker = rustPlatform.buildRustPackage {
-    pname = "moq-fleet-worker";
-    version = "0.1.0";
-    # Include whole members, including each rattle/* crate and its generated mir2rs modules.
-    src = lib.fileset.toSource {
-      inherit root;
-      fileset = lib.fileset.unions (
-        [
-          (root + "/Cargo.toml")
-          (root + "/Cargo.lock")
-          ../fixtures
-        ]
-        ++ map (path: root + "/${path}") (
-          (lib.importTOML (root + "/Cargo.toml")).workspace.members
-          ++ [
-            "shared/gpu-bridge/Cargo.toml"
-            "shared/gpu-bridge/src"
+  fleet-worker =
+    let
+      members = (lib.importTOML (root + "/Cargo.toml")).workspace.members;
+      rattleCrates = [
+        "demos_follower"
+        "demos_lease"
+      ];
+      excludedRattle = lib.filter (
+        m: lib.hasPrefix "rattle/" m && !lib.elem (lib.removePrefix "rattle/" m) rattleCrates
+      ) members;
+    in
+    rustPlatform.buildRustPackage {
+      pname = "moq-fleet-worker";
+      version = "0.1.0";
+      # Cargo resolves the whole workspace, but only compiles Fleet and its path dependencies.
+      src = lib.fileset.toSource {
+        inherit root;
+        fileset = lib.fileset.unions (
+          [
+            (root + "/Cargo.toml")
+            (root + "/Cargo.lock")
+            ../fixtures
+            ../worker
+            (root + "/shared/rs/src")
+            (root + "/shared/gpu-bridge/Cargo.toml")
+            (root + "/shared/gpu-bridge/src")
           ]
-        )
-      );
+          ++ lib.concatMap (crate: [
+            (lib.fileset.fileFilter (file: file.hasExt "rs") (root + "/rattle/${crate}/src"))
+            (lib.fileset.fileFilter (file: file.hasExt "rs") (root + "/rattle/${crate}/generated"))
+          ]) rattleCrates
+          ++ map (member: root + "/${member}/Cargo.toml") members
+        );
+      };
+      # Excluded manifests that rely on Cargo's implicit library path.
+      postPatch = ''
+        for dir in ${lib.escapeShellArgs excludedRattle}; do
+          mkdir -p "$dir/src"
+          touch "$dir/src/lib.rs"
+        done
+      '';
+      cargoLock.lockFile = root + "/Cargo.lock";
+      cargoBuildFlags = [
+        "--package=moq-fleet-worker"
+        "--bin=moq-fleet-worker"
+        "--example=fleet_probe"
+      ];
+      nativeBuildInputs = [
+        pkgs.cmake
+        pkgs.pkg-config
+        pkgs.removeReferencesTo
+      ];
+      postInstall = ''
+        install -D "$(find target -path '*release/examples/fleet_probe' | head -n1)" $out/bin/fleet_probe
+      '';
+      # The Vulkan encoder opens the loader at runtime.
+      postFixup = ''
+        patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.vulkan-loader ]} $out/bin/moq-fleet-worker
+        ${forgetRust} $out/bin/*
+      '';
+      disallowedReferences = [ rustToolchain ];
+      doCheck = false;
+      meta.mainProgram = "moq-fleet-worker";
     };
-    cargoLock.lockFile = root + "/Cargo.lock";
-    cargoBuildFlags = [
-      "--package=moq-fleet-worker"
-      "--bin=moq-fleet-worker"
-      "--example=fleet_probe"
-    ];
-    nativeBuildInputs = [
-      pkgs.cmake
-      pkgs.pkg-config
-      pkgs.removeReferencesTo
-    ];
-    postInstall = ''
-      install -D "$(find target -path '*release/examples/fleet_probe' | head -n1)" $out/bin/fleet_probe
-    '';
-    # The Vulkan encoder opens the loader at runtime.
-    postFixup = ''
-      patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.vulkan-loader ]} $out/bin/moq-fleet-worker
-      ${forgetRust} $out/bin/*
-    '';
-    disallowedReferences = [ rustToolchain ];
-    doCheck = false;
-    meta.mainProgram = "moq-fleet-worker";
-  };
 
   # The whole appliance: a compositor, the simulator and the worker under one supervisor.
   fleet = pkgs.writeShellApplication {
