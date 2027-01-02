@@ -53,13 +53,14 @@ export const demos: readonly Demo[] = [
 		package: "@moq/demo-fleet",
 		controls: [
 			"Pick a vehicle, then click its live view.",
-			"Drive with WASD, the arrow keys or a gamepad. Space brakes.",
+			"Drive with WASD, the arrow keys, touch controls or a gamepad. Space brakes.",
 			"Drones climb with Shift, descend with Space and turn with Q and E.",
+			"Switch to 3D LiDAR to drag-orbit and scroll-zoom, or layer LiDAR overlay and Path/Radar onto the video and map.",
 		],
 		facts: [
-			"One Godot 4 simulation renders every camera.",
-			"A camera is only rendered and encoded while somebody watches it.",
-			"Video is encoded on the GPU without copying frames to the CPU.",
+			"One Godot 4 simulation renders every camera and streams on-demand 3D LiDAR and Path/Radar sensor tracks.",
+			"Cameras, LiDAR scans and overlays are only generated and sent while somebody watches them.",
+			"Video is encoded on the GPU without copying frames to the CPU, and LiDAR sweeps can project onto RGB or render in WebGL2.",
 			"One person drives a vehicle at a time. Let go and it drives itself again.",
 		],
 	},

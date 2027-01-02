@@ -188,11 +188,23 @@ export class FleetControl {
 		this.publisher.send({ held: this.#active() });
 	}
 	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
-	setGamepads(pads: readonly (Gamepad | null)[]): void {
-		if (this.#spectator) return;
+	setGamepads(pads: readonly (Gamepad | null)[], canDrive = true): void {
+		const connected = new Set<number>();
+		for (const pad of pads) {
+			if (pad && pad.connected !== false) connected.add(pad.index);
+		}
+		for (const index of this.#centered) {
+			if (!connected.has(index)) this.#centered.delete(index);
+		}
+		if (this.#spectator || !canDrive) {
+			if (!this.#pad) return;
+			this.#pad = undefined;
+			if (!this.#spectator && this.publisher.viewer.peek()) this.publisher.send({ held: this.#active() });
+			return;
+		}
 		let next: HeldControls | undefined;
 		for (const pad of pads) {
-			if (!pad) continue;
+			if (!pad || pad.connected === false) continue;
 			const mapped = mapGamepad(this.#props.kind.peek(), pad);
 			if (isNeutral(mapped)) this.#centered.add(pad.index);
 			else if (this.#centered.has(pad.index)) next ??= mapped;

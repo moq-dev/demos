@@ -61,69 +61,83 @@ void main() {
 
 function renderer(gl: WebGL2RenderingContext) {
 	const program = gl.createProgram();
-	for (const [type, source] of [
-		[gl.VERTEX_SHADER, vertex],
-		[gl.FRAGMENT_SHADER, fragment],
-	] as const) {
-		const shader = gl.createShader(type);
-		if (!shader) throw new Error("WebGL unavailable");
-		gl.shaderSource(shader, source);
-		gl.compileShader(shader);
-		if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? "shader");
-		gl.attachShader(program, shader);
-		gl.deleteShader(shader);
+	if (!program) throw new Error("WebGL unavailable");
+	try {
+		for (const [type, source] of [
+			[gl.VERTEX_SHADER, vertex],
+			[gl.FRAGMENT_SHADER, fragment],
+		] as const) {
+			const shader = gl.createShader(type);
+			if (!shader) throw new Error("WebGL unavailable");
+			gl.shaderSource(shader, source);
+			gl.compileShader(shader);
+			if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+				const log = gl.getShaderInfoLog(shader);
+				gl.deleteShader(shader);
+				throw new Error(log || "shader");
+			}
+			gl.attachShader(program, shader);
+			gl.deleteShader(shader);
+		}
+		gl.linkProgram(program);
+		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "link");
+		const buffer = gl.createBuffer();
+		if (!buffer) throw new Error("WebGL unavailable");
+		const uniform = (name: string) => gl.getUniformLocation(program, name);
+		gl.clearColor(0.018, 0.052, 0.105, 1);
+		gl.enable(gl.DEPTH_TEST);
+		gl.useProgram(program);
+		gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+		gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, STRIDE, 0);
+		gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, STRIDE, 6);
+		return {
+			close() {
+				gl.deleteBuffer(buffer);
+				gl.deleteProgram(program);
+			},
+			draw(history: Scan[], orbit: number, tilt: number, zoom: number, mode: number) {
+				gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+				const current = history[0];
+				if (!current) return;
+				gl.uniform3fv(uniform("origin"), current.origin);
+				gl.uniform1f(uniform("yaw"), current.yaw);
+				gl.uniform1f(uniform("orbit"), orbit);
+				gl.uniform1f(uniform("tilt"), tilt);
+				gl.uniform1f(uniform("distanceToEye"), zoom);
+				gl.uniform1i(uniform("mode"), mode);
+				gl.uniform1i(uniform("pass"), 1);
+				for (let i = 0; i < 6; i++) gl.drawArrays(gl.LINE_STRIP, 129 * i, 129);
+				gl.uniform1i(uniform("pass"), 0);
+				gl.enableVertexAttribArray(0);
+				gl.enableVertexAttribArray(1);
+				history.forEach((frame, i) => {
+					gl.uniform1f(uniform("fade"), 1 - 0.12 * i);
+					gl.uniform3fv(uniform("lower"), frame.min);
+					gl.uniform3fv(uniform("upper"), frame.max);
+					gl.bufferData(gl.ARRAY_BUFFER, frame.vertices, gl.DYNAMIC_DRAW);
+					gl.drawArrays(gl.POINTS, 0, frame.count);
+				});
+				gl.disableVertexAttribArray(0);
+				gl.disableVertexAttribArray(1);
+				gl.uniform1i(uniform("pass"), 2);
+				gl.drawArrays(gl.LINES, 0, 24);
+				gl.uniform1i(uniform("pass"), 3);
+				gl.drawArrays(gl.TRIANGLES, 0, 3);
+			},
+		};
+	} catch (error) {
+		gl.deleteProgram(program);
+		throw error;
 	}
-	gl.linkProgram(program);
-	if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link");
-	const buffer = gl.createBuffer();
-	const uniform = (name: string) => gl.getUniformLocation(program, name);
-	gl.clearColor(0.018, 0.052, 0.105, 1);
-	gl.enable(gl.DEPTH_TEST);
-	gl.useProgram(program);
-	gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-	gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, STRIDE, 0);
-	gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, STRIDE, 6);
-	return {
-		close() {
-			gl.deleteBuffer(buffer);
-			gl.deleteProgram(program);
-		},
-		draw(history: Scan[], orbit: number, tilt: number, zoom: number, mode: number) {
-			gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-			const current = history[0];
-			if (!current) return;
-			gl.uniform3fv(uniform("origin"), current.origin);
-			gl.uniform1f(uniform("yaw"), current.yaw);
-			gl.uniform1f(uniform("orbit"), orbit);
-			gl.uniform1f(uniform("tilt"), tilt);
-			gl.uniform1f(uniform("distanceToEye"), zoom);
-			gl.uniform1i(uniform("mode"), mode);
-			gl.uniform1i(uniform("pass"), 1);
-			for (let i = 0; i < 6; i++) gl.drawArrays(gl.LINE_STRIP, 129 * i, 129);
-			gl.uniform1i(uniform("pass"), 0);
-			gl.enableVertexAttribArray(0);
-			gl.enableVertexAttribArray(1);
-			history.forEach((frame, i) => {
-				gl.uniform1f(uniform("fade"), 1 - 0.12 * i);
-				gl.uniform3fv(uniform("lower"), frame.min);
-				gl.uniform3fv(uniform("upper"), frame.max);
-				gl.bufferData(gl.ARRAY_BUFFER, frame.vertices, gl.DYNAMIC_DRAW);
-				gl.drawArrays(gl.POINTS, 0, frame.count);
-			});
-			gl.disableVertexAttribArray(0);
-			gl.disableVertexAttribArray(1);
-			gl.uniform1i(uniform("pass"), 2);
-			gl.drawArrays(gl.LINES, 0, 24);
-			gl.uniform1i(uniform("pass"), 3);
-			gl.drawArrays(gl.TRIANGLES, 0, 3);
-		},
-	};
 }
 
 /** Demand owns this view. No animation loop, even while dragging. */
 export class Cloud {
 	#history: Scan[] = [];
 	#renderer?: ReturnType<typeof renderer>;
+	#drag?: { id: number; x: number; y: number };
+	#lost = false;
+	#init: () => void;
 	#orbit = 0;
 	#tilt = 0.45;
 	#zoom = 12;
@@ -136,42 +150,64 @@ export class Cloud {
 		report: (text: string) => void,
 	) {
 		const init = () => {
+			this.#renderer?.close();
+			this.#renderer = undefined;
 			const gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
 			if (!gl) {
+				this.#lost = false;
 				report("WebGL2 unavailable");
 				return;
 			}
 			if (gl.isContextLost()) {
+				this.#lost = true;
 				report("Restoring LiDAR…");
 				return;
 			}
-			this.#renderer = renderer(gl);
+			try {
+				this.#renderer = renderer(gl);
+			} catch (error) {
+				this.#lost = gl.isContextLost();
+				report(
+					this.#lost
+						? "Restoring LiDAR…"
+						: error instanceof Error && error.message
+							? `LiDAR unavailable: ${error.message}`
+							: "WebGL2 unavailable",
+				);
+				return;
+			}
+			this.#lost = false;
 			report("");
 			this.#draw();
 		};
+		this.#init = init;
 		effect.event(canvas, "webglcontextlost", () => {
 			this.#renderer = undefined;
+			this.#lost = true;
 			report("Restoring LiDAR…");
 		});
 		effect.event(canvas, "webglcontextrestored", init);
 		effect.cleanup(() => this.#renderer?.close());
 		// The first pointer on the view orbits until it lifts, even if another finger already holds a driving control.
 		// Positions, since iOS Safari may not report movementX and movementY for touch.
-		let drag: { id: number; x: number; y: number } | undefined;
 		effect.event(input, "pointerdown", (e) => {
-			if (e.button !== 0 || drag) return;
-			input.setPointerCapture(e.pointerId);
-			drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+			if (canvas.hidden || e.button !== 0 || this.#drag) return;
+			try {
+				input.setPointerCapture(e.pointerId);
+			} catch {
+				// Synthetic events or non-capturable pointers have no active pointer.
+			}
+			this.#drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
 		});
 		for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
 			effect.event(input, type, (e) => {
-				if (e.pointerId === drag?.id) drag = undefined;
+				if (e.pointerId === this.#drag?.id) this.#drag = undefined;
 			});
 		}
 		effect.event(input, "pointermove", (e) => {
-			if (e.pointerId !== drag?.id) return;
-			const [x, y] = [e.clientX - drag.x, e.clientY - drag.y];
-			drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+			if (canvas.hidden || e.pointerId !== this.#drag?.id) return;
+			const [x, y] = [e.clientX - this.#drag.x, e.clientY - this.#drag.y];
+			this.#drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
 			if (!input.clientHeight) return;
 			const scale = 3 / input.clientHeight;
 			this.#orbit += x * scale;
@@ -182,15 +218,25 @@ export class Cloud {
 			input,
 			"wheel",
 			(e) => {
-				if (!input.clientHeight || (compact && !input.matches(":focus"))) return;
+				if (canvas.hidden || !input.clientHeight || (compact && !input.matches(":focus"))) return;
 				e.preventDefault();
 				this.#zoom = Math.max(6, Math.min(40, this.#zoom + e.deltaY * 0.015));
 				this.#draw();
 			},
 			{ passive: false },
 		);
-		effect.event(input, "dblclick", () => this.reset());
+		effect.event(input, "dblclick", () => {
+			if (!canvas.hidden) this.reset();
+		});
 		init();
+	}
+	clear() {
+		this.#history = [];
+		this.#drag = undefined;
+		this.#draw();
+	}
+	restore() {
+		if (this.#lost) this.#init();
 	}
 	reset() {
 		this.#orbit = 0;

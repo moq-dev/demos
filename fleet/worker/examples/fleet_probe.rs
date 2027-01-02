@@ -220,6 +220,10 @@ mod probe {
 		})
 	}
 
+	fn sensor<'a>(agent: &'a Value, id: &str) -> Option<&'a Value> {
+		agent["sensors"].as_array()?.iter().find(|sensor| sensor["id"] == id)
+	}
+
 	fn report(value: Value) {
 		println!("{value}");
 	}
@@ -251,7 +255,7 @@ mod probe {
 		for agent in roster.iter().take(agents) {
 			let id = agent["id"].as_str().context("no id")?.to_owned();
 			let only = matches!(id.as_str(), "robot-04" | "robot-05");
-			let lidar = agent["sensors"][0]["id"] == "lidar";
+			let lidar = sensor(agent, "lidar").is_some();
 			ensure!(lidar == !id.starts_with("drone-"), "bad sensor manifest for {id}");
 			if lidar && (name == "lidar" || (name == "single" && id == "robot-04")) {
 				let broadcast = follow(fleet, &format!("fleet/{id}/sensors")).await?;
@@ -328,7 +332,12 @@ mod probe {
 			"demanded": cameras * RENDITIONS.len(),
 			"sensors": sensors,
 			"lidar": summarize(LIDAR,&received,seconds),
-			"active_sensors":last["agents"].as_array().unwrap().iter().filter(|a|a["sensors"][0]["active"]==true).count(),
+			"active_sensors": last["agents"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.filter(|a| sensor(a, "lidar").is_some_and(|s| s["active"] == true))
+				.count(),
 			"seconds": seconds,
 			"steps_per_second": steps.len() as f64 / seconds,
 			"step_ms": percentiles(gaps(steps)),
@@ -377,5 +386,25 @@ mod probe {
 			stage(&fleet, &captures, spec).await?;
 		}
 		Ok(())
+	}
+
+	#[cfg(test)]
+	mod tests {
+		use super::*;
+
+		#[test]
+		fn sensor_lookup_finds_lidar_regardless_of_manifest_order() {
+			let drone = json!({"id": "drone-01", "sensors": [{"id": "overlay", "active": true}]});
+			let car = json!({"id": "car-01", "sensors": [{"id": "overlay", "active": false}, {"id": "lidar", "active": true}]});
+			let robot = json!({"id": "robot-04", "sensors": [{"id": "lidar", "active": false}]});
+			assert!(sensor(&drone, "lidar").is_none());
+			assert_eq!(sensor(&car, "lidar").unwrap()["active"], true);
+			assert_eq!(sensor(&robot, "lidar").unwrap()["active"], false);
+			let active = [&drone, &car, &robot]
+				.into_iter()
+				.filter(|a| sensor(a, "lidar").is_some_and(|s| s["active"] == true))
+				.count();
+			assert_eq!(active, 1);
+		}
 	}
 }

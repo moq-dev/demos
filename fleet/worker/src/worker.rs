@@ -84,16 +84,16 @@ pub async fn run(options: Options, publish: &origin::Producer, viewers: &origin:
 				let scan = scan.context("sensor reader stopped")??;
 				let agent = worker.agents.get_mut(scan.index).context("unknown sensor agent")?;
 				let lidar = agent.sensors.lidar.as_mut().context("undeclared lidar")?;
-				lidar.publish(&agent.timebase, scan.capture, |us| Ok(scan.encode(us)))?;
+				lidar.publish(&agent.timebase, scan.capture, |us| Ok(Some(scan.encode(us))))?;
 			}
 			message = worker.sim.next() => match message? {
 				sim::Event::Pose(pose) => worker.pose(pose)?,
-				sim::Event::Overlay(mut frame) => {
+				sim::Event::Overlay(frame) => {
 					let agent = worker.agents.iter_mut().find(|a| a.pose.id == frame.agent).context("unknown overlay agent")?;
 					let overlay = agent.sensors.overlay.as_mut().context("undeclared overlay")?;
+					let id = &agent.pose.id;
 					overlay.publish(&agent.timebase, Timestamp::from_micros(frame.timestamp_us)?, |us| {
-						frame.timestamp_us = us;
-						Ok(serde_json::to_vec(&sim::Event::Overlay(frame))?)
+						encode_overlay(frame, us, id)
 					})?;
 				}
 			},
@@ -544,6 +544,30 @@ impl Worker {
 	}
 }
 
+fn encode_overlay(frame: Box<sim::Overlay>, timestamp_us: u64, agent: &str) -> Result<Option<Vec<u8>>> {
+	encode_overlay_bounded(frame, timestamp_us, agent, sim::MAX_OVERLAY)
+}
+
+fn encode_overlay_bounded(
+	mut frame: Box<sim::Overlay>,
+	timestamp_us: u64,
+	agent: &str,
+	limit: usize,
+) -> Result<Option<Vec<u8>>> {
+	frame.timestamp_us = timestamp_us;
+	let payload = serde_json::to_vec(&sim::Event::Overlay(frame))?;
+	if payload.len() > limit {
+		tracing::warn!(
+			agent,
+			bytes = payload.len(),
+			max = limit,
+			"dropping oversized overlay frame"
+		);
+		return Ok(None);
+	}
+	Ok(Some(payload))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -563,5 +587,30 @@ mod tests {
 				"{names:?}"
 			);
 		}
+	}
+
+	#[test]
+	fn overlay_encode_rewrites_timestamp_and_drops_oversized_frames() {
+		let vectors: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/overlay.json")).unwrap();
+		let parse = || match serde_json::from_value::<sim::Event>(vectors["valid"][0].clone()).unwrap() {
+			sim::Event::Overlay(frame) => frame,
+			sim::Event::Pose(_) => unreachable!(),
+		};
+		let frame = parse();
+		let agent = frame.agent.clone();
+		let encoded = encode_overlay(frame, 123_456, &agent).unwrap().unwrap();
+		assert!(encoded.len() <= sim::MAX_OVERLAY);
+		let decoded: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+		assert_eq!(decoded["timestamp_us"], 123_456);
+
+		// A timestamp expansion that pushes re-serialized JSON past the limit drops instead of failing.
+		let short = encode_overlay_bounded(parse(), 1, &agent, encoded.len())
+			.unwrap()
+			.unwrap();
+		assert!(
+			encode_overlay_bounded(parse(), 1_000_000_000_000, &agent, short.len())
+				.unwrap()
+				.is_none()
+		);
 	}
 }

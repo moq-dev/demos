@@ -1,7 +1,7 @@
 import { Duration } from "@moq/clock";
 import { create } from "@moq/demo-ui/dom";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
-import { pollGamepads } from "@moq/demo-ui/gamepad";
+import { connectedGamepads, pollGamepads } from "@moq/demo-ui/gamepad";
 import { NetworkStatsHud } from "@moq/demo-ui/stats";
 import * as Moq from "@moq/net";
 import { drivingKeys } from "./controls.ts";
@@ -33,7 +33,8 @@ export class PovView {
 			tabIndex: 0,
 			attributes: { "aria-label": "Fleet camera" },
 		});
-		const track = layers(effect, controller, canvas, compact);
+		const hudOpen = new Moq.Signals.Signal(false);
+		const track = layers(effect, controller, canvas, compact, hudOpen);
 		this.element.append(track.stage);
 		controller.setCanvas(canvas);
 		const id = create("bdi");
@@ -76,15 +77,18 @@ export class PovView {
 			controller.setFocused(free.id);
 			controller.focusCanvas();
 		};
-		/** A camera-free vehicle is visible only through its own live scan, even while another is previewed. */
-		const unseen = (agent: FleetAgent, lidar?: string, ready?: string) =>
-			lidar === agent.id || !agent.cameras.length ? ready !== agent.id : video(agent) === "unavailable";
+		/** An agent in LiDAR mode or without cameras is visible only through its own live scan, even while another is previewed. */
+		const unseen = (agent: FleetAgent, lidarSelected?: string, ready?: string) =>
+			lidarSelected === agent.id || !agent.cameras.length ? ready !== agent.id : video(agent) === "unavailable";
 		/** Nobody drives blind, or over another pilot, whatever they hold. */
-		const canDrive = () => {
-			const control = controller.control.peek();
-			const agent = controller.status.peek()?.agents.find((item) => item.id === controller.focused.peek());
+		const canDrive = (inner?: Moq.Signals.Effect) => {
+			const read = <T>(signal: Moq.Signals.Getter<T>) => (inner ? inner.get(signal) : signal.peek());
+			const status = read(controller.status);
+			const control = read(controller.control);
+			const focused = read(controller.focused);
+			const agent = status && !status.parked ? status.agents.find((item) => item.id === focused) : undefined;
 			return Boolean(
-				control && !control.isSpectator() && agent && !unseen(agent, controller.lidar.peek(), track.ready.peek()),
+				control && !control.isSpectator() && agent && !unseen(agent, read(controller.selectedLidar), read(track.ready)),
 			);
 		};
 		const controls = create("div", { className: "fleet-actions" });
@@ -139,7 +143,10 @@ export class PovView {
 		let controlMs: number | undefined;
 		const latency = new Moq.Signals.Signal(millis(undefined));
 		effect.run((inner) => {
-			if (!inner.get(controller.visible) || inner.get(controller.lidar)) return;
+			if (!inner.get(controller.visible) || inner.get(controller.lidar)) {
+				latency.set(millis(undefined));
+				return;
+			}
 			const age = () => latency.set(millis(controller.videoLatency()));
 			age();
 			if (inner.get(controller.displayed) !== undefined) inner.interval(age, Duration.secs(1));
@@ -162,22 +169,29 @@ export class PovView {
 								? "LiDAR"
 								: (player.video.source.out.track.peek() ?? controller.rendition.peek()).toUpperCase()
 							: undefined,
-						LiDAR: lidar ? track.bitrate() : undefined,
+						LiDAR: lidar ? track.bitrate("lidar") : undefined,
+						"LiDAR overlay": controller.projection.peek() ? track.bitrate("projection") : undefined,
+						"Path/Radar": controller.radar.peek() ? track.bitrate("overlay") : undefined,
 						"HD encoders": capacity && `${capacity.hd_active} / ${capacity.hd_max ?? "∞"}`,
 						"SD encoders": capacity && `${capacity.sd_active} / ${capacity.sd_max ?? "∞"}`,
 					},
 				};
 			},
 		});
+		effect.run((inner) => hudOpen.set(inner.get(network.open)));
 		const switcher = create("div", {
 			className: "fleet-switcher",
 			attributes: { role: "group", "aria-label": "Switch agent" },
 		});
-		for (const [name, direction] of [
-			["previous", -1],
-			["next", 1],
+		for (const [name, title, direction] of [
+			["previous", "Previous agent", -1],
+			["next", "Next agent", 1],
 		] as const) {
-			const button = create("button", { type: "button", attributes: { "aria-label": `${name} agent` } }, icon(name));
+			const button = create(
+				"button",
+				{ type: "button", title, attributes: { "aria-label": `${name} agent` } },
+				icon(name),
+			);
 			button.onclick = () => {
 				controller.quickSwitch(direction);
 				controller.focusCanvas();
@@ -235,7 +249,7 @@ export class PovView {
 			lastViewer = viewer;
 			const agent = inner.get(controller.status)?.agents.find((item) => item.id === focused);
 			if (touchHost.dataset.kind !== (agent?.kind ?? "none")) touchHost.dataset.kind = agent?.kind ?? "none";
-			const unavailable = !agent || unseen(agent, inner.get(controller.lidar), inner.get(track.ready));
+			const unavailable = !agent || unseen(agent, inner.get(controller.selectedLidar), inner.get(track.ready));
 			touchHost.hidden = unavailable || control?.isSpectator() === true;
 			if (control !== touchControl || control?.isSpectator() || unavailable) {
 				touch.clear();
@@ -255,11 +269,15 @@ export class PovView {
 					? control?.rtt(agent.lease.cmd_seq, agent.lease.cmd_sent_ms)
 					: undefined;
 			const lidar = inner.get(controller.lidar);
+			const lidarSelected = inner.get(controller.selectedLidar);
+			const ready = inner.get(track.ready);
 			const camera = lidar ? "lidar" : agent && video(agent);
 			const rendition = inner.get(controller.player.video.source.out.track) ?? inner.get(controller.rendition);
 			const state = agent && displayedLease(inner, controller, agent);
 			const watching = state === "spectator";
-			const focused = inner.get(controller.focused) === displayed;
+			const focusedId = inner.get(controller.focused);
+			const focused = focusedId === displayed;
+			const focusedAgent = status?.agents.find((item) => item.id === focusedId);
 			if (kind !== agent?.kind) {
 				kind = agent?.kind;
 				identity.replaceChildren(...(kind ? [icon(kind), id] : []));
@@ -278,7 +296,7 @@ export class PovView {
 							: viewer
 								? "Claiming…"
 								: focused
-									? lidar && !inner.get(track.ready)
+									? lidar && ready !== agent.id
 										? "Waiting for LiDAR"
 										: camera === "unavailable"
 											? "Waiting for video"
@@ -292,7 +310,14 @@ export class PovView {
 				update(tag, `Spectating live driver · ${pilotTag(agent?.lease.driver_id ?? "")}`);
 				jump.disabled = !freeAgent();
 			}
-			hints.update(watching || camera === "unavailable" ? undefined : kind, control && inner.get(control.held));
+			const displayedUnseen =
+				!agent || unseen(agent, lidarSelected, ready) || (lidar === agent.id && ready !== agent.id);
+			const showHints =
+				!watching &&
+				!status?.parked &&
+				!displayedUnseen &&
+				(!focusedAgent || (!!control && !control.isSpectator() && !unseen(focusedAgent, lidarSelected, ready)));
+			hints.update(showHints ? kind : undefined, control && inner.get(control.held));
 			telemetry.hidden = !agent;
 			latencyChip.hidden = !!lidar;
 			update(quality, lidar ? "LiDAR" : rendition === "hd" ? "HD" : "SD");
@@ -323,10 +348,18 @@ export class PovView {
 			controller.control.peek()?.setKey(event.code, false);
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
-		pollGamepads(effect, {
-			within: canvas,
-			onPoll: (pads) => controller.control.peek()?.setGamepads(canDrive() ? pads : []),
-			onStop: () => controller.control.peek()?.setGamepads([]),
+		effect.event(window, "gamepaddisconnected", () => {
+			controller.control.peek()?.setGamepads(connectedGamepads(), canDrive());
+		});
+		effect.run((inner) => {
+			if (!canDrive(inner)) return;
+			const control = controller.control.peek();
+			if (!control) return;
+			pollGamepads(inner, {
+				within: canvas,
+				onPoll: (pads) => control.setGamepads(pads, canDrive()),
+				onStop: () => control.setGamepads(connectedGamepads(), false),
+			});
 		});
 	}
 }
