@@ -1,4 +1,4 @@
-import { meterLevel, RING_THRESHOLD, ringOpacity } from "../audio";
+import { meterLevel, ringOpacity, ringVisible } from "../audio";
 import type { Broadcast } from "../broadcast";
 import audioFragSource from "./audio.frag";
 import type { Camera } from "./camera";
@@ -29,12 +29,12 @@ export class AudioRenderer {
 	}
 
 	render(broadcast: Broadcast, camera: Camera, maxZ: number, now: DOMHighResTimeStamp) {
+		const border = broadcast.border;
+		// audio.frag discards silent and fully-clipped rings, so skip them on the CPU.
+		if (!ringVisible(broadcast.audio.volume, broadcast.opacity, border)) return;
+
 		const volume = meterLevel(broadcast.audio.volume);
 		const opacity = ringOpacity(broadcast.audio.volume, broadcast.opacity);
-		// audio.frag discards every fragment at or below RING_THRESHOLD, so skip silent tiles on the CPU.
-		if (opacity <= RING_THRESHOLD) return;
-
-		const border = broadcast.border;
 
 		// Expand bounds by 1.5x border to leave room for the ripple, behind all videos.
 		// audio.frag discards inside the video boundary, so inset by 1.5x border + corner radius + 1px margin.

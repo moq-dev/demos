@@ -856,3 +856,87 @@ test("decoupled audio polling updates active speaker and mic meter while rAF is 
 		globalThis.AnalyserNode = prevAnalyser;
 	}
 });
+
+test("border stays filled while dragging or wobbling and hollow when settled, and clipped rings never sustain rAF", async () => {
+	const { tile } = await peer("alice/camera");
+	const filled: number[] = [];
+	const gl = new Proxy(
+		{
+			getUniformLocation: (_: unknown, name: string) => name,
+			getAttribLocation: () => 0,
+			uniform1i: (loc: unknown, value: number) => {
+				if (loc === "u_filled") filled.push(value);
+			},
+		},
+		{ get: (target, key) => Reflect.get(target, key) ?? (() => ({})) },
+	) as unknown as WebGL2RenderingContext;
+	canvas.element.getContext = (() => gl) as unknown as typeof canvas.element.getContext;
+	const context = GLContext.create(canvas.element, canvas.viewport);
+	canvas.context.set(context);
+	await settle();
+	const initialLayout = Settings.layout.peek();
+	try {
+		const frame = () => canvas.scene.peek()?.(1000);
+		// Settled tiles use the hollow border.
+		filled.length = 0;
+		frame();
+		expect(filled).toEqual([0, 0]);
+
+		// Dragged tile keeps the filled black interior so 0.7 video opacity dims evenly toward black.
+		mouse("mousedown");
+		filled.length = 0;
+		frame();
+		expect(filled).toEqual([0, 1]);
+		mouse("mouseup");
+
+		// Wobbling tile (deform.active) keeps the filled interior so border/video edges cannot split.
+		tile.deform.zoom = 1;
+		filled.length = 0;
+		frame();
+		expect(filled).toEqual([0, 1]);
+		tile.deform.zoom = 0;
+
+		// A tiny speaker thumbnail (border <= 3px) with quiet noise is clipped by audio.frag and must not sustain rAF.
+		Settings.layout.set("grid");
+		await settle();
+		tile.slot.set({ bounds: new Bounds(Vector.create(0, 0), Vector.create(36, 36)), strip: true });
+		tile.audio.volume = 0.01;
+		expect(frame()).toBe(false);
+	} finally {
+		Settings.layout.set(initialLayout);
+		canvas.context.set(undefined);
+		context?.close();
+	}
+});
+
+test("switching through grid clears an unfinished speaker candidate", async () => {
+	const alice = await peer("alice/camera");
+	const bob = await peer("bob/camera");
+	const frame = () => canvas.scene.peek()?.(1000);
+	const focus = () => room.space.ordered.peek().find((tile) => tile.slot.peek()?.strip === false);
+	const initialLayout = Settings.layout.peek();
+	try {
+		Settings.layout.set("speaker");
+		await settle();
+		expect(focus()).toBe(alice.tile);
+
+		// Bob starts speaking, but we switch to grid before 350 ms elapse.
+		bob.tile.audio.volume = 0.5;
+		frame();
+		await clock.advance(Clock.Duration.millis(200));
+		Settings.layout.set("grid");
+		await settle();
+		await clock.advance(Clock.Duration.secs(5));
+
+		// Returning to speaker with a brief sound from Bob must start a fresh 350 ms window.
+		Settings.layout.set("speaker");
+		await settle();
+		bob.tile.audio.volume = 0.5;
+		frame();
+		await settle();
+		expect(focus()).toBe(alice.tile);
+	} finally {
+		Settings.layout.set(initialLayout);
+		await settle();
+	}
+});

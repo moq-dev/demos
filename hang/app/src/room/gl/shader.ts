@@ -149,10 +149,6 @@ export class Shader {
 		return shader;
 	}
 
-	use() {
-		this.gl.useProgram(this.program);
-	}
-
 	/** The location of the uniform `name`. */
 	uniform(name: string): WebGLUniformLocation {
 		const loc = this.gl.getUniformLocation(this.program, name);

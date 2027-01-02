@@ -6,6 +6,7 @@ in vec2 v_pos;
 uniform float u_radius;
 uniform vec2 u_size;
 uniform float u_opacity;
+uniform bool u_filled;
 
 out vec4 fragColor;
 
@@ -26,10 +27,13 @@ void main() {
 		discard;
 	}
 
-	// Discard the interior covered by the opaque video/avatar, leaving a 2px overlap under its AA edge.
-	vec2 innerHalf = max(u_size * 0.5 - u_radius, vec2(0.0));
-	if (roundedBoxSDF(center, innerHalf, u_radius) < -2.0) {
-		discard;
+	// Discard the interior covered by the opaque video/avatar when settled, leaving a 2px overlap under its AA edge.
+	// Keep the interior filled while dragging (0.7 video opacity) or wobbling (separate deformed UV frames).
+	if (!u_filled) {
+		vec2 innerHalf = max(u_size * 0.5 - u_radius, vec2(0.0));
+		if (roundedBoxSDF(center, innerHalf, u_radius) < -2.0) {
+			discard;
+		}
 	}
 
 	// Antialiasing only on the outer edge

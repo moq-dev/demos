@@ -222,7 +222,8 @@ export class Canvas {
 			const step = (now: DOMHighResTimeStamp) => {
 				this.#dirty = false;
 				drawing = true;
-				let active = false;
+				// In spatial mode, keep the loop alive across a transient draw error instead of parking.
+				let active = Settings.layout.peek() === "spatial";
 				try {
 					active = draw(now);
 				} catch (err) {

@@ -1,7 +1,7 @@
 import * as Clock from "@moq/clock";
 import { Effect, Signal } from "@moq/signals";
 import Settings from "../settings";
-import { RING_THRESHOLD, ringOpacity } from "./audio";
+import { ringVisible } from "./audio";
 import { Broadcast, type BroadcastSource } from "./broadcast";
 import { type Canvas, FADE } from "./canvas";
 import { Cursor } from "./cursor";
@@ -19,8 +19,8 @@ import { LIVE_EXPIRY, type Point, type Position } from "./metadata";
 import { translation } from "./peers";
 import * as Physics from "./physics";
 
-// Audio analyser polling cadence when decoupled from the WebGL render loop.
-const AUDIO_INTERVAL = Clock.Duration.millis(1000 / 30);
+// Audio analyser polling cadence when decoupled from the WebGL render loop, matching Audio's 60 Hz smoothing.
+const AUDIO_INTERVAL = Clock.Duration.millis(1000 / 60);
 
 // The tiles laid out in the room: their order, physics, and drag and touch input.
 export class Space {
@@ -140,6 +140,7 @@ export class Space {
 
 	#arrange(effect: Effect) {
 		const mode = effect.get(Settings.layout);
+		if (mode !== "speaker") this.#activity.update(undefined);
 		if (mode === "spatial") {
 			for (const tile of this.lookup.values()) tile.slot.set(undefined);
 			return;
@@ -231,10 +232,12 @@ export class Space {
 		const mode = Settings.layout.peek();
 		let ringChanged = false;
 		let loudest: Broadcast | undefined;
+		for (const tile of this.#rip) tile.audio.tick();
 		for (const tile of this.lookup.values()) {
-			const hadRing = ringOpacity(tile.audio.volume, tile.opacity) > RING_THRESHOLD;
+			const border = tile.border;
+			const hadRing = ringVisible(tile.audio.volume, tile.opacity, border);
 			tile.audio.tick();
-			const hasRing = ringOpacity(tile.audio.volume, tile.opacity) > RING_THRESHOLD;
+			const hasRing = ringVisible(tile.audio.volume, tile.opacity, border);
 			if (hasRing || hadRing) ringChanged = true;
 			if (mode !== "speaker" || tile.screen || tile.path === Demo.PATH) continue;
 			if (tile.source.role !== "watch" || tile.source.muted.peek()) continue;
@@ -243,6 +246,8 @@ export class Space {
 		if (mode === "speaker") {
 			const speaker = this.#activity.update(loudest);
 			if (speaker && speaker !== this.#speaker.peek()) this.#speaker.set(speaker);
+		} else {
+			this.#activity.update(undefined);
 		}
 		return ringChanged;
 	}
@@ -615,7 +620,7 @@ export class Space {
 				broadcast.fading ||
 				broadcast.video.fading ||
 				broadcast.deform.active ||
-				ringOpacity(broadcast.audio.volume, broadcast.opacity) > RING_THRESHOLD
+				ringVisible(broadcast.audio.volume, broadcast.opacity, broadcast.border)
 			) {
 				active = true;
 			}
@@ -664,13 +669,18 @@ export class Space {
 
 		const ordered = this.ordered.peek();
 		for (const tile of ordered) {
-			if (tile.opacity > 0) tile.video.upload();
+			if (tile.opacity <= 0) continue;
+			try {
+				tile.video.upload();
+			} catch (err) {
+				console.error("render error: video upload failed", err);
+			}
 		}
 
 		const draw = (tiles: Broadcast[], dragging?: Broadcast) => {
 			const camera = this.canvas.camera;
 			const top = this.#stack.top;
-			for (const tile of tiles) renderers.border.render(tile, camera, top);
+			for (const tile of tiles) renderers.border.render(tile, camera, top, { filled: tile === dragging });
 			for (const tile of tiles) renderers.audio.render(tile, camera, top, now);
 			for (const tile of tiles) {
 				if (tile !== dragging) renderers.broadcast.render(tile, camera, top);

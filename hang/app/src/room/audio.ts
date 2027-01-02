@@ -16,9 +16,22 @@ export function meterLevel(volume: number) {
 /** Visibility threshold for the speaking ring (`audio.frag` discards at or below 0.01). */
 export const RING_THRESHOLD = 0.01;
 
+// Conservative corner reach of `audio.frag`'s ring from the video edge:
+// `videoDist > 2.0` and `colorDist <= 0.42 * border`, while expanding a rounded box by
+// `totalExpand <= 1.1 * meter * border` lowers its SDF by at most `SQRT2 * totalExpand` at a 45° corner.
+const RING_MAX_REACH = Math.SQRT2 * 1.1;
+const RING_LINE_REACH = 0.42;
+const RING_INNER_CLIP = 2;
+
 /** The opacity of a tile's speaking ring for a given volume and tile opacity. */
 export function ringOpacity(volume: number, tileOpacity: number): number {
 	return Math.min(10 * meterLevel(volume), 1) * tileOpacity;
+}
+
+/** Whether `audio.frag` can emit any visible pixel for this tile's volume, opacity, and border width. */
+export function ringVisible(volume: number, tileOpacity: number, border: number): boolean {
+	if (ringOpacity(volume, tileOpacity) <= RING_THRESHOLD) return false;
+	return border * (RING_MAX_REACH * meterLevel(volume) + RING_LINE_REACH) > RING_INNER_CLIP;
 }
 
 /**

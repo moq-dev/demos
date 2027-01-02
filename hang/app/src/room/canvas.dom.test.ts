@@ -305,12 +305,30 @@ test("GLContext disables hardware MSAA and Canvas parks rAF when static in grid/
 		expect(draws).toBe(4);
 		expect(queued.size).toBe(0);
 
-		// Spatial layout keeps rAF running for the animated background, then parks again back in grid.
+		// Spatial layout keeps rAF running for the animated background, even after a transient draw error.
 		Settings.layout.set("spatial");
 		await yieldNow();
 		expect(queued.size).toBe(1);
 		flush();
 		expect(queued.size).toBe(1);
+
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			canvas.scene.set(() => {
+				throw new Error("transient");
+			});
+			await yieldNow();
+			flush();
+			expect(logged).toHaveBeenCalledTimes(1);
+			expect(queued.size).toBe(1);
+		} finally {
+			logged.mockRestore();
+		}
+
+		canvas.scene.set(() => {
+			draws++;
+			return keepAnimating;
+		});
 		Settings.layout.set("grid");
 		await yieldNow();
 		flush();
