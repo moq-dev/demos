@@ -1,11 +1,11 @@
 //! MoQ Boy: a crowd-controlled Game Boy Color and NES emulator that streams over MoQ.
 //!
 //! The async frame loop parks between viewers, keeping the console alive.
-//! Only H.264 encoding runs on a dedicated thread.
+//! Video encoding is decoupled over a bounded channel so the emulator never blocks on H.264.
 
 use anyhow::{Context, Result};
-use bytes::Bytes;
 use kio::clock::Instant;
+use moq_boy::{audio, emulator, input, playback, stats, status, video};
 use moq_demos_common::cli;
 use playback::{Playback, Track};
 use std::path::PathBuf;
@@ -13,14 +13,6 @@ use std::path::PathBuf;
 #[cfg(all(feature = "jemalloc", unix))]
 #[global_allocator]
 static ALLOC: moq_tokio::jemalloc::Allocator = moq_tokio::jemalloc::Allocator;
-
-mod audio;
-mod emulator;
-mod input;
-mod playback;
-mod stats;
-mod status;
-mod video;
 
 #[derive(usage_rs::Cli, Clone)]
 #[usage(unknown_flags = "error", args_override_self = false)]
@@ -112,7 +104,7 @@ async fn run(config: &Config) -> Result<()> {
 	check_name(&name)?;
 	let emu = emulator::Emulator::new(&rom_path, config.controllers)?;
 
-	let inputs = input::Inputs::default();
+	let inputs = input::Inputs::with_pace(emu.core().frame_duration());
 	let url = config.client.target.url.clone().context("--connect is required")?;
 	let client = config.client.clone().init(config.quic.clone())?;
 
@@ -143,6 +135,7 @@ async fn run(config: &Config) -> Result<()> {
 		route.broadcast().clone(),
 		catalog.clone(),
 		emu.core().audio_sample_rate(),
+		emu.core().audio_layout(),
 	)?;
 
 	let status_publisher = status::StatusPublisher::new(&mut route.broadcast().clone(), route.identity().clone())?;
@@ -183,9 +176,11 @@ async fn run_emulator(
 	);
 	let mut game_stats = stats::Stats::new();
 
+	let mut audio_buf = Vec::new();
 	while let Some(mut frames) = playback.resume().await {
 		game_stats.reset_tick();
 		let mut status = status::Status::new(&emu, game_stats.report(), location.clone());
+		let mut status_dirty = true;
 		let (mut video, mut audio) = (Track::Idle, Track::Idle);
 		inputs.resume();
 
@@ -219,16 +214,18 @@ async fn run_emulator(
 
 			let now = Instant::now();
 			let elapsed = now.saturating_duration_since(start);
-			if emu.apply(
+			let (reset_passed, input_changed) = emu.apply(
 				inputs.take(),
 				now,
 				elapsed,
 				video_encoder.encode_duration(),
 				&mut status,
-			)? {
+			)?;
+			if reset_passed {
 				tracing::info!("reset emulator (viewer request)");
 				game_stats = stats::Stats::new();
 			}
+			status_dirty |= input_changed;
 
 			game_stats.tick(video.active(), audio.active());
 			if let Err(err) = emu.tick() {
@@ -237,23 +234,36 @@ async fn run_emulator(
 				status.update_buttons(&emu);
 				status.reset = None;
 				game_stats = stats::Stats::new();
+				status_dirty = true;
 			}
-			status.stats = game_stats.report();
-			status_publisher.publish(&status);
+			let report = game_stats.report();
+			if report != status.stats {
+				status.stats = report;
+				status_dirty = true;
+			}
+			if status_dirty {
+				status_publisher.publish(&status);
+				status_dirty = false;
+			} else {
+				status_publisher.poll_refresh();
+			}
 
 			if video.active() {
-				let rgba = Bytes::from(emu.framebuffer());
 				let ts = hang::container::Timestamp::from_micros(elapsed.as_micros() as u64)
 					.context("timestamp overflow")?;
-				video_encoder.try_frame(rgba, ts);
+				video_encoder.try_frame_with(ts, || emu.frame_i420());
 			}
-			// Always drain the console's samples, even on video-only frames.
-			let samples = emu.audio_samples();
-			if audio.active()
-				&& !samples.is_empty()
-				&& let Err(e) = audio_encoder.push_samples(&samples, elapsed)
-			{
-				tracing::error!(error = %e, "audio encode failed; stopping encoder");
+			// Always clear or drain the console's samples so muted frames never accumulate
+			// or allocate.
+			if audio.active() {
+				emu.drain_audio(&mut audio_buf);
+				if !audio_buf.is_empty()
+					&& let Err(e) = audio_encoder.push_samples(&audio_buf, elapsed)
+				{
+					tracing::error!(error = %e, "audio encode failed; stopping encoder");
+				}
+			} else {
+				emu.clear_audio();
 			}
 		}
 	}

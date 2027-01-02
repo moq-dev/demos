@@ -13,8 +13,8 @@ use kio::clock::Instant;
 
 use crate::status::Status;
 
-mod game_boy;
-mod nes;
+pub mod game_boy;
+pub mod nes;
 
 /// The eight buttons a Game Boy and an NES controller share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -60,9 +60,23 @@ impl Held {
 	}
 
 	pub fn buttons(self) -> Vec<Button> {
-		Button::ALL.into_iter().filter(|&b| self.contains(b)).collect()
+		let mut out = Vec::new();
+		self.write_buttons(&mut out);
+		out
+	}
+
+	pub fn write_buttons(self, out: &mut Vec<Button>) {
+		out.clear();
+		for button in Button::ALL {
+			if self.contains(button) {
+				out.push(button);
+			}
+		}
 	}
 }
+
+/// Color space used for all emulator video frames (sRGB pixel art -> BT.709 limited).
+pub const VIDEO_COLOR: moq_video::Color = moq_video::Color::BT709;
 
 /// One console with a ROM loaded. The encoders and the frame loop take their shape from it.
 pub trait Core: Send {
@@ -72,8 +86,10 @@ pub trait Core: Send {
 	fn height(&self) -> u32;
 	/// How long one [`tick`](Self::tick) lasts on the real hardware.
 	fn frame_duration(&self) -> Duration;
-	/// Sample rate of [`audio_samples`](Self::audio_samples).
+	/// Sample rate of [`drain_audio`](Self::drain_audio).
 	fn audio_sample_rate(&self) -> u32;
+	/// Channel layout of [`drain_audio`](Self::drain_audio).
+	fn audio_layout(&self) -> moq_audio::Layout;
 	/// How many controllers are plugged in, at least one.
 	fn controllers(&self) -> u8;
 
@@ -81,10 +97,13 @@ pub trait Core: Send {
 	fn reset(&mut self) -> Result<()>;
 	/// Advance by one frame.
 	fn tick(&mut self) -> Result<()>;
-	/// The current frame as RGBA pixels.
-	fn framebuffer(&mut self) -> Vec<u8>;
-	/// Drain the audio produced since the last call, as interleaved stereo.
-	fn audio_samples(&mut self) -> Vec<i16>;
+	/// Convert the current frame directly to planar I420 in [`VIDEO_COLOR`].
+	fn frame_i420(&mut self) -> Result<moq_video::I420>;
+	/// Drain the audio produced since the last call into `out` as interleaved `f32` PCM
+	/// in `[-1.0, 1.0]` matching [`audio_layout`](Self::audio_layout).
+	fn drain_audio(&mut self, out: &mut Vec<f32>);
+	/// Discard pending audio samples without allocating or converting.
+	fn clear_audio(&mut self);
 	/// Hold exactly these buttons on a controller, counted from 0.
 	fn set_buttons(&mut self, controller: u8, held: Held);
 }
@@ -122,7 +141,7 @@ impl Emulator {
 		Ok(Self::with_core(load(rom_path, controllers)?))
 	}
 
-	fn with_core(core: Box<dyn Core>) -> Self {
+	pub fn with_core(core: Box<dyn Core>) -> Self {
 		Self {
 			crowd: Crowd::new(core.controllers()),
 			core,
@@ -150,6 +169,7 @@ impl Emulator {
 		self.sync_buttons();
 	}
 
+	/// Apply one frame's coalesced viewer commands. Returns `(reset_passed, status_changed)`.
 	pub fn apply(
 		&mut self,
 		changes: Batch,
@@ -157,8 +177,9 @@ impl Emulator {
 		elapsed: Duration,
 		encode: Duration,
 		status: &mut Status,
-	) -> Result<bool> {
+	) -> Result<(bool, bool)> {
 		let changed = !changes.is_empty();
+		let changed_ids = if changed { changes.keys() } else { Vec::new() };
 		let tally = self
 			.crowd
 			.frame(changes, crate::stats::nanos(now), elapsed.as_nanos(), encode.as_nanos());
@@ -168,13 +189,19 @@ impl Emulator {
 		}
 		if changed || passed {
 			self.sync_buttons();
-			status.update_buttons(self);
+			if passed {
+				status.update_buttons(self);
+			} else {
+				status.sync_players(self, &changed_ids);
+			}
 		}
-		status.reset = (!passed && tally.votes != 0).then_some(ResetVotes {
+		let reset = (!passed && tally.votes != 0).then_some(ResetVotes {
 			votes: tally.votes,
 			needed: tally.needed,
 		});
-		Ok(passed)
+		let reset_changed = status.reset != reset;
+		status.reset = reset;
+		Ok((passed, changed || passed || reset_changed))
 	}
 
 	/// Advance the emulator by one frame.
@@ -182,14 +209,19 @@ impl Emulator {
 		self.core.tick()
 	}
 
-	/// Get the framebuffer as RGBA pixels.
-	pub fn framebuffer(&mut self) -> Vec<u8> {
-		self.core.framebuffer()
+	/// Convert the current framebuffer directly to planar I420.
+	pub fn frame_i420(&mut self) -> Result<moq_video::I420> {
+		self.core.frame_i420()
 	}
 
-	/// Drain accumulated audio, as interleaved stereo 16-bit PCM.
-	pub fn audio_samples(&mut self) -> Vec<i16> {
-		self.core.audio_samples()
+	/// Drain accumulated audio into `out` as interleaved `f32` PCM.
+	pub fn drain_audio(&mut self, out: &mut Vec<f32>) {
+		self.core.drain_audio(out);
+	}
+
+	/// Discard accumulated audio without allocating or converting.
+	pub fn clear_audio(&mut self) {
+		self.core.clear_audio();
 	}
 
 	fn sync_buttons(&mut self) {

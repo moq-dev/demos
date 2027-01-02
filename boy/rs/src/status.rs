@@ -1,9 +1,10 @@
-//! Status track: JSON state published to viewers each frame.
+//! Status track: JSON state published to viewers when state changes.
 //!
 //! Contains which buttons are held, per-viewer latency measurements,
 //! encoding stats, and an optional location label. Published through
-//! [`moq_json`], which skips unchanged values and emits merge-patch
-//! deltas between snapshots so frequent small changes stay cheap.
+//! [`moq_json`], which emits merge-patch deltas between snapshots so
+//! frequent small changes stay cheap. Idle frames poll refresh requests
+//! without re-serializing JSON.
 
 use std::collections::BTreeMap;
 
@@ -23,9 +24,15 @@ pub struct LatencyEntry {
 
 impl LatencyEntry {
 	fn breakdown(encode: u128, elapsed: u128, timestamps: Stages) -> Vec<Self> {
-		boy_core::breakdown(encode, elapsed, timestamps)
-			.into_iter()
-			.map(|part| Self {
+		let mut out = Vec::with_capacity(5);
+		Self::write_breakdown(encode, elapsed, timestamps, &mut out);
+		out
+	}
+
+	fn write_breakdown(encode: u128, elapsed: u128, timestamps: Stages, out: &mut Vec<Self>) {
+		out.clear();
+		for part in boy_core::breakdown(encode, elapsed, timestamps) {
+			out.push(Self {
 				label: match part.label {
 					Label::Encode => "encode",
 					Label::Received => "received",
@@ -34,8 +41,8 @@ impl LatencyEntry {
 					Label::Input => "input",
 				},
 				ms: part.ms,
-			})
-			.collect()
+			});
+		}
 	}
 }
 
@@ -81,6 +88,9 @@ pub struct Status {
 	/// Optional server location label (e.g. "Dallas, TX").
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub location: Option<String>,
+	/// Reverse index from viewer id to its current controller slot for O(log N) incremental updates.
+	#[serde(skip)]
+	player_slots: BTreeMap<ViewerId, u8>,
 }
 
 impl Status {
@@ -95,18 +105,20 @@ impl Status {
 			echoes: BTreeMap::new(),
 			stats,
 			location,
+			player_slots: BTreeMap::new(),
 		};
 		status.update_buttons(emu);
 		status
 	}
 
-	/// Rebuild the wire projections together from one native snapshot. No work
-	/// on frames with unchanged inputs, even when the vote timer expires.
+	/// Rebuild the wire projections together from one native snapshot. Used on
+	/// session start, park, and console reset.
 	pub fn update_buttons(&mut self, emu: &Emulator) {
-		self.buttons = Held(emu.crowd().union(None)).buttons();
+		Held(emu.crowd().union(None)).write_buttons(&mut self.buttons);
 		self.inputs.clear();
 		self.latency.clear();
 		self.echoes.clear();
+		self.player_slots.clear();
 		self.slots = (0..self.controllers).map(|n| (n, BTreeMap::new())).collect();
 		for (id, player) in emu.crowd().players() {
 			let buttons = player.buttons;
@@ -118,6 +130,7 @@ impl Status {
 				.entry(buttons.controller)
 				.or_default()
 				.insert(id.clone(), held);
+			self.player_slots.insert(id.clone(), buttons.controller);
 			if let Some(echo) = buttons.echo {
 				self.echoes.insert(id.clone(), echo.into());
 			}
@@ -125,6 +138,81 @@ impl Status {
 				id,
 				LatencyEntry::breakdown(player.encode, player.elapsed, buttons.timestamps),
 			);
+		}
+	}
+
+	/// Incrementally update only the viewers named in `ids`, preserving every other
+	/// viewer's entries and updating existing viewers in place without cloning keys.
+	pub fn sync_players(&mut self, emu: &Emulator, ids: &[String]) {
+		Held(emu.crowd().union(None)).write_buttons(&mut self.buttons);
+		for id in ids {
+			let key = id.as_str();
+			match emu.crowd().player(key) {
+				Some(player) => {
+					let buttons = player.buttons;
+					let held = Held(buttons.mask);
+
+					if buttons.mask == 0 {
+						self.inputs.remove(key);
+					} else if let Some(entry) = self.inputs.get_mut(key) {
+						held.write_buttons(entry);
+					} else {
+						self.inputs.insert(id.clone(), held.buttons());
+					}
+
+					let previous_slot = self.player_slots.get(key).copied();
+					if previous_slot != Some(buttons.controller) {
+						if let Some(old_slot) = previous_slot
+							&& let Some(old_map) = self.slots.get_mut(&old_slot)
+						{
+							old_map.remove(key);
+						}
+						if let Some(slot_entry) = self.player_slots.get_mut(key) {
+							*slot_entry = buttons.controller;
+						} else {
+							self.player_slots.insert(id.clone(), buttons.controller);
+						}
+					}
+					let slot_map = self.slots.entry(buttons.controller).or_default();
+					if let Some(entry) = slot_map.get_mut(key) {
+						held.write_buttons(entry);
+					} else {
+						slot_map.insert(id.clone(), held.buttons());
+					}
+
+					match buttons.echo {
+						Some(echo) => {
+							if let Some(entry) = self.echoes.get_mut(key) {
+								*entry = echo.into();
+							} else {
+								self.echoes.insert(id.clone(), echo.into());
+							}
+						}
+						None => {
+							self.echoes.remove(key);
+						}
+					}
+
+					if let Some(entry) = self.latency.get_mut(key) {
+						LatencyEntry::write_breakdown(player.encode, player.elapsed, buttons.timestamps, entry);
+					} else {
+						self.latency.insert(
+							id.clone(),
+							LatencyEntry::breakdown(player.encode, player.elapsed, buttons.timestamps),
+						);
+					}
+				}
+				None => {
+					self.inputs.remove(key);
+					self.echoes.remove(key);
+					self.latency.remove(key);
+					if let Some(old_slot) = self.player_slots.remove(key)
+						&& let Some(old_map) = self.slots.get_mut(&old_slot)
+					{
+						old_map.remove(key);
+					}
+				}
+			}
 		}
 	}
 }
@@ -157,10 +245,19 @@ impl StatusPublisher {
 		})
 	}
 
+	/// Restate the last published status in a fresh group when a joiner wants one,
+	/// without serializing or diffing `Status` on idle frames.
+	pub fn poll_refresh(&mut self) {
+		if let std::task::Poll::Ready(Err(err)) = self.producer.poll_refresh(&kio::Waiter::noop()) {
+			let last_tick = self.last_tick;
+			let largest = self.track.largest();
+			tracing::warn!(%err, generation = %self.generation, ?last_tick, ?largest, "failed to refresh status");
+		}
+	}
+
 	/// Publish status, a no-op if unchanged since the last call.
 	///
-	/// Also restates the status in a fresh group when a joiner wants one. Status is published every
-	/// frame, so checking here answers a joiner within a frame without a task of its own.
+	/// Also restates the status in a fresh group when a joiner wants one.
 	pub fn publish(&mut self, status: &Status) {
 		let elapsed = kio::clock::now().saturating_duration_since(kio::clock::origin().0);
 		self.publish_at(status, elapsed.as_millis().try_into().unwrap_or(u64::MAX));
@@ -169,13 +266,10 @@ impl StatusPublisher {
 	fn publish_at(&mut self, status: &Status, raw_ms: u64) {
 		// Refresh can open a group past the last edit. Conversely, a delta advances the
 		// edit timestamp without changing the group start reported by largest().
-		let refresh = self.producer.poll_refresh(&kio::Waiter::noop());
+		self.poll_refresh();
 		let largest = self.track.largest();
 		let last_tick = self.last_tick;
 		let tick = boy_core::tick(last_tick, largest.map(|position| position.group), raw_ms);
-		if let std::task::Poll::Ready(Err(err)) = refresh {
-			tracing::warn!(%err, generation = %self.generation, ?tick, ?last_tick, ?largest, "failed to refresh status");
-		}
 		let Some(at) = tick.and_then(|ms| moq_net::Timestamp::from_millis(ms).ok()) else {
 			tracing::warn!(
 				generation = %self.generation,

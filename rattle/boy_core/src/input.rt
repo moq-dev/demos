@@ -145,6 +145,14 @@ impl Batch {
     pub fn pop_first(&mut self) -> Option<(String, Change)> {
         self.changes.pop_first()
     }
+
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys = Vec::with_capacity(self.changes.len());
+        'keys: for (id, _) in self.changes.iter() {
+            keys.push(id.clone());
+        }
+        keys
+    }
 }
 
 #[derive(Drop)]

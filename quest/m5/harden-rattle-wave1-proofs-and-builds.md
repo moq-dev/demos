@@ -8,7 +8,7 @@ Close the proof gaps in `rattle/demos_lease` and `rattle/boy_core`, add `snek` M
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` post-`#176` PR audit):
 - ✅ Harden the existing Wave 1 crates now and sequence [`/quest/m5/gpu-bridge-rattle-core.md`](/quest/m5/gpu-bridge-rattle-core.md) (and transitively `fleet-worker-rattle-core.md`) after this quest rather than blocking Wave 1 on upstream `kixel-ai/snek` codegen deduplication—since `gpu_bridge_core` already sits behind CARLA/IPC/hot-path quests, upstream [`kixel-ai/snek#994`](https://github.com/kixel-ai/snek/issues/994) and [`kixel-ai/snek#998`](https://github.com/kixel-ai/snek/issues/998) track `rt.rs`/`simd.rs` and build-time `mir.rs` generation, and Wave 2 deletes the generated Rust (rejected: stalling Wave 1 indefinitely on `snek`; leaving `demos_lease`/`boy_core` proofs weak and `no-interp-reason` unexamined).
-- ✅ Sequence this quest after [`/quest/m2/boy-media-status-and-web-hot-path.md`](/quest/m2/boy-media-status-and-web-hot-path.md) and [`/quest/m2/demos-follower-bounded-paths.md`](/quest/m2/demos-follower-bounded-paths.md) so `Crowd::apply` and `demos_follower` are modified and regenerated once rather than causing 30k-line `generated/mir.rs` merge conflicts.
+- ✅ Sequence this quest after [`/quest/m2/demos-follower-bounded-paths.md`](/quest/m2/demos-follower-bounded-paths.md) (and `boy-media-status-and-web-hot-path`, now landed) so `Crowd::apply` and `demos_follower` are modified and regenerated once rather than causing 30k-line `generated/mir.rs` merge conflicts.
 
 Implementation guidance:
 - **`rattle/demos_lease` (`rattle/demos_lease/{src/main.rt,specs/Lib.antt,proofs/Lib.antt,snek.toml}`, `shared/rs/src/lease.rs`):**
@@ -32,7 +32,6 @@ Verification when executing:
 
 ## Required
 
-- [Eliminate MoQ Boy status/media copy overhead and web churn](/quest/m2/boy-media-status-and-web-hot-path.md) - modifies `rattle/boy_core/src/anarchy.rt` (`Crowd::apply`) and regenerates `rattle/boy_core/generated/` first
 - [Prove bounded waiting paths in rattle/demos_follower with overflow recovery](/quest/m2/demos-follower-bounded-paths.md) - modifies and regenerates `rattle/demos_follower/` first
 
 ## Related

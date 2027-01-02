@@ -8,7 +8,7 @@ use tetanes_core::control_deck::{Config, ControlDeck, RamState};
 use tetanes_core::input::{FourPlayer, JoypadBtn, Player};
 use tetanes_core::video::VideoFilter;
 
-use super::{Button, Core, Held};
+use super::{Button, Core, Held, VIDEO_COLOR};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 240;
@@ -105,6 +105,10 @@ impl Core for NesCore {
 		SAMPLE_RATE
 	}
 
+	fn audio_layout(&self) -> moq_audio::Layout {
+		moq_audio::Layout::Mono
+	}
+
 	fn controllers(&self) -> u8 {
 		self.controllers
 	}
@@ -123,20 +127,25 @@ impl Core for NesCore {
 		Ok(())
 	}
 
-	fn framebuffer(&mut self) -> Vec<u8> {
-		self.deck.frame_buffer().to_vec()
+	fn frame_i420(&mut self) -> Result<moq_video::I420> {
+		let rgba = self.deck.frame_buffer();
+		Ok(moq_video::I420::from_rgba(
+			rgba,
+			WIDTH * 4,
+			moq_video::Size::new(WIDTH, HEIGHT),
+			VIDEO_COLOR,
+		)?)
 	}
 
-	/// The APU is mono, so each sample plays on both sides.
-	fn audio_samples(&mut self) -> Vec<i16> {
-		let samples = self
-			.deck
-			.audio_samples()
-			.iter()
-			.flat_map(|sample| [(sample * f32::from(i16::MAX)) as i16; 2])
-			.collect();
+	/// The APU is natively 48 kHz mono `f32`; copy directly without mono-to-stereo duplication.
+	fn drain_audio(&mut self, out: &mut Vec<f32>) {
+		out.clear();
+		out.extend_from_slice(self.deck.audio_samples());
 		self.deck.clear_audio_samples();
-		samples
+	}
+
+	fn clear_audio(&mut self) {
+		self.deck.clear_audio_samples();
 	}
 
 	fn set_buttons(&mut self, controller: u8, held: Held) {
@@ -201,15 +210,10 @@ mod tests {
 
 	/// Whether most of the screen is white rather than black.
 	fn white(core: &mut NesCore) -> bool {
-		let mut red: Vec<u8> = core
-			.framebuffer()
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.map(|pixel| pixel[0])
-			.collect();
-		red.sort_unstable();
-		red[red.len() / 2] > 128
+		let i420 = core.frame_i420().unwrap();
+		let mut luma: Vec<u8> = i420.y().to_vec();
+		luma.sort_unstable();
+		luma[luma.len() / 2] > 128
 	}
 
 	#[test]
@@ -218,8 +222,11 @@ mod tests {
 		assert_eq!((core.width(), core.height(), core.controllers()), (256, 240, 2));
 		assert_eq!(core.frame_duration(), Duration::from_nanos(16_638_784));
 		assert_eq!(core.audio_sample_rate(), 48_000);
+		assert_eq!(core.audio_layout(), moq_audio::Layout::Mono);
 		core.tick().unwrap();
-		assert_eq!(core.framebuffer().len(), 256 * 240 * 4);
+		let i420 = core.frame_i420().unwrap();
+		assert_eq!(i420.data().len(), 256 * 240 * 3 / 2);
+		assert_eq!(i420.color(), Some(VIDEO_COLOR));
 
 		for controllers in 1..=4 {
 			let core = NesCore::new(rom(false), Some(controllers)).unwrap();
@@ -260,7 +267,7 @@ mod tests {
 	}
 
 	#[test]
-	fn audio_is_stereo_pcm_at_the_frame_rate() {
+	fn audio_is_mono_f32_pcm_at_the_frame_rate() {
 		for pal in [false, true] {
 			let mut core = NesCore::new(rom(pal), None).unwrap();
 			assert_eq!(
@@ -274,22 +281,24 @@ mod tests {
 
 			// The first frame after power on is a short one.
 			core.tick().unwrap();
-			core.audio_samples();
+			core.clear_audio();
 
 			let mut samples = Vec::new();
+			let mut frame = Vec::new();
 			for _ in 0..50 {
 				core.tick().unwrap();
-				samples.extend(core.audio_samples());
+				core.drain_audio(&mut frame);
+				samples.extend_from_slice(&frame);
 			}
-			assert!(samples.as_chunks::<2>().0.iter().all(|[left, right]| left == right));
 
 			let expected = core.frame_duration().as_secs_f64() * 50.0 * 48_000.0;
-			let frames = samples.len() as f64 / 2.0;
+			let frames = samples.len() as f64;
 			assert!((frames - expected).abs() < 5.0, "{frames} of {expected}");
 
-			let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
-			assert!((1_000..=30_000).contains(&peak), "peak {peak}");
-			assert!(core.audio_samples().is_empty());
+			let peak = samples.iter().map(|sample| sample.abs()).fold(0.0f32, f32::max);
+			assert!((0.03..=1.0).contains(&peak), "peak {peak}");
+			core.drain_audio(&mut frame);
+			assert!(frame.is_empty());
 		}
 	}
 

@@ -30,10 +30,12 @@ export function controls(parent: Effect, state: CardState, details: Signal<boole
 
 	const reset = DOM.create("button", { type: "button", className: "boy__util-btn boy__util-btn--reset" });
 	parent.event(reset, "click", () => game.sendCommand({ type: "reset" }));
-	const vote = parent.computed((effect) => effect.get(game.status)?.reset);
+	const voteLabel = parent.computed((effect) => {
+		const current = effect.get(game.status)?.reset;
+		return current ? `Reset ${current.votes}/${current.needed}` : "Reset";
+	});
 	parent.run((effect) => {
-		const current = effect.get(vote);
-		reset.textContent = current ? `Reset ${current.votes}/${current.needed}` : "Reset";
+		reset.textContent = effect.get(voteLabel) ?? "Reset";
 	});
 	parent.run((effect) => {
 		reset.title =

@@ -23,6 +23,5 @@ Verification when executing:
 
 ## Related
 
-- [Eliminate MoQ Boy status/media copy overhead and web churn](/quest/m2/boy-media-status-and-web-hot-path.md) - consumer of `ViewerFollower` for crowd-controlled games
 - [Harden Wave 1 Rattle proofs, enable MIR interpreter cross-checks, and contain generated Rust](/quest/m5/harden-rattle-wave1-proofs-and-builds.md) - sequenced after this quest to add MIR interpreter coverage without `mir.rs` merge conflicts
 - [Port shared DemandGate and CLI/env startup helpers to native Rattle](/quest/m5/demos-runtime-rattle-helpers.md) - consumes `rattle/demos_follower` in Wave 2

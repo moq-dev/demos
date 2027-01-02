@@ -8,10 +8,14 @@
 
 use boy_core::{Batch, Buttons, Command, Queue, Stages};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use moq_demos_common::{Departure, Viewer as Publisher, ViewerFollower, ViewerHandler};
 
 use crate::emulator::{Button, Held};
+
+/// Fallback per-viewer command pace when no emulator frame loop is ticking `take()`.
+const DEFAULT_PACE: Duration = Duration::from_millis(16);
 
 /// A single timestamp entry from the viewer.
 #[derive(serde::Deserialize, Debug)]
@@ -52,29 +56,49 @@ pub type ViewerId = String;
 
 /// The lock only guards a batch swap or one viewer edit, never an await.
 #[derive(Clone)]
-pub struct Inputs(Arc<Mutex<Queue>>);
+pub struct Inputs {
+	queue: Arc<Mutex<Queue>>,
+	frame: tokio::sync::watch::Sender<u64>,
+	pace: Duration,
+}
 
 impl Default for Inputs {
 	fn default() -> Self {
-		Self(Arc::new(Mutex::new(Queue::new())))
+		Self::with_pace(DEFAULT_PACE)
 	}
 }
 
 impl Inputs {
+	pub fn with_pace(pace: Duration) -> Self {
+		let (frame, _) = tokio::sync::watch::channel(0);
+		Self {
+			queue: Arc::new(Mutex::new(Queue::new())),
+			frame,
+			pace,
+		}
+	}
+
 	pub fn resume(&self) {
-		self.0.lock().unwrap().resume();
+		self.queue.lock().unwrap().resume();
+		self.frame.send_modify(|seq| *seq = seq.wrapping_add(1));
 	}
 
 	pub fn park(&self) {
-		self.0.lock().unwrap().park();
+		self.queue.lock().unwrap().park();
 	}
 
 	pub fn take(&self) -> Batch {
-		self.0.lock().unwrap().take()
+		let batch = self.queue.lock().unwrap().take();
+		self.frame.send_modify(|seq| *seq = seq.wrapping_add(1));
+		batch
+	}
+
+	fn accepting(&self) -> bool {
+		self.queue.lock().unwrap().accepting()
 	}
 
 	fn record(&self, viewer: &Publisher, command: RawCommand) {
-		let mut queue = self.0.lock().unwrap();
+		let mut queue = self.queue.lock().unwrap();
 		if !queue.accepting() {
 			return;
 		}
@@ -107,7 +131,7 @@ impl ViewerHandler for Inputs {
 	}
 
 	async fn left(&self, viewer: Publisher, _: Departure) {
-		self.0.lock().unwrap().record(viewer.id, Command::Left);
+		self.queue.lock().unwrap().record(viewer.id, Command::Left);
 	}
 
 	async fn read(&self, viewer: &Publisher, broadcast: moq_net::broadcast::Consumer) -> anyhow::Result<()> {
@@ -115,14 +139,27 @@ impl ViewerHandler for Inputs {
 		let mut config = moq_json::snapshot::consumer::Config::default();
 		config.max_size = Some(boy_core::max_command());
 		let mut commands = moq_json::snapshot::Consumer::<serde_json::Value>::new(broadcast.track("command")?, config);
+		let mut frame_rx = self.frame.subscribe();
 		while let Some(command) = commands.latest().await? {
-			// Unknown commands are forward compatible. Bad frames skip their
-			// group and resynchronize at this viewer's next snapshot.
-			if let Ok(command) = serde_json::from_value(command.value) {
+			frame_rx.borrow_and_update();
+			// Skip JSON deserialization while parked, and ignore unknown commands for
+			// forward compatibility.
+			if self.accepting()
+				&& let Ok(command) = serde_json::from_value(command.value)
+			{
 				self.record(viewer, command);
 			}
-			// Give the follower a cancellation point even on a continuously ready track.
-			tokio::task::yield_now().await;
+			// Bound per-viewer command work to at most one decode per emulator frame
+			// (or `pace` if no frame loop is ticking `take()`), so a spamming viewer
+			// cannot spin a Tokio worker or contend on the input mutex.
+			tokio::select! {
+				res = frame_rx.changed() => {
+					if res.is_err() {
+						break;
+					}
+				}
+				_ = kio::clock::sleep(self.pace) => {}
+			}
 		}
 		Ok(())
 	}
@@ -546,6 +583,7 @@ mod tests {
 		let mut apply = |batch| {
 			emu.apply(batch, kio::clock::now(), Duration::ZERO, Duration::ZERO, &mut status)
 				.unwrap()
+				.0
 		};
 		let mut alice = Viewer::new(&origin, "alice");
 		alice.send(r#"{"type":"buttons","buttons":["a"]}"#);
@@ -567,5 +605,35 @@ mod tests {
 		bob.send(r#"{"type":"reset"}"#);
 		assert!(!apply(recv_batch(&inputs).await));
 		assert_eq!(status.reset, Some(ResetVotes { votes: 18, needed: 19 }));
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn flooding_viewer_is_coalesced_per_frame_without_losing_final_state() {
+		let (origin, inputs) = setup();
+		let mut spammer = Viewer::new(&origin, "spammer");
+		kio::clock::sleep(Duration::from_millis(20)).await;
+
+		// Flood 200 commands within one frame without advancing the clock or calling take().
+		for seq in 0..200u32 {
+			let button = if seq == 199 { "start" } else { "a" };
+			spammer.send(&format!(
+				r#"{{"type":"buttons","buttons":["{button}"],"seq":{seq},"sent_ms":1}}"#
+			));
+		}
+
+		// Frame 1 takes whatever landed first; frame 2 wakes the reader to pull the final coalesced state.
+		let mut final_echo = None;
+		let mut final_buttons = Vec::new();
+		for _ in 0..4 {
+			if let Some((_, change)) = inputs.take().pop_first()
+				&& let Some(buttons) = change.buttons
+			{
+				final_echo = buttons.echo;
+				final_buttons = Held(buttons.mask).buttons();
+			}
+			tokio::task::yield_now().await;
+		}
+		assert_eq!(final_buttons, vec![Button::Start]);
+		assert_eq!(final_echo.map(|e| e.seq), Some(199));
 	}
 }

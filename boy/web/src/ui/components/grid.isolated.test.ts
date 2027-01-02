@@ -401,3 +401,87 @@ test("a multiplayer game offers its controllers, and a gamepad plays the active 
 		connection.close();
 	}
 });
+
+test("1 Hz stats ticks update stats text in place without tearing down stats, latency, or player nodes", async () => {
+	const clock = new Manual().install();
+	onTestFinished(() => clock.close());
+	using _dom = stubDom();
+
+	const connection = new Moq.Connection({ enabled: false });
+	const borrowed = { ...borrow(connection), status: new Signal<"connected">("connected") };
+	const origin = new Moq.Origin.Producer();
+	const expanded = new Signal<string | undefined>("gb");
+	const game = new Game({
+		sessionId: "gb",
+		connection: borrowed,
+		origin,
+		expanded,
+		gamePrefix: "game",
+		viewerPrefix: "viewer",
+	});
+	const effect = new Effect();
+	try {
+		const element: unknown = grid(effect, {
+			games: new Signal<ReadonlyMap<string, InstanceType<typeof Game>>>(new Map([["gb", game]])),
+			expanded,
+			connection: borrowed,
+		});
+		if (!(element instanceof FakeNode)) throw new Error("not built on the fake document");
+		await settle();
+
+		game.viewerId.set("self");
+		const makeStatus = (wall: number) => ({
+			buttons: ["a"],
+			inputs: { one: ["a"] },
+			controllers: 1,
+			slots: { "0": { self: [], one: ["a"] } },
+			latency: {
+				self: [
+					{ label: "encode", ms: 2 },
+					{ label: "input", ms: 18 },
+				],
+				one: [],
+			},
+			stats: { emulation_secs: wall, video_secs: wall, audio_secs: wall, wall_secs: wall },
+			location: "Dallas, TX",
+		});
+
+		game.status.set(makeStatus(10));
+		await settle();
+
+		const statsHeader = element.find("boy__stats-header")[0];
+		const statsEntries = element.find("boy__stats-entry");
+		const latencyEntries = element.find("boy__latency-entry");
+		const playerRows = element.find("boy__player");
+		const inputsBox = element.find("boy__inputs")[0];
+		expect(statsHeader.textContent).toBe("Uptime (10s)");
+		expect(statsEntries).toHaveLength(3);
+		expect(latencyEntries).toHaveLength(2);
+		expect(playerRows).toHaveLength(1);
+
+		let inputsReplaceCount = 0;
+		const origReplace = inputsBox.replaceChildren.bind(inputsBox);
+		inputsBox.replaceChildren = (...nodes: FakeNode[]) => {
+			inputsReplaceCount++;
+			origReplace(...nodes);
+		};
+
+		// Tick stats at 1 Hz without changing players, holds, or latency values.
+		for (let wall = 11; wall <= 15; wall++) {
+			game.status.set(makeStatus(wall));
+			await settle();
+		}
+
+		expect(statsHeader.textContent).toBe("Uptime (15s)");
+		expect(element.find("boy__stats-header")[0]).toBe(statsHeader);
+		expect(element.find("boy__stats-entry")).toEqual(statsEntries);
+		expect(element.find("boy__latency-entry")).toEqual(latencyEntries);
+		expect(element.find("boy__player")).toEqual(playerRows);
+		expect(inputsReplaceCount).toBe(0);
+	} finally {
+		effect.close();
+		game.close();
+		origin.close();
+		connection.close();
+	}
+});

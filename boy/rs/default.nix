@@ -20,6 +20,7 @@ rustPlatform.buildRustPackage {
         ../../Cargo.toml
         ../../Cargo.lock
         ./src
+        ./benches
         ../wire.json
         ../../shared/rs/src
         ../../rattle
