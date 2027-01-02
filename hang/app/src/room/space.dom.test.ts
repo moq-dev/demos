@@ -630,9 +630,19 @@ test("speaker follows sustained audio, prioritizes a share, then restores the sp
 		Settings.layout.set("grid");
 		await settle();
 		const before = bob.tile.bounds.peek();
+		const beforeSlot = bob.tile.slot.peek();
+		const boundsChanged = mock();
+		const slotChanged = mock();
+		const stopBounds = bob.tile.bounds.subscribe(boundsChanged);
+		const stopSlot = bob.tile.slot.subscribe(slotChanged);
 		bob.tile.z.set(100);
 		await settle();
-		expect(bob.tile.bounds.peek()).toEqual(before);
+		stopBounds();
+		stopSlot();
+		expect(boundsChanged).not.toHaveBeenCalled();
+		expect(slotChanged).not.toHaveBeenCalled();
+		expect(bob.tile.bounds.peek()).toBe(before);
+		expect(bob.tile.slot.peek()).toBe(beforeSlot);
 		expect(bob.tile.bounds.peek().intersects(alice.tile.bounds.peek())).toBeUndefined();
 		expect(bob.source.player).toBe(player);
 		expect(bob.source.audio.pan.peek()).toBe(0);
@@ -739,4 +749,54 @@ test("all live layers write depth before departures blend, and even a failed dra
 		canvas.context.set(undefined);
 		context?.close();
 	}
+});
+
+test("post-step overlay batching flushes dirty tiles once per frame with zero getBoundingClientRect calls", async () => {
+	const { tile: a, source: aSource } = await peer("alice/camera");
+	const { tile: b } = await peer("bob/camera");
+	// Settle both tiles completely before starting the frame check.
+	a.position.set({ x: -0.25, y: 0, s: 1 });
+	b.position.set({ x: 0.25, y: 0, s: 1 });
+	for (let i = 0; i < 400; i++) {
+		a.step();
+		b.step();
+	}
+	await settle();
+
+	const placedA = mock();
+	const placedB = mock();
+	a.overlay(a.signals, document.createElement("div"), placedA);
+	b.overlay(b.signals, document.createElement("div"), placedB);
+	placedA.mockClear();
+	placedB.mockClear();
+
+	let gbcrCalls = 0;
+	const origGBCR = canvas.element.getBoundingClientRect;
+	canvas.element.getBoundingClientRect = () => {
+		gbcrCalls++;
+		return origGBCR.call(canvas.element);
+	};
+
+	const frame = canvas.scene.peek();
+	if (!frame) throw new Error("missing frame loop");
+	// Initialize stepper baseline.
+	frame(0);
+	// Move only Alice and advance enough time for 3 physics sub-steps in a single frame.
+	a.position.set({ x: -0.1, y: 0.1, s: 1 });
+	aSource.location.live.cursor.set({ x: 0.1, y: -0.2 });
+	clock.jump(Clock.Duration.millis(50));
+	frame(50);
+	await settle();
+
+	expect(gbcrCalls).toBe(0);
+	// Alice moved across 3 sub-steps, but its overlay was flushed only once post-step.
+	expect(placedA).toHaveBeenCalledTimes(1);
+	// Bob stayed stationary and did not flush.
+	expect(placedB).not.toHaveBeenCalled();
+
+	// Remote cursor positioned via translate3d without reading getBoundingClientRect.
+	const cursorEl = [...document.body.children].find((el) => el.className.includes("z-[1000]")) as
+		| HTMLElement
+		| undefined;
+	expect(cursorEl?.style.transform).toMatch(/^translate3d\(\d+px, \d+px, 0\)$/);
 });

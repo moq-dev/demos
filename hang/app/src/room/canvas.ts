@@ -50,6 +50,8 @@ export class Canvas {
 
 	visible: Signal<boolean>;
 	viewport: Signal<Vector>;
+	/** The canvas's cached bounding rectangle in viewport coordinates, updated on resize and scroll. */
+	readonly rect: Signal<DOMRect>;
 
 	// Draws one frame now, while there is a context.
 	#draw?: (now: DOMHighResTimeStamp) => void;
@@ -65,6 +67,11 @@ export class Canvas {
 
 		this.visible = new Signal(false);
 		this.viewport = new Signal(Vector.create(0, 0));
+		this.rect = new Signal(this.#canvas.getBoundingClientRect());
+
+		const refreshRect = () => this.#refreshRect();
+		this.#signals.event(window, "scroll", refreshRect, { passive: true });
+		this.#signals.event(window, "resize", refreshRect, { passive: true });
 
 		const context = GLContext.create(this.#canvas, this.viewport);
 		this.supported = context !== undefined;
@@ -88,44 +95,55 @@ export class Canvas {
 		});
 
 		let lastDpr: number | undefined;
+		let lastSize: { inline: number; block: number } | undefined;
+		const applySize = (inline: number, block: number) => {
+			// Get device pixel dimensions using the user's configured ratio
+			const dpr = Settings.render.scale.peek();
+
+			// Always use contentBoxSize and multiply by our custom ratio
+			// to ensure we respect the user's setting
+			const width = inline * dpr;
+			const height = block * dpr;
+
+			const newWidth = Math.max(1, Math.floor(width));
+			const newHeight = Math.max(1, Math.floor(height));
+
+			// A fresh canvas already has a 300x150 backing store but no projection.
+			const viewport = Vector.create(newWidth / dpr, newHeight / dpr);
+			const current = this.viewport.peek();
+			if (
+				this.#canvas.width === newWidth &&
+				this.#canvas.height === newHeight &&
+				lastDpr === dpr &&
+				current.x === viewport.x &&
+				current.y === viewport.y
+			)
+				return;
+			lastDpr = dpr;
+			if (this.#canvas.width !== newWidth) this.#canvas.width = newWidth;
+			if (this.#canvas.height !== newHeight) this.#canvas.height = newHeight;
+
+			// Update WebGL viewport
+			this.context.peek()?.resize(newWidth, newHeight);
+
+			this.viewport.set(viewport);
+
+			// Update camera projection
+			this.camera.updateOrtho(viewport);
+
+			// Resizing clears the canvas, so draw now to avoid a black flicker.
+			this.#draw?.(timestamp());
+		};
+
 		const resize = (entries: ResizeObserverEntry[]) => {
+			// Refresh cached layout rect before any backing-store writes.
+			this.#refreshRect();
 			for (const entry of entries) {
-				// Get device pixel dimensions using the user's configured ratio
-				const dpr = Settings.render.scale.peek();
-
-				// Always use contentBoxSize and multiply by our custom ratio
-				// to ensure we respect the user's setting
-				const width = entry.contentBoxSize[0].inlineSize * dpr;
-				const height = entry.contentBoxSize[0].blockSize * dpr;
-
-				const newWidth = Math.max(1, Math.floor(width));
-				const newHeight = Math.max(1, Math.floor(height));
-
-				// A fresh canvas already has a 300x150 backing store but no projection.
-				const viewport = Vector.create(newWidth / dpr, newHeight / dpr);
-				const current = this.viewport.peek();
-				if (
-					this.#canvas.width === newWidth &&
-					this.#canvas.height === newHeight &&
-					lastDpr === dpr &&
-					current.x === viewport.x &&
-					current.y === viewport.y
-				)
-					continue;
-				lastDpr = dpr;
-				if (this.#canvas.width !== newWidth) this.#canvas.width = newWidth;
-				if (this.#canvas.height !== newHeight) this.#canvas.height = newHeight;
-
-				// Update WebGL viewport
-				this.context.peek()?.resize(newWidth, newHeight);
-
-				this.viewport.set(viewport);
-
-				// Update camera projection
-				this.camera.updateOrtho(viewport);
-
-				// Resizing clears the canvas, so draw now to avoid a black flicker.
-				this.#draw?.(timestamp());
+				lastSize = {
+					inline: entry.contentBoxSize[0].inlineSize,
+					block: entry.contentBoxSize[0].blockSize,
+				};
+				applySize(lastSize.inline, lastSize.block);
 			}
 		};
 
@@ -142,11 +160,9 @@ export class Canvas {
 
 		this.#signals.event(document, "visibilitychange", visible);
 
-		// Trigger resize when devicePixelRatio setting changes
+		// Trigger resize when devicePixelRatio setting changes using the last observed content box.
 		this.#signals.watch(Settings.render.scale, () => {
-			// Force a resize by temporarily disconnecting and reconnecting
-			resizeObserver.disconnect();
-			resizeObserver.observe(this.#canvas, { box: "content-box" });
+			if (lastSize) applySize(lastSize.inline, lastSize.block);
 		});
 
 		this.#signals.cleanup(() => {
@@ -159,6 +175,15 @@ export class Canvas {
 		this.#signals.cleanup(() => {
 			context.gl.getExtension("WEBGL_lose_context")?.loseContext();
 		});
+	}
+
+	#refreshRect() {
+		const next = this.#canvas.getBoundingClientRect();
+		const prev = this.rect.peek();
+		if (prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.height === next.height) {
+			return;
+		}
+		this.rect.set(next);
 	}
 
 	#runRender(effect: Effect) {
@@ -224,7 +249,7 @@ export class Canvas {
 	}
 
 	relative(x: number, y: number): Vector {
-		const rect = this.#canvas.getBoundingClientRect();
+		const rect = this.rect.peek();
 		const viewport = this.viewport.peek();
 
 		if (!viewport.area() || !rect.width || !rect.height) return new Vector(0, 0);
@@ -242,7 +267,7 @@ export class Canvas {
 	}
 
 	/** Where `bounds`, in canvas coordinates, sits on the page. */
-	page(bounds: Bounds, rect = this.#canvas.getBoundingClientRect()): DOMRect {
+	page(bounds: Bounds, rect = this.rect.peek()): DOMRect {
 		const viewport = this.viewport.peek();
 		if (!viewport.area() || !rect.width || !rect.height) return new DOMRect(rect.left, rect.top, 0, 0);
 		const scaleX = rect.width / viewport.x;

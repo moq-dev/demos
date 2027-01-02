@@ -33,6 +33,8 @@ interface BroadcastProps<T extends BroadcastSource = BroadcastSource> {
 	canvas: Canvas;
 	area: Getter<Bounds | undefined>;
 	scale: Signal<number>;
+	/** Notifies the owning room when this tile's overlays need placement outside a frame. */
+	onOverlayDirty?: () => void;
 }
 
 // One tile in the room: a broadcast's placement, video, audio, chat, and name.
@@ -54,6 +56,8 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	message = new Signal<HTMLElement | undefined>(undefined);
 
 	bounds: Signal<Bounds>; // 0 to canvas
+	/** The tile's current bounds size, notifying only when width or height changes. */
+	readonly size: Signal<Vector>;
 	// A viewer-local layout overrides the drawing bounds, never the shared spatial position.
 	readonly slot = new Signal<Slot | undefined>(undefined);
 
@@ -94,6 +98,11 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	// Computed opacity based on fade-in/fade-out (0-1)
 	opacity: number = 1;
 
+	#overlays = new Set<(tile: DOMRect, area: DOMRect, canvas: DOMRect) => void>();
+	#overlaysDirty = false;
+	#onOverlayDirty?: () => void;
+	#standaloneFlush = false;
+
 	signals = new Effect();
 
 	constructor(props: BroadcastProps<T>) {
@@ -103,6 +112,7 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		this.canvas = props.canvas;
 		this.#area = props.area;
 		this.scale = props.scale;
+		this.#onOverlayDirty = props.onOverlayDirty;
 
 		// Unless provided, start them at the center of the screen with a tiiiiny bit of variance to break ties.
 		const start = () => (Math.random() - 0.5) / 100;
@@ -116,8 +126,6 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 		this.video = new Video(this);
 		this.audio = new Audio(this.source);
-		this.chat = new Chat(this);
-		this.name = new Name(this);
 
 		const viewport = this.canvas.viewport.peek();
 
@@ -130,7 +138,19 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		// Normalize to find the closest edge of the screen.
 		startPosition = startPosition.normalize().mult(viewport.length()).add(viewport.div(2));
 
-		this.bounds = new Signal(new Bounds(startPosition, this.video.targetSize.peek()));
+		const initialSize = this.video.targetSize.peek();
+		this.bounds = new Signal(new Bounds(startPosition, initialSize));
+		this.size = new Signal(Vector.create(initialSize.x, initialSize.y));
+
+		this.signals.cleanup(
+			this.bounds.subscribe((bounds) => {
+				this.#updateSize(bounds.size.x, bounds.size.y);
+				this.markOverlaysDirty();
+			}),
+		);
+
+		this.chat = new Chat(this);
+		this.name = new Name(this);
 
 		this.signals.run(this.#runLocation.bind(this));
 		this.signals.run(this.#runChat.bind(this));
@@ -207,6 +227,44 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 		this.opacity = fade(this.visible.peek(), this.#visibleTransition, now);
 	}
 
+	#updateSize(x: number, y: number) {
+		const current = this.size.peek();
+		if (current.x === x && current.y === y) return;
+		this.size.set(Vector.create(x, y));
+	}
+
+	/** Whether this tile has overlay writes waiting for the post-step flush. */
+	get overlaysDirty(): boolean {
+		return this.#overlaysDirty;
+	}
+
+	/** Mark this tile's overlays for batched placement on the next flush. */
+	markOverlaysDirty() {
+		if (this.#overlays.size === 0) return;
+		this.#overlaysDirty = true;
+		if (this.#onOverlayDirty) {
+			this.#onOverlayDirty();
+		} else if (!this.#standaloneFlush) {
+			this.#standaloneFlush = true;
+			queueMicrotask(() => {
+				this.#standaloneFlush = false;
+				if (!this.#overlaysDirty) return;
+				const canvas = this.canvas.rect.peek();
+				const area = this.#area.peek();
+				this.flushOverlays(canvas, area ? this.canvas.page(area, canvas) : canvas);
+			});
+		}
+	}
+
+	/** Place all registered overlays for this tile using precomputed canvas and usable-area rectangles. */
+	flushOverlays(canvas: DOMRect, area: DOMRect) {
+		if (!this.#overlaysDirty) return;
+		this.#overlaysDirty = false;
+		if (this.#overlays.size === 0) return;
+		const tile = this.canvas.page(this.bounds.peek(), canvas);
+		for (const place of this.#overlays) place(tile, area, canvas);
+	}
+
 	/**
 	 * Keep `root`, an element floating over the canvas, stacked with this tile and placed by `place` from the
 	 * tile, usable area and full canvas page rectangles whenever they change or the page scrolls.
@@ -219,17 +277,13 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 	): () => void {
 		const update = () => {
 			const area = this.#area.peek();
-			const canvas = this.canvas.element.getBoundingClientRect();
+			const canvas = this.canvas.rect.peek();
 			place(this.canvas.page(this.bounds.peek(), canvas), area ? this.canvas.page(area, canvas) : canvas, canvas);
 		};
 
-		effect.run((effect) => {
-			effect.get(this.bounds);
-			effect.get(this.canvas.viewport);
-			effect.get(this.#area);
-			update();
-		});
-		effect.event(window, "scroll", update, { passive: true });
+		this.#overlays.add(place);
+		effect.cleanup(() => this.#overlays.delete(place));
+		update();
 
 		effect.run((effect) => {
 			root.style.zIndex = `${100 + effect.get(this.z)}`;
@@ -245,61 +299,78 @@ export class Broadcast<T extends BroadcastSource = BroadcastSource> {
 
 		const bounds = this.bounds.peek();
 		const viewport = this.canvas.viewport.peek();
-
 		const targetPosition = this.position.peek();
 
 		// Guide the body towards the target position with a bit of force.
-		const target = Vector.create((targetPosition.x + 0.5) * viewport.x, (targetPosition.y + 0.5) * viewport.y);
+		let targetX = (targetPosition.x + 0.5) * viewport.x;
+		let targetY = (targetPosition.y + 0.5) * viewport.y;
 
 		// Departing tiles aim offscreen and pass straight through the walls.
 		if (this.visible.peek()) {
-			target.x = Math.max(0, Math.min(target.x, viewport.x));
-			target.y = Math.max(0, Math.min(target.y, viewport.y));
+			targetX = Math.max(0, Math.min(targetX, viewport.x));
+			targetY = Math.max(0, Math.min(targetY, viewport.y));
+
 			const padding = 32;
-			const wall = (start: number, size: number, extent: number) => {
-				const near = padding - start;
-				const far = start + size - extent + padding;
-				if (near > 0 && far > 0) return 0;
-				return Math.max(0, near) - Math.max(0, far);
-			};
-			target.x += wall(bounds.position.x, bounds.size.x, viewport.x);
-			target.y += wall(bounds.position.y, bounds.size.y, viewport.y);
+			const nearX = padding - bounds.position.x;
+			const farX = bounds.position.x + bounds.size.x - viewport.x + padding;
+			if (!(nearX > 0 && farX > 0)) {
+				targetX += Math.max(0, nearX) - Math.max(0, farX);
+			}
+
+			const nearY = padding - bounds.position.y;
+			const farY = bounds.position.y + bounds.size.y - viewport.y + padding;
+			if (!(nearY > 0 && farY > 0)) {
+				targetY += Math.max(0, nearY) - Math.max(0, farY);
+			}
 		}
-		this.velocity = this.velocity.add(target.sub(bounds.middle()));
+
+		const midX = bounds.position.x + bounds.size.x * 0.5;
+		const midY = bounds.position.y + bounds.size.y * 0.5;
+		this.velocity.x += targetX - midX;
+		this.velocity.y += targetY - midY;
 
 		// Apply everything now.
-		const targetSize = this.video.targetSize.peek().mult(this.zoom.peek() * this.scale.peek());
+		const zoom = this.zoom.peek();
+		const baseSize = this.video.targetSize.peek();
+		const scale = zoom * this.scale.peek();
+		const targetW = baseSize.x * scale;
+		const targetH = baseSize.y * scale;
 
-		const dz = (targetPosition.s - this.zoom.peek()) * 0.1;
+		const dz = (targetPosition.s - zoom) * 0.1;
 		if (Math.abs(dz) >= 0.002) {
-			this.zoom.update((prev) => prev + dz);
+			this.zoom.set(zoom + dz);
 		}
 
 		// Apply the velocity and size.
 		const dx = this.velocity.x / 50;
 		const dy = this.velocity.y / 50;
-		const dw = (targetSize.x - bounds.size.x) / 10;
-		const dh = (targetSize.y - bounds.size.y) / 10;
+		const dw = (targetW - bounds.size.x) / 10;
+		const dh = (targetH - bounds.size.y) / 10;
 
 		// Only update the bounds if there's a significant change, to avoid recalculating minutiae.
-		if (Math.abs(dx) >= 0.05 || Math.abs(dy) >= 0.05 || Math.abs(dw) >= 0.05 || Math.abs(dh) >= 0.05) {
-			this.bounds.mutate((bounds) => {
-				bounds.size.x += dw;
-				bounds.size.y += dh;
-				bounds.position.x += dx;
-				bounds.position.y += dy;
-			});
+		const moved = Math.abs(dx) >= 0.05 || Math.abs(dy) >= 0.05;
+		const resized = Math.abs(dw) >= 0.05 || Math.abs(dh) >= 0.05;
+		if (moved || resized) {
+			bounds.size.x += dw;
+			bounds.size.y += dh;
+			bounds.position.x += dx;
+			bounds.position.y += dy;
+			this.markOverlaysDirty();
+			if (resized) this.#updateSize(bounds.size.x, bounds.size.y);
 		}
 
 		// Pan the audio left or right based on the position.
 		// If a broadcast is visible, then it will be between -0.5 and 0.5.
 		if (this.source.role !== "publish" && viewport.x > 0) {
-			const pan = bounds.middle().x / viewport.x - 0.5;
+			const pan = (bounds.position.x + bounds.size.x * 0.5) / viewport.x - 0.5;
 			this.source.audio.pan.set(Math.min(Math.max(pan, -1), 1));
 		}
 
-		// Slow down the velocity for the next frame.
-		this.velocity = this.velocity.mult(0.5);
+		// Slow down the velocity for the next frame, snapping tiny residuals to rest.
+		this.velocity.x *= 0.5;
+		this.velocity.y *= 0.5;
+		if (Math.abs(this.velocity.x) < 1e-4) this.velocity.x = 0;
+		if (Math.abs(this.velocity.y) < 1e-4) this.velocity.y = 0;
 	}
 
 	/** Fly this tile offscreen and fade it out as it leaves the room. */

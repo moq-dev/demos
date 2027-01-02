@@ -84,6 +84,9 @@ export class Video {
 
 	// Render avatars at this size
 	#renderSize = new Signal<number>(128);
+	// Defer avatar rasterization and GPU upload while opaque video completely hides it.
+	#avatarVisible = new Signal(true);
+	#uploadedAvatar?: { image: HTMLImageElement; textures: Textures; size: number };
 
 	constructor(broadcast: Broadcast) {
 		this.broadcast = broadcast;
@@ -143,11 +146,24 @@ export class Video {
 	}
 
 	#uploadAvatar(effect: Effect) {
-		const image = effect.get(this.#avatarImage);
-		const textures = effect.get(this.textures);
+		effect.get(this.#avatarImage);
+		effect.get(this.textures);
+		effect.get(this.#renderSize);
+		if (!effect.get(this.#avatarVisible)) return;
+		this.#uploadAvatarNow();
+	}
+
+	#uploadAvatarNow() {
+		if (this.frameOpacity >= 1) return;
+		const image = this.#avatarImage.peek();
+		const textures = this.textures.peek();
 		if (!image || !textures) return;
 
-		const size = effect.get(this.#renderSize);
+		const size = this.#renderSize.peek();
+		const last = this.#uploadedAvatar;
+		if (last && last.image === image && last.textures === textures && last.size === size) return;
+		this.#uploadedAvatar = { image, textures, size };
+
 		const canvas = document.createElement("canvas");
 		canvas.width = size;
 		canvas.height = size;
@@ -189,7 +205,7 @@ export class Video {
 
 	#runRenderSize(effect: Effect) {
 		const scale = effect.get(Settings.render.scale);
-		const target = effect.get(this.broadcast.bounds).size;
+		const target = this.broadcast.size ? effect.get(this.broadcast.size) : effect.get(this.broadcast.bounds).size;
 		const size = Math.sqrt(target.x * target.y) * scale;
 		// Increase to the nearest power of 2
 		const power = Math.ceil(Math.log2(size));
@@ -199,5 +215,8 @@ export class Video {
 	// Update opacity values based on current time (called once per frame)
 	tick(now: DOMHighResTimeStamp) {
 		this.frameOpacity = fade(this.frameActive, this.#frameTransition, now);
+		const visible = this.frameOpacity < 1;
+		this.#avatarVisible.set(visible);
+		if (visible) this.#uploadAvatarNow();
 	}
 }

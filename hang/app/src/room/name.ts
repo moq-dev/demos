@@ -34,9 +34,12 @@ export class Name {
 	}
 
 	#render(effect: Effect) {
+		const fontSize = 12;
+		const offset = 12;
 		const root = DOM.create("div", {
 			className:
-				"fixed pointer-events-none transition-opacity duration-200 text-white font-bold [text-shadow:_-1px_-1px_0_#000,_1px_-1px_0_#000,_-1px_1px_0_#000,_1px_1px_0_#000] overflow-hidden text-ellipsis whitespace-nowrap select-none",
+				"fixed left-0 top-0 pointer-events-none transition-opacity duration-200 text-white font-bold [text-shadow:_-1px_-1px_0_#000,_1px_-1px_0_#000,_-1px_1px_0_#000,_1px_1px_0_#000] overflow-hidden text-ellipsis whitespace-nowrap select-none",
+			style: { fontSize: `${fontSize}px` },
 		});
 
 		// Update name text
@@ -47,25 +50,30 @@ export class Name {
 			root.textContent = name || fallback;
 		});
 
+		let lastLeft = Number.NaN;
+		let lastTop = Number.NaN;
+		let lastMaxWidth = Number.NaN;
 		this.broadcast.overlay(effect, root, (tile, _area, canvas) => {
-			// Position name at top-left of broadcast with offset
-			const fontSize = 12;
-			const offset = 12;
-
 			// Clamp position to stay within canvas bounds
 			const left = Math.round(Math.max(canvas.left + offset, Math.min(tile.x + offset, canvas.right - offset)));
 			const top = Math.round(
 				Math.max(canvas.top + offset, Math.min(tile.y + offset, canvas.bottom - fontSize - offset)),
 			);
 
-			root.style.left = `${left}px`;
-			root.style.top = `${top}px`;
-			root.style.fontSize = `${fontSize}px`;
+			if (left !== lastLeft || top !== lastTop) {
+				lastLeft = left;
+				lastTop = top;
+				root.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+			}
 
 			// Max width should be constrained by both broadcast width and canvas bounds
 			const maxWidthFromBroadcast = Math.max(0, tile.width - 2 * offset);
 			const maxWidthFromCanvas = Math.max(0, canvas.right - left - offset);
-			root.style.maxWidth = `${Math.min(maxWidthFromBroadcast, maxWidthFromCanvas)}px`;
+			const maxWidth = Math.round(Math.min(maxWidthFromBroadcast, maxWidthFromCanvas));
+			if (maxWidth !== lastMaxWidth) {
+				lastMaxWidth = maxWidth;
+				root.style.maxWidth = `${maxWidth}px`;
+			}
 		});
 
 		// A touch screen has no hover. Keep the name visible there, even between gestures.

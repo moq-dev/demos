@@ -155,3 +155,59 @@ test("bad displays fall back to the avatar, oversized displays keep their aspect
 	expect(room.video.targetSize.peek()).toEqual(new Vector(1920, 960));
 	expect(sizes.at(-1)).toBe(1);
 });
+
+test("avatar upload is deferred while opaque video hides it and resumes as video fades out", async () => {
+	const signals = new Effect();
+	const avatar = new Signal<string | undefined>("/avatar/1.svg");
+	const context = new Signal<Pick<GLContext, "gl"> | undefined>({ gl: gl as unknown as WebGL2RenderingContext });
+	const frame = new Signal<VideoFrame | undefined>(undefined);
+	const size = new Signal(Vector.create(128, 128));
+	const bounds = new Signal({ position: Vector.create(0, 0), size: Vector.create(128, 128) });
+	const broadcast = {
+		signals,
+		canvas: { context },
+		bounds,
+		size,
+		source: {
+			role: "watch",
+			user: { avatar },
+			video: {
+				frame,
+				display: new Signal<{ width: number; height: number } | undefined>(undefined),
+			},
+		},
+	};
+	const video = new Video(broadcast as unknown as Broadcast);
+	try {
+		await settle();
+		expect(uploads).toEqual(["/avatar/1.svg"]);
+		uploads.length = 0;
+
+		// Position-only bounds change does not rerun renderSize or re-upload the avatar.
+		bounds.set({ position: Vector.create(300, 200), size: Vector.create(128, 128) });
+		await settle();
+		expect(uploads).toEqual([]);
+
+		// Activate video and advance past the 300ms fade so frameOpacity === 1.
+		frame.set({} as VideoFrame);
+		await settle();
+		video.tick(performance.now() + 10_000);
+		expect(video.frameOpacity).toBe(1);
+
+		// While live video completely occludes the avatar, resizing and avatar URL changes do not upload.
+		size.set(Vector.create(512, 512));
+		avatar.set("/avatar/2.svg");
+		await settle();
+		expect(uploads).toEqual([]);
+
+		// Once video turns off and tick() drops frameOpacity below 1, the deferred avatar uploads immediately.
+		frame.set(undefined);
+		await settle();
+		video.tick(performance.now() + 50);
+		expect(video.frameOpacity).toBeLessThan(1);
+		expect(uploads).toEqual(["/avatar/2.svg"]);
+		expect(sizes.at(-1)).toBe(512);
+	} finally {
+		signals.close();
+	}
+});
