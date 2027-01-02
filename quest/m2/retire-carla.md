@@ -26,7 +26,7 @@ Implementation guidance:
 
 ## Waiting
 
-- kixelated: the benchmark rehearsals that started on `nixos` on 2027-01-02 are finished, so stopping CARLA cannot skew them. Production already serves Fleet and redirects https://moq.dev/carla there. Check: the benchmark coordinator says `nixos` is clear.
+- kixelated: the benchmark rehearsals that started on `nixos` on 2027-01-02 are finished, so stopping CARLA cannot skew them. Production already serves Fleet and redirects https://moq.dev/carla there. Check: ask kixelated. They should be done by 2027-01-05.
 
 ## Required
 

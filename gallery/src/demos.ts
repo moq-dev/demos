@@ -56,7 +56,7 @@ export const demos: readonly Demo[] = [
 			"Drive with WASD, the arrow keys, touch controls or a gamepad. Space brakes.",
 			"Drones climb with Shift, descend with Space and turn with Q and E.",
 			"On a car or robot, switch to LiDAR for a 3D scan. Drag to orbit and scroll to zoom.",
-			"Turn on LiDAR overlay or Path/Radar to draw them over the video and map.",
+			"In a car or robot's camera view, LiDAR overlay draws the scan on the video and map. Path/Radar works on every vehicle.",
 		],
 		facts: [
 			"One Godot 4 simulation renders every camera.",

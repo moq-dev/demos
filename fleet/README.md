@@ -62,12 +62,10 @@ a solo `just fleet acceptance` passes.
 
 ### Update `nixos`
 
-Roll out the LiDAR viewer first, including pinned embeds. It hides the switcher on the
-previous worker. Version 0.2.0 of `@moq/demo-fleet` still plays RGB and can control all agents,
-but shows no live picture for the two camera-free robots. Upgrade the engine, simulator and
-worker together using the packaged stack below. The sensor socket and capture clock require
-the matching build. Deploy the overlay simulator and worker together too. LiDAR viewers
-ignore the extra sensor and the new viewer hides unavailable toggles. No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
+Update viewers, including pinned embeds, before the worker. Update the engine, simulator and worker
+together using the packaged stack below, since the sensor socket and capture clock require the
+matching build. A viewer ignores sensors it doesn't know and hides layers the worker doesn't offer.
+No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
 
 Over SSH, in the standalone clone `~/work/demos-fleet`. The Nix unit, `fleet-worker.service`, runs it.
 A linked worktree would not do, since the host removes idle ones.
