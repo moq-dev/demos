@@ -173,4 +173,24 @@ if [[ ! -f $trap_marker ]]; then
     exit 1
 fi
 
+# 7. Caller stderr remains intact after finish_jobs (both owner and attached child).
+JOBS=2 bash -euo pipefail -c '
+    source "$1"
+    run_job a echo hi
+    finish_jobs
+    echo "post-finish stderr visible" >&2
+' _ "$jobs_sh" >"$out" 2>"$err"
+grep -Fq 'post-finish stderr visible' "$err" || { echo "stderr was lost after finish_jobs: $(cat "$err")" >&2; exit 1; }
+
+# 8. wait_all_jobs barriers a phase without closing the pool for subsequent leaves.
+JOBS=1 bash -euo pipefail -c '
+    source "$1"
+    run_job phase1 echo "phase1"
+    wait_all_jobs
+    run_job phase2 echo "phase2"
+    finish_jobs
+' _ "$jobs_sh" >"$out" 2>"$err"
+grep -Fq '[phase1] phase1' "$out" || { echo "missing phase1 output" >&2; exit 1; }
+grep -Fq '[phase2] phase2' "$out" || { echo "missing phase2 output" >&2; exit 1; }
+
 echo "jobs.test.sh: ok"

@@ -42,7 +42,7 @@ _MOQ_PREV_EXIT_TRAP=
 _moq_pool_cleanup() {
     local status=$?
     if [[ -n ${_MOQ_POOL_FD:-} ]]; then
-        exec {_MOQ_POOL_FD}>&- 2>/dev/null || true
+        { exec {_MOQ_POOL_FD}>&-; } 2>/dev/null || true
         _MOQ_POOL_FD=
     fi
     if ((_MOQ_POOL_OWNER == 1)) && [[ -n ${_MOQ_POOL_DIR:-} ]]; then
@@ -151,6 +151,11 @@ run_group() {
         fi
     ) &
     running=$((running + 1))
+}
+
+wait_all_jobs() {
+    while ((running)); do wait_job; done
+    return "$failed"
 }
 
 finish_jobs() {

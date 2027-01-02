@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { devDependencies } from "../package.json";
-import { checkWorker, discover, lint, manifest, pack, validate, workspace } from "./package.ts";
+import { checkWorker, discover, jobLimit, lint, manifest, pack, runBounded, validate, workspace } from "./package.ts";
 
 const repo = resolve(import.meta.dir, "..");
 const packages = discover();
@@ -24,47 +24,59 @@ async function runAsync(label: string, cwd: string, cmd: string, ...args: string
 	return stdout;
 }
 
-async function runAll(tasks: { label: string; run: () => Promise<void> }[]) {
-	const results = await Promise.allSettled(tasks.map(({ run }) => run()));
-	const errors: string[] = [];
-	for (const [index, result] of results.entries()) {
-		if (result.status === "rejected") {
-			const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
-			const prefix = `[${tasks[index].label}]`;
-			errors.push(message.startsWith(prefix) ? message : `${prefix} ${message}`);
-		}
+function assertMatchesStaged(pkgDir: string, rawEntries: Map<string, Buffer>, label: string) {
+	const staged = new Set<string>();
+	for (const file of new Bun.Glob("**/*").scanSync(pkgDir)) {
+		const normalized = file.replace(/\\/g, "/");
+		staged.add(normalized);
+		const packed = rawEntries.get(normalized);
+		assert(packed, `${label}: tarball is missing staged file ${normalized}`);
+		assert(packed.equals(readFileSync(join(pkgDir, file))), `${label}: tarball bytes differ for ${normalized}`);
 	}
-	if (errors.length) throw new Error(errors.join("\n\n"));
+	assert.equal(rawEntries.size, staged.size, `${label}: tarball file count differs from staged pkg/`);
 }
 
-async function inspect(dir: string) {
+async function inspect(dir: string, freshlyBuilt: boolean) {
 	const expected = new Map(
-		packages.map(({ pkg: source }) => {
+		packages.map(({ path, pkg: source }) => {
 			const pkg = manifest(source);
-			return [pkg.name, pkg] as const;
+			return [pkg.name, { pkg, pkgDir: join(repo, path, "pkg") }] as const;
 		}),
 	);
 	const files = readdirSync(dir)
 		.filter((file) => file.endsWith(".tgz"))
 		.sort();
-	const verified = await Promise.all(
-		files.map(async (file) => {
-			const path = join(dir, file);
-			const tarball = await Bun.file(path).arrayBuffer();
-			const entries = new Map<string, string>();
-			for (const [name, blob] of await new Bun.Archive(tarball).files()) {
-				assert(name.startsWith("package/"), `Unexpected path ${name}`);
-				entries.set(name.slice("package/".length), await blob.text());
-			}
-			const pkg = JSON.parse(entries.get("package.json") ?? "");
-			const wanted = expected.get(pkg.name);
-			assert(wanted, `Unexpected or duplicate package in ${file}`);
-			assert.deepEqual(pkg, wanted, `Wrong manifest in ${file}`);
-			validate(pkg, entries);
-			await lint({ pack: { tarball } });
-			console.log(`Verified ${file}`);
-			return { file, path, pkg };
-		}),
+	const verified = await runBounded(
+		jobLimit(),
+		files.map((file) => ({
+			label: file,
+			run: async () => {
+				const path = join(dir, file);
+				const tarball = await Bun.file(path).arrayBuffer();
+				const entries = new Map<string, string>();
+				const rawEntries = new Map<string, Buffer>();
+				for (const [name, blob] of await new Bun.Archive(tarball).files()) {
+					assert(name.startsWith("package/"), `Unexpected path ${name}`);
+					const rel = name.slice("package/".length);
+					const bytes = Buffer.from(await blob.arrayBuffer());
+					rawEntries.set(rel, bytes);
+					entries.set(rel, bytes.toString("utf8"));
+				}
+				const pkg = JSON.parse(entries.get("package.json") ?? "");
+				const wanted = expected.get(pkg.name);
+				assert(wanted, `Unexpected or duplicate package in ${file}`);
+				assert.deepEqual(pkg, wanted.pkg, `Wrong manifest in ${file}`);
+				validate(pkg, entries);
+				if (freshlyBuilt) {
+					// `build:pkg` just ran `publint` on `pkg/`; prove the tarball holds those exact bytes.
+					assertMatchesStaged(wanted.pkgDir, rawEntries, file);
+				} else {
+					await lint({ pack: { tarball } });
+				}
+				console.log(`Verified ${file}`);
+				return { file, path, pkg };
+			},
+		})),
 	);
 
 	const dependencies: Record<string, string> = {};
@@ -175,7 +187,7 @@ async function consumer(cwd: string, tarballs: Record<string, string>) {
 	];
 	const wrangler = Bun.which("wrangler");
 
-	await runAll([
+	await runBounded(jobLimit(), [
 		{
 			label: "tsc browser",
 			run: typecheck("tsconfig.browser.json", ["browser.ts", ...browserDecls], ["DOM", "DOM.Iterable"]),
@@ -213,17 +225,7 @@ async function consumer(cwd: string, tarballs: Record<string, string>) {
 				if (wrangler) {
 					await runAsync("wrangler", cwd, wrangler, ...wranglerArgs);
 				} else {
-					await runAsync(
-						"wrangler",
-						cwd,
-						"nix",
-						"develop",
-						"--accept-flake-config",
-						`${repo}#web`,
-						"--command",
-						"wrangler",
-						...wranglerArgs,
-					);
+					await runAsync("wrangler", cwd, "nix", "develop", `${repo}#web`, "--command", "wrangler", ...wranglerArgs);
 				}
 				const output = join(cwd, "worker-dist");
 				const scripts = [...new Bun.Glob("**/*.{js,mjs}").scanSync(output)];
@@ -240,8 +242,9 @@ const { values } = parseArgs({
 });
 const temp = mkdtempSync(join(tmpdir(), "moq-pack-"));
 try {
-	if (!values.tarballs) await pack(packages, temp);
-	const dependencies = await inspect(values.tarballs ? resolve(values.tarballs) : temp);
+	const freshlyBuilt = !values.tarballs;
+	if (freshlyBuilt) await pack(packages, temp);
+	const dependencies = await inspect(values.tarballs ? resolve(values.tarballs) : temp, freshlyBuilt);
 	if (values.consumer) await consumer(join(temp, "consumer"), dependencies);
 } finally {
 	rmSync(temp, { recursive: true, force: true });

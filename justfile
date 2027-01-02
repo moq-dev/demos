@@ -156,23 +156,27 @@ release-js: _check-js-deps
 check-rattle:
     #!/usr/bin/env bash
     set -euo pipefail
+    source shared/jobs.sh
     if [[ -z ${CHECK_RATTLE_SKIP_PUBLISHED:-} ]]; then
-        bun shared/invariants/published.ts
+        run_job published bun shared/invariants/published.ts
     fi
     case "$(uname -sm)" in
         "Linux x86_64"|"Linux aarch64"|"Darwin arm64")
             # A fresh host, such as a CI runner, lacks the pinned compiler (450 MB).
-            snek toolchain
+            run_job toolchain snek toolchain
             proving=1 ;;
         *)
             command -v snek >/dev/null || {
                 echo "Install snek for MIR verification or run just check-rattle on x86-64/ARM64 Linux or ARM64 macOS." >&2
+                finish_jobs || true
                 exit 1
             }
-            snek fetch
+            run_job fetch snek fetch
             proving=0 ;;
     esac
-    source shared/jobs.sh
+    if ! wait_all_jobs; then
+        finish_jobs
+    fi
     if ((proving)); then
         run_job fmt snek fmt --check rattle
         run_job prove snek prove --check
@@ -236,11 +240,10 @@ check-js: _check-js-deps
     for pkg in shared/ui boy/web carla/web fleet/web stage/web hang/app sites voice gallery; do
         run_job "$pkg check" bun run --cwd "$pkg" check
         if [[ $pkg == hang/app ]]; then
-            run_job "hang/app test:worker" bun run --cwd hang/app test:worker
-            run_job "hang/app test:dev" bun run --cwd hang/app test:dev
-            run_job "hang/app test:unit" bun run --cwd hang/app test:unit
-            run_job "hang/app test:isolated" bun run --cwd hang/app test:isolated
-            run_job "hang/app test:dom" bun run --cwd hang/app test:app .dom.test.
+            while IFS= read -r cmd; do
+                [[ -n $cmd ]] || continue
+                run_job "hang/app $cmd" bash -euo pipefail -c 'cd hang/app && eval "$1"' _ "$cmd"
+            done < <(bun -e 'const s = (await Bun.file("hang/app/package.json").json()).scripts.test; for (const part of s.split(/\s*&&\s*/)) console.log(part.trim());')
         else
             run_job "$pkg test" bun run --cwd "$pkg" test
         fi
