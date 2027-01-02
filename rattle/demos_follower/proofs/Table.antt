@@ -1,21 +1,57 @@
 from Rattle.core.specs.Lemmas.Traits.Cmp use nat_total
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, nat_cmp
 from Rattle.demos_follower.specs use
-    Indexed, active, at, count, edit, fresh, reindex, sorted, ticket
+    Indexed, active, at, count, edit, finished, fresh, has_ticket, present, reindex, sorted, ticket,
+    waiting
 from Rattle.demos_follower.types use Place
 from Rattle.std.specs.Collections.BTree use BTreeMap, keyed
 from Rattle.std.specs.Lemmas.Ordered use lookup-altered
 from RattleGenerated.Prelude use
-    None, Option, Some, [], cond, eqb, inl, inr, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+    None, Option, Some, [], cond, eqb, inl, inr, length, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌
 
-pub changed : {V : Type 0} (map : BTreeMap ℕ V) (p : ℕ) (value : Option V)
+pub changed : {Val : Type 0} (map : BTreeMap ℕ Val) (p : ℕ) (value : Option Val)
     → sorted map
     → (q : ℕ) → at (edit map p value) q ≡ cond (eqb q p) value (at map q)
 changed map p value valid q =
     let same : is_eq (nat_cmp q p) ≡ eqb q p = grind in
     lookup-altered nat_total p (keyed p value) value q map valid.ascends (λ _. refl)
     ∙ ap (λ b. cond b value (at map q)) same
+
+-- Removing a key that is already absent leaves the map untouched.
+pub edit_absent_none :
+    {Val : Type 0} (map : BTreeMap ℕ Val) (p : ℕ) → at map p ≡ None → edit map p None ≡ map
+edit_absent_none [] _ _ = refl
+edit_absent_none (row ∷ rest) p absent =
+    by (nat_cmp p row.0) refl absent λ k. edit_absent_none rest p k
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → at (row ∷ rest) p ≡ None
+        → (at rest p ≡ None → edit rest p None ≡ rest)
+        → edit (row ∷ rest) p None ≡ row ∷ rest
+    by Less is _ _ = grind only is
+    by Equal is none _ = absurd (grind only (is, none))
+    by Greater is none more =
+        let inner : at rest p ≡ None = grind only (is, none) in grind only (is, more inner)
+
+-- Exact length change across any single-key edit.
+pub relength : {Val : Type 0} (map : BTreeMap ℕ Val) (p : ℕ) (value : Option Val)
+    → length (edit map p value) + present (at map p) ≡ length map + present value
+relength [] p None = refl
+relength [] p (Some _) = grind
+relength {Val = Val} (row ∷ rest) p value = by (nat_cmp p row.0) refl value (relength rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Val) → length (edit rest p v) + present (at rest p) ≡ length rest + present v
+        → length (edit (row ∷ rest) p v) + present (at (row ∷ rest) p)
+          ≡ length (row ∷ rest) + present v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
 
 -- Count actual slots in the table, including those whose tasks are leaving.
 pub recount : (map : BTreeMap ℕ Place) (p : ℕ) (value : Option Place)
@@ -34,6 +70,52 @@ recount (row ∷ rest) p value = by (nat_cmp p row.0) refl value (recount rest p
     by Equal is (Some _) _ = grind only is
     by Greater is _ more = grind only (is, more)
 
+-- Count waiting entries in the table across any single-key edit.
+pub rewaiting : (map : BTreeMap ℕ Place) (p : ℕ) (value : Option Place)
+    → waiting (edit map p value) + has_ticket (at map p) ≡ waiting map + has_ticket value
+rewaiting [] p None = refl
+rewaiting [] p (Some _) = grind
+rewaiting (row ∷ rest) p value = by (nat_cmp p row.0) refl value (rewaiting rest p value)
+  where
+    by : (o : Ordering)
+        → nat_cmp p row.0 ≡ o
+        → (v : Option Place)
+        → waiting (edit rest p v) + has_ticket (at rest p) ≡ waiting rest + has_ticket v
+        → waiting (edit (row ∷ rest) p v) + has_ticket (at (row ∷ rest) p)
+          ≡ waiting (row ∷ rest) + has_ticket v
+    by Less is None _ = grind only is
+    by Less is (Some _) _ = grind only is
+    by Equal is None _ = grind only is
+    by Equal is (Some _) _ = grind only is
+    by Greater is _ more = grind only (is, more)
+
+place_partition : (v : Place) → (active (Some v) + has_ticket (Some v) + finished [ (0, v) ]) ≡ 1
+place_partition (Place.Slot _) = refl
+place_partition (Place.Waiting _) = refl
+place_partition Place.Finished = refl
+
+-- Every tracked path is in exactly one of Slot, Waiting, or Finished.
+pub partition : (map : BTreeMap ℕ Place) → count map + waiting map + finished map ≡ length map
+partition [] = refl
+partition (row ∷ rest) =
+    let tail = partition rest in let one = place_partition row.1 in grind only (tail, one)
+
+ticket_none : (x : Option Place) → ticket x ≡ None → has_ticket x ≡ 0
+ticket_none None _ = refl
+ticket_none (Some (Place.Slot _)) _ = refl
+ticket_none (Some (Place.Waiting _)) h = absurd (grind only h)
+ticket_none (Some Place.Finished) _ = refl
+
+ticket_some : (x : Option Place) (t : ℕ) → ticket x ≡ Some t → has_ticket x ≡ 1
+ticket_some None _ h = absurd (grind only h)
+ticket_some (Some (Place.Slot _)) _ h = absurd (grind only h)
+ticket_some (Some (Place.Waiting _)) _ _ = refl
+ticket_some (Some Place.Finished) _ h = absurd (grind only h)
+
+not_some : {Val : Type 0} (x : Option Val) → ((v : Val) → x ≡ Some v → ⊥) → x ≡ None
+not_some None _ = refl
+not_some (Some v) contra = absurd (contra v refl)
+
 same : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
 same a b = omega
 
@@ -50,6 +132,25 @@ mod _ (paths : BTreeMap ℕ Place) (order : BTreeMap ℕ ℕ) (n : ℕ) (valid :
 
   other : (q : ℕ) → q ≢ p → ticket (at now q) ≡ ticket (at paths q)
   other q apart = grind only (changed paths p value valid q, apart)
+
+  pub order_length : (old new : Option ℕ)
+      → length order ≡ waiting paths
+      → ticket (at paths p) ≡ old
+      → ticket value ≡ new
+      → fresh old new n m
+      → length (reindex order p old new) ≡ waiting now
+  order_length None None exact was is _ =
+      omega (exact, rewaiting paths p value, ticket_none (at paths p) was, ticket_none value is)
+  order_length (Some a) (Some b) exact was is _ =
+      omega (exact, rewaiting paths p value, ticket_some (at paths p) a was, ticket_some value b is)
+  order_length (Some a) None exact was is _ = grind only (exact, rewaiting paths p value,
+      relength order a None, index.waiting p a was, ticket_some (at paths p) a was,
+      ticket_none value is)
+  order_length None (Some b) exact was is clock =
+      let absent : at order b ≡ None =
+        not_some (at order b) λ q found. omega (clock.0, index.earlier q b found) in
+      grind only (exact, rewaiting paths p value, relength order b (Some p), absent,
+        ticket_none (at paths p) was, ticket_some value b is)
 
   pub preserve : (old new : Option ℕ)
       → ticket (at paths p) ≡ old

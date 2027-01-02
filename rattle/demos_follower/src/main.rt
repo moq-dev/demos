@@ -12,6 +12,9 @@ pub enum Event {
     TaskEnded,
     WatchChanged(bool),
     Shutdown,
+    // Reconcile a path seen live during an overflow recovery rescan without
+    // cancelling an active read or aborting a live finished-path watch.
+    Rebind,
 }
 
 #[derive(Clone, Copy, Drop)]
@@ -59,6 +62,7 @@ struct Plan {
     place: Option<Place>,
     action: Action,
     next: u64,
+    overflowed: bool,
 }
 
 fn enqueue(before: Option<Place>, next: u64, action: Action) -> Plan
@@ -69,18 +73,21 @@ fn enqueue(before: Option<Place>, next: u64, action: Action) -> Plan
             place: before,
             action: Action::DrainAll,
             next,
+            overflowed: false,
         };
     }
     Plan {
         place: Some(Place::Waiting(next)),
         action,
         next: next + 1,
+        overflowed: false,
     }
 }
 
-fn decide(before: Option<Place>, next: u64, event: Event) -> Plan
-    ensures { result ≡ specs.decide before next event }
+fn decide(before: Option<Place>, next: u64, full: bool, event: Event) -> Plan
+    ensures { result ≡ specs.decide before next full event }
     ensures capacity { specs.active result.place ≤ specs.active before }
+    ensures paths { specs.fits full before result.place }
     ensures lifetime { specs.lifetime before event result.place result.action }
     ensures tickets { specs.fresh (specs.ticket before) (specs.ticket result.place) next result.next }
 {
@@ -99,7 +106,32 @@ fn decide(before: Option<Place>, next: u64, event: Event) -> Plan
             }
             Some(Place::Waiting(_)) => {}
             Some(Place::Finished) => return enqueue(before, next, Action::AbortWatch),
-            None => return enqueue(before, next, Action::Idle),
+            None => {
+                if full {
+                    return Plan {
+                        place: None,
+                        action: Action::Idle,
+                        next,
+                        overflowed: true,
+                    };
+                }
+                return enqueue(None, next, Action::Idle);
+            }
+        },
+        Event::Rebind => match before {
+            Some(Place::Slot(Next::Free)) => place = Some(Place::Slot(Next::Wait)),
+            Some(_) => {}
+            None => {
+                if full {
+                    return Plan {
+                        place: None,
+                        action: Action::Idle,
+                        next,
+                        overflowed: true,
+                    };
+                }
+                return enqueue(None, next, Action::Idle);
+            }
         },
         Event::Absent | Event::Shutdown => {
             place = None;
@@ -122,7 +154,7 @@ fn decide(before: Option<Place>, next: u64, event: Event) -> Plan
                 action = Action::StartWatch;
             }
             Some(Place::Slot(Next::Free)) => place = None,
-            Some(Place::Slot(Next::Wait)) => return enqueue(before, next, Action::Idle),
+            Some(Place::Slot(Next::Wait)) => return enqueue(None, next, Action::Idle),
             Some(Place::Slot(Next::Read)) => {
                 place = Some(Place::Slot(Next::Watch));
                 action = Action::StartRead;
@@ -132,7 +164,7 @@ fn decide(before: Option<Place>, next: u64, event: Event) -> Plan
         Event::WatchChanged(available) => {
             if matches!(before, Some(Place::Finished)) {
                 if available {
-                    return enqueue(before, next, Action::Idle);
+                    return enqueue(None, next, Action::Idle);
                 }
                 place = None;
             }
@@ -142,37 +174,80 @@ fn decide(before: Option<Place>, next: u64, event: Event) -> Plan
         place,
         action,
         next,
+        overflowed: false,
     }
 }
 
 #[derive(Drop)]
 pub struct Scheduler {
     max: usize,
+    max_paths: usize,
     active: usize,
     next: u64,
+    overflowed: bool,
     paths: BTreeMap<usize, Place>,
     order: BTreeMap<u64, usize>,
     ghost bound: { active ≤ max },
     ghost exact: { active ≡ specs.count paths },
+    ghost paths_bound: { length paths ≤ max_paths },
+    ghost order_exact: { length order ≡ specs.waiting paths },
+    ghost order_bound: { length order ≤ max_paths },
+    ghost finished_bound: { specs.finished paths ≤ max_paths },
     ghost index: { specs.Indexed paths order next },
     ghost by_path: { specs.sorted paths },
     ghost by_ticket: { specs.sorted order },
 }
 
-pub fn new(max: Option<usize>) -> Scheduler
+pub fn new(max: Option<usize>, max_paths: usize) -> Scheduler
     ensures { result.active ≡ 0 }
     ensures { result.paths ≡ [] }
     ensures { result.order ≡ [] }
     ensures { result.next ≡ 0 }
+    ensures { result.overflowed ≡ false }
+    ensures { result.max_paths ≡ max_paths }
     ensures { elim max [ None ↦ result.max + 1 ≡ 2 ^ usize_bits | Some limit ↦ result.max ≡ limit ] }
 {
     Scheduler {
         max: max.unwrap_or(usize::MAX),
+        max_paths,
         active: 0,
         next: 0,
+        overflowed: false,
         paths: BTreeMap::new(),
         order: BTreeMap::new(),
     }
+}
+
+pub fn overflowed(s: &Scheduler) -> bool
+    ensures { result ≡ s.now.overflowed }
+{
+    s.overflowed
+}
+
+pub fn needs_rescan(s: &Scheduler) -> bool
+    ensures { result ≡ (s.now.overflowed && ltb (length s.now.paths) s.now.max_paths) }
+{
+    s.overflowed && s.paths.len() < s.max_paths
+}
+
+pub fn clear_overflow(s: &mut Scheduler)
+    ensures { s.new ≡ record s.old { overflowed = false } }
+{
+    s.overflowed = false;
+}
+
+pub fn tracked(s: &Scheduler) -> usize
+    ensures { result ≡ length s.now.paths }
+    ensures bound { result ≤ s.now.max_paths }
+{
+    s.paths.len()
+}
+
+pub fn waiting(s: &Scheduler) -> usize
+    ensures { result ≡ length s.now.order }
+    ensures bound { result ≤ s.now.max_paths }
+{
+    s.order.len()
 }
 
 fn get(paths: &BTreeMap<usize, Place>, path: usize) -> Option<Place>
@@ -206,7 +281,9 @@ fn reindex(order: &mut BTreeMap<u64, usize>, path: usize, old: Option<u64>, new:
     }
 }
 
-fn write(paths: &mut BTreeMap<usize, Place>, path: usize, place: Option<Place>)
+fn write(paths: &mut BTreeMap<usize, Place>, path: usize, old: Option<Place>, place: Option<Place>)
+    requires sorted { specs.sorted paths.old }
+    requires was { old ≡ specs.at paths.old path }
     ensures sorted { specs.sorted paths.new }
     ensures changed { paths.new ≡ specs.edit paths.old path place }
 {
@@ -215,7 +292,9 @@ fn write(paths: &mut BTreeMap<usize, Place>, path: usize, place: Option<Place>)
             paths.insert(path, value);
         }
         None => {
-            paths.remove(&path);
+            if old.is_some() {
+                paths.remove(&path);
+            }
         }
     }
 }
@@ -233,14 +312,18 @@ fn active(place: Option<Place>) -> usize
 fn commit(s: &mut Scheduler, path: usize, old: Option<Place>, plan: Plan)
     requires was { old ≡ specs.at s.old.paths path }
     requires room { s.old.active + specs.active plan.place ≤ s.old.max + specs.active old }
+    requires path_room { length s.old.paths + specs.present plan.place ≤ s.old.max_paths + specs.present old }
     requires fresh { specs.fresh (specs.ticket old) (specs.ticket plan.place) s.old.next plan.next }
     ensures { specs.applied s.old s.new path plan }
     ensures usage { s.new.active + specs.active old ≡ s.old.active + specs.active plan.place }
+    ensures count { length s.new.paths + specs.present old ≡ length s.old.paths + specs.present plan.place }
+    ensures bounded { (length s.new.paths ≤ s.new.max_paths) × (length s.new.order ≤ s.new.max_paths) }
 {
-    write(&mut s.paths, path, plan.place);
+    write(&mut s.paths, path, old, plan.place);
     reindex(&mut s.order, path, ticket(old), ticket(plan.place));
     s.active = s.active - active(old) + active(plan.place);
     s.next = plan.next;
+    s.overflowed = s.overflowed || plan.overflowed;
 }
 
 // An event has at most one immediate I/O effect. Run admit until empty
@@ -248,9 +331,11 @@ fn commit(s: &mut Scheduler, path: usize, old: Option<Place>, plan: Plan)
 pub fn step(s: &mut Scheduler, path: usize, event: Event) -> Effects
     ensures state { specs.step s.old s.new path event result }
     ensures lifetime { specs.lifetime (specs.at s.old.paths path) event (specs.at s.new.paths path) result.action }
+    ensures bounded { (length s.new.paths ≤ s.new.max_paths) × (length s.new.order ≤ s.new.max_paths) }
 {
     let old = get(&s.paths, path);
-    let plan = decide(old, s.next, event);
+    let full = s.paths.len() == s.max_paths;
+    let plan = decide(old, s.next, full, event);
     commit(s, path, old, plan);
     Effects {
         action: plan.action,
@@ -274,6 +359,7 @@ pub struct Admission {
 pub fn admit(s: &mut Scheduler) -> Option<Admission>
     ensures { specs.admission s.old s.new result }
     ensures progress { elim result [ None ↦ ⊤ | Some _ ↦ s.new.active ≡ s.old.active + 1 ] }
+    ensures bounded { (length s.new.paths ≤ s.new.max_paths) × (length s.new.order ≤ s.new.max_paths) }
 {
     if s.active == s.max {
         return None;
@@ -283,6 +369,7 @@ pub fn admit(s: &mut Scheduler) -> Option<Admission>
         place: Some(Place::Slot(Next::Watch)),
         action: Action::StartRead,
         next: s.next,
+        overflowed: false,
     };
     commit(s, path, Some(Place::Waiting(ticket)), plan);
     Some(Admission { path, ticket })

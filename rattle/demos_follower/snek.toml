@@ -5,4 +5,9 @@ exports = [
     "demos_follower::step",
     "demos_follower::admit",
     "demos_follower::drain",
+    "demos_follower::overflowed",
+    "demos_follower::needs_rescan",
+    "demos_follower::clear_overflow",
+    "demos_follower::tracked",
+    "demos_follower::waiting",
 ]

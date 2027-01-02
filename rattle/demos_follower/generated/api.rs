@@ -9,10 +9,10 @@ use crate::rt;
 
 /// `demos_follower::new`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
-pub fn new(max: Option<usize>) -> Scheduler {
-    let (a0,) = (max,);
+pub fn new(max: Option<usize>, max_paths: usize) -> Scheduler {
+    let (a0, a1,) = (max, max_paths,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Scheduler(core::cell::UnsafeCell::new(mir::f0_new(match a0 { None => T0_Option::v0(), Some(it) => T0_Option::v1(it) })), core::marker::PhantomData) }
+    unsafe { Scheduler(core::cell::UnsafeCell::new(mir::f0_new(match a0 { None => T0_Option::v0(), Some(it) => T0_Option::v1(it) }, a1)), core::marker::PhantomData) }
 }
 
 /// `demos_follower::step`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -39,6 +39,46 @@ pub fn drain(s: &mut Scheduler) -> Option<Departing> {
     unsafe { { let it: T26_Option = mir::f3_drain(core::ptr::from_mut(a0).cast::<u8>()); match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Departing__from_mir(rt::field::<_, T27_Departing>(&it, 1, 0))) } } }
 }
 
+/// `demos_follower::overflowed`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn overflowed(s: &Scheduler) -> bool {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f4_overflowed(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+}
+
+/// `demos_follower::needs_rescan`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn needs_rescan(s: &Scheduler) -> bool {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f5_needs_rescan(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+}
+
+/// `demos_follower::clear_overflow`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn clear_overflow(s: &mut Scheduler) -> () {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f6_clear_overflow(core::ptr::from_mut(a0).cast::<u8>()) }
+}
+
+/// `demos_follower::tracked`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn tracked(s: &Scheduler) -> usize {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f7_tracked(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+}
+
+/// `demos_follower::waiting`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn waiting(s: &Scheduler) -> usize {
+    let (a0,) = (s,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f8_waiting(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
+}
+
 /// `demos_follower::Scheduler`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[repr(transparent)]
 pub struct Scheduler(core::cell::UnsafeCell<mir::T1_Scheduler>, core::marker::PhantomData<(*mut (),)>);
@@ -47,7 +87,7 @@ impl Drop for Scheduler {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f4_drop(self.0.get().cast()) }
+        unsafe { mir::f9_drop(self.0.get().cast()) }
     }
 }
 
@@ -69,6 +109,7 @@ pub enum Event {
     TaskEnded,
     WatchChanged(bool),
     Shutdown,
+    Rebind,
 }
 
 /// # Safety
@@ -81,6 +122,7 @@ unsafe fn Event__into_mir(it: Event) -> mir::T20_Event {
         Event::TaskEnded => T20_Event::v2(),
         Event::WatchChanged(f0) => T20_Event::v3(f0),
         Event::Shutdown => T20_Event::v4(),
+        Event::Rebind => T20_Event::v5(),
     }
 }
 
@@ -94,6 +136,7 @@ unsafe fn Event__from_mir(it: mir::T20_Event) -> Event {
         2 => Event::TaskEnded,
         3 => Event::WatchChanged(rt::field::<_, bool>(&it, 3, 0)),
         4 => Event::Shutdown,
+        5 => Event::Rebind,
         _ => rt::unreachable(),
     }
 }

@@ -8,7 +8,7 @@ Eliminate MoQ Boy's avoidable CPU, allocation, pixel/audio copy, and browser DOM
 
 Decided 2027-01-01 (Orchestrator, `/quest-plan` root-causes & physics-limits):
 - ✅ Replace `boy/rs/src/video.rs`'s redundant `"video-encoder"` OS thread wrapping `moq-video`'s own `"moq-video-encode"` `Sink` thread with a lightweight Tokio task preserving the bounded `mpsc(4)` non-blocking frame-drop and blocking discontinuity semantics (keeping M5's single native OS encoder thread in [`boy-native-rattle-bin.md`](/quest/m5/boy-native-rattle-bin.md), where Rust `Sink` does not exist).
-- ✅ Keep crowd-controlled player admission open (`ViewerFollower { max_viewers: None }`, matching `shared/rs/src/viewer.rs:56-57` and `boy/rs/src/input.rs:297`), protecting `moq-boy` by bounding per-viewer CPU/work (frame-coalesced command reads + incremental `Status` updates) and relying on [`demos-follower-bounded-paths.md`](/quest/m2/demos-follower-bounded-paths.md) for announcement-flood protection with post-flood recovery—rather than adding a static player cap that lets idle/hostile viewers lock out active players (rejected: setting a fixed `max_viewers: Some(...)` cap without eviction).
+- ✅ Keep crowd-controlled player admission open (`ViewerFollower { max_viewers: None }`, matching `shared/rs/src/viewer.rs:56-57` and `boy/rs/src/input.rs:297`), protecting `moq-boy` by bounding per-viewer CPU/work (frame-coalesced command reads + incremental `Status` updates) and relying on `demos-follower-bounded-paths.md` for announcement-flood protection with post-flood recovery—rather than adding a static player cap that lets idle/hostile viewers lock out active players (rejected: setting a fixed `max_viewers: Some(...)` cap without eviction).
 - ✅ Measure OpenH264 pixel-art quality, bitrate, and encode time here first; only file an upstream `moq-dev/moq` issue for an optional `ScreenContentRealTime` content hint with those measured numbers.
 
 Physical budget & baseline:
@@ -41,6 +41,5 @@ Verification when executing:
 
 ## Related
 
-- [Prove bounded waiting paths in rattle/demos_follower with overflow recovery](/quest/m2/demos-follower-bounded-paths.md) - bounds waiting/tracked announcement maps shared with `boy/rs`
 - [Harden Wave 1 Rattle proofs, enable MIR interpreter cross-checks, and contain generated Rust](/quest/m5/harden-rattle-wave1-proofs-and-builds.md) - sequenced after this quest so `Crowd::apply` is modified and regenerated once
 - [Rewrite MoQ Boy as a standalone native Rattle binary with C emulator cores](/quest/m5/boy-native-rattle-bin.md) - Wave 2 carries forward native 48 kHz `f32` audio and direct I420 video

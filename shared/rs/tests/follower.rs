@@ -432,6 +432,75 @@ async fn a_stuck_departure_costs_only_its_own_slot() {
 	assert_eq!(crowd.handler.0.lock().unwrap().most, 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn announcement_flood_recovers_legitimate_viewer_once_capacity_frees() {
+	let crowd = Crowd::new(2);
+	crowd.settle().await;
+
+	// Flood well past the bounded tracked-path limit while a legitimate viewer arrives mid-flood.
+	let mut flood = Vec::new();
+	for n in 0..400 {
+		flood.push(crowd.origin.route(format!("flood-{n:04}"), Default::default()).unwrap());
+	}
+	crowd.settle().await;
+	let _legit = crowd.origin.route("legit", Default::default()).unwrap();
+	for n in 400..800 {
+		flood.push(crowd.origin.route(format!("flood-{n:04}"), Default::default()).unwrap());
+	}
+	crowd.settle().await;
+
+	assert_eq!(crowd.handler.0.lock().unwrap().most, 2);
+	assert!(!crowd.handler.0.lock().unwrap().reads.contains_key("legit"));
+
+	// Withdrawing the flood frees tracked slots and recovers the legitimate viewer.
+	drop(flood);
+	crowd.settle().await;
+
+	let log = crowd.handler.0.lock().unwrap();
+	assert!(log.violations.is_empty(), "{:?}", log.violations);
+	assert!(log.reads.contains_key("legit"), "legitimate viewer was starved");
+	assert_eq!(log.reads.len(), 1);
+	assert!(!crowd.follower.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unbounded_viewers_flood_caps_tasks_and_recovers_legitimate_viewer() {
+	let (origin, driver) = origin::Producer::new(Default::default());
+	tokio::spawn(moq_net::clock::run(driver));
+	let handler = Handler::default();
+	let (consumer, reads) = (origin.consume(), handler.clone());
+	let follower = tokio::spawn(async move { ViewerFollower::default().run(&consumer, reads).await });
+	tokio::time::sleep(Duration::from_secs(1)).await;
+
+	// Default tracked cap is 1024; flood past it and announce a legitimate viewer while full.
+	let mut flood = Vec::new();
+	for n in 0..1200 {
+		flood.push(origin.route(format!("flood-{n:04}"), Default::default()).unwrap());
+	}
+	tokio::time::sleep(Duration::from_secs(1)).await;
+	let _legit = origin.route("legit", Default::default()).unwrap();
+	for n in 1200..1500 {
+		flood.push(origin.route(format!("flood-{n:04}"), Default::default()).unwrap());
+	}
+	tokio::time::sleep(Duration::from_secs(1)).await;
+
+	{
+		let log = handler.0.lock().unwrap();
+		assert!(log.violations.is_empty(), "{:?}", log.violations);
+		assert!(log.most <= 1024, "unbounded viewers exceeded path cap: {}", log.most);
+		assert!(!log.reads.contains_key("legit"));
+	}
+
+	drop(flood);
+	tokio::time::sleep(Duration::from_secs(1)).await;
+
+	let log = handler.0.lock().unwrap();
+	assert!(log.violations.is_empty(), "{:?}", log.violations);
+	assert!(log.reads.contains_key("legit"), "legitimate viewer was starved");
+	assert_eq!(log.reads.len(), 1);
+	assert!(!follower.is_finished());
+}
+
 proptest! {
 	#![proptest_config(config())]
 

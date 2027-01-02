@@ -3,16 +3,21 @@ from Rattle.demos_follower.types use
     Action, Admission, Departing, Effects, Event, Next, Place, Plan, Reason, Scheduler
 from Rattle.std.specs.Collections.BTree use BTreeMap, IsValid, altered, keyed, lookup
 from RattleGenerated.Prelude use
-    Bool, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌,
-    ◌≤◌, ◌⊎◌
+    Bool, None, Option, Some, [], cond, eqb, false, length, true, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 
-abbrev pub plan : Option Place → Action → ℕ → Plan
-plan place action n = record { place = place; action = action; next = n }
+abbrev pub plan : Option Place → Action → ℕ → Bool → Plan
+plan place action n overflowed = record {
+  place = place;
+  action = action;
+  next = n;
+  overflowed = overflowed;
+}
 
 abbrev pub enqueue : Option Place → ℕ → Action → Plan
 enqueue old n action =
-    cond (eqb n (2 ^ 64 - 1)) (plan old Action.DrainAll n)
-      (plan (Some (Place.Waiting n)) action (n + 1))
+    cond (eqb n (2 ^ 64 - 1)) (plan old Action.DrainAll n false)
+      (plan (Some (Place.Waiting n)) action (n + 1) false)
 
 abbrev cancel : Next → Reason → Action
 cancel Next.Watch why = Action.CancelSlot why
@@ -23,29 +28,34 @@ replace Next.Free = Next.Wait
 replace Next.Wait = Next.Wait
 replace _ = Next.Read
 
-abbrev pub decide : Option Place → ℕ → Event → Plan
-decide (Some (Place.Slot slot)) n Event.Present =
-    plan (Some (Place.Slot (replace slot))) (cancel slot Reason.Replaced) n
-decide (Some Place.Finished) n Event.Present = enqueue (Some Place.Finished) n Action.AbortWatch
-decide None n Event.Present = enqueue None n Action.Idle
-decide (Some (Place.Slot slot)) n Event.Absent =
-    plan (Some (Place.Slot Next.Free)) (cancel slot Reason.Disconnected) n
-decide (Some (Place.Slot slot)) n Event.Shutdown = plan None (cancel slot Reason.Disconnected) n
-decide (Some Place.Finished) n Event.Absent = plan None Action.AbortWatch n
-decide (Some Place.Finished) n Event.Shutdown = plan None Action.AbortWatch n
-decide _ n Event.Absent = plan None Action.Idle n
-decide _ n Event.Shutdown = plan None Action.Idle n
-decide (Some (Place.Slot Next.Watch)) n Event.TaskEnded =
-    plan (Some Place.Finished) Action.StartWatch n
-decide (Some (Place.Slot Next.Read)) n Event.TaskEnded =
-    plan (Some (Place.Slot Next.Watch)) Action.StartRead n
-decide (Some (Place.Slot Next.Free)) n Event.TaskEnded = plan None Action.Idle n
-decide (Some (Place.Slot Next.Wait)) n Event.TaskEnded =
-    enqueue (Some (Place.Slot Next.Wait)) n Action.Idle
-decide (Some Place.Finished) n (Event.WatchChanged true) =
-    enqueue (Some Place.Finished) n Action.Idle
-decide (Some Place.Finished) n (Event.WatchChanged false) = plan None Action.Idle n
-decide old n _ = plan old Action.Idle n
+abbrev pub decide : Option Place → ℕ → Bool → Event → Plan
+decide (Some (Place.Slot slot)) n _ Event.Present =
+    plan (Some (Place.Slot (replace slot))) (cancel slot Reason.Replaced) n false
+decide (Some Place.Finished) n _ Event.Present = enqueue (Some Place.Finished) n Action.AbortWatch
+decide None n true Event.Present = plan None Action.Idle n true
+decide None n false Event.Present = enqueue None n Action.Idle
+decide (Some (Place.Slot Next.Free)) n _ Event.Rebind =
+    plan (Some (Place.Slot Next.Wait)) Action.Idle n false
+decide (Some place) n _ Event.Rebind = plan (Some place) Action.Idle n false
+decide None n true Event.Rebind = plan None Action.Idle n true
+decide None n false Event.Rebind = enqueue None n Action.Idle
+decide (Some (Place.Slot slot)) n _ Event.Absent =
+    plan (Some (Place.Slot Next.Free)) (cancel slot Reason.Disconnected) n false
+decide (Some (Place.Slot slot)) n _ Event.Shutdown =
+    plan None (cancel slot Reason.Disconnected) n false
+decide (Some Place.Finished) n _ Event.Absent = plan None Action.AbortWatch n false
+decide (Some Place.Finished) n _ Event.Shutdown = plan None Action.AbortWatch n false
+decide _ n _ Event.Absent = plan None Action.Idle n false
+decide _ n _ Event.Shutdown = plan None Action.Idle n false
+decide (Some (Place.Slot Next.Watch)) n _ Event.TaskEnded =
+    plan (Some Place.Finished) Action.StartWatch n false
+decide (Some (Place.Slot Next.Read)) n _ Event.TaskEnded =
+    plan (Some (Place.Slot Next.Watch)) Action.StartRead n false
+decide (Some (Place.Slot Next.Free)) n _ Event.TaskEnded = plan None Action.Idle n false
+decide (Some (Place.Slot Next.Wait)) n _ Event.TaskEnded = enqueue None n Action.Idle
+decide (Some Place.Finished) n _ (Event.WatchChanged true) = enqueue None n Action.Idle
+decide (Some Place.Finished) n _ (Event.WatchChanged false) = plan None Action.Idle n false
+decide old n _ _ = plan old Action.Idle n false
 
 abbrev pub at : {V : Type 0} → BTreeMap ℕ V → ℕ → Option V
 at map key = lookup (nat_cmp key) map
@@ -53,13 +63,29 @@ at map key = lookup (nat_cmp key) map
 abbrev pub edit : {V : Type 0} → BTreeMap ℕ V → ℕ → Option V → BTreeMap ℕ V
 edit map key value = altered (nat_cmp key) (keyed key value) value map
 
+abbrev pub present : {V : Type 0} → Option V → ℕ
+present (Some _) = 1
+present None = 0
+
+abbrev pub fits : Bool → Option Place → Option Place → Type 0
+fits true before after = present after ≤ present before
+fits false _ _ = ⊤
+
 abbrev pub active : Option Place → ℕ
 active (Some (Place.Slot _)) = 1
 active _ = 0
 
+abbrev pub has_ticket : Option Place → ℕ
+has_ticket (Some (Place.Waiting _)) = 1
+has_ticket _ = 0
+
 abbrev pub count : BTreeMap ℕ Place → ℕ
 count [] = 0
 count (row ∷ rest) = active (Some row.1) + count rest
+
+abbrev pub waiting : BTreeMap ℕ Place → ℕ
+waiting [] = 0
+waiting (row ∷ rest) = has_ticket (Some row.1) + waiting rest
 
 abbrev pub ticket : Option Place → Option ℕ
 ticket (Some (Place.Waiting t)) = Some t
@@ -88,7 +114,9 @@ sorted map = IsValid nat_cmp map
 abbrev pub applied : Scheduler → Scheduler → ℕ → Plan → Type 0
 applied s now p it =
     (now.max ≡ s.max)
+    × (now.max_paths ≡ s.max_paths)
     × (now.next ≡ it.next)
+    × (now.overflowed ≡ (s.overflowed || it.overflowed))
     × (now.paths ≡ edit s.paths p it.place)
     × (at now.paths p ≡ it.place)
     × ((q : ℕ) → q ≢ p → at now.paths q ≡ at s.paths q)
@@ -100,7 +128,7 @@ forget _ = false
 
 abbrev pub step : Scheduler → Scheduler → ℕ → Event → Effects → Type 0
 step s now p event effects =
-    let it = decide (at s.paths p) s.next event in
+    let it = decide (at s.paths p) s.next (eqb (length s.paths) s.max_paths) event in
     applied s now p it × (effects.action ≡ it.action) × (effects.forget ≡ forget it.place)
 
 abbrev pub first : BTreeMap ℕ ℕ → Option (ℕ × ℕ) → Type 0
@@ -117,7 +145,7 @@ admission s now None = (now ≡ s) × ((s.active ≡ s.max) ⊎ (s.order ≡ [])
 admission s now (Some read) =
     (s.active < s.max)
     × oldest s read.path read.ticket
-    × applied s now read.path (plan (Some (Place.Slot Next.Watch)) Action.StartRead s.next)
+    × applied s now read.path (plan (Some (Place.Slot Next.Watch)) Action.StartRead s.next false)
 
 abbrev pub drain : Scheduler → Scheduler → Option Departing → Type 0
 drain s now None = (now ≡ s) × (s.paths ≡ [])
@@ -137,6 +165,10 @@ abbrev watching : Option Place → ℕ
 watching (Some Place.Finished) = 1
 watching _ = 0
 
+abbrev pub finished : BTreeMap ℕ Place → ℕ
+finished [] = 0
+finished (row ∷ rest) = watching (Some row.1) + finished rest
+
 abbrev started : Action → ℕ
 started Action.StartRead = 1
 started _ = 0
@@ -155,7 +187,6 @@ spawned _ = 0
 
 abbrev removed : Action → Event → Option Place → ℕ
 removed Action.AbortWatch _ _ = 1
-removed Action.DrainAll _ _ = 0
 removed _ (Event.WatchChanged _) before = watching before
 removed _ _ _ = 0
 

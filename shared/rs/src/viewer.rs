@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 
 use demos_follower::{self as core, Action, Event, Reason};
@@ -15,6 +15,21 @@ use moq_net::{
 };
 use slab::Slab;
 use tokio::{sync::oneshot, task::JoinSet};
+
+/// Default upper bound on simultaneously tracked paths (active + waiting + finished)
+/// when `max_viewers` is `None` (crowd-controlled games).
+const DEFAULT_MAX_PATHS: usize = 1024;
+
+/// Minimum upper bound on tracked paths when `max_viewers` is `Some(_)`, leaving room
+/// for waiting viewers and finished watches without unbounded growth under a flood.
+const MIN_BOUNDED_PATHS: usize = 256;
+
+fn default_max_paths(max_viewers: Option<usize>) -> usize {
+	match max_viewers {
+		Some(max) => max.saturating_mul(4).max(MIN_BOUNDED_PATHS),
+		None => DEFAULT_MAX_PATHS,
+	}
+}
 
 /// One publishing run. `id` is the whole path relative to the follower origin.
 /// Scope it to one agent to get a pilot ID. Never expose `identity` in status.
@@ -58,80 +73,256 @@ pub struct ViewerFollower {
 	pub max_viewers: Option<usize>,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "overflowed is inspected by viewer unit tests"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Counts {
+	ids: usize,
+	bindings: usize,
+	watches: usize,
+	tracked: usize,
+	waiting: usize,
+	overflowed: bool,
+}
+
 impl ViewerFollower {
 	pub async fn run(&self, origin: &origin::Consumer, handler: impl ViewerHandler) -> anyhow::Result<()> {
-		let mut announced = origin.announced();
-		let mut scheduler = core::new(self.max_viewers);
-		let mut tasks = JoinSet::<(Path, Following)>::new();
-		let mut watches = FuturesUnordered::new();
+		self.run_with_max_paths(default_max_paths(self.max_viewers), origin, handler, |_| {})
+			.await
+	}
 
-		// A handle is stable through cleanup, including while a path is absent.
-		let mut ids = HashMap::<Path, usize>::new();
-		let mut bindings = Slab::<Binding>::new();
-		let error = loop {
-			let (id, event, following) = tokio::select! {
-				// Each slot ends once and each watch fires once. Free them first.
+	async fn run_with_max_paths(
+		&self,
+		max_paths: usize,
+		origin: &origin::Consumer,
+		handler: impl ViewerHandler,
+		mut observe: impl FnMut(Counts),
+	) -> anyhow::Result<()> {
+		let mut announced = origin.announced();
+		let mut watches = FuturesUnordered::new();
+		let mut runner = Runner {
+			origin,
+			handler,
+			scheduler: core::new(self.max_viewers, max_paths),
+			tasks: JoinSet::new(),
+			// A handle is stable through cleanup, including while a path is absent.
+			ids: HashMap::new(),
+			bindings: Slab::new(),
+		};
+
+		let error: anyhow::Error = loop {
+			let step_result: anyhow::Result<()> = tokio::select! {
+				// Reap aborted/completed watches first so `watches.len() <= max_paths` holds
+				// before any finished task can push a new watch, and free finished tasks before
+				// admitting or rescanning announcements.
 				biased;
-				Some(ended) = tasks.join_next() => {
-					let (path, following) = ended?;
-					let id = ids[&path];
-					bindings[id].cancel = None;
-					(id, Event::TaskEnded, Some(following))
-				},
 				Some(watched) = watches.next() => {
 					// Aborted futures can outlive the binding and even its recycled ID.
 					let Ok((id, available)) = watched else { continue };
-					(id, Event::WatchChanged(available), None)
+					runner.bindings[id].watch = None;
+					runner.apply_existing(id, Event::WatchChanged(available)).map(|_| ())
+				},
+				Some(ended) = runner.tasks.join_next() => match ended {
+					Ok((path, following)) => {
+						let id = runner.ids[&path];
+						runner.bindings[id].cancel = None;
+						match runner.apply_existing(id, Event::TaskEnded) {
+							Ok(true) => {
+								// Only a path's own follow handle sees a takeover beneath
+								// a continuous announcement. No task per finished path.
+								let (watch, abort) = abortable(changed(id, following));
+								runner.bindings[id].watch = Some(abort);
+								watches.push(watch);
+								Ok(())
+							}
+							Ok(false) => Ok(()),
+							Err(err) => Err(err),
+						}
+					}
+					Err(err) => Err(err.into()),
+				},
+				// Recover live paths that arrived while tracked capacity was full.
+				// Creating the replacement cursor before dropping the old one keeps
+				// upstream origin interest continuously held.
+				() = std::future::ready(()), if core::needs_rescan(&runner.scheduler) => {
+					core::clear_overflow(&mut runner.scheduler);
+					announced = origin.announced();
+					runner.reconcile(&mut announced)
 				},
 				announcement = announced.next() => {
 					let (path, event) = match announcement {
 						Some(Announcement::Present(a)) => (a.prefix, Event::Present),
 						Some(Announcement::Absent(a)) => (a.prefix, Event::Absent),
 						Some(_) => continue,
-						None => break "viewer origin closed",
+						None => break anyhow::anyhow!("viewer origin closed"),
 					};
-					if !handler.accepts(&path) {
+					if !runner.handler.accepts(&path) {
 						continue;
 					}
-					let id = *ids.entry(path.clone()).or_insert_with(|| bindings.insert(Binding {
-						path, cancel: None, watch: None,
-					}));
-					(id, event, None)
+					match runner.ids.get(&path).copied() {
+						Some(id) => runner.apply_existing(id, event).map(|_| ()),
+						None if matches!(event, Event::Absent) => Ok(()),
+						None => runner.apply_new(path, event).map(|_| ()),
+					}
 				}
 			};
 
-			let effects = core::step(&mut scheduler, id, event);
-			let binding = &mut bindings[id];
-			match effects.action {
-				Action::StartRead => binding.start(&mut tasks, origin, &handler)?,
-				Action::StartWatch => {
-					// Only a path's own follow handle sees a takeover beneath
-					// a continuous announcement. No task per finished path.
-					let (watch, abort) = abortable(changed(id, following.expect("watch follows a task")));
-					binding.watch = Some(abort);
-					watches.push(watch);
-				}
-				Action::DrainAll => break "viewer ticket space exhausted",
-				action => binding.stop(action),
+			if let Err(err) = step_result {
+				break err;
 			}
-			if matches!(event, Event::WatchChanged(_)) {
-				binding.watch = None;
+			if let Err(err) = runner.admit_ready() {
+				break err;
 			}
-			if effects.forget {
-				ids.remove(&bindings.remove(id).path);
-			}
-			while let Some(read) = core::admit(&mut scheduler) {
-				bindings[read.path].start(&mut tasks, origin, &handler)?;
-			}
+
+			let counts = Counts {
+				ids: runner.ids.len(),
+				bindings: runner.bindings.len(),
+				watches: watches.len(),
+				tracked: core::tracked(&runner.scheduler),
+				waiting: core::waiting(&runner.scheduler),
+				overflowed: core::overflowed(&runner.scheduler),
+			};
+			debug_assert_eq!(counts.ids, counts.bindings);
+			debug_assert_eq!(counts.ids, counts.tracked);
+			debug_assert!(counts.ids <= max_paths);
+			debug_assert!(counts.waiting <= max_paths);
+			debug_assert!(counts.watches <= max_paths);
+			observe(counts);
 		};
 
-		while let Some(end) = core::drain(&mut scheduler) {
-			bindings.remove(end.path).stop(end.action);
+		while let Some(end) = core::drain(&mut runner.scheduler) {
+			runner.bindings.remove(end.path).stop(end.action);
 		}
-		while let Some(ended) = tasks.join_next().await {
-			ended?;
+		// Finish every remaining task's `left()` cleanup even if one task panicked.
+		let mut join_err = None;
+		while let Some(ended) = runner.tasks.join_next().await {
+			if let Err(err) = ended
+				&& join_err.is_none()
+			{
+				join_err = Some(err);
+			}
 		}
-		anyhow::bail!(error)
+		if let Some(err) = join_err {
+			tracing::warn!(%err, "viewer task panicked during shutdown");
+		}
+		Err(error)
+	}
+}
+
+struct Runner<'a, H> {
+	origin: &'a origin::Consumer,
+	handler: H,
+	scheduler: core::Scheduler,
+	tasks: JoinSet<(Path, Following)>,
+	ids: HashMap<Path, usize>,
+	bindings: Slab<Binding>,
+}
+
+impl<H: ViewerHandler> Runner<'_, H> {
+	/// Apply an event to a path already tracked in `ids` and `bindings`.
+	/// Returns `true` when the caller should spawn a finished-path watch.
+	fn apply_existing(&mut self, id: usize, event: Event) -> anyhow::Result<bool> {
+		let effects = core::step(&mut self.scheduler, id, event);
+		let mut start_watch = false;
+		match effects.action {
+			Action::StartRead => self.start_or_cleanup(id)?,
+			Action::StartWatch => start_watch = true,
+			Action::DrainAll => return Err(anyhow::anyhow!("viewer ticket space exhausted")),
+			action => self.bindings[id].stop(action),
+		}
+		if effects.forget {
+			self.ids.remove(&self.bindings.remove(id).path);
+		}
+		Ok(start_watch)
+	}
+
+	/// Apply `Present` or `Rebind` for an untracked path without inserting into
+	/// `ids` or `bindings` when the scheduler rejects it for capacity.
+	fn apply_new(&mut self, path: Path, event: Event) -> anyhow::Result<Option<usize>> {
+		let id = self.bindings.vacant_key();
+		let effects = core::step(&mut self.scheduler, id, event);
+		if matches!(effects.action, Action::DrainAll) {
+			return Err(anyhow::anyhow!("viewer ticket space exhausted"));
+		}
+		if effects.forget {
+			return Ok(None);
+		}
+		let inserted = self.bindings.insert(Binding {
+			path: path.clone(),
+			cancel: None,
+			watch: None,
+		});
+		debug_assert_eq!(inserted, id);
+		self.ids.insert(path, id);
+		Ok(Some(id))
+	}
+
+	/// Drain a freshly created announcement cursor to recover overflowed live paths
+	/// and reconcile any already-tracked paths whose `Absent` was unread on the old cursor.
+	fn reconcile(&mut self, announced: &mut moq_net::announce::Consumer) -> anyhow::Result<()> {
+		let mut seen = HashSet::<usize>::with_capacity(self.bindings.len());
+		while let Some(announcement) = announced.try_next() {
+			match announcement {
+				Announcement::Present(a) => {
+					if !self.handler.accepts(&a.prefix) {
+						continue;
+					}
+					match self.ids.get(&a.prefix).copied() {
+						Some(id) => {
+							seen.insert(id);
+							let start_watch = self.apply_existing(id, Event::Rebind)?;
+							debug_assert!(!start_watch);
+						}
+						None => {
+							if let Some(id) = self.apply_new(a.prefix, Event::Rebind)? {
+								seen.insert(id);
+							}
+						}
+					}
+				}
+				Announcement::Absent(a) => {
+					if !self.handler.accepts(&a.prefix) {
+						continue;
+					}
+					if let Some(id) = self.ids.get(&a.prefix).copied() {
+						seen.remove(&id);
+						let start_watch = self.apply_existing(id, Event::Absent)?;
+						debug_assert!(!start_watch);
+					}
+				}
+				_ => {}
+			}
+		}
+		if announced.is_closed() {
+			return Err(anyhow::anyhow!("viewer origin closed"));
+		}
+		let missing: Vec<usize> = self
+			.bindings
+			.iter()
+			.filter_map(|(id, _)| (!seen.contains(&id)).then_some(id))
+			.collect();
+		for id in missing {
+			let start_watch = self.apply_existing(id, Event::Absent)?;
+			debug_assert!(!start_watch);
+		}
+		Ok(())
+	}
+
+	fn admit_ready(&mut self) -> anyhow::Result<()> {
+		while let Some(read) = core::admit(&mut self.scheduler) {
+			self.start_or_cleanup(read.path)?;
+		}
+		Ok(())
+	}
+
+	fn start_or_cleanup(&mut self, id: usize) -> anyhow::Result<()> {
+		if let Err(err) = self.bindings[id].start(&mut self.tasks, self.origin, &self.handler) {
+			// The scheduler moved `id` to Slot(Watch) without a spawned task; remove it
+			// before shutdown `drain()` so `drain()` only cancels live tasks.
+			let _ = core::step(&mut self.scheduler, id, Event::Shutdown);
+			self.ids.remove(&self.bindings.remove(id).path);
+			return Err(err);
+		}
+		Ok(())
 	}
 }
 
@@ -264,3 +455,7 @@ async fn read(
 		}
 	}
 }
+
+#[cfg(test)]
+#[path = "viewer_test.rs"]
+mod test;

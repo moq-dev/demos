@@ -3,15 +3,23 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub mod Table
 use Rattle.demos_follower.crate.needs as needs
-from Rattle.demos_follower.crate.proofs.Table use changed, preserve, recount
-from Rattle.demos_follower.specs use ticket
-from RattleGenerated.Prelude use None, inl, inr
-from std.Path use ap, refl, sym
+from Rattle.demos_follower.crate.proofs.Table use
+    changed, edit_absent_none, order_length, partition, preserve, recount, relength
+from Rattle.demos_follower.specs use at, ticket, waiting
+from RattleGenerated.Prelude use None, inl, inr, length, ◌≤◌
+from std.Path use ap, refl, sym, ◌≡◌
 
 pub write-returns-clause-changed {𝓁} : needs.write-returns-clause-changed-goal {𝓁}
 write-returns-clause-changed known = elim known.match-place.branch [
   | inl some ↦ rw some.in-Some.is some.insert.ensures.value.1.1
-  | inr none ↦ rw none.in-None.is none.remove.ensures.removes.1.1
+  | inr none ↦ elim none.if-is_some.branch [
+    | inl present ↦ rw none.in-None.is present.remove.ensures.removes.1.1
+    | inr absent ↦
+        let empty : at known.args.paths.old known.args.path ≡ None =
+          grind only (known.requires.was, none.is_some.ensures.value, absent.if-is_some.is) in
+        rw (none.in-None.is, absent.end-paths)
+          (sym (edit_absent_none known.args.paths.old known.args.path empty))
+  ]
 ]
 
 pub commit-invariant_of-s {𝓁} : needs.commit-invariant_of-s-goal {𝓁}
@@ -26,14 +34,29 @@ commit-invariant_of-s known =
     let was = known.requires.was in
     let some = recount s.paths p None in
     let now = recount s.paths p plan.place in
+    let len = relength s.paths p plan.place in
+    let new_paths = known.write.ensures.changed in
+    let ord : length known.borrow-reindex.new ≡ waiting known.borrow-write.new =
+      rw (new_paths, known.reindex.ensures.changed, known.ticket.ensures.value,
+          known.ticket-2.ensures.value)
+        (order_length s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
+          plan.next (ticket before) (ticket plan.place) inv.order_exact (ap ticket (sym was)) refl
+          known.requires.fresh) in
+    let part = partition known.borrow-write.new in
+    let bounded : length known.borrow-write.new ≤ s.max_paths =
+      grind only (known.requires.path_room, new_paths, len, was) in
     record {
       by_path = known.write.ensures.sorted;
       by_ticket = known.reindex.ensures.sorted;
       bound = grind only (known.requires.room, old, new, inv.exact, some, was);
-      exact = grind only (known.write.ensures.changed, old, new, inv.exact, some, now, was);
+      exact = grind only (new_paths, old, new, inv.exact, some, now, was);
+      paths_bound = bounded;
+      order_exact = ord;
+      order_bound = omega (ord, part, bounded);
+      finished_bound = omega (part, bounded);
       index =
-          rw (known.write.ensures.changed, known.reindex.ensures.changed,
-              known.ticket.ensures.value, known.ticket-2.ensures.value)
+          rw (new_paths, known.reindex.ensures.changed, known.ticket.ensures.value,
+              known.ticket-2.ensures.value)
             (preserve s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
               plan.next (ticket before) (ticket plan.place) (ap ticket (sym was)) refl
               known.requires.fresh);
@@ -46,8 +69,8 @@ commit-returns known =
         known.ranges.s-invariant.by_path in
     rw (known.end-s, known.write.ensures.changed, known.reindex.ensures.changed,
         known.ticket.ensures.value, known.ticket-2.ensures.value, known.requires.was)
-      (refl, refl, refl, grind only (change known.args.path), λ q ne. grind only (change q, ne),
-        refl)
+      (refl, refl, refl, grind, refl, grind only (change known.args.path),
+        λ q ne. grind only (change q, ne), refl)
 
 pub commit-overflow_sub-active {𝓁} : needs.commit-overflow_sub-active-goal {𝓁}
 commit-overflow_sub-active known = grind only (known.active.ensures.value,
@@ -58,3 +81,28 @@ pub commit-returns-clause-usage {𝓁} : needs.commit-returns-clause-usage-goal 
 commit-returns-clause-usage known = grind only (known.end-s, known.active.ensures.value,
     known.active-2.ensures.value, known.ranges.s-invariant.exact, known.requires.was,
     recount known.args.s.old.paths known.args.path None)
+
+pub commit-returns-clause-count {𝓁} : needs.commit-returns-clause-count-goal {𝓁}
+commit-returns-clause-count known = grind only (known.end-s, known.write.ensures.changed,
+    known.requires.was, relength known.args.s.old.paths known.args.path known.args.plan.place)
+
+pub commit-returns-clause-bounded {𝓁} : needs.commit-returns-clause-bounded-goal {𝓁}
+commit-returns-clause-bounded known =
+    let s = known.args.s.old in
+    let p = known.args.path in
+    let plan = known.args.plan in
+    let inv = known.ranges.s-invariant in
+    let before = known.args.old in
+    let was = known.requires.was in
+    let new_paths = known.write.ensures.changed in
+    let len = relength s.paths p plan.place in
+    let ord : length known.borrow-reindex.new ≡ waiting known.borrow-write.new =
+      rw (new_paths, known.reindex.ensures.changed, known.ticket.ensures.value,
+          known.ticket-2.ensures.value)
+        (order_length s.paths s.order s.next inv.by_path inv.by_ticket inv.index p plan.place
+          plan.next (ticket before) (ticket plan.place) inv.order_exact (ap ticket (sym was)) refl
+          known.requires.fresh) in
+    let part = partition known.borrow-write.new in
+    let bounded : length known.borrow-write.new ≤ s.max_paths =
+      grind only (known.requires.path_room, new_paths, len, was) in
+    rw known.end-s (bounded, omega (ord, part, bounded))
