@@ -21,6 +21,10 @@ Implementation guidance:
 Verification when executing:
 - Run `just ci`, `just check-pack-consumer`, `just fleet-layout-smoke`, and (on a Linux GPU host) `just fleet-smoke` + `just fleet acceptance`.
 
+## Required
+
+- [Fix Fleet touch assist, LiDAR blind-driving, WebGL lifecycle, and sensor boundaries](/quest/m2/fleet-fix-touch-driving-and-sensor-boundaries.md) - lands correctness fixes on `fleet/web/src/{lidar,fleet,map,views}.ts` before hot-path rewrites
+
 ## Related
 
 - [Replace Fleet GDScript LiDAR raycasting crutch with a C++ raycaster](/quest/m2/fleet-cpp-lidar-raycaster.md) - producer-side LiDAR hot path

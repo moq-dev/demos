@@ -16,7 +16,7 @@ Context:
 - The `0.3.0` viewer ignores the overlay from [#198](https://github.com/moq-dev/demos/pull/198). Embeds show it after the next release. The gallery runs `main`.
 
 Implementation guidance:
-- Once production moq.dev uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and, unless CARLA is already retired, compare its frame rate with the host's load before and after.
+- Once production moq.dev uses `0.3.0` and the maintainer approves, update the engine, simulator and worker on `nixos` together (`fleet/README.md#update-nixos`), keep `FLEET_ENCODER_PAIRS=2`, and compare CARLA's frame rate with the host's load before and after.
 - Delete this quest once `just fleet remote-smoke https://cdn.kixel.ai/demo` passes with LiDAR and **Path/Radar** works on `car-01`. The smoke skips the overlay when the worker does not advertise it.
 
 ## Waiting
@@ -25,4 +25,5 @@ Implementation guidance:
 
 ## Related
 
-- [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - waits for the same production moq.dev release
+- [Unlist CARLA from demo.moq.dev ahead of moq.dev #505 release](/quest/m2/unlist-carla-from-gallery.md) - clears `moq.dev`'s live `external-links` check before `#505` promotes
+- [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - sequenced after this quest so `nixos` updates to LiDAR Fleet before CARLA retires and solo NVIDIA acceptance runs

@@ -18,6 +18,8 @@ Implementation guidance:
 - **Bug fixes (do first / keep regardless):**
   - Clamp `unit.x`/`unit.y`/`unit.z` to `[0, 65535]` (`clampi(roundi(unit.* * 65535), 0, 65535)`) so out-of-bounds hits never wrap `u16` (`lidar.gd:114-116` and C++ encoder).
   - Guard `bridge.call("monotonic_time_us")` in `fleet_simulator.gd:764` when `bridge` is null (headless/stock Godot).
+  - Derive LiDAR quantization `LOW`/`HIGH` bounds from `layout.bounds` in `yard_layout.json` and read camera `fov` from the camera config instead of hardcoding `LOW`/`HIGH` (`lidar.gd:11-12`) and `fov = 60.0` (`lidar.gd:95`).
+  - Fix proximity radar vertical coverage (`fleet_simulator.gd:748-761` and the C++ radar raycaster): casting solely at `y = body.position.y` (`0.46–0.55 m`) flies right over every pallet (`0.16 m`), dock (`0.21 m`), and dock bumper (`0.27 m`) in `yard_layout.json:14-36`; cast at bumper/wheel clearance height (or take the minimum across low + mid clearance rays, and check drone vertical bounds) so collidable obstacles are never reported clear.
 - **C++ raycaster in `fleet/build/module/`:**
   - First measure direct C++ `PhysicsDirectSpaceState3D::intersect_ray(params, result)` writing directly into a preallocated `PackedByteArray` (`uint8_t*`) with no `Dictionary`/`Variant` allocations and collision-layer bit checks.
   - If direct C++ `intersect_ray` exceeds `1.0 ms/tick` at `8,450` rays/tick (expected), implement the analytical C++ raycaster against the yard's static primitives (loaded once from the simulator's `yard_layout.json` geometry) plus the 16 dynamic agent transforms updated each tick, writing the exact binary `sensor.sock` packet directly in C++.
