@@ -62,12 +62,10 @@ a solo `just fleet acceptance` passes.
 
 ### Update `nixos`
 
-Roll out the LiDAR viewer first, including pinned embeds. It hides the switcher on the
-previous worker. Version 0.2.0 of `@moq/demo-fleet` still plays RGB and can control all agents,
-but shows no live picture for the two camera-free robots. Upgrade the engine, simulator and
-worker together using the packaged stack below. The sensor socket and capture clock require
-the matching build. Deploy the overlay simulator and worker together too. LiDAR viewers
-ignore the extra sensor and the new viewer hides unavailable toggles. No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
+Update viewers, including pinned embeds, before the worker. Update the engine, simulator and worker
+together using the packaged stack below, since the sensor socket and capture clock require the
+matching build. A viewer ignores sensors it doesn't know and hides layers the worker doesn't offer.
+No JWT or service changes are needed. Keep `FLEET_ENCODER_PAIRS=2`.
 
 Over SSH, in the standalone clone `~/work/demos-fleet`. The Nix unit, `fleet-worker.service`, runs it.
 A linked worktree would not do, since the host removes idle ones.
@@ -92,6 +90,12 @@ Measured on 2026-12-31 over 5.5 minutes, with six remote smokes: CARLA stayed at
 29.9, against 29.97 on average before Fleet started), with 6513 MiB of VRAM in use and about 150 W.
 A few minutes later it dipped to 26 fps for about 40 seconds and recovered. It did the same before
 Fleet ran, so stop Fleet only for a drop that lasts.
+
+Measured on 2027-01-02, after the LiDAR update, in alternating 30-second phases. CARLA dips on its own,
+below 29 fps for 2 to 4% of each day since 2026-12-29, so compare phases rather than single readings.
+It averaged 29.7 fps with no Fleet viewer, 29.9 with one camera watched, and 29.6 with the LiDAR
+overlay and **Path/Radar** on too (minimum 27.6, 28.9 and 27.8). The previous build averaged 29.6
+with no viewer and 29.8 with one camera. Fleet used 5%, 48% and 67% of one CPU core.
 
 ### Deploy the container on a cloud GPU VM
 
