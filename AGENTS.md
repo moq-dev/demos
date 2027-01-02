@@ -3,7 +3,7 @@
 - **Verification gates:** Pull requests run no CI; run `just ci` before pushing (inside `nix develop` if tools are missing). Also run:
   - `just smoke` or the affected `just <demo>-smoke` (`just --list`; Fleet without a GPU: `just fleet-layout-smoke`; Hang also: `just hang-test-media`), plus `just stage-godot` for Godot, when touching browser playback, WebGL/3D, Worker routes, or relay/wire protocols.
   - `just check-pack-consumer` when touching npm embed packaging or exports (`shared/ui`, `boy/web`, `fleet/web`, `stage/web`, `voice`, `shared/{package,release,pack-smoke}.ts`, `shared/test/consumer/`, root `tsconfig.json`).
-  - `just fuzz-wire` when touching a wire codec in Stage (`stage/web/src/wire.ts`, `stage/godot/rs/src/wire.rs`, `stage/mujoco/moq_stage_mujoco/{wire,geometry,producer}.py`), Fleet (`fleet/web/src/wire.ts`, `fleet/worker/`, `fleet/fixtures/`) or `shared/rs/`.
+  - `just fuzz-wire` when touching a wire codec in Stage (`stage/web/src/wire.ts`, `stage/godot/rs/src/wire.rs`, `stage/mujoco/moq_stage_mujoco/{wire,geometry,producer}.py`), Fleet (`fleet/web/src/{controls,overlay,scan,schemas}.ts`, `fleet/worker/`, `fleet/fixtures/`) or `shared/rs/`.
   - `just prove` when touching `.rt` or `.antt` sources, and `snek upload --check` before pushing any change to `rattle/` or `snek.toml` (`snek upload` publishes missing MIR).
   - `just gpu-bridge-gpu` or `just fleet-bridge-gpu` on a Linux GPU host when touching `shared/gpu-bridge/` or `fleet/build/`.
 - **Published `moq-dev/moq` only:** Consume published crates.io, npm, and PyPI releases (`just check-invariants`). Upstream missing public APIs to `moq-dev/moq` instead of adding local shims.
