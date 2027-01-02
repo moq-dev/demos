@@ -2,9 +2,26 @@ import { create } from "@moq/demo-ui/dom";
 import type { Effect } from "@moq/signals";
 import type { FleetController } from "./fleet.ts";
 import type { Overlay } from "./overlay.ts";
-import { nearest, projector, returns, type Scan } from "./scan.ts";
+import { MAX_POINTS, nearest, projectReturns, returns, type Scan } from "./scan.ts";
 
 const colors = ["#69bcff99", "#28f5ff", "#ffcc42"];
+const BUCKET_STRIDE = MAX_POINTS * 2;
+const bucketCoords = new Float32Array(colors.length * BUCKET_STRIDE);
+const bucketLengths = new Int32Array(colors.length);
+
+function flushBuckets(ctx: CanvasRenderingContext2D, size: number) {
+	for (let surface = 0; surface < colors.length; surface++) {
+		const length = bucketLengths[surface];
+		if (!length) continue;
+		ctx.fillStyle = colors[surface];
+		ctx.beginPath();
+		const base = surface * BUCKET_STRIDE;
+		for (let i = 0; i < length; i += 2) {
+			ctx.rect(bucketCoords[base + i], bucketCoords[base + i + 1], size, size);
+		}
+		ctx.fill();
+	}
+}
 
 export function drawRadar(canvas: HTMLCanvasElement, frame: Overlay, map: boolean) {
 	const ctx = canvas.getContext("2d");
@@ -33,30 +50,54 @@ export function drawRadar(canvas: HTMLCanvasElement, frame: Overlay, map: boolea
 	}
 }
 
-export function drawYard(ctx: CanvasRenderingContext2D, scan?: Scan, frame?: Overlay) {
-	if (scan) {
-		returns(scan, (x, _, z, surface) => {
-			ctx.fillStyle = colors[surface];
-			ctx.fillRect(x - 0.15, z - 0.15, 0.3, 0.3);
-		});
-	}
-	if (!frame) return;
+export function drawYardScan(ctx: CanvasRenderingContext2D, scan: Scan) {
+	bucketLengths.fill(0);
+	returns(scan, (x, _, z, surface) => {
+		const length = bucketLengths[surface];
+		if (length >= BUCKET_STRIDE) return;
+		const offset = surface * BUCKET_STRIDE + length;
+		bucketCoords[offset] = x - 0.15;
+		bucketCoords[offset + 1] = z - 0.15;
+		bucketLengths[surface] = length + 2;
+	});
+	flushBuckets(ctx, 0.3);
+}
+
+export function drawYardOverlay(ctx: CanvasRenderingContext2D, frame: Overlay) {
 	const [x, , z] = frame.origin;
-	if (frame.path.length) {
-		ctx.beginPath();
-		ctx.moveTo(x, z);
-		for (const [i, [a, , b]] of frame.path.entries()) {
-			const next = frame.path[i + 1];
-			if (next) ctx.quadraticCurveTo(a, b, (a + next[0]) / 2, (b + next[2]) / 2);
-			else ctx.lineTo(a, b);
-		}
-		ctx.lineWidth = 1.2;
-		ctx.strokeStyle = "#061828";
-		ctx.stroke();
-		ctx.lineWidth = 0.65;
-		ctx.strokeStyle = frame.state === "yielding" ? "#ffb531" : "#51ffbf";
-		ctx.stroke();
+	if (!frame.path.length) return;
+	ctx.beginPath();
+	ctx.moveTo(x, z);
+	for (const [i, [a, , b]] of frame.path.entries()) {
+		const next = frame.path[i + 1];
+		if (next) ctx.quadraticCurveTo(a, b, (a + next[0]) / 2, (b + next[2]) / 2);
+		else ctx.lineTo(a, b);
 	}
+	ctx.lineWidth = 1.2;
+	ctx.strokeStyle = "#061828";
+	ctx.stroke();
+	ctx.lineWidth = 0.65;
+	ctx.strokeStyle = frame.state === "yielding" ? "#ffb531" : "#51ffbf";
+	ctx.stroke();
+}
+
+export function drawYard(ctx: CanvasRenderingContext2D, scan?: Scan, frame?: Overlay) {
+	if (scan) drawYardScan(ctx, scan);
+	if (frame) drawYardOverlay(ctx, frame);
+}
+
+export function drawProjection(ctx: CanvasRenderingContext2D, scan: Scan, width: number, height: number) {
+	ctx.clearRect(0, 0, width, height);
+	bucketLengths.fill(0);
+	projectReturns(scan, width, height, (left, top, surface) => {
+		const length = bucketLengths[surface];
+		if (length >= BUCKET_STRIDE) return;
+		const offset = surface * BUCKET_STRIDE + length;
+		bucketCoords[offset] = left - 2;
+		bucketCoords[offset + 1] = top - 2;
+		bucketLengths[surface] = length + 2;
+	});
+	flushBuckets(ctx, 4);
 }
 
 export function ring(className: string) {
@@ -77,34 +118,31 @@ export function overlays(effect: Effect, controller: FleetController) {
 		const ctx = points.getContext("2d");
 		if (!ctx) return;
 		const scans: Scan[] = [];
+		let lastScan: Scan | undefined;
 		let drawn: Scan | undefined;
 		const clear = () => {
 			points.hidden = true;
+			lastScan = undefined;
 			drawn = undefined;
 			scans.length = 0;
 		};
 		session.cleanup(clear);
 		session.run((frame) => {
 			const scan = frame.get(controller.scan);
+			const painted = frame.get(controller.player.renderer.out.timestamp)?.asMicros();
 			if (!scan) return clear();
-			scans.push(scan);
-			if (scans.length > 5) scans.shift();
+			if (scan !== lastScan) {
+				lastScan = scan;
+				scans.push(scan);
+				if (scans.length > 5) scans.shift();
+			}
 			// A scan can arrive on either side of its RGB frame.
-			frame.run((rgb) => {
-				const scan = nearest(scans, rgb.get(controller.player.renderer.out.timestamp)?.asMicros());
-				if (scan === drawn) return;
-				drawn = scan;
-				points.hidden = !scan;
-				if (!scan) return;
-				const project = projector(scan, points.width, points.height);
-				ctx.clearRect(0, 0, points.width, points.height);
-				returns(scan, (x, y, z, surface) => {
-					const pixel = project(x, y, z);
-					if (!pixel) return;
-					ctx.fillStyle = colors[surface];
-					ctx.fillRect(pixel.left - 2, pixel.top - 2, 4, 4);
-				});
-			});
+			const matched = nearest(scans, painted);
+			if (matched === drawn) return;
+			drawn = matched;
+			points.hidden = !matched;
+			if (!matched) return;
+			drawProjection(ctx, matched, points.width, points.height);
 		});
 	});
 	effect.run((e) => {
