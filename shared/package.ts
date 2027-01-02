@@ -124,13 +124,20 @@ function modules(file: string, code: string) {
 		if (source) imports.push(source);
 	};
 	let dom = false;
+	const staticKey = (node: ESTree.Node): string | undefined => {
+		if (node.type === "Literal" && typeof node.value === "string") return node.value;
+		if (node.type === "TemplateLiteral" && node.expressions.length === 0)
+			return node.quasis[0]?.value.cooked ?? undefined;
+		return undefined;
+	};
 	const destructure = (target: ESTree.Node, source: ESTree.Node | null) => {
 		if (target.type !== "ObjectPattern" || source?.type !== "Identifier" || source.name !== workerGlobal) return;
 		for (const prop of target.properties) {
 			if (prop.type !== "Property") continue;
 			const { key } = prop;
 			if (key.type === "Identifier" && !prop.computed && browser.includes(key.name)) dom = true;
-			if (key.type === "Literal" && typeof key.value === "string" && browser.includes(key.value)) dom = true;
+			const name = staticKey(key);
+			if (name !== undefined && browser.includes(name)) dom = true;
 		}
 	};
 	new Visitor({
@@ -155,8 +162,17 @@ function modules(file: string, code: string) {
 		AssignmentExpression({ left, right }) {
 			destructure(left, right);
 		},
+		MemberExpression({ object, property, computed }) {
+			if (object.type !== "Identifier" || object.name !== workerGlobal) return;
+			if (!computed) {
+				if (property.type === "Identifier" && browser.includes(property.name)) dom = true;
+				return;
+			}
+			const name = staticKey(property);
+			if (name !== undefined && browser.includes(name)) dom = true;
+		},
 		Identifier({ name }) {
-			if (file.endsWith(".d.ts") && name === "HTMLElement") dom = true;
+			if (file.endsWith(".d.ts") && domTypes.includes(name)) dom = true;
 		},
 		TSQualifiedName({ left, right }) {
 			if (
@@ -198,9 +214,24 @@ function declared(pkg: ReturnType<typeof manifest>) {
 	return new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies ?? {})]);
 }
 
-const browserPackages = ["@moq/demo-ui", "@moq/publish", "@moq/watch"];
-const browser = ["window", "document", "HTMLElement"];
+const browserPackages = ["@moq/publish", "@moq/watch"];
+const browser = [
+	"window",
+	"document",
+	"HTMLElement",
+	"localStorage",
+	"sessionStorage",
+	"customElements",
+	"ResizeObserver",
+	"IntersectionObserver",
+];
+const domTypes = ["HTMLElement", "ResizeObserver", "IntersectionObserver"];
 const workerGlobal = "__workerGlobalObject__";
+
+function isBrowserPackage(id: string) {
+	const pkg = packageName(id);
+	return pkg.startsWith("@moq/demo-") || browserPackages.includes(pkg);
+}
 
 export function checkWorker(file: string, code: string) {
 	let source = code;
@@ -208,7 +239,7 @@ export function checkWorker(file: string, code: string) {
 	if (!file.endsWith(".d.ts")) {
 		const marker = "__forbiddenWorkerGlobal__";
 		const names = browser.flatMap((name) => [name, `globalThis.${name}`, `self.${name}`]);
-		// Mark the unshadowed global objects for destructuring checks too.
+		// Mark the unshadowed global objects for destructuring and computed-member checks too.
 		const define = {
 			...Object.fromEntries(names.map((name) => [name, marker])),
 			globalThis: workerGlobal,
@@ -221,10 +252,7 @@ export function checkWorker(file: string, code: string) {
 	const { imports, dom } = modules(file, source);
 	assert(!dom, `${file}: DOM in Worker`);
 	for (const { value: id } of imports) {
-		assert(
-			!id.startsWith("node:") && !browserPackages.includes(packageName(id)),
-			`${file}: Node or browser dependency ${id} in Worker`,
-		);
+		assert(!id.startsWith("node:") && !isBrowserPackage(id), `${file}: Node or browser dependency ${id} in Worker`);
 	}
 }
 
@@ -255,9 +283,13 @@ export function validate(pkg: ReturnType<typeof manifest>, files: Map<string, st
 	for (const [file, code] of files) {
 		assert(!file.endsWith(".ts") || file.endsWith(".d.ts"), `${name}: raw TypeScript ${file}`);
 		if (!file.endsWith(".js") && !file.endsWith(".d.ts")) continue;
-		assert(!/\?(inline|no-inline|raw)\b|import\.meta\.(env|glob)\b/.test(code), `${name}: Vite syntax in ${file}`);
+		assert(!/import\.meta\.(env|glob)\b/.test(code), `${name}: Vite syntax in ${file}`);
 		const edges: string[] = [];
 		for (const { value: id } of modules(file, code).imports) {
+			assert(
+				!/[?&](inline|no-inline|raw|url|worker|sharedworker)(?:[=&]|$)/.test(id),
+				`${name}: Vite syntax in ${file}`,
+			);
 			if (id.startsWith(".")) {
 				assert(id.endsWith(".js"), `${file}: expected a .js extension on ${id}`);
 				const path = posix.join(posix.dirname(file), id);

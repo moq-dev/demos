@@ -48,12 +48,19 @@ test("Worker isolation reads real imports, not comments or strings", () => {
 		'import "node:fs";',
 		'export * from "@moq/publish";',
 		'await import("@moq/watch/element");',
+		'import "@moq/demo-boy";',
+		'import "@moq/demo-fleet/embed";',
+		'import "@moq/demo-stage/element";',
 		'require("node:fs");',
 		'var fs = __require("node:fs");',
 		'var fs = __require2("node:fs");',
 	])
 		expect(() => checkWorker("worker.js", js), js).toThrow("dependency");
-	for (const ts of ['export type U = import("@moq/demo-ui/embed").U;', 'import fs = require("node:fs");'])
+	for (const ts of [
+		'export type U = import("@moq/demo-ui/embed").U;',
+		'export type B = import("@moq/demo-boy/element").B;',
+		'import fs = require("node:fs");',
+	])
 		expect(() => checkWorker("worker.d.ts", ts), ts).toThrow("dependency");
 });
 
@@ -62,10 +69,21 @@ test("the package rejects missing files, undeclared types and build-only syntax"
 	files.set("src/cat.d.ts", 'export type T = import("@moq/other/types").T;');
 	expect(() => validate(pkg, files)).toThrow("undeclared dependency");
 	files.set("src/cat.d.ts", "export {};");
-	for (const code of ['import "./cat.svg?raw";', 'import "./stage.css?inline";', "import.meta.env.PUBLIC_KEY"]) {
+	for (const code of [
+		'import "./cat.svg?raw";',
+		'import "./stage.css?inline";',
+		'import "./asset.wasm?url";',
+		'import "./worker.js?worker";',
+		'import "./worker.js?sharedworker";',
+		'import "./worker.js?worker&inline";',
+		"import.meta.env.PUBLIC_KEY",
+	]) {
 		files.set("src/cat.js", code);
-		expect(() => validate(pkg, files)).toThrow("Vite syntax");
+		expect(() => validate(pkg, files), code).toThrow("Vite syntax");
 	}
+	// Plain query strings in code are not Vite imports.
+	files.set("src/cat.js", 'export const query = "?url";');
+	validate(pkg, files);
 	files.delete("src/cat.js");
 	expect(() => validate(pkg, files)).toThrow("missing ./src/cat.js");
 });
@@ -82,11 +100,23 @@ test("worker globals respect lexical scope and member names", () => {
 	for (const js of [
 		"function f(window){} window.alert()",
 		"globalThis.document",
+		"globalThis?.document",
+		'globalThis["document"]',
+		'self["localStorage"]',
+		"globalThis[`window`]",
 		"const { document } = globalThis;",
 		"const { window: w } = self;",
+		"const { [`sessionStorage`]: s } = globalThis;",
 		"let el; ({ HTMLElement: el } = globalThis);",
 		"const x = {document}",
 		"class Player extends HTMLElement {}",
+		"localStorage.getItem('k')",
+		"sessionStorage.clear()",
+		"customElements.get('moq-voice')",
+		"new ResizeObserver(() => {})",
+		"new IntersectionObserver(() => {})",
 	])
-		expect(() => checkWorker("worker.js", js)).toThrow("DOM in Worker");
+		expect(() => checkWorker("worker.js", js), js).toThrow("DOM in Worker");
+	for (const ts of ["export type R = ResizeObserver;", "export type I = IntersectionObserver;"])
+		expect(() => checkWorker("worker.d.ts", ts), ts).toThrow("DOM in Worker");
 });

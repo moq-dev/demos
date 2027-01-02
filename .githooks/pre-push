@@ -28,24 +28,40 @@ touches_rattle() {
     [[ -n $(git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" -- rattle snek.toml) ]]
 }
 
+touches_embed() {
+    local base=$1 tip=$2 remote=$3
+    if [[ $base =~ ^0+$ ]] || ! git merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+        base=$(git merge-base "refs/remotes/$remote/HEAD" "$tip") || return 0
+    fi
+    [[ -n $(git log --format= --name-only --no-renames --diff-merges=first-parent "$base..$tip" -- \
+        shared/ui boy/web fleet/web stage/web voice \
+        shared/package.ts shared/release.ts shared/pack-smoke.ts \
+        shared/test/consumer tsconfig.json) ]]
+}
+
 stamp=$(git rev-parse --git-dir)/ci-passed-head
 passed=
-if [[ -f $stamp ]]; then read -r passed < "$stamp" || passed=; fi
+passed_mode=
+if [[ -f $stamp ]]; then read -r passed passed_mode _ < "$stamp" || { passed=; passed_mode=; }; fi
 
 ranges=()
 while read -r _ sha _ old; do
     [[ $sha =~ ^0+$ ]] && continue
-    [[ $sha == "$passed" ]] || passed=
+    [[ $sha == "$passed" ]] || { passed=; passed_mode=; }
     ranges+=("$old:$sha")
 done
 # A push that only deletes refs carries no commits to check.
 ((${#ranges[@]})) || exit 0
 
 rattle_tips=()
+embed=false
 for pair in "${ranges[@]}"; do
     tip=${pair#*:}
     if git cat-file -e "$tip:snek.toml" 2>/dev/null && touches_rattle "${pair%:*}" "$tip" "${1:-origin}"; then
         rattle_tips+=("$tip")
+    fi
+    if ! $embed && touches_embed "${pair%:*}" "$tip" "${1:-origin}"; then
+        embed=true
     fi
 done
 rattle=false
@@ -69,11 +85,14 @@ verify_rattle_tip() {
 }
 
 in_dev_shell() {
-    [[ -n ${IN_NIX_SHELL:-} ]] && command -v just && command -v cargo && command -v bun && command -v snek
+    [[ -n ${IN_NIX_SHELL:-} && -n ${DEMOS_DEV_SHELL:-} ]] &&
+        command -v just && command -v cargo && command -v bun && command -v snek &&
+        command -v ruff && command -v pyright && command -v shellcheck
 }
 
 if [[ -n $passed && $passed == "$(git rev-parse HEAD)" ]] &&
-    status=$(git status --porcelain --untracked-files=all) && [[ -z $status ]]; then
+    status=$(git status --porcelain --untracked-files=all) && [[ -z $status ]] &&
+    { ! $embed || [[ $passed_mode == consumer || $passed_mode == release ]]; }; then
     if ! $rattle; then exit 0; fi
     verify_rattle_tip
     if [[ -f flake.nix ]] && ! in_dev_shell >/dev/null; then
@@ -91,7 +110,20 @@ for pair in "${ranges[@]}"; do
 done
 if $docs; then
     if command -v quest >/dev/null; then exec quest check; fi
-    exit 0
+    if [[ -f flake.nix ]] && command -v nix >/dev/null; then
+        case "$(uname -sm)" in
+            "Linux x86_64") system=x86_64-linux ;;
+            "Linux aarch64") system=aarch64-linux ;;
+            "Darwin arm64") system=aarch64-darwin ;;
+            *)
+                echo "pre-push: quest is not on PATH and flake checks have no system mapping for $(uname -sm)" >&2
+                exit 1
+                ;;
+        esac
+        exec nix build --no-link --print-build-logs ".#checks.${system}.quest"
+    fi
+    echo "pre-push: install quest or Nix to verify docs-only pushes" >&2
+    exit 1
 fi
 
 # A branch from before the recipe, which pull request CI still checks, has none to run.
@@ -99,15 +131,19 @@ if ! grep -Eq '^ci([[:space:]]|:)' justfile 2>/dev/null; then
     echo "pre-push: this checkout has no just ci recipe; merge the default branch to check pushes here" >&2
     exit 0
 fi
+ci_cmd=(just ci)
+if $embed && grep -Eq '^ci[[:space:]]+mode=' justfile 2>/dev/null; then
+    ci_cmd=(just ci consumer)
+fi
 if $rattle; then verify_rattle_tip; fi
 if [[ -f flake.nix ]] && ! in_dev_shell >/dev/null; then
     if $rattle; then
-        exec nix develop --command bash -euo pipefail -c 'just ci && snek upload --check'
+        exec nix develop --command bash -euo pipefail -c "${ci_cmd[*]} && snek upload --check"
     fi
-    exec nix develop --command just ci
+    exec nix develop --command "${ci_cmd[@]}"
 fi
 if $rattle; then
-    just ci
+    "${ci_cmd[@]}"
     exec snek upload --check
 fi
-exec just ci
+exec "${ci_cmd[@]}"

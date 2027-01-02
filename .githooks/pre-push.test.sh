@@ -5,7 +5,12 @@ hook=$PWD/.githooks/pre-push
 real_just=$(command -v just)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/bin" "$tmp/repo"
+mkdir "$tmp/bin" "$tmp/sysbin" "$tmp/repo"
+for sys in bash git awk uname dirname grep rm cat touch; do
+    if sys_path=$(command -v "$sys" 2>/dev/null); then
+        ln -s "$sys_path" "$tmp/sysbin/$sys"
+    fi
+done
 cp justfile "$tmp/repo"
 mkdir "$tmp/repo/.githooks" "$tmp/landed"
 cp .githooks/docs-only "$tmp/repo/.githooks"
@@ -28,8 +33,8 @@ zero=${base//?/0}
 git update-ref refs/remotes/origin/main "$base"
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
-export IN_NIX_SHELL=impure PATH="$tmp/bin:$PATH"
-for tool in quest just nix cargo bun snek; do
+export IN_NIX_SHELL=impure DEMOS_DEV_SHELL=1 PATH="$tmp/bin:$PATH"
+for tool in quest just nix cargo bun snek ruff pyright shellcheck; do
     cat > "$tmp/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 echo "${0##*/} $*"
@@ -65,6 +70,29 @@ expect 'quest check' "a $docs b $base"
 expect 'quest check' "a $docs b $zero"
 expect '' "(delete) $zero b $docs"
 
+# Without quest on PATH, docs-only pushes fall back to the flake's quest check instead of exiting 0.
+case "$(uname -sm)" in
+    "Linux x86_64") expected_system=x86_64-linux ;;
+    "Linux aarch64") expected_system=aarch64-linux ;;
+    "Darwin arm64") expected_system=aarch64-darwin ;;
+    *) expected_system="" ;;
+esac
+if [[ -n $expected_system ]]; then
+    mkdir "$tmp/bin-no-quest"
+    for tool in just nix cargo bun snek ruff pyright shellcheck; do
+        cp "$tmp/bin/$tool" "$tmp/bin-no-quest/$tool"
+    done
+    # Use isolated system utilities so host quest/nix binaries never leak onto PATH.
+    PATH="$tmp/bin-no-quest:$tmp/sysbin" expect "nix build --no-link --print-build-logs .#checks.${expected_system}.quest" "a $docs b $base"
+    rm "$tmp/bin-no-quest/nix"
+    for copy in "$hook" "$tmp/landed/pre-push"; do
+        if PATH="$tmp/bin-no-quest:$tmp/sysbin" "$copy" origin <<< "a $docs b $base" >/dev/null 2>&1; then
+            echo "$copy unexpectedly allowed docs-only push without quest or nix" >&2
+            exit 1
+        fi
+    done
+fi
+
 for input in docs/example.ts quest/foo.json docs/build.sh quest/task.sh new/embed/README.md fleet/sim/ASSETS.md AGENTS.md sub/CLAUDE.md; do
     mkdir -p "$(dirname "$input")"
     touch "$input"
@@ -80,6 +108,16 @@ tip=$(git rev-parse HEAD)
 push="a $tip b $base"
 expect 'just ci' "$push"
 IN_NIX_SHELL='' expect 'nix develop --command just ci' "$push"
+DEMOS_DEV_SHELL='' expect 'nix develop --command just ci' "$push"
+# Another repo's Nix shell lacking any required dev tool must not bypass nix develop.
+for missing in ruff pyright shellcheck snek; do
+    mkdir -p "$tmp/bin-no-$missing"
+    for tool in quest just nix cargo bun snek ruff pyright shellcheck; do
+        [[ $tool == "$missing" ]] && continue
+        cp "$tmp/bin/$tool" "$tmp/bin-no-$missing/$tool"
+    done
+    PATH="$tmp/bin-no-$missing:$tmp/sysbin" expect 'nix develop --command just ci' "$push"
+done
 expect 'just ci' "a $tip b ${zero//0/f}" 2>/dev/null
 
 stamp=.git/ci-passed-head
@@ -90,8 +128,12 @@ CHANGE=dirty "$real_just" ci >/dev/null
 CHANGE=clean "$real_just" ci >/dev/null
 [[ ! -e $stamp ]]
 "$real_just" ci >/dev/null
-[[ $(cat "$stamp") == "$tip" ]]
+[[ $(cat "$stamp") == "$tip offline" ]]
 expect '' "$push"
+# Legacy stamps without a mode still satisfy non-embed pushes.
+echo "$tip" > "$stamp"
+expect '' "$push"
+"$real_just" ci >/dev/null
 touch untracked
 expect 'just ci' "$push"
 rm untracked
@@ -143,6 +185,27 @@ other=$(git rev-parse HEAD)
 expect 'just ci' "a $other b $rattle_mir"
 "$real_just" ci >/dev/null
 expect '' "a $other b $rattle_mir"
+
+# Embed-packaging commits require a consumer (or release) stamp, never waving through an offline stamp.
+mkdir -p shared/ui/src
+echo 'export const x = 1;' > shared/ui/src/embed.ts
+git add shared/ui/src/embed.ts
+git commit -qm embed
+embed_tip=$(git rev-parse HEAD)
+expect 'just ci consumer' "a $embed_tip b $other"
+IN_NIX_SHELL='' expect 'nix develop --command just ci consumer' "a $embed_tip b $other"
+"$real_just" ci >/dev/null
+[[ $(cat "$stamp") == "$embed_tip offline" ]]
+expect 'just ci consumer' "a $embed_tip b $other"
+echo "$embed_tip" > "$stamp"
+expect 'just ci consumer' "a $embed_tip b $other"
+"$real_just" ci consumer >/dev/null
+[[ $(cat "$stamp") == "$embed_tip consumer" ]]
+expect '' "a $embed_tip b $other"
+"$real_just" ci release >/dev/null
+[[ $(cat "$stamp") == "$embed_tip release" ]]
+expect '' "a $embed_tip b $other"
+git checkout -q "$other"
 
 # Pushing a non-HEAD ref that touches rattle/ or snek.toml is refused so the wrong tree is never checked.
 for copy in "$hook" "$tmp/landed/pre-push"; do

@@ -13,7 +13,15 @@ test("new files need scoped guide imports, isolated global tests, and real embed
 		mkdirSync(join(root, "web/src"), { recursive: true });
 		mkdirSync(join(root, "ui"));
 		write("package.json", '{"workspaces":["web","ui"]}');
-		write("web/package.json", '{"name":"@moq/demo-new"}');
+		write(
+			"web/package.json",
+			JSON.stringify({
+				name: "@moq/demo-new",
+				scripts: {
+					test: "bun test --path-ignore-patterns='**/*.isolated.test.*' && bun test --isolate .isolated.test.",
+				},
+			}),
+		);
 		write("ui/package.json", '{"name":"@moq/demo-ui"}');
 		write("web/AGENTS.md", "test");
 		expect(await hygiene(root)).toHaveLength(2);
@@ -61,6 +69,56 @@ test("Cargo targets need an explicit path, which a build without that member's s
 			"Cargo.toml: add a path to [[test]] test-target",
 			"Cargo.toml: add a path to [[bench]] bench-target",
 		]);
+	} finally {
+		rmSync(root, { recursive: true });
+	}
+});
+
+test("orphan CLAUDE.md files and workspaces with unisolated *.isolated.test.* scripts are refused", async () => {
+	const root = mkdtempSync(join(tmpdir(), "hygiene-"));
+	const write = (file: string, text: string) => writeFileSync(join(root, file), text);
+	try {
+		await git(root, "init", "--quiet");
+		mkdirSync(join(root, "pkg/src"), { recursive: true });
+		mkdirSync(join(root, "orphan"));
+		write("package.json", '{"workspaces":["pkg"]}');
+		write("pkg/src/a.isolated.test.ts", "export {};");
+		write("orphan/CLAUDE.md", "@AGENTS.md\n");
+
+		// Missing test script + orphan CLAUDE.md.
+		write("pkg/package.json", '{"name":"pkg"}');
+		const initial = await hygiene(root);
+		expect(initial).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("orphan/CLAUDE.md: orphan CLAUDE.md"),
+				expect.stringContaining("pkg/package.json: workspace has *.isolated.test.*"),
+			]),
+		);
+
+		write("orphan/AGENTS.md", "rules\n");
+		// Various broken test scripts: plain bun test, ignoring without running isolated, or running shared without ignore.
+		for (const testScript of [
+			"bun test",
+			"bun test --path-ignore-patterns='**/*.isolated.test.*'",
+			"bun test && bun test --isolate .isolated.test.",
+		]) {
+			write("pkg/package.json", JSON.stringify({ name: "pkg", scripts: { test: testScript } }));
+			expect(await hygiene(root), testScript).toHaveLength(1);
+		}
+
+		// Valid forms: all-isolated, split ignore + isolated, and chained bun run sub-scripts.
+		for (const scripts of [
+			{ test: "bun test --only-failures --isolate" },
+			{ test: "bun test --path-ignore-patterns='**/*.isolated.test.*' && bun test --isolate .isolated.test." },
+			{
+				test: "bun run test:unit && bun run test:isolated",
+				"test:unit": "bun test --path-ignore-patterns='**/*.{dom,isolated}.test.*' src",
+				"test:isolated": "bun test --isolate .isolated.test.",
+			},
+		]) {
+			write("pkg/package.json", JSON.stringify({ name: "pkg", scripts }));
+			expect(await hygiene(root), JSON.stringify(scripts)).toEqual([]);
+		}
 	} finally {
 		rmSync(root, { recursive: true });
 	}

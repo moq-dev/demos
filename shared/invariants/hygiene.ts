@@ -53,6 +53,54 @@ function inspectTest(file: string, text: string) {
 	return { isolated, contract };
 }
 
+/** Resolve chained `bun run <script>` invocations in `scripts.test` into leaf shell commands. */
+function expandTestCommands(scripts: Record<string, string> | undefined): string[] {
+	const commands: string[] = [];
+	const visit = (script: string, seen: Set<string>) => {
+		for (const part of script.split(/\s*(?:&&|\|\||;)\s*/)) {
+			const trimmed = part.trim();
+			if (!trimmed) continue;
+			const run = /^bun\s+run\s+([\w:.-]+)(?:\s|$)/.exec(trimmed);
+			if (run && scripts?.[run[1]] && !seen.has(run[1])) {
+				seen.add(run[1]);
+				visit(scripts[run[1]], seen);
+			} else {
+				commands.push(trimmed);
+			}
+		}
+	};
+	if (typeof scripts?.test === "string") visit(scripts.test, new Set(["test"]));
+	return commands;
+}
+
+/** Verify a workspace's `test` script runs `*.isolated.test.*` files with `--isolate` and excludes them from shared runs. */
+function isolatesTests(scripts: Record<string, string> | undefined): boolean {
+	const bunTests = expandTestCommands(scripts).filter((cmd) => /^bun\s+test(?:\s|$)/.test(cmd));
+	if (!bunTests.length) return false;
+	let coversIsolated = false;
+	for (const cmd of bunTests) {
+		const isolated = /(?:^|\s)--isolate(?:\s|$)/.test(cmd);
+		if (isolated) {
+			// Either runs all tests isolated (no positional filter) or explicitly selects `.isolated.test.`.
+			const tokens = cmd
+				.replace(/^bun\s+test\b/, "")
+				.trim()
+				.split(/\s+/)
+				.filter(Boolean);
+			const positionals = tokens.filter((token, i) => {
+				if (token.startsWith("-")) return false;
+				const prev = tokens[i - 1];
+				return prev !== "--preload" && prev !== "--conditions" && prev !== "--path-ignore-patterns";
+			});
+			if (positionals.length === 0 || positionals.some((arg) => arg.includes("isolated.test"))) coversIsolated = true;
+		} else {
+			// Any shared `bun test` run must ignore `*.isolated.test.*` so isolated tests never execute in the shared runtime.
+			if (!/--path-ignore-patterns(?:=|\s+)\S*isolated/.test(cmd)) return false;
+		}
+	}
+	return coversIsolated;
+}
+
 export async function hygiene(root: string) {
 	const files = new Set(
 		(await git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
@@ -66,6 +114,10 @@ export async function hygiene(root: string) {
 			const sibling = posix.join(posix.dirname(file), "CLAUDE.md");
 			if (!files.has(sibling) || !/^\s*@AGENTS\.md\s*$/m.test(read(sibling)))
 				found.push(`${file}: add @AGENTS.md to ${sibling}`);
+		}
+		if (posix.basename(file) === "CLAUDE.md") {
+			const sibling = posix.join(posix.dirname(file), "AGENTS.md");
+			if (!files.has(sibling)) found.push(`${file}: orphan CLAUDE.md without sibling ${sibling}`);
 		}
 		// Nix builds one crate from every member's manifest without the other members' sources, so Cargo
 		// cannot search for a target's file there.
@@ -89,7 +141,12 @@ export async function hygiene(root: string) {
 		}
 	}
 	for (const path of JSON.parse(read("package.json")).workspaces) {
-		const { name } = JSON.parse(read(posix.join(path, "package.json")));
+		const pkgPath = posix.join(path, "package.json");
+		const { name, scripts } = JSON.parse(read(pkgPath)) as { name: string; scripts?: Record<string, string> };
+		const prefix = `${path}/`;
+		const hasIsolated = [...files].some((file) => file.startsWith(prefix) && /\.isolated\.test\.[^/]+$/.test(file));
+		if (hasIsolated && !isolatesTests(scripts))
+			found.push(`${pkgPath}: workspace has *.isolated.test.* files; invoke --isolate on them in scripts.test`);
 		if (!name.startsWith("@moq/demo-") || name === "@moq/demo-ui") continue;
 		const file = posix.join(path, "src/contract.isolated.test.ts");
 		if (!files.has(file) || !inspectTest(file, read(file)).contract)
