@@ -239,14 +239,12 @@ export class NetworkStatsHud {
 	) {
 		const sentLabel = audioLabels?.sent ?? "Sent audio";
 		const receivedLabel = audioLabels?.received ?? "Received audio";
+		// Resolved by CSS, since a canvas cannot resolve a host's `light-dark()` or `currentColor` token itself.
 		let accentColor = "";
 		let markerColor = "";
-		let panel: HTMLElement | undefined;
 		const refreshColors = () => {
-			if (!panel) return;
-			const style = getComputedStyle(panel);
-			accentColor = style.getPropertyValue("--_accent").trim() || style.color || "#6de3ff";
-			markerColor = style.getPropertyValue("--_marker").trim() || style.color || "#ffc14a";
+			accentColor = getComputedStyle(rtt.el.querySelector("canvas") ?? rtt.el).color;
+			markerColor = getComputedStyle(traffic.el.querySelector("canvas") ?? traffic.el).color;
 		};
 		const rtt = graph(effect, "RTT", {
 			color: "var(--_accent)",
@@ -274,7 +272,7 @@ export class NetworkStatsHud {
 		});
 		const rows = create("dl");
 		const show = table(rows);
-		panel = create(
+		const panel = create(
 			"section",
 			{ className: "network-panel", tabIndex: 0, attributes: { "aria-label": "Network stats" } },
 			create("strong", {}, "Network stats"),
@@ -331,7 +329,7 @@ export class NetworkStatsHud {
 				});
 		};
 
-		/** Extend the graphs, once per tick, sharing one computed-style read across all three. */
+		/** Extend the graphs, once per tick, reading each theme color once for all three. */
 		const sample = (media: MediaStats, speed: Rates, roundTrip?: number) => {
 			refreshColors();
 			rtt.push(roundTrip);

@@ -407,7 +407,7 @@ test("audioOnly uses neutral defaults and supports custom audioLabels", async ()
 	expect(cell(defaultHud.element, "Received audio")?.textContent).toBeDefined();
 });
 
-test("open HUD shares one getComputedStyle read per tick, reuses label nodes, and coalesces read/draw", async () => {
+test("open HUD reads each theme color once per tick, reuses label nodes, and coalesces read/draw", async () => {
 	const callbacks: ResizeObserverCallback[] = [];
 	const OrigRO = globalThis.ResizeObserver;
 	globalThis.ResizeObserver = class {
@@ -433,12 +433,17 @@ test("open HUD shares one getComputedStyle read per tick, reuses label nodes, an
 	const origStyle = globalThis.getComputedStyle;
 	globalThis.getComputedStyle = ((...args: Parameters<typeof getComputedStyle>) => {
 		styleCalls++;
-		return origStyle(...args);
+		// A host's `light-dark()` token: only the computed color is one a canvas can draw.
+		return {
+			color: `resolved ${(args[0] as HTMLElement).style.color}`,
+			getPropertyValue: () => "light-dark(#111111, #eeeeee)",
+		} as unknown as CSSStyleDeclaration;
 	}) as typeof getComputedStyle;
 	onTestFinished(() => {
 		globalThis.getComputedStyle = origStyle;
 	});
 	let rectCalls = 0;
+	const contexts: { strokeStyle: string }[] = [];
 	for (const canvas of element.querySelectorAll("canvas")) {
 		const ctx = {
 			strokeStyle: "",
@@ -455,6 +460,7 @@ test("open HUD shares one getComputedStyle read per tick, reuses label nodes, an
 			fill() {},
 			stroke() {},
 		};
+		contexts.push(ctx);
 		Object.assign(canvas, {
 			getContext: () => ctx,
 			getBoundingClientRect: () => {
@@ -476,14 +482,19 @@ test("open HUD shares one getComputedStyle read per tick, reuses label nodes, an
 	}
 	rectCalls = 0;
 	styleCalls = 0;
-	// Four ticks (1 second) with link.sample unset: 1 getComputedStyle per tick across 3 graphs = 4 total, 0 forced rects.
+	// Four ticks (1 second) with link.sample unset: 2 colors per tick across 3 graphs = 8 reads, 0 forced rects.
 	for (let i = 0; i < 4; i++) {
 		video.bytes += 10_000;
 		video.frames += 15;
 		await advance(250);
 	}
-	expect(styleCalls).toBe(4);
+	expect(styleCalls).toBe(8);
 	expect(rectCalls).toBe(0);
+	expect(contexts.map((ctx) => ctx.strokeStyle)).toEqual([
+		"resolved var(--_accent)",
+		"resolved var(--_marker)",
+		"resolved var(--_accent)",
+	]);
 	// Persistent text and <b> nodes are never replaced.
 	expect([...labelSpan.childNodes]).toEqual(initialChildren);
 });

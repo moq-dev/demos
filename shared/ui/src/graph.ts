@@ -6,7 +6,7 @@ export interface GraphOptions {
 	color?: string;
 	/** Formats the latest value for the readout in the corner. */
 	format?: (v: number) => string;
-	/** Optional shared color resolver (e.g., from a single per-tick `getComputedStyle` read). */
+	/** Returns the resolved color, so that graphs sharing one need not each read the computed style. */
 	resolveColor?: () => string;
 }
 
