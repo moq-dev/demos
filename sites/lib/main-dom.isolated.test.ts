@@ -7,6 +7,7 @@ GlobalRegistrator.register({ url: "https://moq.pub/" });
 
 class FakeSignal<T> {
 	#value: T;
+	readonly listeners = new Set<(value: T) => void>();
 	constructor(value: T) {
 		this.#value = value;
 	}
@@ -15,12 +16,18 @@ class FakeSignal<T> {
 	}
 	set(value: T): void {
 		this.#value = value;
+		for (const listener of this.listeners) listener(value);
+	}
+	subscribe(listener: (value: T) => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
 	}
 }
 
 interface FakeConnection {
 	url: URL | undefined;
 	tokens: FakeSignal<readonly string[]> | undefined;
+	failure: FakeSignal<Error | undefined>;
 	closed: boolean;
 	close(): void;
 }
@@ -36,6 +43,7 @@ mock.module("@moq/watch", () => ({
 		Connection: class {
 			url: URL | undefined;
 			tokens: FakeSignal<readonly string[]> | undefined;
+			failure = new FakeSignal<Error | undefined>(undefined);
 			closed = false;
 			constructor(props: { url?: URL; tokens?: FakeSignal<readonly string[]> }) {
 				this.url = props.url;
@@ -227,6 +235,45 @@ test("watch retries transient Unavailable responses, renews tokens in band, and 
 		expect(conn.closed).toBe(true);
 		await clock.advance(Duration.secs(60));
 		expect(calls).toBe(4);
+	} finally {
+		globalThis.fetch = request as unknown as typeof fetch;
+		installed.close();
+	}
+});
+
+test("watch mints a fresh token once the connection fails after the device slept past its expiry", async () => {
+	const clock = new Manual();
+	const installed = clock.install();
+	let calls = 0;
+	globalThis.fetch = mock(async () => {
+		calls++;
+		const expiresAt = new Date(clock.wall().asUnixMillis() + 3_600_000).toISOString();
+		return Response.json({ project: "try", broadcast, watchToken: `subscribe-${calls}`, expiresAt });
+	}) as unknown as typeof fetch;
+	try {
+		await clock.drive(open("watch", `/try/${broadcast}?suspend=1`));
+		const [connection] = connections;
+		const fail = async () => {
+			connection.failure.set(new Error("unauthorized"));
+			await clock.advance(Duration.ZERO);
+		};
+		// Five minutes in, a failure with a good token changes nothing.
+		await clock.advance(Duration.secs(300));
+		await fail();
+		expect(calls).toBe(1);
+
+		clock.suspend(Duration.secs(7200));
+		await fail();
+		expect(calls).toBe(2);
+		expect(connection.tokens?.peek()).toEqual(["subscribe-2"]);
+		// A relay that keeps refusing a fresh token is not answered with one mint per attempt.
+		for (let i = 0; i < 5; i++) await fail();
+		expect(calls).toBe(2);
+
+		await clock.advance(Duration.secs(1800));
+		expect(calls).toBe(3);
+		window.dispatchEvent(new Event("pagehide"));
+		expect(connection.failure.listeners.size).toBe(0);
 	} finally {
 		globalThis.fetch = request as unknown as typeof fetch;
 		installed.close();

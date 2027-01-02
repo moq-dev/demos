@@ -206,6 +206,8 @@ export class NetworkStatsHud {
 				};
 				const panel = open ? this.#panel(poll, link, props.audioOnly, props.audioLabels) : undefined;
 				let generation = 0;
+				// Folding the panel reruns this effect, which replaces its signal.
+				const { abort } = poll;
 				const tick = () => {
 					const gen = ++generation;
 					media = props.media();
@@ -216,10 +218,13 @@ export class NetworkStatsHud {
 						previous = current;
 					}
 					const finish = () => {
-						if (poll.abort.aborted) return;
-						const rtt = draw();
+						if (abort.aborted) return;
 						// Push one sparkline sample per tick even if a slow stats() resolves after a newer tick ran.
-						if (gen === generation) panel?.sample(media, speed, rtt);
+						const latest = gen === generation;
+						// Read styles before draw() writes to the DOM.
+						if (latest) panel?.refreshColors();
+						const rtt = draw();
+						if (latest) panel?.sample(media, speed, rtt);
 					};
 					const reading = panel?.read();
 					if (reading) void reading.then(finish);
@@ -240,11 +245,13 @@ export class NetworkStatsHud {
 		const sentLabel = audioLabels?.sent ?? "Sent audio";
 		const receivedLabel = audioLabels?.received ?? "Received audio";
 		// Resolved by CSS, since a canvas cannot resolve a host's `light-dark()` or `currentColor` token itself.
+		// One element carries both, in properties it does not paint, so that a tick reads one computed style.
 		let accentColor = "";
 		let markerColor = "";
 		const refreshColors = () => {
-			accentColor = getComputedStyle(rtt.el.querySelector("canvas") ?? rtt.el).color;
-			markerColor = getComputedStyle(traffic.el.querySelector("canvas") ?? traffic.el).color;
+			const style = getComputedStyle(rtt.el);
+			accentColor = style.outlineColor;
+			markerColor = style.textDecorationColor;
 		};
 		const rtt = graph(effect, "RTT", {
 			color: "var(--_accent)",
@@ -270,6 +277,8 @@ export class NetworkStatsHud {
 				return accentColor;
 			},
 		});
+		rtt.el.style.outlineColor = "var(--_accent)";
+		rtt.el.style.textDecorationColor = "var(--_marker)";
 		const rows = create("dl");
 		const show = table(rows);
 		const panel = create(
@@ -329,9 +338,8 @@ export class NetworkStatsHud {
 				});
 		};
 
-		/** Extend the graphs, once per tick, reading each theme color once for all three. */
+		/** Extend the graphs, once per tick. */
 		const sample = (media: MediaStats, speed: Rates, roundTrip?: number) => {
-			refreshColors();
 			rtt.push(roundTrip);
 			traffic.push(speed.total);
 			playback.push(audioOnly ? media.jitter?.asMillis() : speed.fps);
@@ -368,6 +376,6 @@ export class NetworkStatsHud {
 				...media.extra,
 			});
 		};
-		return { draw, read, sample, stats: counted };
+		return { draw, read, refreshColors, sample, stats: counted };
 	}
 }

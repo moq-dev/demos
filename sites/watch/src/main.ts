@@ -3,7 +3,7 @@
 // Everything that isn't part of the broadcast's identity stays in the query:
 //   ?relay=<url>          Relay server URL (default: the relay this site was built for)
 //   ?jwt=<token>          Appended to the relay URL as ?jwt=<token>
-import { Duration, sleep, type Wall } from "@moq/clock";
+import { Duration, sleep, type Wall, wall } from "@moq/clock";
 import * as Watch from "@moq/watch";
 import "@moq/watch/element";
 import "@moq/watch/ui";
@@ -79,34 +79,36 @@ function startRenewal(
 	broadcast: Broadcast.Broadcast,
 	initialExpiry: Wall,
 ): void {
-	let nextExpiry = initialExpiry;
+	// A wall-clock deadline, since the monotonic clock behind a timer can stop while the device sleeps.
+	let renewAt = wall().add(Try.renewalDelay(initialExpiry));
 	let active: AbortController | undefined;
 	let stopped = false;
+	let recheck: (() => void) | undefined;
+	// Waking from sleep with an expired token ends or refuses the session, so look at the deadline again.
+	const unsubscribe = connection.failure.subscribe(() => recheck?.());
 
 	const run = async (signal: AbortSignal): Promise<void> => {
-		while (!signal.aborted && !stopped && watch.isConnected) {
-			try {
-				await sleep(Try.renewalDelay(nextExpiry), { signal, ref: false });
-			} catch {
-				return;
+		const live = () => !signal.aborted && !stopped && watch.isConnected;
+		while (live()) {
+			if (renewAt.gt(wall())) {
+				const early = new AbortController();
+				recheck = () => early.abort();
+				const either = AbortSignal.any([signal, early.signal]);
+				await sleep(renewAt.since(wall()), { signal: either, ref: false }).catch(() => {});
+				continue;
 			}
-			if (signal.aborted || stopped || !watch.isConnected) return;
 			try {
 				const fresh = await Try.retry(() => Try.watchToken(api, broadcast, signal), { signal });
-				if (signal.aborted || stopped || !watch.isConnected) return;
+				if (!live()) return;
 				tokens.set([fresh.watchToken]);
-				nextExpiry = fresh.expiresAt;
+				renewAt = wall().add(Try.renewalDelay(fresh.expiresAt));
 			} catch (error) {
-				if (signal.aborted || stopped || !watch.isConnected) return;
+				if (!live()) return;
 				if (!Try.isRetryable(error)) {
 					console.error("Failed to renew watch token:", error);
 					return;
 				}
-				try {
-					await sleep(Duration.secs(5), { signal, ref: false });
-				} catch {
-					return;
-				}
+				await sleep(Duration.secs(5), { signal, ref: false }).catch(() => {});
 			}
 		}
 	};
@@ -126,6 +128,7 @@ function startRenewal(
 		active = undefined;
 		if (!("persisted" in event && (event as PageTransitionEvent).persisted)) {
 			stopped = true;
+			unsubscribe();
 			connection.close();
 			window.removeEventListener("pagehide", onPageHide);
 			window.removeEventListener("pageshow", onPageShow);

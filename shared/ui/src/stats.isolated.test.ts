@@ -271,6 +271,22 @@ test.each(["unmounted", "disconnected", "folded"])(
 	},
 );
 
+test("a stats() read that outlives the open panel leaves the folded pill's newer readings alone", async () => {
+	const { button, media, video, stats, advance } = await mount();
+	const reading = Promise.withResolvers<Moq.Connection.Stats | undefined>();
+	stats.mockReturnValue(reading.promise);
+	media.mockReturnValue({ video, controlMs: 23 });
+	button.click();
+	await advance();
+	media.mockReturnValue({ video, controlMs: 41 });
+	button.click();
+	await advance();
+	expect(button.textContent).toContain("Control 41 ms");
+	reading.resolve(undefined);
+	await advance();
+	expect(button.textContent).toContain("Control 41 ms");
+});
+
 test("rows update in place and keep their order, so their text can be selected", async () => {
 	const { button, element, media, video, stats, advance } = await mount();
 	stats.mockResolvedValue({ packetsLost: 3 });
@@ -407,7 +423,7 @@ test("audioOnly uses neutral defaults and supports custom audioLabels", async ()
 	expect(cell(defaultHud.element, "Received audio")?.textContent).toBeDefined();
 });
 
-test("open HUD reads each theme color once per tick, reuses label nodes, and coalesces read/draw", async () => {
+test("open HUD shares one getComputedStyle read per tick, reuses label nodes, and coalesces read/draw", async () => {
 	const callbacks: ResizeObserverCallback[] = [];
 	const OrigRO = globalThis.ResizeObserver;
 	globalThis.ResizeObserver = class {
@@ -435,7 +451,8 @@ test("open HUD reads each theme color once per tick, reuses label nodes, and coa
 		styleCalls++;
 		// A host's `light-dark()` token: only the computed color is one a canvas can draw.
 		return {
-			color: `resolved ${(args[0] as HTMLElement).style.color}`,
+			outlineColor: `resolved ${(args[0] as HTMLElement).style.outlineColor}`,
+			textDecorationColor: `resolved ${(args[0] as HTMLElement).style.textDecorationColor}`,
 			getPropertyValue: () => "light-dark(#111111, #eeeeee)",
 		} as unknown as CSSStyleDeclaration;
 	}) as typeof getComputedStyle;
@@ -482,13 +499,13 @@ test("open HUD reads each theme color once per tick, reuses label nodes, and coa
 	}
 	rectCalls = 0;
 	styleCalls = 0;
-	// Four ticks (1 second) with link.sample unset: 2 colors per tick across 3 graphs = 8 reads, 0 forced rects.
+	// Four ticks (1 second) with link.sample unset: 1 getComputedStyle per tick across 3 graphs = 4 total, 0 forced rects.
 	for (let i = 0; i < 4; i++) {
 		video.bytes += 10_000;
 		video.frames += 15;
 		await advance(250);
 	}
-	expect(styleCalls).toBe(8);
+	expect(styleCalls).toBe(4);
 	expect(rectCalls).toBe(0);
 	expect(contexts.map((ctx) => ctx.strokeStyle)).toEqual([
 		"resolved var(--_accent)",
