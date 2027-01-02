@@ -267,11 +267,10 @@ pub fn needs_rescan(s: &Scheduler) -> bool
     ensures {
         result
         ≡ (s.now.overflowed
-            && (ltb (length s.now.paths) s.now.max_paths
-                || (ltb 0 (length s.now.finished) && ltb s.now.active s.now.max)))
+            && (ltb (length s.now.paths) s.now.max_paths || ltb 0 (length s.now.finished)))
     }
 {
-    s.overflowed && (s.paths.len() < s.max_paths || (s.finished.len() > 0 && s.active < s.max))
+    s.overflowed && (s.paths.len() < s.max_paths || s.finished.len() > 0)
 }
 
 pub fn clear_overflow(s: &mut Scheduler)

@@ -134,6 +134,10 @@ struct Harness {
 
 impl Harness {
 	fn new(max_viewers: Option<usize>, max_paths: usize) -> Self {
+		Self::with_seed(max_viewers, max_paths, 0x9e37_79b9_7f4a_7c15)
+	}
+
+	fn with_seed(max_viewers: Option<usize>, max_paths: usize, sweep_seed: u64) -> Self {
 		let (origin, driver) = origin::Producer::new(Default::default());
 		tokio::spawn(moq_net::clock::run(driver));
 		let handler = Handler::default();
@@ -141,7 +145,7 @@ impl Harness {
 		let (consumer, reads, record) = (origin.consume(), handler.clone(), peaks.clone());
 		let follower = tokio::spawn(async move {
 			ViewerFollower { max_viewers }
-				.run_with_max_paths(max_paths, &consumer, reads, move |counts| {
+				.run_with_max_paths(max_paths, sweep_seed, &consumer, reads, move |counts| {
 					assert_eq!(counts.ids, counts.bindings);
 					assert_eq!(counts.ids, counts.tracked);
 					assert!(counts.ids <= max_paths);
@@ -411,6 +415,101 @@ async fn early_named_flood_churn_cannot_starve_later_sorting_viewer() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sustained_fresh_flood_while_reads_finish_cannot_starve_overflowed_pilot() {
+	const MAX_PATHS: usize = 6;
+	for seed in 0..8u64 {
+		let h = Harness::with_seed(Some(2), MAX_PATHS, seed);
+		h.settle().await;
+
+		// Fill active (2) + waiting (4) = 6 slots, then overflow with `pilot`.
+		let mut flood: Vec<_> = (0..MAX_PATHS)
+			.map(|i| h.origin.route(format!("!s{i:02}"), Default::default()).unwrap())
+			.collect();
+		h.settle().await;
+		let _pilot = h.origin.route("pilot", Default::default()).unwrap();
+		h.settle().await;
+		assert!(h.peaks.lock().unwrap().ever_overflowed);
+		assert!(!h.handler.0.lock().unwrap().reads.contains_key("pilot"));
+
+		// Every time a read finishes, immediately announce a fresh early-sorting path so the
+		// waiting queue never empties and `active == max` stays saturated throughout.
+		for round in 0..32 {
+			if h.handler.0.lock().unwrap().reads.contains_key("pilot") {
+				break;
+			}
+			let active = h
+				.handler
+				.0
+				.lock()
+				.unwrap()
+				.reads
+				.keys()
+				.find(|id| id.as_str() != "pilot")
+				.cloned()
+				.expect("reader slot should stay busy");
+			flood.push(
+				h.origin
+					.route(format!("!fresh-{round:02}"), Default::default())
+					.unwrap(),
+			);
+			h.finish(&active).await;
+		}
+
+		h.assert_bounded();
+		assert!(
+			h.handler.0.lock().unwrap().reads.contains_key("pilot"),
+			"sustained fresh flood starved overflowed pilot while active == max (seed={seed})"
+		);
+		drop(flood);
+	}
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_withdrawal_and_newcomer_same_tick_cannot_cut_ahead_of_sweep() {
+	const MAX_PATHS: usize = 3;
+	let h = Harness::new(Some(1), MAX_PATHS);
+	h.settle().await;
+
+	// `a0` active, `a1` and `a2` waiting (3/3 tracked). `pilot` overflows.
+	let _a0 = h.origin.route("a0", Default::default()).unwrap();
+	let a1 = h.origin.route("a1", Default::default()).unwrap();
+	let a2 = h.origin.route("a2", Default::default()).unwrap();
+	h.settle().await;
+	let _pilot = h.origin.route("pilot", Default::default()).unwrap();
+	h.settle().await;
+	assert!(h.peaks.lock().unwrap().ever_overflowed);
+
+	// In the SAME tick, withdraw a *waiting* path (`a1`) and announce an early-sorting
+	// newcomer (`!cut0`). Because overflow is latched, `!cut0` must not steal `a1`'s freed
+	// slot directly; then withdraw `a2` and announce `!!cut1` in the same tick so the cyclic
+	// sweep advances past `!cut0` to `pilot`.
+	a1.withdraw();
+	let _cut0 = h.origin.route("!cut0", Default::default()).unwrap();
+	h.settle().await;
+
+	a2.withdraw();
+	let _cut1 = h.origin.route("!!cut1", Default::default()).unwrap();
+	h.settle().await;
+
+	// Drain active reads so every admitted waiting path gets read; `pilot` must be among them.
+	for _ in 0..MAX_PATHS + 1 {
+		if h.handler.0.lock().unwrap().reads.contains_key("pilot") {
+			break;
+		}
+		let active = h.handler.0.lock().unwrap().reads.keys().next().cloned();
+		if let Some(active) = active {
+			h.finish(&active).await;
+		}
+	}
+
+	h.assert_bounded();
+	assert!(
+		h.handler.0.lock().unwrap().reads.contains_key("pilot"),
+		"same-tick waiting withdrawal + newcomer starved overflowed pilot"
+	);
+}
+
+#[tokio::test(start_paused = true)]
 async fn unbounded_viewers_still_caps_tracked_paths_and_recovers() {
 	const MAX_PATHS: usize = 6;
 	let h = Harness::new(None, MAX_PATHS);
@@ -517,7 +616,7 @@ async fn start_error_drains_and_releases_other_active_viewers() {
 	let reads = handler.clone();
 	let follower = tokio::spawn(async move {
 		ViewerFollower { max_viewers: Some(4) }
-			.run_with_max_paths(8, &consumer, reads, |_| {})
+			.run_with_max_paths(8, 0, &consumer, reads, |_| {})
 			.await
 	});
 
@@ -598,10 +697,11 @@ proptest! {
 	fn bounded_follower_maintains_bounds_and_recovers(
 		max_viewers in prop::option::of(1..4usize),
 		max_paths in 1..=4usize,
+		sweep_seed in any::<u64>(),
 		ops in prop::collection::vec((op(), 0..6usize), 1..50),
 	) {
 		run(async {
-			let h = Harness::new(max_viewers, max_paths);
+			let h = Harness::with_seed(max_viewers, max_paths, sweep_seed);
 			let mut routes: [Vec<origin::Route>; PATHS.len()] = Default::default();
 			for (op, yields) in ops {
 				match op {

@@ -184,11 +184,21 @@ fn evict_if_full_reclaims_oldest_finished_watch_fifo() {
 	// Not full now: evict_if_full does nothing until full again.
 	assert_eq!(evict_if_full(&mut s), None);
 
-	// Fill again and verify needs_rescan fires when overflowed with an idle active slot and finished watches.
+	// Fill again and verify needs_rescan fires whenever overflowed with finished watches,
+	// even while all active slots are busy (active == max).
 	step(&mut s, 40, Present);
-	mark_overflow(&mut s);
-	assert!(needs_rescan(&s), "idle slot + finished watches should trigger rescan");
 	assert_eq!(evict_if_full(&mut s), Some(Eviction { path: 10, ticket: 1 }));
+	step(&mut s, 50, Present);
+	assert_eq!(admit(&mut s).unwrap().path, 40);
+	assert_eq!(admit(&mut s).unwrap().path, 50);
+	assert_eq!(tracked(&s), 3);
+	assert_eq!(finished(&s), 1);
+	mark_overflow(&mut s);
+	assert!(
+		needs_rescan(&s),
+		"finished watches should trigger rescan even when active == max"
+	);
+	assert_eq!(evict_if_full(&mut s), Some(Eviction { path: 30, ticket: 2 }));
 }
 
 #[test]
@@ -459,7 +469,7 @@ fn random_sequences_match_bounded_reference_model() {
 			assert_eq!(overflowed(&s), overflowed_model);
 			assert_eq!(
 				needs_rescan(&s),
-				overflowed_model && (paths.len() < max_paths || (!watches.is_empty() && active < max))
+				overflowed_model && (paths.len() < max_paths || !watches.is_empty())
 			);
 		}
 

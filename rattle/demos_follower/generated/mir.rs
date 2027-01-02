@@ -1620,14 +1620,11 @@ pub unsafe fn f6_needs_rescan(mut _0: *mut u8) -> bool {
     let mut _2: bool;
     let mut _3: bool;
     let mut _4: bool;
-    let mut _5: bool;
-    let mut _6: usize;
-    let mut _7: *mut u8;
+    let mut _5: usize;
+    let mut _6: *mut u8;
+    let mut _7: usize;
     let mut _8: usize;
-    let mut _9: usize;
-    let mut _10: *mut u8;
-    let mut _11: usize;
-    let mut _12: usize;
+    let mut _9: *mut u8;
     'b0: {
         'b1: {
             _2 = _0.wrapping_add(const { rt::pick_layout(28, 32, 40) }).cast::<bool>().read();
@@ -1637,27 +1634,20 @@ pub unsafe fn f6_needs_rescan(mut _0: *mut u8) -> bool {
             }
             'b2: {
                 'b3: {
-                    _7 = _0.wrapping_add(const { rt::pick_layout(32, 36, 48) });
-                    _6 = f18_len(_7);
-                    _8 = _0.wrapping_add(const { rt::pick(4, 8) }).cast::<usize>().read();
-                    _3 = _6 < _8;
+                    _6 = _0.wrapping_add(const { rt::pick_layout(32, 36, 48) });
+                    _5 = f18_len(_6);
+                    _7 = _0.wrapping_add(const { rt::pick(4, 8) }).cast::<usize>().read();
+                    _3 = _5 < _7;
                     if _3 {
                     } else {
                         break 'b3;
                     }
                     break 'b2;
                 }
-                _10 = _0.wrapping_add(const { rt::pick_layout(96, 100, 160) });
-                _9 = f18_len(_10);
-                _4 = _9 > 0usize;
+                _9 = _0.wrapping_add(const { rt::pick_layout(96, 100, 160) });
+                _8 = f18_len(_9);
+                _4 = _8 > 0usize;
                 if _4 {
-                } else {
-                    break 'b1;
-                }
-                _11 = _0.wrapping_add(const { rt::pick(8, 16) }).cast::<usize>().read();
-                _12 = _0.cast::<usize>().read();
-                _5 = _11 < _12;
-                if _5 {
                 } else {
                     break 'b1;
                 }
