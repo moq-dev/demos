@@ -44,3 +44,7 @@ Verification when executing:
 ## Required
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - frees `nixos` GPU capacity and establishes solo NVIDIA encoder headroom before adding 14 thermal encoder sessions
+
+## Related
+
+- [Optimize Fleet gpu-bridge and worker media/IPC hot paths](/quest/m2/fleet-bridge-and-worker-hot-path.md) - lazy SubViewport/slot VRAM allocation frees headroom for 14 extra thermal tracks

@@ -37,9 +37,11 @@ Verification when executing:
 ## Required
 
 - [Report encoder limits and configs from gpu-bridge and fix Fleet worker/Godot idle and teardown](/quest/m2/fleet-gpu-bridge-ipc-cleanup.md) - removes 30 Hz `Renewals` polling and settles `Event::Limits`/`Config` before porting
+- [Optimize Fleet gpu-bridge and worker media/IPC hot paths](/quest/m2/fleet-bridge-and-worker-hot-path.md) - settles one-time static manifest and worker IPC/status hot-path layout before porting `fleet_core` to Rattle
 - [Rewrite gpu-bridge protocol, capacity, and slot-lifecycle cores in native Rattle](/quest/m5/gpu-bridge-rattle-core.md) - supplies shared `rattle/gpu_bridge_core` IPC protocol types without duplicating wire definitions
 
 ## Related
 
+- [Replace Fleet GDScript LiDAR raycasting crutch with a C++ raycaster](/quest/m2/fleet-cpp-lidar-raycaster.md) - keeps `1,536`-point per-sweep wire bounds stable (update `sensor` bounds here if wire limits ever change)
 - [Rewrite Fleet worker as a standalone native Rattle binary](/quest/m5/fleet-worker-native-rattle-bin.md) - consumes `rattle/fleet_core` directly in the standalone native Rattle binary
 - [Add on-demand Thermal IR camera track and RGB/Thermal overlay to Fleet](/quest/m4/fleet-thermal-camera-overlay.md) - if landed first, include primary-over-thermal admission priority in `rattle/fleet_core`
