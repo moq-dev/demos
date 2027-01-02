@@ -24,7 +24,8 @@ const OUTCOMES: Record<Outcome, string> = {
 	time_up: "Time is up. That's the demo.",
 };
 
-const PRIVACY = "Your audio goes to Deepgram and the conversation to OpenAI. Don't share private information.";
+const PRIVACY =
+	"Your microphone goes to Deepgram, and the conversation to OpenAI and Cartesia. Don't share private information.";
 
 /** Seconds as `m:ss`. */
 function clock(secs: number): string {
