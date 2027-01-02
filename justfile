@@ -177,11 +177,15 @@ check-rattle:
     if ! wait_all_jobs; then
         finish_jobs
     fi
+    programs=$(snek list)
     if ((proving)); then
         run_job fmt snek fmt --check rattle
         run_job prove snek prove --check
+        # Proving fills the host's MIR store, which emit reads. A fresh CI runner has none.
+        if ! wait_all_jobs; then
+            finish_jobs
+        fi
     fi
-    programs=$(snek list)
     while read -r crate; do
         # An empty list leaves one blank line, whose emit fails rather than checking nothing.
         run_job "emit-$crate" bash -euo pipefail -c \
