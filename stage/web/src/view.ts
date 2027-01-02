@@ -6,7 +6,17 @@ import { Stage } from "./embed.ts";
 import { mountTeleop, option } from "./teleop-view.ts";
 import template from "./view.html?raw";
 
-export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter<Moq.Path.Valid>) {
+export interface StageSelection {
+	camera?: string;
+	freeCam: boolean;
+	robot?: string;
+}
+
+export function mount(
+	{ root, connection }: Embed,
+	broadcast: Moq.Signals.Getter<Moq.Path.Valid>,
+	selection?: StageSelection,
+) {
 	const content = document.createElement("template");
 	content.innerHTML = template;
 	root.append(content.content);
@@ -27,6 +37,7 @@ export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter
 	const observer = new ResizeObserver(() => stage.renderer?.resize(canvas.clientWidth, canvas.clientHeight));
 	observer.observe(canvas);
 	let current: CameraController | undefined;
+	let restored = !selection;
 	const refresh = () => {
 		const camera = stage.camera;
 		toolbar.hidden = !camera;
@@ -36,6 +47,12 @@ export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter
 			free.disabled = !cameraPolicy.allowFreeCam;
 			free.textContent = free.disabled ? "View locked" : "Free cam";
 			free.title = free.disabled ? "Free camera locked by producer" : "Drag to orbit, right drag to pan, WASD to fly";
+			if (!restored && selection) {
+				restored = true;
+				if (selection.camera && cameras.some((c) => c.id === selection.camera)) camera.selectCamera(selection.camera);
+				if (selection.freeCam && cameraPolicy.allowFreeCam) camera.setFreeCam(true);
+				if (selection.robot && stage.teleop.robots.has(selection.robot)) stage.teleop.select(selection.robot);
+			}
 		}
 		current = camera;
 		if (camera) {
@@ -62,11 +79,19 @@ export function mount({ root, connection }: Embed, broadcast: Moq.Signals.Getter
 	effects.interval(refresh, Duration.millis(250));
 	return {
 		stage,
-		close() {
+		close(): StageSelection | undefined {
+			let saved = selection;
+			if (restored && stage.camera) {
+				const camera = stage.camera.followingDirector ? undefined : stage.camera.activeCamera;
+				const freeCam = stage.camera.freeCam;
+				const robot = stage.teleop.robot?.agentId;
+				saved = camera !== undefined || freeCam || robot !== undefined ? { camera, freeCam, robot } : undefined;
+			}
 			effects.close();
 			teleop.close();
 			observer.disconnect();
 			stage.close();
+			return saved;
 		},
 	};
 }

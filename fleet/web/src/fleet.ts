@@ -128,13 +128,13 @@ export class FleetController {
 		this.#canvas.peek()?.focus();
 	}
 	setLayer(layer: "rgb" | "lidar" | "projection"): void {
-		const id = this.displayed.peek();
+		const id = this.displayed.peek() ?? this.focused.peek();
 		this.#selected = layer === "lidar" ? id : undefined;
 		this.#projected = layer === "projection" ? id : undefined;
 		this.#display();
 	}
 	setRadar(enabled: boolean): void {
-		this.#radar = enabled ? this.displayed.peek() : undefined;
+		this.#radar = enabled ? (this.displayed.peek() ?? this.focused.peek()) : undefined;
 		this.#display();
 	}
 	setFocused(id: string | undefined): void {

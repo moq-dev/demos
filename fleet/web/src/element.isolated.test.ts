@@ -1045,10 +1045,10 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	const lidar = route("car-1", "sensors").createTrack("lidar")?.demand().wanted;
 	const track = route("robot-04", "sensors").createTrack("lidar", { timescale: Moq.Time.Timescale.MICRO });
 	const robot = track?.demand().wanted;
-	// Drive the real MoQ decoder. Shader compilation and rendering run in the GPU smoke.
-	Object.assign(find(".cloud"), {
-		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
-	});
+	const getContext = spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+		() => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }) as never,
+	);
+	onTestFinished(() => getContext.mockRestore());
 	const live = claims(origin, "robot-04");
 	const car = agent("car-1", {}, "sd_fallback");
 	await publish(car);
@@ -1074,16 +1074,6 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 	expect(wanted()).toEqual([false, false, false, false]);
 	expect(el.shadowRoot?.querySelector(".cloud")).toBeNull();
 	hideTab(false);
-	await settle();
-	find('[data-agent="robot-04"]').click();
-	await settle();
-	Object.assign(find(".cloud"), {
-		getContext: () => new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }),
-	});
-	// Re-selecting after resume restores LiDAR demand and rendering.
-	find('[data-agent="car-1"]').click();
-	await settle();
-	find('[data-agent="robot-04"]').click();
 	await settle();
 	expect(wanted()).toEqual([false, false, false, true]);
 	expect(find(".rendition").textContent).toBe("LiDAR");
@@ -1254,11 +1244,13 @@ test("RGB, projected scans and radar subscribe independently and park on hide, s
 	hideTab(true);
 	await settle();
 	expect(wanted()).toEqual([false, false, false]);
+	// A quick show/hide before status arrives must not wipe the saved selection.
+	hideTab(false);
+	hideTab(true);
+	await settle();
+	expect(wanted()).toEqual([false, false, false]);
 	hideTab(false);
 	await settle();
-	expect(wanted()).toEqual([true, false, false]);
-	await toggle("projection");
-	await toggle("overlay");
 	expect(wanted()).toEqual([true, true, true]);
 	await click('[data-agent="robot-04"]');
 	expect(wanted()).toEqual([false, false, false]);
