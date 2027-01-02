@@ -1,7 +1,7 @@
 // Build the npm surface independently of the private workspace and standalone Vite app.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join, posix, resolve } from "node:path";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
@@ -55,33 +55,98 @@ export function discover() {
 	return packages;
 }
 
-export function pack(packages: ReturnType<typeof discover>, directory: string) {
-	return packages.map(({ path, pkg: source }) => {
-		const cwd = join(repo, path);
-		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
-		const [result] = JSON.parse(
-			execFileSync(
-				"npm",
-				["pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
-				{
-					cwd: directory,
-					encoding: "utf8",
-				},
-			),
-		) as [{ filename: string; name: string; version: string; integrity?: string }];
-		const pkg = manifest(source);
-		assert.equal(result.name, pkg.name);
-		assert.equal(result.version, pkg.version);
-		assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
-		return {
-			name: result.name,
-			version: result.version,
-			tarball: join(directory, result.filename),
-			integrity: result.integrity,
-			path,
-			manifest: pkg,
-		};
-	});
+export function jobLimit(raw = process.env.JOBS): number {
+	if (raw === undefined || raw === "") return Math.max(1, Math.min(availableParallelism(), 12));
+	if (!/^[1-9]\d*$/.test(raw)) throw new RangeError(`JOBS must be a positive integer, got ${raw}`);
+	return Number(raw);
+}
+
+export async function runBounded<T>(limit: number, tasks: { label: string; run: () => Promise<T> }[]): Promise<T[]> {
+	if (!Number.isInteger(limit) || limit < 1) throw new RangeError(`limit must be a positive integer, got ${limit}`);
+	const results = new Array<PromiseSettledResult<T>>(tasks.length);
+	let next = 0;
+	const workers = Math.min(limit, tasks.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (next < tasks.length) {
+				const index = next++;
+				try {
+					results[index] = { status: "fulfilled", value: await tasks[index].run() };
+				} catch (reason) {
+					results[index] = { status: "rejected", reason };
+				}
+			}
+		}),
+	);
+	const errors: string[] = [];
+	const values: T[] = [];
+	for (const [index, result] of results.entries()) {
+		if (result.status === "rejected") {
+			const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
+			const prefix = `[${tasks[index].label}]`;
+			errors.push(message.startsWith(prefix) ? message : `${prefix} ${message}`);
+		} else {
+			values.push(result.value);
+		}
+	}
+	if (errors.length) throw new Error(errors.join("\n\n"));
+	return values;
+}
+
+async function runCommand(
+	label: string,
+	cmd: string[],
+	cwd: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+	const child = Bun.spawn(cmd, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, code] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	if (code !== 0) {
+		const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+		throw new Error(`[${label}] ${cmd.join(" ")} failed with exit code ${code}${output ? `\n${output}` : ""}`);
+	}
+	return stdout;
+}
+
+export async function pack(packages: ReturnType<typeof discover>, directory: string) {
+	const limit = jobLimit();
+	const stageSlots = Math.min(2, limit);
+	const packageSlots = Math.max(1, Math.floor(limit / stageSlots));
+	const childEnv = { ...process.env, JOBS: String(stageSlots) };
+	return runBounded(
+		packageSlots,
+		packages.map(({ path, pkg: source }) => ({
+			label: source.name,
+			run: async () => {
+				const cwd = join(repo, path);
+				await runCommand(source.name, ["bun", "run", "build:pkg"], cwd, childEnv);
+				const packed = await runCommand(
+					source.name,
+					["npm", "pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
+					directory,
+				);
+				const [result] = JSON.parse(packed) as [
+					{ filename: string; name: string; version: string; integrity?: string },
+				];
+				const pkg = manifest(source);
+				assert.equal(result.name, pkg.name);
+				assert.equal(result.version, pkg.version);
+				assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
+				return {
+					name: result.name,
+					version: result.version,
+					tarball: join(directory, result.filename),
+					integrity: result.integrity,
+					path,
+					manifest: pkg,
+				};
+			},
+		})),
+	);
 }
 
 function published(deps: Record<string, string>) {
@@ -348,25 +413,34 @@ async function stage() {
 		if (file.endsWith(".ts")) entry[file.slice(2, -3)] = resolve(file);
 	}
 	rmSync("pkg", { recursive: true, force: true });
-	await build({
-		configFile: false,
-		publicDir: false,
-		envDir: false,
-		build: {
-			outDir: "pkg",
-			target: "esnext",
-			sourcemap: true,
-			lib: { entry, formats: ["es"], fileName: (_, name) => `${name}.js` },
-			rolldownOptions: {
-				experimental: { attachDebugInfo: "none" },
-				output: { preserveModules: true, preserveModulesRoot: process.cwd() },
-				external: (id) =>
-					!id.endsWith(".css?inline") &&
-					(id.startsWith("node:") || id.startsWith("@moq/") || deps.has(packageName(id))),
+	mkdirSync("pkg", { recursive: true });
+	const buildJs = () =>
+		build({
+			configFile: false,
+			publicDir: false,
+			envDir: false,
+			build: {
+				outDir: "pkg",
+				emptyOutDir: false,
+				target: "esnext",
+				sourcemap: true,
+				lib: { entry, formats: ["es"], fileName: (_, name) => `${name}.js` },
+				rolldownOptions: {
+					experimental: { attachDebugInfo: "none" },
+					output: { preserveModules: true, preserveModulesRoot: process.cwd() },
+					external: (id) =>
+						!id.endsWith(".css?inline") &&
+						(id.startsWith("node:") || id.startsWith("@moq/") || deps.has(packageName(id))),
+				},
 			},
-		},
-	});
-	execFileSync("tsc", ["-p", "tsconfig.pkg.json"], { stdio: "inherit" });
+		});
+	const emitTypes = () => runCommand(pkg.name, ["tsc", "-p", "tsconfig.pkg.json"], process.cwd());
+	if (jobLimit() === 1) {
+		await buildJs();
+		await emitTypes();
+	} else {
+		await Promise.all([buildJs(), emitTypes()]);
+	}
 	for (const [key, file] of Object.entries(source.exports)) {
 		if (file.endsWith(".css")) copyFileSync(file, join("pkg", key));
 	}

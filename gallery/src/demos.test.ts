@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { build } from "vite";
 import root from "../../package.json";
 import { demos, local, RELAY } from "./demos.ts";
+import { assertMountedModules } from "./plugin.ts";
 import { json, render } from "./render.ts";
 
 const REPO = join(import.meta.dir, "../..");
@@ -69,15 +70,29 @@ test("404.html omits the JS entrypoint and gallery ships _headers with CSP and m
 	expect(headers).toContain("Content-Type: application/wasm");
 });
 
+test("assertMountedModules rejects unmounted demos and 3D renderers", () => {
+	const mounted = demos.flatMap((demo) =>
+		demo.kind === "page" ? [join(REPO, `${demo.source}/web/src/embed.ts`)] : [],
+	);
+	const valid = [join(REPO, "gallery/src/main.ts"), join(REPO, "shared/ui/src/embed.ts"), ...mounted];
+	assertMountedModules(valid, REPO);
+	expect(() => assertMountedModules([...valid, join(REPO, "stage/web/src/element.ts")], REPO)).toThrow(
+		"unexpected local packages",
+	);
+	expect(() => assertMountedModules([...valid, join(REPO, "node_modules/three/build/three.module.js")], REPO)).toThrow(
+		"forbidden 3D dependencies",
+	);
+	expect(() => assertMountedModules([...valid, join(REPO, "node_modules/@sparkjsdev/spark/index.js")], REPO)).toThrow(
+		"forbidden 3D dependencies",
+	);
+});
+
 test("the site bundles only the demos it mounts", async () => {
+	// Under `just ci`, `just build` runs gallery's real production Vite build right after check-js
+	// and executes the same `assertMountedModules` check inside `generateBundle`.
+	if (process.env.CI_OVERLAP_BUILD === "1") return;
 	const result = await build({ root: join(REPO, "gallery"), logLevel: "error", build: { write: false } });
 	if (!("output" in result)) throw new Error("expected one build");
 	const files = result.output.flatMap((file) => (file.type === "chunk" ? file.moduleIds : []));
-	const local = files.map((id) => relative(REPO, id)).filter((path) => !/^\0|^\.\.|node_modules/.test(path));
-	const mounted = demos.flatMap((demo) => (demo.kind === "page" ? [demo.source] : []));
-	expect([...new Set(local.map((path) => path.split("/")[0]))].sort()).toEqual(
-		["gallery", "shared", ...mounted].sort(),
-	);
-	// Stage's renderer, several times the size of everything else here.
-	expect(files.filter((id) => /node_modules\/(three|@sparkjsdev)\//.test(id))).toEqual([]);
+	assertMountedModules(files, REPO);
 }, 60_000);

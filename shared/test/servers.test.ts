@@ -20,6 +20,11 @@ test("freePort releases TCP and UDP before returning", async () => {
 	}
 });
 
+test("freePort rejects invalid retry caps", async () => {
+	await expect(freePort(0)).rejects.toThrow(RangeError);
+	await expect(freePort(-1)).rejects.toThrow(RangeError);
+});
+
 test("closing a server escalates when it ignores SIGTERM", async () => {
 	const server = listen(
 		["bash", "-c", 'trap "" TERM; echo ready >&2; exec sleep 30'],

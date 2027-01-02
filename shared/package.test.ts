@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { checkWorker, manifest, validate, workspace } from "./package.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkWorker, jobLimit, manifest, pack, runBounded, validate, workspace } from "./package.ts";
 
 test("only release workspaces may satisfy workspace dependencies", () => {
 	const voice = workspace("voice");
@@ -121,4 +124,63 @@ test("worker globals respect lexical scope and member names", () => {
 		expect(() => checkWorker("worker.js", js), js).toThrow("DOM in Worker");
 	for (const ts of ["export type R = ResizeObserver;", "export type I = IntersectionObserver;"])
 		expect(() => checkWorker("worker.d.ts", ts), ts).toThrow("DOM in Worker");
+});
+
+test("pack fails with readable labeled error when a package fails", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pack-fail-"));
+	try {
+		await expect(pack([{ path: "does-not-exist", pkg: workspace("voice") }], dir)).rejects.toThrow("[@moq/demo-voice]");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("jobLimit and runBounded enforce JOBS concurrency bounds and drain failures", async () => {
+	expect(jobLimit("1")).toBe(1);
+	expect(jobLimit("4")).toBe(4);
+	expect(jobLimit("")).toBeGreaterThanOrEqual(1);
+	expect(jobLimit("")).toBeLessThanOrEqual(12);
+	expect(() => jobLimit("0")).toThrow(RangeError);
+	expect(() => jobLimit("abc")).toThrow(RangeError);
+
+	for (const cap of [1, 2]) {
+		let active = 0;
+		let peak = 0;
+		const order = await runBounded(
+			cap,
+			[0, 1, 2, 3, 4].map((n) => ({
+				label: `t${n}`,
+				run: async () => {
+					active++;
+					peak = Math.max(peak, active);
+					await Bun.sleep(10);
+					active--;
+					return n;
+				},
+			})),
+		);
+		expect(order).toEqual([0, 1, 2, 3, 4]);
+		expect(peak).toBeLessThanOrEqual(cap);
+	}
+
+	let finished = false;
+	await expect(
+		runBounded(2, [
+			{
+				label: "fail-fast",
+				run: async () => {
+					throw new Error("boom");
+				},
+			},
+			{
+				label: "slow-ok",
+				run: async () => {
+					await Bun.sleep(15);
+					finished = true;
+					return "ok";
+				},
+			},
+		]),
+	).rejects.toThrow("[fail-fast] boom");
+	expect(finished).toBe(true);
 });

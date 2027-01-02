@@ -35,7 +35,9 @@ await smoke(async (t) => {
 	// A demo that stops on cue, since the relay takes seconds to notice that a game exited.
 	const connection = new Moq.Connection({ url: new URL(relay), share: false });
 	t.defer(() => connection.close());
-	const demo = (connection.origin.peek() ?? (await connection.origin.changed()))?.route(Moq.Path.from("carla"));
+	const relayOrigin = connection.origin.peek() ?? (await connection.origin.changed());
+	assert(relayOrigin);
+	const demo = relayOrigin.route(Moq.Path.from("carla"));
 	assert(demo);
 
 	const browser = await t.open(() => chromium.launch(chromiumOptions("--enable-unsafe-swiftshader")));
@@ -58,9 +60,27 @@ await smoke(async (t) => {
 		});
 		demo.close();
 		await watching.badge("carla").waitFor({ state: "hidden" });
-		// Time for the hidden tab to hear of it too, were it still watching.
-		await Bun.sleep(500);
-		assert(await parked.badge("carla").isVisible());
+		// Round-trip a fresh announcement through the same relay to prove a hidden tab
+		// neither drops stale badges nor receives subsequent announcements.
+		const probe = relayOrigin.route(Moq.Path.from("fleet/status"));
+		try {
+			await watching.badge("fleet/status").waitFor({ state: "visible" });
+			await parked.page.evaluate(
+				() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+			);
+			const disconnected = await parked.page.evaluate(() => {
+				const el = document.querySelector<
+					HTMLElement & { connection?: { enabled: { peek(): boolean }; status: { peek(): string } } }
+				>(".featured > [url]");
+				return el?.connection?.enabled.peek() === false && el.connection.status.peek() === "disconnected";
+			});
+			assert(disconnected);
+			assert(await parked.badge("carla").isVisible());
+			assert(!(await parked.badge("fleet/status").isVisible()));
+		} finally {
+			probe.close();
+		}
+		await watching.badge("fleet/status").waitFor({ state: "hidden" });
 	});
 	await t.step("showing it again reconnects and clears only the stale badge", async () => {
 		await hide(parked.page, false);
