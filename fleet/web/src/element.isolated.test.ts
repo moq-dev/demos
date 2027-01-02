@@ -1093,6 +1093,7 @@ test("RGB and LiDAR demand are exclusive, and a cameraless pilot still drives", 
 });
 
 test("dragging the LiDAR view orbits by pointer position, without movementX or movementY", async () => {
+	const frames = stubFrames();
 	const { Cloud } = await import("./lidar.ts");
 	const scope = new Moq.Signals.Effect();
 	const canvas = document.createElement("canvas");
@@ -1131,6 +1132,7 @@ test("dragging the LiDAR view orbits by pointer position, without movementX or m
 		count: 0,
 		vertices: new Uint8Array(),
 	} as unknown as Parameters<typeof cloud.push>[0]);
+	frames.run();
 	expect(drawn).toMatchObject({ orbit: 0, tilt: 0.45 });
 	// The first finger here is not the primary one while another holds a driving control.
 	send("pointerdown", 2, 100, 100, false);
@@ -1139,15 +1141,19 @@ test("dragging the LiDAR view orbits by pointer position, without movementX or m
 	send("pointermove", 3, 900, 900, false);
 	send("pointerup", 3, 900, 900, false);
 	send("pointermove", 2, 150, 120, false);
+	expect(frames.pending).toBe(1);
+	frames.run();
 	expect(drawn.orbit).toBeCloseTo(0.5);
 	expect(drawn.tilt).toBeCloseTo(0.65);
 	for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
 		send(end, 2, 150, 120, false);
 		send("pointermove", 2, 300, 300, false);
+		frames.run();
 		expect(drawn.orbit).toBeCloseTo(0.5);
 		send("pointerdown", 2, 10, 10, false);
 	}
 	send("pointermove", 2, 20, 10, false);
+	frames.run();
 	expect(drawn.orbit).toBeCloseTo(0.6);
 	expect(drawn.tilt).toBeCloseTo(0.65);
 	scope.close();
@@ -1371,6 +1377,7 @@ test("gamepad polling stays idle when offline, spectating, or without video, and
 });
 
 test("Cloud guards setPointerCapture and shader init errors, and reuses one WebGL2 program across agent switches", async () => {
+	const frames = stubFrames();
 	const { Cloud } = await import("./lidar.ts");
 	const scope = new Moq.Signals.Effect();
 	onTestFinished(() => scope.close());
@@ -1432,6 +1439,7 @@ test("Cloud guards setPointerCapture and shader init errors, and reuses one WebG
 	input.dispatchEvent(
 		new PointerEvent("pointermove", { button: 0, clientX: 130, clientY: 100, isPrimary: false, pointerId: 2 }),
 	);
+	frames.run();
 	expect(drawn.orbit).toBeCloseTo(0.3);
 
 	// Persistent Cloud in <moq-fleet> compiles shaders once across LiDAR/RGB/agent switches.
@@ -1640,4 +1648,176 @@ test("a transient WebGL2 init failure retries and recovers on switching back to 
 	find('[data-agent="robot-04"]').click();
 	await settle();
 	expect(find(".cloud-message").textContent).toBe("");
+});
+
+test("Cloud caches uniforms, uses a 4-slot VBO ring with zero orbit uploads, and coalesces draws to vsync", async () => {
+	const frames = stubFrames();
+	const { Cloud } = await import("./lidar.ts");
+	const { MAX_POINTS, STRIDE } = await import("./scan.ts");
+	const scope = new Moq.Signals.Effect();
+	onTestFinished(() => scope.close());
+	const canvas = document.createElement("canvas");
+	const input = document.createElement("canvas");
+	let uniformLookups = 0;
+	let bufferDataCalls = 0;
+	const subUploads: { offset: number; size: number }[] = [];
+	const pointDraws: { first: number; count: number }[] = [];
+	let clears = 0;
+	const gl = new Proxy(
+		{ POINTS: 0, LINE_STRIP: 3, LINES: 1, TRIANGLES: 4 },
+		{
+			get(target, name) {
+				if (name in target) return target[name as keyof typeof target];
+				if (name === "isContextLost") return () => false;
+				if (name === "getUniformLocation") {
+					return (_program: unknown, uniform: string) => {
+						uniformLookups++;
+						return uniform;
+					};
+				}
+				if (name === "bufferData") {
+					return () => {
+						bufferDataCalls++;
+					};
+				}
+				if (name === "bufferSubData") {
+					return (_target: number, offset: number, data: Uint8Array) => {
+						subUploads.push({ offset, size: data.byteLength });
+					};
+				}
+				if (name === "drawArrays") {
+					return (mode: number, first: number, count: number) => {
+						if (mode === 0) pointDraws.push({ first, count });
+					};
+				}
+				if (name === "clear") {
+					return () => {
+						clears++;
+					};
+				}
+				return () => true;
+			},
+		},
+	);
+	Object.assign(canvas, { getContext: () => gl });
+	Object.defineProperty(input, "clientHeight", { value: 300 });
+	Object.assign(input, { setPointerCapture: () => {} });
+
+	const cloud = new Cloud(scope, canvas, input, false, () => {});
+	expect(uniformLookups).toBe(10);
+	expect(bufferDataCalls).toBe(1);
+	expect(frames.pending).toBe(0);
+
+	const makeScan = (timestamp: bigint, count: number) =>
+		({
+			timestamp,
+			origin: [0, 0, 0],
+			min: [0, 0, 0],
+			max: [1, 1, 1],
+			yaw: 0,
+			count,
+			vertices: new Uint8Array(count * STRIDE),
+		}) as unknown as Parameters<typeof cloud.push>[0];
+
+	// Push 5 scans within the 250 ms window: wraps slot 0 without overwriting slots 1, 2, 3.
+	for (let i = 0; i < 5; i++) {
+		cloud.push(makeScan(BigInt(i * 50_000), 10 + i));
+	}
+	expect(subUploads.map((u) => u.offset / (MAX_POINTS * STRIDE))).toEqual([0, 1, 2, 3, 0]);
+	expect(frames.pending).toBe(1);
+	clears = 0;
+	pointDraws.length = 0;
+	frames.run();
+	expect(clears).toBe(1);
+	expect(uniformLookups).toBe(10);
+	expect(bufferDataCalls).toBe(1);
+	expect(pointDraws).toEqual([
+		{ first: 0 * MAX_POINTS, count: 14 },
+		{ first: 3 * MAX_POINTS, count: 13 },
+		{ first: 2 * MAX_POINTS, count: 12 },
+		{ first: 1 * MAX_POINTS, count: 11 },
+	]);
+
+	// Coalesce many pointermove + wheel events into 1 draw with 0 GPU uploads.
+	subUploads.length = 0;
+	clears = 0;
+	input.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, pointerId: 1 }));
+	for (let i = 1; i <= 10; i++) {
+		input.dispatchEvent(
+			new PointerEvent("pointermove", { button: 0, clientX: 100 + i * 5, clientY: 100, pointerId: 1 }),
+		);
+	}
+	input.dispatchEvent(new WheelEvent("wheel", { cancelable: true, deltaY: 20 }));
+	expect(frames.pending).toBe(1);
+	expect(clears).toBe(0);
+	frames.run();
+	expect(clears).toBe(1);
+	expect(subUploads).toHaveLength(0);
+	expect(bufferDataCalls).toBe(1);
+	expect(uniformLookups).toBe(10);
+	expect(frames.pending).toBe(0);
+
+	// Context restoration allocates once and re-uploads all 4 retained history slots.
+	canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+	canvas.dispatchEvent(new Event("webglcontextrestored"));
+	expect(bufferDataCalls).toBe(2);
+	expect(subUploads.map((u) => u.offset / (MAX_POINTS * STRIDE))).toEqual([0, 3, 2, 1]);
+});
+
+test("yard markers animate via compositor transforms, viewerStatus fast-paths unchanged rosters, and drone altitude reuses its SVG", async () => {
+	const frames = stubFrames();
+	const pathFrom = spyOn(Moq.Path, "from");
+	onTestFinished(() => pathFrom.mockRestore());
+
+	const { publish, publishRaw, find } = await fleet();
+	const drone = (y: number, x = 0): FleetAgent => ({
+		...agent("drone-01"),
+		kind: "drone",
+		sensors: [{ id: "overlay", active: false }],
+		pose: { x, y, z: 0, yaw: 0.5, pitch: 0, roll: 0, speed: 3 },
+	});
+	scroll(find(".yard"), true);
+	await publish(drone(5.0, 0), agent("car-01"));
+	find('[data-agent="drone-01"]').click();
+	await settle();
+
+	const altitude = find(".altitude");
+	const firstSvg = altitude.querySelector("svg");
+	expect(firstSvg).not.toBeNull();
+	expect(altitude.textContent).toBe("5.0 m");
+
+	// Repeated ticks with identical roster shape skip Moq.Path.from() in viewerStatus and reuse the altitude SVG.
+	pathFrom.mockClear();
+	await publish(drone(5.1, 2), agent("car-01"));
+	await publish(drone(5.2, 4), agent("car-01"));
+	await publish(drone(5.3, 6), agent("car-01"));
+	expect(altitude.querySelector("svg")).toBe(firstSvg);
+	expect(altitude.textContent).toBe("5.3 m");
+	// #display() calls Moq.Path.from once per tick for the video path; viewerStatus must not call it per agent/camera/sensor.
+	expect(pathFrom.mock.calls.length).toBeLessThanOrEqual(4);
+
+	// Moving markers updates transform: translate3d(...) without mutating style.left or style.top.
+	await clock.advance(Duration.millis(17));
+	frames.run();
+	const marker = find<HTMLElement>('[data-marker="drone-01"]');
+	expect(marker.style.left).toBe("");
+	expect(marker.style.top).toBe("");
+	expect(marker.style.transform).toContain("translate3d(");
+
+	// Fast-path still rejects lease invariant mismatches on an unchanged roster.
+	await publishRaw({
+		version: 1,
+		seq: 99,
+		timestamp_us: 99,
+		parked: false,
+		capacity: { hd_active: 0, hd_max: null, sd_active: 0, sd_max: null, degraded: false },
+		agents: [
+			{
+				...drone(5.4),
+				lease: { mode: "piloted", driver_id: null, cmd_seq: null, cmd_sent_ms: null },
+			},
+			agent("car-01"),
+		],
+	});
+	expect(find(".notice").textContent).toBe("Invalid fleet status");
 });

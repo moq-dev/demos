@@ -45,7 +45,9 @@ export class PovView {
 		const header = create("div", { className: "identity-line" }, identity, label, statusPill, warning);
 		const quality = create("span", { className: "rendition" });
 		const speed = create("span", { className: "speed" });
-		const altitude = create("span", { className: "altitude" });
+		const altitudeText = document.createTextNode("");
+		const altitude = create("span", { className: "altitude" }, icon("altitude"));
+		altitude.append(altitudeText);
 		const latencyChip = create("span", { className: "latency" });
 		const telemetry = create(
 			"div",
@@ -325,7 +327,7 @@ export class PovView {
 			altitude.hidden = kind !== "drone";
 			if (kind === "drone" && agent) {
 				const value = measurement(agent.pose.y, "m");
-				if (altitude.textContent !== value) altitude.replaceChildren(icon("altitude"), value);
+				if (altitudeText.data !== value) altitudeText.data = value;
 			}
 			update(latencyChip, `video latency ${inner.get(latency)}`);
 		});

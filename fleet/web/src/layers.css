@@ -54,7 +54,7 @@
 	top: auto;
 	bottom: calc(100% + 8px);
 }
-.yard .sweep {
+.yard :is(.sweep, .route) {
 	position: absolute;
 	inset: 0;
 	width: 100%;

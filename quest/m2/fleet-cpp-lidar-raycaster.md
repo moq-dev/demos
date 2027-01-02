@@ -45,5 +45,4 @@ Verification when executing:
 ## Related
 
 - [Retire CARLA, delete v1 FFI shim, and merge shared/gpu-bridge into root workspace](/quest/m2/retire-carla.md) - final solo NVIDIA acceptance runs once CARLA leaves `nixos`
-- [Eliminate Fleet Web WebGL2 VBO thrash, Canvas2D projection blowup, and layout reflows](/quest/m2/fleet-web-render-and-layout-hot-path.md) - viewer-side LiDAR rendering hot path
 - [Rewrite Fleet worker admission, teleop, IPC, and sensor cores in native Rattle](/quest/m5/fleet-worker-rattle-core.md) - mirrors `sensor.sock` payload limits if wire limits ever change

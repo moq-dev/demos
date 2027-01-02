@@ -1,4 +1,4 @@
-import { Duration, wall } from "@moq/clock";
+import { Duration, type Instant, now, wall } from "@moq/clock";
 import type { BorrowedConnection } from "@moq/demo-ui/embed";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
@@ -18,19 +18,68 @@ function segment(name: string) {
 	}
 }
 
-const viewerStatus = FleetStatusSchema.refine(
-	({ agents }) =>
-		new Set(agents.map((agent) => agent.id)).size === agents.length &&
-		agents.every(
-			({ id, cameras, sensors, lease }) =>
-				segment(id) &&
-				(!sensors ||
-					(sensors.every((sensor) => segment(sensor.id)) &&
-						new Set([...sensors, ...cameras].map((s) => s.id)).size === sensors.length + cameras.length)) &&
-				cameras.every((camera) => segment(camera.id)) &&
-				(lease.mode === "piloted") === (lease.driver_id !== null),
-		),
-);
+type RosterShape = { id: string; cameras: string[]; sensors?: string[] }[];
+
+function matchesRoster(agents: FleetStatus["agents"], shape: RosterShape): boolean {
+	if (agents.length !== shape.length) return false;
+	for (let i = 0; i < agents.length; i++) {
+		const agent = agents[i];
+		const prev = shape[i];
+		if (agent.id !== prev.id || agent.cameras.length !== prev.cameras.length) return false;
+		for (let j = 0; j < agent.cameras.length; j++) {
+			if (agent.cameras[j].id !== prev.cameras[j]) return false;
+		}
+		if (agent.sensors === undefined) {
+			if (prev.sensors !== undefined) return false;
+		} else {
+			if (prev.sensors === undefined || agent.sensors.length !== prev.sensors.length) return false;
+			for (let j = 0; j < agent.sensors.length; j++) {
+				if (agent.sensors[j].id !== prev.sensors[j]) return false;
+			}
+		}
+	}
+	return true;
+}
+
+function createViewerStatus() {
+	let validated: RosterShape | undefined;
+	return FleetStatusSchema.refine(({ agents }) => {
+		for (let i = 0; i < agents.length; i++) {
+			const { lease } = agents[i];
+			if ((lease.mode === "piloted") !== (lease.driver_id !== null)) return false;
+		}
+		if (validated && matchesRoster(agents, validated)) return true;
+		const seenAgents = new Set<string>();
+		for (let i = 0; i < agents.length; i++) {
+			const { id, cameras, sensors } = agents[i];
+			if (seenAgents.has(id) || !segment(id)) return false;
+			seenAgents.add(id);
+			if (sensors) {
+				const seenTracks = new Set<string>();
+				for (let j = 0; j < cameras.length; j++) {
+					const cid = cameras[j].id;
+					if (!segment(cid) || seenTracks.has(cid)) return false;
+					seenTracks.add(cid);
+				}
+				for (let j = 0; j < sensors.length; j++) {
+					const sid = sensors[j].id;
+					if (!segment(sid) || seenTracks.has(sid)) return false;
+					seenTracks.add(sid);
+				}
+			} else {
+				for (let j = 0; j < cameras.length; j++) {
+					if (!segment(cameras[j].id)) return false;
+				}
+			}
+		}
+		validated = agents.map(({ id, cameras, sensors }) => ({
+			id,
+			cameras: cameras.map((c) => c.id),
+			sensors: sensors?.map((s) => s.id),
+		}));
+		return true;
+	});
+}
 
 export const DEFAULT_STATUS = Moq.Path.from("fleet/status");
 export const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/fleet");
@@ -117,12 +166,37 @@ export class FleetController {
 		this.#effects.run((effect) => this.#runControl(effect));
 		this.#effects.run((effect) => this.#sensor(effect, "lidar", effect.get(this.lidar) ?? effect.get(this.projection)));
 		this.#effects.run((effect) => this.#sensor(effect, "overlay", effect.get(this.radar)));
-		this.#effects.run((effect) => {
-			if (effect.get(this.scan)) effect.timer(() => this.scan.set(undefined), Duration.secs(1));
-		});
-		this.#effects.run((effect) => {
-			if (effect.get(this.overlay)) effect.timer(() => this.overlay.set(undefined), Duration.millis(300));
-		});
+		const expire = <T>(signal: Moq.Signals.Signal<T | undefined>, ttl: Duration) => {
+			let deadline: Instant | undefined;
+			let armed = false;
+			const check = () => {
+				armed = false;
+				if (signal.peek() === undefined || !deadline) return;
+				const remaining = deadline.since(now());
+				if (remaining.isZero()) {
+					deadline = undefined;
+					signal.set(undefined);
+					return;
+				}
+				armed = true;
+				this.#effects.timer(check, remaining);
+			};
+			this.#effects.cleanup(
+				signal.subscribe((value) => {
+					if (value === undefined) {
+						deadline = undefined;
+						return;
+					}
+					deadline = now().saturatingAdd(ttl);
+					if (!armed) {
+						armed = true;
+						this.#effects.timer(check, ttl);
+					}
+				}),
+			);
+		};
+		expire(this.scan, Duration.secs(1));
+		expire(this.overlay, Duration.millis(300));
 	}
 	setCanvas(canvas: HTMLCanvasElement | undefined): void {
 		this.#canvas.set(canvas);
@@ -239,7 +313,7 @@ export class FleetController {
 				this.message.set("Fleet offline");
 				return;
 			}
-			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: viewerStatus });
+			const snapshots = new Json.Snapshot.Consumer({ track: active.track("status"), schema: createViewerStatus() });
 			session.cleanup(() => {
 				snapshots.close();
 				this.status.set(undefined);
