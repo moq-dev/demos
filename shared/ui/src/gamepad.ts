@@ -54,7 +54,8 @@ export function pollGamepads(effect: Effect, { within, onPoll, onStop }: Gamepad
 		document.hasFocus() &&
 		// A child frame takes the keys, and may be playing the same pad.
 		document.activeElement?.tagName !== "IFRAME" &&
-		(!within || within.contains((within.getRootNode() as Document | ShadowRoot).activeElement));
+		(!within ||
+			(within.isConnected && within.contains((within.getRootNode() as Document | ShadowRoot).activeElement ?? null)));
 	const stop = () => {
 		if (frame === undefined) return;
 		cancelAnimationFrame(frame);
@@ -64,10 +65,11 @@ export function pollGamepads(effect: Effect, { within, onPoll, onStop }: Gamepad
 	const pads: Gamepad[] = [];
 	const poll = () => {
 		if (!aimed()) return stop();
+		const wasPolling = frame !== undefined;
 		if (frame !== undefined) cancelAnimationFrame(frame);
 		fillConnectedGamepads(pads);
 		frame = pads.length ? requestAnimationFrame(poll) : undefined;
-		onPoll(pads);
+		if (wasPolling || pads.length) onPoll(pads);
 	};
 
 	effect.cleanup(stop);

@@ -141,3 +141,19 @@ test("a page kept for the back button watches again when it returns", async () =
 	await settle();
 	expect(live()).toEqual([]);
 });
+
+test("retracting routes after showLive's hide listener does not clear badges (microtask checkpoint)", async () => {
+	latest().send("present", "boy/tetris");
+	await settle();
+	expect(live()).toEqual(["boy"]);
+
+	// Simulate real browser listener ordering when gallery/src/main.ts registers hide listeners AFTER showLive:
+	// showLive's visibilitychange listener runs, microtasks drain (closing the watch), THEN connection disables
+	// and retracts routes.
+	const watch = latest();
+	hideTab(true);
+	await settle();
+	watch.send("absent", "boy/tetris");
+	await settle();
+	expect(live()).toEqual(["boy"]);
+});
