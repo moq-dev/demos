@@ -10,13 +10,17 @@ import { Steps } from "../../../shared/test/smoke.ts";
 import { parseWatch } from "../src/protocol";
 import { isRenderError } from "./console.ts";
 
-const target = process.argv[2];
-if (!target) throw new Error("usage: bun test/smoke.ts <origin> [index.html], such as https://hang.live");
+const args = process.argv.slice(2);
+const runWatch = args.includes("--watch");
+const positional = args.filter((arg) => arg !== "--watch");
+const [target, indexPath] = positional;
+if (!target || positional.length > 2 || positional.some((arg) => arg.startsWith("-"))) {
+	throw new Error("usage: bun test/smoke.ts <origin> [index.html] [--watch], such as https://hang.live");
+}
 const origin = new URL(target);
 // A just-deployed build's exact page, which the single-page fallback serves for the room: while Cloudflare
 // propagates a deploy, a page may still come from the previous build, which must not stand in for this one.
-const localWatch = process.argv[3] === "--watch";
-const expected = !localWatch && process.argv[3] ? await Bun.file(process.argv[3]).text() : undefined;
+const expected = indexPath ? await Bun.file(indexPath).text() : undefined;
 
 // A fresh room under a prefix kept for the smoke, so neither a visitor nor an overlapping run changes who is in it.
 // Rooms are not stored and each tab joins as its own `guest/` path, so a run leaves nothing behind.
@@ -70,7 +74,7 @@ async function open(browser: Playwright.Browser, name: string, target: URL): Pro
 				},
 			);
 			if (matched) return route.fulfill({ response });
-			stale = new Error(`${name} was served a page other than ${process.argv[3]} for 30 s`);
+			stale = new Error(`${name} was served a page other than ${indexPath} for 30 s`);
 			return route.abort();
 		});
 	}
@@ -176,15 +180,20 @@ async function watch(a: Playwright.Page, b: Playwright.Page) {
 	await a.getByRole("switch", { name: "Toggle microphone", exact: true }).click();
 	await a.locator('[aria-label="Toggle microphone"][data-state="live"]').waitFor();
 	const response = await fetch(new URL(`/room/${room}/watch`, origin), { method: "POST" });
+	if (!response.ok) throw new Error(`/room/${room}/watch failed: ${response.status} ${await response.text()}`);
 	const { relay, token } = parseWatch(await response.json());
 	const observer = await Moq.Connection.connect({ url: new URL(relay), tokens: [token] });
 	const listing = observer.announced();
 	const paths = new Set<string>();
+	let collectError: unknown;
 	const collect = (async () => {
 		for await (const event of listing) if (event.kind === "present") paths.add(event.prefix);
-	})();
+	})().catch((error) => {
+		collectError = error;
+	});
+	let page: Playwright.Page | undefined;
 	try {
-		const page = await open(await launch(), "Spectator", new URL("?watch", url));
+		page = await open(await launch(), "Spectator", new URL("?watch", url));
 		await page.getByText("Watching", { exact: true }).waitFor();
 		await page.waitForFunction(() => window.watchFrames.video >= 5 && window.watchFrames.audio >= 5);
 		assert.equal(await page.evaluate(() => window.watchFrames.capture), 0);
@@ -202,7 +211,18 @@ async function watch(a: Playwright.Page, b: Playwright.Page) {
 		await collect;
 		observer.abort();
 	}
+	if (collectError !== undefined) throw collectError;
 	assert.equal(paths.size, 2, `expected only the two cameras, saw ${[...paths]}`);
+	assert(page);
+	await page.getByRole("button", { name: "Join muted", exact: true }).click();
+	await page.getByRole("textbox", { name: "Chat message", exact: true }).waitFor();
+	await captureOff(page);
+	assert.equal(await page.evaluate(() => window.watchFrames.capture), 0);
+	await a
+		.getByRole("list", { name: "Others in this hang", exact: true })
+		.getByRole("listitem")
+		.and(a.getByText("Spectator", { exact: true }))
+		.waitFor();
 }
 
 console.info(`smoke: ${url.href}`);
@@ -233,8 +253,8 @@ try {
 	await steps.step("A and B each list the other by name", async () => {
 		await Promise.all([lists(a, "Smoke B"), lists(b, "Smoke A")]);
 	});
-	if (localWatch)
-		await steps.step("a spectator decodes live audio and video without publishing, then opens prejoin", () =>
+	if (runWatch)
+		await steps.step("a spectator decodes live audio and video without publishing, then joins muted", () =>
 			watch(a, b),
 		);
 	console.info("smoke passed");

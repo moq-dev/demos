@@ -37,10 +37,21 @@ export function redial(connection: Pick<JoinProps["connection"], "retry" | "enab
 	}
 }
 
+function isAuthSessionError(error: Error | undefined): boolean {
+	return (
+		error instanceof Moq.Errors.Session &&
+		(error.code === Moq.SessionCode.Expired || error.code === Moq.SessionCode.Unauthorized)
+	);
+}
+
 /** One room session at a time: each {@link start} retires the previous session before awaiting a new grant. */
 export class Join {
 	#props: JoinProps;
 	#attempt?: AbortController;
+	#active?: AbortSignal;
+	#sign?: (signal: AbortSignal) => Promise<Grant>;
+	#loop?: AbortController;
+	#resigning = false;
 	#state = new Signal<State>({ kind: "pending" });
 
 	/** The active attempt's state. A grant outlives a dial that gives up, which {@link retry} repeats. */
@@ -56,23 +67,25 @@ export class Join {
 		if (signal?.aborted) return;
 		this.#attempt = new AbortController();
 		const active = signal ? AbortSignal.any([signal, this.#attempt.signal]) : this.#attempt.signal;
+		this.#active = active;
+		this.#sign = sign;
 		active.addEventListener("abort", () => this.#clear(), { once: true });
 
-		this.#run(() => sign(active), active).catch((err: unknown) => {
-			if (active.aborted) return;
-			console.error("Failed to join room", err);
-			this.#clear();
-			this.#state.set({ kind: "failed", error: err instanceof Error ? err : new Error(String(err)) });
-		});
+		this.#launch(false);
 	}
 
 	close(): void {
+		this.#loop?.abort();
+		this.#loop = undefined;
 		this.#attempt?.abort();
 		this.#attempt = undefined;
+		this.#active = undefined;
+		this.#sign = undefined;
 		this.#clear();
 	}
 
 	#clear(): void {
+		this.#resigning = false;
 		const { connection, tokens, identity } = this.#props;
 		connection.url.set(undefined);
 		tokens.set([]);
@@ -80,20 +93,65 @@ export class Join {
 		this.#state.set({ kind: "pending" });
 	}
 
-	/** Dial again with the grant already held, or call `rejoin` to {@link start} afresh when that can't help. */
+	/** Dial again with the grant already held, re-sign in place after an auth rejection, or call `rejoin` when that can't help. */
 	retry(rejoin: () => void): void {
 		const { connection } = this.#props;
+		const error = connection.error.peek();
 		// A relay that left by naming a host we won't follow is one MoQ never redials until the URL is set anew.
-		const refused = connection.error.peek() instanceof Moq.Errors.RefusedRedirect;
-		if (this.#state.peek().kind === "failed" || refused) rejoin();
-		else redial(connection);
+		const refused = error instanceof Moq.Errors.RefusedRedirect;
+		if (this.#state.peek().kind === "failed" || refused) {
+			rejoin();
+		} else if (this.#state.peek().kind === "granted" && isAuthSessionError(error)) {
+			if (!this.#resigning) this.#launch(true, rejoin);
+		} else {
+			redial(connection);
+		}
 	}
 
-	async #run(sign: () => Promise<Grant>, signal: AbortSignal): Promise<void> {
+	#launch(resign: boolean, onRefused?: () => void): void {
+		const active = this.#active;
+		const sign = this.#sign;
+		if (!active || active.aborted || !sign) return;
+
+		this.#loop?.abort();
+		const loop = new AbortController();
+		this.#loop = loop;
+		const signal = AbortSignal.any([active, loop.signal]);
+		let pendingResign = resign;
+		if (resign) this.#resigning = true;
+
+		this.#run(
+			() => sign(signal),
+			signal,
+			resign,
+			() => {
+				pendingResign = false;
+				if (this.#loop === loop) this.#resigning = false;
+			},
+		)
+			.catch((err: unknown) => {
+				if (signal.aborted) return;
+				if (pendingResign) {
+					if (this.#loop === loop) this.#resigning = false;
+					onRefused?.();
+					return;
+				}
+				console.error("Failed to join room", err);
+				this.#clear();
+				this.#state.set({ kind: "failed", error: err instanceof Error ? err : new Error(String(err)) });
+			})
+			.finally(() => {
+				if (this.#loop === loop) this.#resigning = false;
+			});
+	}
+
+	async #run(sign: () => Promise<Grant>, signal: AbortSignal, resign: boolean, onApplied: () => void): Promise<void> {
 		const { connection, tokens, identity, wake } = this.#props;
-		let granted = false;
+		let granted = resign;
+		let forced = resign;
 		for await (const grant of Relay.renew(sign, signal, wake)) {
 			if (signal.aborted) return;
+			onApplied();
 			// The identity before the URL, so the new room never sees us as the previous one. The token
 			// before the URL too, so the dial the URL starts presents it.
 			identity.set(grant.path === undefined ? undefined : Moq.Path.from(grant.path));
@@ -101,7 +159,8 @@ export class Join {
 			connection.url.set(new URL(grant.relay));
 
 			// A dial the last token failed, such as by expiring, needn't wait out its backoff.
-			if (granted && connection.status.peek() === "disconnected") redial(connection);
+			if (granted && (forced || connection.status.peek() === "disconnected")) redial(connection);
+			forced = false;
 
 			if (!granted) this.#state.set({ kind: "granted" });
 			granted = true;

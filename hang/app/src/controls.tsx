@@ -47,9 +47,9 @@ export function Controls(props: {
 
 			<div class={["flex flex-wrap items-end justify-end sm:gap-1 md:gap-2 lg:gap-4", local && "ml-auto"]}>
 				<Inspect canvas={props.canvas} />
-				<Volume />
+				<Volume room={props.room} />
 				{local && <StreamButton name={props.name} room={props.room} />}
-				{local && <Advanced />}
+				<Advanced watching={!local} />
 				<Fullscreen canvas={props.canvas} />
 			</div>
 		</div>
