@@ -1,8 +1,5 @@
 //! One clock sample covers emulation and whichever tracks were active.
 //! Pauses advance wall time but the first resumed tick starts a new interval.
-use std::num::MaybeNan;
-use std::num::casts::FloatCast;
-use std::time::Duration;
 
 #[derive(Clone, Copy, Drop)]
 pub struct Stats {
@@ -21,14 +18,24 @@ pub struct Report {
     pub wall_secs: u64,
 }
 
-fn secs(ns: u64) -> u64 {
-    MaybeNan::new(Duration::from_nanos(ns).as_secs_f64())
-        .round()
-        .cast()
+fn secs(ns: u64) -> u64
+    ensures { result ≡ (ns + 500000000) / 1000000000 }
+{
+    (((ns as u128) + 500_000_000) / 1_000_000_000) as u64
 }
 
 impl Stats {
-    pub fn new(now: u64) -> Stats {
+    pub fn new(now: u64) -> Stats
+        ensures {
+            result ≡ record {
+                start = now;
+                last = now;
+                emulation = 0;
+                video = 0;
+                audio = 0;
+            }
+        }
+    {
         Stats {
             start: now,
             last: now,
@@ -62,7 +69,12 @@ impl Stats {
         }
     }
 
-    pub fn report(self, now: u64) -> Report {
+    pub fn report(self, now: u64) -> Report
+        ensures { result.video_secs ≡ (self.video + 500000000) / 1000000000 }
+        ensures { result.audio_secs ≡ (self.audio + 500000000) / 1000000000 }
+        ensures { result.emulation_secs ≡ (self.emulation + 500000000) / 1000000000 }
+        ensures { result.wall_secs ≡ ((now - self.start) + 500000000) / 1000000000 }
+    {
         Report {
             video_secs: secs(self.video),
             audio_secs: secs(self.audio),

@@ -9,10 +9,10 @@ use crate::rt;
 
 /// `demos_lease::new`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
-pub fn new(watchdog: Time, idle: Time) -> ExclusiveLease {
+pub fn new(watchdog: u128, idle: u128) -> ExclusiveLease {
     let (a0, a1,) = (watchdog, idle,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { ExclusiveLease(mir::f0_new(Time__into_mir(a0), Time__into_mir(a1)), core::marker::PhantomData) }
+    unsafe { ExclusiveLease(mir::f0_new(a0, a1), core::marker::PhantomData) }
 }
 
 /// `demos_lease::pilot`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -33,18 +33,10 @@ pub fn estopped(lease: ExclusiveLease) -> bool {
 
 /// `demos_lease::expire`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
-pub fn expire(lease: &mut ExclusiveLease, now: Time) -> Expiry {
+pub fn expire(lease: &mut ExclusiveLease, now: u128) -> Expiry {
     let (a0, a1,) = (lease, now,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { Expiry__from_mir(mir::f3_expire(core::ptr::from_mut(a0).cast::<u8>(), Time__into_mir(a1))) }
-}
-
-/// `demos_lease::release`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
-#[inline]
-pub fn release(lease: &mut ExclusiveLease, owner: bool) -> bool {
-    let (a0, a1,) = (lease, owner,);
-    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f4_release(core::ptr::from_mut(a0).cast::<u8>(), a1) }
+    unsafe { Expiry__from_mir(mir::f3_expire(core::ptr::from_mut(a0).cast::<u8>(), a1)) }
 }
 
 /// `demos_lease::left`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
@@ -52,55 +44,29 @@ pub fn release(lease: &mut ExclusiveLease, owner: bool) -> bool {
 pub fn left(lease: &mut ExclusiveLease, owner: bool, takeover: bool) -> bool {
     let (a0, a1, a2,) = (lease, owner, takeover,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { mir::f5_left(core::ptr::from_mut(a0).cast::<u8>(), a1, a2) }
+    unsafe { mir::f4_left(core::ptr::from_mut(a0).cast::<u8>(), a1, a2) }
 }
 
 /// `demos_lease::accept`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
-pub fn accept(lease: &mut ExclusiveLease, owner: bool, parked: Option<Parked>, command: LeaseCommand, same: bool, now: Time) -> AcceptResult {
+pub fn accept(lease: &mut ExclusiveLease, owner: bool, parked: Option<Parked>, command: LeaseCommand, same: bool, now: u128) -> AcceptResult {
     let (a0, a1, a2, a3, a4, a5,) = (lease, owner, parked, command, same, now,);
     // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
-    unsafe { AcceptResult__from_mir(mir::f6_accept(core::ptr::from_mut(a0).cast::<u8>(), a1, match a2 { None => T7_Option::v0(), Some(it) => T7_Option::v1(Parked__into_mir(it)) }, LeaseCommand__into_mir(a3), a4, Time__into_mir(a5))) }
+    unsafe { AcceptResult__from_mir(mir::f5_accept(core::ptr::from_mut(a0).cast::<u8>(), a1, match a2 { None => T6_Option::v0(), Some(it) => T6_Option::v1(Parked__into_mir(it)) }, LeaseCommand__into_mir(a3), a4, a5)) }
 }
 
-/// `demos_lease::Time`. It has no invariant, so any value will do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(C)]
-pub struct Time {
-    pub us: u64,
-    pub sub_us: u16,
-}
-
-// MIR and Rust use each other's addresses of one.
-const _: () = {
-    rt::check_layout::<Time>(const { rt::pick_layout(12, 16, 16) }, const { rt::pick_layout(4, 8, 8) });
-    assert!(core::mem::offset_of!(Time, us) == 0);
-    assert!(core::mem::offset_of!(Time, sub_us) == 8);
-};
-
-/// # Safety
-/// Only MIR may have the result, which owns what this did.
+/// `demos_lease::cases::lease_cases`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
 #[inline]
-unsafe fn Time__into_mir(it: Time) -> mir::T0_Time {
-    match it {
-        Time { us: f0, sub_us: f1 } => T0_Time { f0: f0, f1: f1 },
-    }
-}
-
-/// # Safety
-/// The value has to be MIR's, which may not use it again.
-#[inline]
-unsafe fn Time__from_mir(it: mir::T0_Time) -> Time {
-    match 0 {
-        0 => Time { us: it.f0, sub_us: it.f1 },
-        _ => rt::unreachable(),
-    }
+pub fn lease_cases(bytes: &[u8]) -> u64 {
+    let (a0,) = (bytes,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f6_lease_cases(T9_RefSlice { f1: a0.len(), f0: a0.as_ptr().cast_mut().cast() }) }
 }
 
 /// `demos_lease::ExclusiveLease`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct ExclusiveLease(mir::T1_ExclusiveLease, core::marker::PhantomData<(*mut (),)>);
+pub struct ExclusiveLease(mir::T0_ExclusiveLease, core::marker::PhantomData<(*mut (),)>);
 
 // SAFETY: Rattle's compiler found this of the type's fields, or its proof of the type's own impl covers it.
 unsafe impl Send for ExclusiveLease {}
@@ -118,18 +84,18 @@ pub struct Expiry {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Expiry__into_mir(it: Expiry) -> mir::T6_Expiry {
+unsafe fn Expiry__into_mir(it: Expiry) -> mir::T5_Expiry {
     match it {
-        Expiry { expired: f0, park: f1 } => T6_Expiry { f0: f0, f1: match f1 { None => T7_Option::v0(), Some(it) => T7_Option::v1(Parked__into_mir(it)) } },
+        Expiry { expired: f0, park: f1 } => T5_Expiry { f0: f0, f1: match f1 { None => T6_Option::v0(), Some(it) => T6_Option::v1(Parked__into_mir(it)) } },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Expiry__from_mir(it: mir::T6_Expiry) -> Expiry {
+unsafe fn Expiry__from_mir(it: mir::T5_Expiry) -> Expiry {
     match 0 {
-        0 => Expiry { expired: it.f0, park: { let it: T7_Option = it.f1; match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Parked__from_mir(rt::field::<_, T4_Parked>(&it, 1, 0))) } } },
+        0 => Expiry { expired: it.f0, park: { let it: T6_Option = it.f1; match rt::Enum::variant_of(&it) { 0 => None, _ => Some(Parked__from_mir(rt::field::<_, T3_Parked>(&it, 1, 0))) } } },
         _ => rt::unreachable(),
     }
 }
@@ -152,16 +118,16 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn Parked__into_mir(it: Parked) -> mir::T4_Parked {
+unsafe fn Parked__into_mir(it: Parked) -> mir::T3_Parked {
     match it {
-        Parked { command: f0, ignored: f1 } => T4_Parked { f0: LeaseCommand__into_mir(f0), f1: f1 },
+        Parked { command: f0, ignored: f1 } => T3_Parked { f0: LeaseCommand__into_mir(f0), f1: f1 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn Parked__from_mir(it: mir::T4_Parked) -> Parked {
+unsafe fn Parked__from_mir(it: mir::T3_Parked) -> Parked {
     match 0 {
         0 => Parked { command: LeaseCommand__from_mir(it.f0), ignored: it.f1 },
         _ => rt::unreachable(),
@@ -194,19 +160,19 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn LeaseCommand__into_mir(it: LeaseCommand) -> mir::T5_LeaseCommand {
+unsafe fn LeaseCommand__into_mir(it: LeaseCommand) -> mir::T4_LeaseCommand {
     match it {
-        LeaseCommand::Motion => T5_LeaseCommand::v0(),
-        LeaseCommand::Estop => T5_LeaseCommand::v1(),
-        LeaseCommand::ResetEstop => T5_LeaseCommand::v2(),
-        LeaseCommand::Respawn => T5_LeaseCommand::v3(),
+        LeaseCommand::Motion => T4_LeaseCommand::v0(),
+        LeaseCommand::Estop => T4_LeaseCommand::v1(),
+        LeaseCommand::ResetEstop => T4_LeaseCommand::v2(),
+        LeaseCommand::Respawn => T4_LeaseCommand::v3(),
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn LeaseCommand__from_mir(it: mir::T5_LeaseCommand) -> LeaseCommand {
+unsafe fn LeaseCommand__from_mir(it: mir::T4_LeaseCommand) -> LeaseCommand {
     match rt::Enum::variant_of(&it) {
         0 => LeaseCommand::Motion,
         1 => LeaseCommand::Estop,
@@ -227,16 +193,16 @@ pub struct AcceptResult {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn AcceptResult__into_mir(it: AcceptResult) -> mir::T8_AcceptResult {
+unsafe fn AcceptResult__into_mir(it: AcceptResult) -> mir::T7_AcceptResult {
     match it {
-        AcceptResult { motion: f0, expiry: f1, applied: f2 } => T8_AcceptResult { f0: MotionUpdate__into_mir(f0), f1: Expiry__into_mir(f1), f2: f2 },
+        AcceptResult { motion: f0, expiry: f1, applied: f2 } => T7_AcceptResult { f0: MotionUpdate__into_mir(f0), f1: Expiry__into_mir(f1), f2: f2 },
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn AcceptResult__from_mir(it: mir::T8_AcceptResult) -> AcceptResult {
+unsafe fn AcceptResult__from_mir(it: mir::T7_AcceptResult) -> AcceptResult {
     match 0 {
         0 => AcceptResult { motion: MotionUpdate__from_mir(it.f0), expiry: Expiry__from_mir(it.f1), applied: it.f2 },
         _ => rt::unreachable(),
@@ -266,18 +232,18 @@ const _: () = {
 /// # Safety
 /// Only MIR may have the result, which owns what this did.
 #[inline]
-unsafe fn MotionUpdate__into_mir(it: MotionUpdate) -> mir::T9_MotionUpdate {
+unsafe fn MotionUpdate__into_mir(it: MotionUpdate) -> mir::T8_MotionUpdate {
     match it {
-        MotionUpdate::Keep => T9_MotionUpdate::v0(),
-        MotionUpdate::Clear => T9_MotionUpdate::v1(),
-        MotionUpdate::Store => T9_MotionUpdate::v2(),
+        MotionUpdate::Keep => T8_MotionUpdate::v0(),
+        MotionUpdate::Clear => T8_MotionUpdate::v1(),
+        MotionUpdate::Store => T8_MotionUpdate::v2(),
     }
 }
 
 /// # Safety
 /// The value has to be MIR's, which may not use it again.
 #[inline]
-unsafe fn MotionUpdate__from_mir(it: mir::T9_MotionUpdate) -> MotionUpdate {
+unsafe fn MotionUpdate__from_mir(it: mir::T8_MotionUpdate) -> MotionUpdate {
     match rt::Enum::variant_of(&it) {
         0 => MotionUpdate::Keep,
         1 => MotionUpdate::Clear,

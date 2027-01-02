@@ -1,5 +1,4 @@
 [rs]
-no-interp-reason = "The Rust model tests drive the opaque scheduler through asynchronous MoQ events."
 exports = [
     "demos_follower::new",
     "demos_follower::step",
@@ -14,4 +13,7 @@ exports = [
     "demos_follower::tracked",
     "demos_follower::waiting",
     "demos_follower::finished",
+    "demos_follower::cases::follower_cases",
 ]
+interpreted = ["demos_follower::cases::follower_cases"]
+calls = "demos_follower::recorded"

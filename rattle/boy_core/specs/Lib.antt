@@ -1,14 +1,16 @@
 from Prim.Native.Nat use bit_or
 from Rattle.boy_core.types use
-    anarchy-Player as Player, input-Change as Change, input-Command as Command,
-    playback-Track as Track, playback-Wake as Wake
+    anarchy-Player as Player, input-Buttons as Buttons, input-Change as Change,
+    input-Command as Command, input-Stages as Stages, playback-Track as Track,
+    playback-Wake as Wake, status-Component as Component
+pub from Rattle.boy_core.types use status-Label as Label
 pub from Rattle.core.specs.Sequences.Search use HasAny
 from Rattle.core.specs.Traits.Cmp use is_eq
 pub from Rattle.core.specs.Traits.Cmp use text_cmp
-pub from Rattle.std.specs.Collections.BTree use has
+pub from Rattle.std.specs.Collections.BTree use IsValid, has, lookup
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, max, min, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌^◌,
-    ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, max, min, not, true, ℕ, ⊤, ◌++◌, ◌+◌,
+    ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 abbrev pub active : Track → Bool
 active Track.Start = true
@@ -35,6 +37,13 @@ reanchor Track.Start _ = true
 reanchor Track.Playing skipped = skipped
 reanchor _ _ = false
 
+abbrev pub empty_change : Change
+empty_change = record { left = false; buttons = None; reset = false }
+
+abbrev pub default_change : Option Change → Change
+default_change None = empty_change
+default_change (Some c) = c
+
 abbrev pub coalesce : Change → Command → Change
 coalesce old Command.Left = record { left = true; buttons = None; reset = false }
 coalesce old Command.Reset = record old { reset = true }
@@ -49,8 +58,71 @@ oldest old None = old
 oldest None next = next
 oldest (Some a) (Some b) = Some (min a b)
 
+abbrev pub oldest_stage : Stages → Option ℕ
+oldest_stage s = oldest (oldest s.received s.decoded) s.rendered
+
+abbrev pub component : Label → ℕ → Component
+component label nanos = record { label = label; ms = min (nanos / 1000000) (2 ^ 32 - 1) }
+
+abbrev pub stage_entry : Label → ℕ → Option ℕ → List Component
+stage_entry _ _ None = []
+stage_entry label elapsed (Some ts) = [ component label (elapsed - ts) ]
+
+abbrev pub breakdown : ℕ → ℕ → Stages → List Component
+breakdown encode elapsed stamps =
+    let prefix =
+      [ component Label.Encode encode ]
+      ++ stage_entry Label.Received elapsed stamps.received
+      ++ stage_entry Label.Decoded elapsed stamps.decoded
+      ++ stage_entry Label.Rendered elapsed stamps.rendered in
+    prefix ++ stage_entry Label.Input elapsed (oldest_stage stamps)
+
+abbrev pub label_rank : Label → ℕ
+label_rank Label.Encode = 0
+label_rank Label.Received = 1
+label_rank Label.Decoded = 2
+label_rank Label.Rendered = 3
+label_rank Label.Input = 4
+
+abbrev pub labels_after : ℕ → List Component → Type 0
+labels_after _ [] = ⊤
+labels_after floor (c ∷ rest) =
+    (floor < label_rank c.label) × labels_after (label_rank c.label) rest
+
+abbrev pub ordered_labels : List Component → Type 0
+ordered_labels [] = ⊤
+ordered_labels (c ∷ rest) = labels_after (label_rank c.label) rest
+
+abbrev pub has_last : List Component → Component → Type 0
+has_last [] _ = ⊥
+has_last [ c ] expected = c ≡ expected
+has_last (_ ∷ rest) expected = has_last rest expected
+
 abbrev pub add_time : ℕ → ℕ → ℕ → Bool → ℕ
 add_time total last now on = cond on (min (total + (now - last)) (2 ^ 64 - 1)) total
+
+abbrev pub live : ℕ → ℕ → Bool
+live now at = not (leb 30000000000 (now - at))
+
+abbrev pub in_cooldown : Option ℕ → ℕ → Bool
+in_cooldown None _ = false
+in_cooldown (Some last) now = live now last
+
+abbrev pub rejects_buttons : ℕ → Option Buttons → Bool
+rejects_buttons _ None = false
+rejects_buttons controllers (Some b) = leb controllers b.controller
+
+abbrev pub sorted : {V : Type 0} → List (List ℕ × V) → Type 0
+sorted map = IsValid text_cmp map
+
+abbrev pub expired_keys : ℕ → List (List ℕ × ℕ) → List (List ℕ)
+expired_keys _ [] = []
+expired_keys now (entry ∷ rest) =
+    cond (live now entry.1) (expired_keys now rest) (entry.0 ∷ expired_keys now rest)
+
+abbrev pub in_list : List ℕ → List (List ℕ) → Bool
+in_list _ [] = false
+in_list id (x ∷ rest) = is_eq (text_cmp id x) || in_list id rest
 
 -- Count voter paths that have no controller, once per key.
 abbrev pub unjoined : List (List ℕ × Player) → List (List ℕ × ℕ) → ℕ

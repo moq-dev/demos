@@ -29,6 +29,13 @@ pub struct Echo {
 
 pub fn echo(seq: Option<u32>, sent_ms: Option<u64>) -> Option<Echo>
     ensures safe { (e : _) → result ≡ Some e → e.sent_ms < 2 ^ 53 }
+    ensures complete {
+        (s t : ℕ) → seq ≡ Some s → sent_ms ≡ Some t → t < 2 ^ 53
+        → result ≡ Some (record { seq = s; sent_ms = t })
+    }
+    ensures missing_seq { seq ≡ None → result ≡ None }
+    ensures missing_sent { sent_ms ≡ None → result ≡ None }
+    ensures too_large { (t : ℕ) → sent_ms ≡ Some t → 2 ^ 53 ≤ t → result ≡ None }
 {
     let seq = seq?;
     let sent_ms = sent_ms?;
@@ -197,6 +204,15 @@ impl Queue {
 
     pub fn record(&mut self, id: String, command: Command)
         ensures parked { self.old.pending ≡ None → self.new.pending ≡ None }
+        ensures active {
+            (old : _) → self.old.pending ≡ Some old
+            → (new : _) × (self.new.pending ≡ Some new)
+              × (specs.lookup (specs.text_cmp id) new.changes
+                  ≡ Some (specs.coalesce (specs.default_change (specs.lookup (specs.text_cmp id) old.changes)) command))
+              × ((other : List ℕ) → specs.Different other id
+                  → specs.lookup (specs.text_cmp other) new.changes
+                    ≡ specs.lookup (specs.text_cmp other) old.changes)
+        }
     {
         if let Some(batch) = &mut self.pending {
             let change = batch.changes.entry(id).or_insert(Change {

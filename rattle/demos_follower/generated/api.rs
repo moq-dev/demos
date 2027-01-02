@@ -111,6 +111,14 @@ pub fn finished(s: &Scheduler) -> usize {
     unsafe { mir::f12_finished(core::ptr::from_ref(a0).cast_mut().cast::<u8>()) }
 }
 
+/// `demos_follower::cases::follower_cases`. Rattle proved that its MIR has no undefined behavior, and that it ends, whatever the arguments.
+#[inline]
+pub fn follower_cases(bytes: &[u8]) -> u64 {
+    let (a0,) = (bytes,);
+    // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.
+    unsafe { mir::f13_follower_cases(T30_RefSlice { f1: a0.len(), f0: a0.as_ptr().cast_mut().cast() }) }
+}
+
 /// `demos_follower::Scheduler`. Only translated code makes one, so it has the invariant that Rattle proved.
 #[repr(transparent)]
 pub struct Scheduler(core::cell::UnsafeCell<mir::T1_Scheduler>, core::marker::PhantomData<(*mut (),)>);
@@ -119,7 +127,7 @@ impl Drop for Scheduler {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: Rattle proved the MIR for each value of the type, and Rust drops one at most once.
-        unsafe { mir::f13_drop(self.0.get().cast()) }
+        unsafe { mir::f14_drop(self.0.get().cast()) }
     }
 }
 

@@ -1,12 +1,13 @@
 //! Stream paths are self-issued. Settle against the whole frame's membership,
 //! including paths that voted before ever choosing a controller.
 use std::collections::BTreeMap;
+use std::num::NonZero;
 use crate::input::{Batch, Buttons, Change};
 
 const VOTE_WINDOW: u64 = 30_000_000_000;
 
 fn live(now: u64, at: u64) -> bool
-    ensures { result ≡ not (leb 30000000000 (now - at)) }
+    ensures { result ≡ specs.live now at }
 {
     now.saturating_sub(at) < VOTE_WINDOW
 }
@@ -45,6 +46,7 @@ impl Tally {
 }
 
 fn tally(controllers: u8, viewers: u64, unjoined: u64, votes: u64) -> Tally
+    requires { 1 ≤ controllers }
     requires { viewers + unjoined < 2 ^ 64 }
     ensures { result.votes ≡ votes }
     ensures { result.needed ≡ cond (eqb controllers 1) 1 (viewers + unjoined) }
@@ -63,24 +65,38 @@ pub struct Crowd {
     players: BTreeMap<String, Player>,
     votes: BTreeMap<String, u64>,
     last_reset: Option<u64>,
+    ghost non_zero: { 1 ≤ controllers },
+    ghost votes_sorted: { specs.sorted votes },
 }
 
-// Editing one path cannot revive a player evicted earlier this frame.
-fn remove(players: &mut BTreeMap<String, Player>, id: &String)
-    ensures { specs.has (specs.text_cmp id.now) players.new ≡ false }
-    ensures others { (other : List ℕ) → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+// Helper wrappers expose exact per-key lookup semantics on BTreeMap mutations.
+fn remove_player(players: &mut BTreeMap<String, Player>, id: &String)
+    ensures target { specs.lookup (specs.text_cmp id.now) players.new ≡ None }
+    ensures others {
+        (other : List ℕ) → specs.Different other id.now
+        → specs.lookup (specs.text_cmp other) players.new ≡ specs.lookup (specs.text_cmp other) players.old
+    }
 {
     players.remove(id);
 }
 
-fn insert(players: &mut BTreeMap<String, Player>, id: String, player: Player)
-    ensures others { (other : List ℕ) → specs.Different other id → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+fn insert_player(players: &mut BTreeMap<String, Player>, id: String, player: Player)
+    ensures target { specs.lookup (specs.text_cmp id) players.new ≡ Some player }
+    ensures others {
+        (other : List ℕ) → specs.Different other id
+        → specs.lookup (specs.text_cmp other) players.new ≡ specs.lookup (specs.text_cmp other) players.old
+    }
 {
     players.insert(id, player);
 }
 
-fn replace(players: &mut BTreeMap<String, Player>, id: &String, player: Player) -> bool
-    ensures others { (other : List ℕ) → specs.Different other id.now → specs.has (specs.text_cmp other) players.old ≡ false → specs.has (specs.text_cmp other) players.new ≡ false }
+fn replace_player(players: &mut BTreeMap<String, Player>, id: &String, player: Player) -> bool
+    ensures replaced { result ≡ true → specs.lookup (specs.text_cmp id.now) players.new ≡ Some player }
+    ensures missed { result ≡ false → players.new ≡ players.old }
+    ensures others {
+        (other : List ℕ) → specs.Different other id.now
+        → specs.lookup (specs.text_cmp other) players.new ≡ specs.lookup (specs.text_cmp other) players.old
+    }
 {
     if let Some(existing) = players.get_mut(id) {
         *existing = player;
@@ -89,13 +105,38 @@ fn replace(players: &mut BTreeMap<String, Player>, id: &String, player: Player) 
     false
 }
 
+fn remove_vote(votes: &mut BTreeMap<String, u64>, id: &String)
+    ensures valid { specs.sorted votes.new }
+    ensures target { specs.lookup (specs.text_cmp id.now) votes.new ≡ None }
+    ensures others {
+        (other : List ℕ) → specs.Different other id.now
+        → specs.lookup (specs.text_cmp other) votes.new ≡ specs.lookup (specs.text_cmp other) votes.old
+    }
+{
+    votes.remove(id);
+}
+
+fn record_vote(votes: &mut BTreeMap<String, u64>, id: String, now: u64)
+    ensures valid { specs.sorted votes.new }
+    ensures target {
+        specs.lookup (specs.text_cmp id) votes.new
+        ≡ Some (elim (specs.lookup (specs.text_cmp id) votes.old) [ None ↦ now | Some prev ↦ prev ])
+    }
+    ensures others {
+        (other : List ℕ) → specs.Different other id
+        → specs.lookup (specs.text_cmp other) votes.new ≡ specs.lookup (specs.text_cmp other) votes.old
+    }
+{
+    votes.entry(id).or_insert(now);
+}
+
 impl Crowd {
-    pub fn new(controllers: u8) -> Crowd
+    pub fn new(controllers: NonZero<u8>) -> Crowd
         ensures console { result.controllers ≡ controllers }
         ensures clean { (result.players ≡ []) × (result.votes ≡ []) × (result.last_reset ≡ None) }
     {
         Crowd {
-            controllers,
+            controllers: controllers.get(),
             players: BTreeMap::new(),
             votes: BTreeMap::new(),
             last_reset: None,
@@ -128,22 +169,57 @@ impl Crowd {
     fn expire(&mut self, now: u64)
         ensures { self.new.last_reset ≡ self.old.last_reset }
         ensures console { self.new.controllers ≡ self.old.controllers }
+        ensures players { self.new.players ≡ self.old.players }
+        ensures retained {
+            (id : List ℕ) (at : ℕ) → specs.lookup (specs.text_cmp id) self.old.votes ≡ Some at
+            → specs.live now at ≡ true
+            → specs.lookup (specs.text_cmp id) self.new.votes ≡ Some at
+        }
+        ensures removed {
+            (id : List ℕ) (at : ℕ) → specs.lookup (specs.text_cmp id) self.old.votes ≡ Some at
+            → specs.live now at ≡ false
+            → specs.lookup (specs.text_cmp id) self.new.votes ≡ None
+        }
+        ensures absent {
+            (id : List ℕ) → specs.lookup (specs.text_cmp id) self.old.votes ≡ None
+            → specs.lookup (specs.text_cmp id) self.new.votes ≡ None
+        }
     {
         let mut expired = Vec::new();
-        for (id, at) in self.votes.iter() {
+        'scan: for (id, at) in self.votes.iter() {
             if !live(now, *at) {
                 expired.push(id.clone());
             }
         }
-        for id in expired {
-            self.votes.remove(&id);
+        'prune: for id in expired {
+            remove_vote(&mut self.votes, &id);
         }
     }
 
     fn apply(&mut self, id: String, change: Change, now: u64, elapsed: u128, encode: u128)
         ensures { self.new.last_reset ≡ self.old.last_reset }
         ensures console { self.new.controllers ≡ self.old.controllers }
-        ensures others { (other : List ℕ) → specs.Different other id → specs.has (specs.text_cmp other) self.old.players ≡ false → specs.has (specs.text_cmp other) self.new.players ≡ false }
+        ensures other_players {
+            (other : List ℕ) → specs.Different other id
+            → specs.lookup (specs.text_cmp other) self.new.players ≡ specs.lookup (specs.text_cmp other) self.old.players
+        }
+        ensures other_votes {
+            (other : List ℕ) → specs.Different other id
+            → specs.lookup (specs.text_cmp other) self.new.votes ≡ specs.lookup (specs.text_cmp other) self.old.votes
+        }
+        ensures left_evicts {
+            change.left ≡ true → change.buttons ≡ None
+            → specs.lookup (specs.text_cmp id) self.new.players ≡ None
+        }
+        ensures left_clears_vote {
+            change.left ≡ true → change.reset ≡ false
+            → specs.lookup (specs.text_cmp id) self.new.votes ≡ None
+        }
+        ensures valid_buttons {
+            (input : _) → change.buttons ≡ Some input → input.controller < self.old.controllers
+            → specs.lookup (specs.text_cmp id) self.new.players
+              ≡ Some (record { buttons = input; elapsed = elapsed; encode = encode })
+        }
         ensures evicted {
             (input : _) → change.buttons ≡ Some input → self.old.controllers ≤ input.controller
             → specs.has (specs.text_cmp id) self.new.players ≡ false
@@ -152,15 +228,35 @@ impl Crowd {
             (input : _) → change.buttons ≡ Some input → self.old.controllers ≤ input.controller
             → specs.has (specs.text_cmp id) self.new.votes ≡ false
         }
+        ensures cooldown_blocks_vote {
+            (last : ℕ) → self.old.last_reset ≡ Some last → specs.live now last ≡ true
+            → specs.lookup (specs.text_cmp id) self.new.votes
+              ≡ cond (change.left || specs.rejects_buttons self.old.controllers change.buttons)
+                None
+                (specs.lookup (specs.text_cmp id) self.old.votes)
+        }
+        ensures vote_no_extension {
+            (prev : ℕ) → change.left ≡ false
+            → specs.rejects_buttons self.old.controllers change.buttons ≡ false
+            → specs.lookup (specs.text_cmp id) self.old.votes ≡ Some prev
+            → specs.lookup (specs.text_cmp id) self.new.votes ≡ Some prev
+        }
+        ensures vote_recorded {
+            change.reset ≡ true
+            → specs.rejects_buttons self.old.controllers change.buttons ≡ false
+            → specs.in_cooldown self.old.last_reset now ≡ false
+            → (change.left ≡ true ⊎ specs.lookup (specs.text_cmp id) self.old.votes ≡ None)
+            → specs.lookup (specs.text_cmp id) self.new.votes ≡ Some now
+        }
     {
         if change.left {
-            remove(&mut self.players, &id);
-            self.votes.remove(&id);
+            remove_player(&mut self.players, &id);
+            remove_vote(&mut self.votes, &id);
         }
         if let Some(buttons) = change.buttons {
             if buttons.controller >= self.controllers {
-                remove(&mut self.players, &id);
-                self.votes.remove(&id);
+                remove_player(&mut self.players, &id);
+                remove_vote(&mut self.votes, &id);
                 return;
             }
             let player = Player {
@@ -168,17 +264,17 @@ impl Crowd {
                 elapsed,
                 encode,
             };
-            if !replace(&mut self.players, &id, player) {
+            if !replace_player(&mut self.players, &id, player) {
                 if change.reset {
-                    insert(&mut self.players, id.clone(), player);
+                    insert_player(&mut self.players, id.clone(), player);
                 } else {
-                    insert(&mut self.players, id, player);
+                    insert_player(&mut self.players, id, player);
                     return;
                 }
             }
         }
         if change.reset && !self.last_reset.is_some_and(|at| live(now, at)) {
-            self.votes.entry(id).or_insert(now);
+            record_vote(&mut self.votes, id, now);
         }
     }
 
@@ -203,6 +299,7 @@ impl Crowd {
     pub fn frame(&mut self, changes: Batch, now: u64, elapsed: u128, encode: u128) -> Tally
         ensures console { self.new.controllers ≡ self.old.controllers }
         ensures evicted { (id : List ℕ) → specs.Rejects self.old.controllers id changes.changes → specs.has (specs.text_cmp id) self.new.players ≡ false }
+        ensures cancelled { (id : List ℕ) → specs.Rejects self.old.controllers id changes.changes → specs.has (specs.text_cmp id) self.new.votes ≡ false }
         ensures settled { self.new.last_reset ≡ cond (not (eqb result.votes 0) && leb result.needed result.votes) (Some now) self.old.last_reset }
         ensures quorum { self.new.last_reset ≡ Some now → self.old.last_reset ≢ Some now → result.needed ≤ result.votes }
     {

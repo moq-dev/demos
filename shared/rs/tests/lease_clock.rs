@@ -1,4 +1,4 @@
-//! The adapter splits the nanosecond clock at microsecond boundaries.
+//! Exact nanosecond deadlines across Duration::MAX and u64::MAX boundaries.
 use std::time::Duration;
 
 use kio::clock::Instant;

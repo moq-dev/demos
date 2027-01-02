@@ -194,6 +194,7 @@ prove:
     snek prove --write
     programs=$(snek list)
     while read -r crate; do
+        rm -rf "rattle/$crate/generated"
         snek rs emit "$crate" --out "rattle/$crate/generated"
     done <<< "$programs"
 
