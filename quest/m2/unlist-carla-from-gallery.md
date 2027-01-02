@@ -18,6 +18,10 @@ Implementation guidance:
 Verification when executing:
 - Run `just ci` and `just gallery-smoke`.
 
+## Waiting
+
+- moq-dev/moq.dev: the maintainer approves releasing [moq-dev/moq.dev#505](https://github.com/moq-dev/moq.dev/pull/505). They answered "not yet" on 2027-01-01, and CARLA stays listed while production serves it. Land this just before that release. Check: `#505` records the maintainer's approval.
+
 ## Closes
 
 - [#212](https://github.com/moq-dev/demos/issues/212)
