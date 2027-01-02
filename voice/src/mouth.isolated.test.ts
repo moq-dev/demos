@@ -234,10 +234,19 @@ async function loopRig() {
 				timeDomainCalls++;
 				samples.fill(amplitude);
 			}
+			// Smooths like the real node: once per read, on linear magnitudes.
+			#smoothing: number;
+			#magnitudes = new Float64Array(512);
+			constructor(_context: unknown, options: AnalyserOptions = {}) {
+				this.#smoothing = options.smoothingTimeConstant ?? 0.8;
+			}
 			getFloatFrequencyData(bins: Float32Array) {
 				freqCalls++;
-				bins.fill(Number.NEGATIVE_INFINITY);
-				bins[peakBin] = -20;
+				for (let i = 0; i < bins.length; i++) {
+					const now = i === peakBin ? 0.1 : 0;
+					this.#magnitudes[i] = this.#smoothing * this.#magnitudes[i] + (1 - this.#smoothing) * now;
+					bins[i] = 20 * Math.log10(this.#magnitudes[i]);
+				}
 			}
 		},
 	});
@@ -463,10 +472,30 @@ test("FFT/centroid runs only on the 83 ms mouth step and adapts brightness at th
 	expect(rig.freqCalls()).toBeGreaterThanOrEqual(11);
 	expect(rig.mouth()).toBe("big-d");
 
-	// A darker voice shifts bright below usual and rounds the mouth to big-o on the next mouth step.
-	rig.setPeakBin(5);
-	for (let i = 0; i < 6; i++) rig.step(1000 / 60);
+	// A darker voice rounds the mouth to big-o on the very next mouth step.
+	rig.setPeakBin(12);
+	const reads = rig.freqCalls();
+	while (rig.freqCalls() === reads) rig.step(1000 / 60);
 	expect(rig.mouth()).toBe("big-o");
+});
+
+test("the mouth opens on the first frame after the loop starts or wakes", async () => {
+	using rig = await loopRig();
+	rig.mount();
+	rig.voice.set(rig.node);
+	await rig.settle();
+	rig.step(1000 / 60);
+	rig.step(1000 / 60);
+	expect(rig.mouth()).toBe("big-d");
+
+	rig.setAmplitude(0);
+	for (let i = 0; i < 120 && rig.pending.size; i++) rig.step(1000 / 60);
+	expect(rig.pending.size).toBe(0);
+	rig.setAmplitude(1);
+	await rig.advance(40);
+	rig.step(1000 / 60);
+	rig.step(1000 / 60);
+	expect(rig.mouth()).toBe("big-d");
 });
 
 test("a cat parks RAF at 0 Hz while AI audio is stalled or silent, and wakes quickly when speech returns", async () => {

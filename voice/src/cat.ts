@@ -53,6 +53,8 @@ const BLINK_MS = 120;
 // faster than half a mouth frame so speech resumes without visible lag.
 const SILENCE_HOLD_MS = 350;
 const SILENCE_POLL_MS = 40;
+// An analyser smooths once per spectrum read. This is the default 0.8 per 60 Hz frame, over a mouth step.
+const SMOOTHING = 0.8 ** (MOUTH_MS / (1000 / 60));
 // Below this, `pick` always rests.
 const REST = 0.08;
 
@@ -250,8 +252,9 @@ export function mountCat(
 			silentFor = 0;
 		}
 
-		if (mouthAt === undefined || now - mouthAt >= MOUTH_MS) {
-			const dtMouth = mouthAt === undefined ? 0 : now - mouthAt;
+		// The mouth has had no time to open on the frame that starts the loop, so wait for the next.
+		if (dt > 0 && (mouthAt === undefined || now - mouthAt >= MOUTH_MS)) {
+			const dtMouth = mouthAt === undefined ? dt : now - mouthAt;
 			mouthAt = now;
 			if (tap) {
 				if (target > 0) {
@@ -296,7 +299,7 @@ export function mountCat(
 	effects.run((effect) => {
 		const voice = effect.get(source);
 		if (!voice) return;
-		const analyser = new AnalyserNode(voice.context, { fftSize: 1024 });
+		const analyser = new AnalyserNode(voice.context, { fftSize: 1024, smoothingTimeConstant: SMOOTHING });
 		voice.connect(analyser);
 		const current = {
 			analyser,
