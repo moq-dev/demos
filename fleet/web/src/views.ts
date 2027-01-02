@@ -349,11 +349,14 @@ export class PovView {
 		});
 		effect.event(canvas, "blur", () => controller.control.peek()?.clear());
 		effect.event(window, "gamepaddisconnected", () => {
-			controller.control.peek()?.setGamepads(connectedGamepads(), canDrive());
+			controller.control.peek()?.pruneGamepads(connectedGamepads());
 		});
+		// Collapse drivability into a boolean signal so 30 Hz status snapshots do not tear down polling.
+		const drivable = new Moq.Signals.Signal(false);
+		effect.run((inner) => drivable.set(canDrive(inner)));
 		effect.run((inner) => {
-			if (!canDrive(inner)) return;
-			const control = controller.control.peek();
+			if (!inner.get(drivable)) return;
+			const control = inner.get(controller.control);
 			if (!control) return;
 			pollGamepads(inner, {
 				within: canvas,

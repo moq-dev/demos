@@ -204,6 +204,7 @@ export async function sensors(
 	await ext.evaluate((ext) => ext.restoreContext());
 	await ext.dispose();
 	await page.locator(".cloud-message").filter({ hasText: "Restoring" }).waitFor({ state: "hidden" });
+	await page.locator(".fleet-stage > canvas:first-child").focus();
 	await page.keyboard.down("KeyW");
 	await until(
 		monitor,

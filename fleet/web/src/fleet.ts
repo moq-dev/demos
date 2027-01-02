@@ -32,30 +32,6 @@ const viewerStatus = FleetStatusSchema.refine(
 		),
 );
 
-/**
- * Read one frame up to `limit` bytes, aborting without buffering oversized chunks.
- * Pre-inflation capping for `Compression::Deflate` tracks awaits moq-dev/moq#15256.
- */
-async function readBounded(frame: Moq.Frame.Consumer, limit: number): Promise<Uint8Array | undefined> {
-	if (frame.size > limit) return undefined;
-	const parts: Uint8Array[] = [];
-	let total = 0;
-	for (let chunk = await frame.readChunk(); chunk; chunk = await frame.readChunk()) {
-		total += chunk.byteLength;
-		if (total > limit) return undefined;
-		parts.push(chunk);
-	}
-	if (parts.length === 0) return new Uint8Array(0);
-	if (parts.length === 1) return parts[0];
-	const out = new Uint8Array(total);
-	let offset = 0;
-	for (const part of parts) {
-		out.set(part, offset);
-		offset += part.byteLength;
-	}
-	return out;
-}
-
 export const DEFAULT_STATUS = Moq.Path.from("fleet/status");
 export const DEFAULT_VIEWER_PREFIX = Moq.Path.from("viewer/fleet");
 
@@ -316,10 +292,11 @@ export class FleetController {
 					if (!group) break;
 					try {
 						if (group.start <= newest) continue;
+						// Pre-inflation capping for `Compression::Deflate` tracks awaits moq-dev/moq#15256.
 						const frame = await group.nextFrame();
-						if (!frame) continue;
-						const bytes = await readBounded(frame, limit);
-						if (!bytes || session.abort.aborted) continue;
+						if (!frame || frame.size > limit) continue;
+						const bytes = await frame.readAll();
+						if (session.abort.aborted) break;
 						if (name === "lidar") {
 							const scan = decodeScan(bytes);
 							if (!scan || scan.timestamp !== group.start) continue;
@@ -329,7 +306,7 @@ export class FleetController {
 							if (!overlay || BigInt(overlay.timestamp_us) !== group.start) continue;
 							this.overlay.set(overlay);
 						}
-						this.#bytes[name] += bytes.byteLength;
+						this.#bytes[name] += frame.size;
 						newest = group.start;
 					} catch {
 						// Live groups can expire while a newer sweep arrives.

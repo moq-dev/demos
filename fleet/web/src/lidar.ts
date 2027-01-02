@@ -136,7 +136,6 @@ export class Cloud {
 	#history: Scan[] = [];
 	#renderer?: ReturnType<typeof renderer>;
 	#drag?: { id: number; x: number; y: number };
-	#lost = false;
 	#init: () => void;
 	#orbit = 0;
 	#tilt = 0.45;
@@ -154,21 +153,18 @@ export class Cloud {
 			this.#renderer = undefined;
 			const gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
 			if (!gl) {
-				this.#lost = false;
 				report("WebGL2 unavailable");
 				return;
 			}
 			if (gl.isContextLost()) {
-				this.#lost = true;
 				report("Restoring LiDAR…");
 				return;
 			}
 			try {
 				this.#renderer = renderer(gl);
 			} catch (error) {
-				this.#lost = gl.isContextLost();
 				report(
-					this.#lost
+					gl.isContextLost()
 						? "Restoring LiDAR…"
 						: error instanceof Error && error.message
 							? `LiDAR unavailable: ${error.message}`
@@ -176,14 +172,12 @@ export class Cloud {
 				);
 				return;
 			}
-			this.#lost = false;
 			report("");
 			this.#draw();
 		};
 		this.#init = init;
 		effect.event(canvas, "webglcontextlost", () => {
 			this.#renderer = undefined;
-			this.#lost = true;
 			report("Restoring LiDAR…");
 		});
 		effect.event(canvas, "webglcontextrestored", init);
@@ -236,7 +230,7 @@ export class Cloud {
 		this.#draw();
 	}
 	restore() {
-		if (this.#lost) this.#init();
+		if (!this.#renderer) this.#init();
 	}
 	reset() {
 		this.#orbit = 0;

@@ -1582,3 +1582,62 @@ test("videoLatency clears stale RGB timestamps when returning from LiDAR until a
 	painted = Duration.millis(14_965);
 	expect(controller.videoLatency()).toBe(35);
 });
+
+test("steady gamepad driving survives 30 Hz status updates without neutral glitches, and unfocused disconnects never drive", async () => {
+	const frames = stubFrames();
+	const padA = restingPad(0);
+	const padB = restingPad(1);
+	const pads = stubPads(padA, padB);
+	const { origin, live, publish, find } = await pilot();
+	// Center both pads while focused, then move focus off the stage before deflecting pad A and unplugging pad B.
+	frames.run();
+	expect(live.size).toBe(0);
+	find("canvas").blur();
+	await settle();
+	expect(frames.pending).toBe(0);
+	padA.axes[1] = -1;
+	pads.unplug(padB);
+	await settle();
+	expect(live.size).toBe(0);
+	expect(frames.pending).toBe(0);
+
+	// Refocus and drive steadily with pad A; repeated 30 Hz status updates must not restart polling or send neutral.
+	find("canvas").focus();
+	frames.run();
+	await settle();
+	expect(live.size).toBe(1);
+	const [viewer] = live;
+	const broadcast = await origin.request(Moq.Path.from("viewer/fleet/car-1", viewer)).broadcast();
+	const commands = new Json.Snapshot.Consumer<ControlInput>({
+		track: broadcast.track("control"),
+		delay: Duration.millis(250),
+	});
+	onTestFinished(() => commands.close());
+	expect((await commands.next())?.value).toMatchObject({ type: "control", throttle: 1 });
+
+	const setGamepads = spyOn(FleetControl.prototype, "setGamepads");
+	onTestFinished(() => setGamepads.mockRestore());
+	for (let i = 0; i < 5; i++) await publish(agent("car-1", { driver_id: viewer }));
+	expect(setGamepads).toHaveBeenCalledTimes(0);
+	expect(frames.pending).toBe(1);
+});
+
+test("a transient WebGL2 init failure retries and recovers on switching back to LiDAR", async () => {
+	const { publish, find } = await fleet();
+	let available = false;
+	Object.assign(find(".cloud"), {
+		getContext: () => (available ? new Proxy({}, { get: (_, key) => () => key !== "isContextLost" }) : null),
+	});
+	const sensors = [{ id: "lidar", active: false }];
+	await publish({ ...agent("car-1"), sensors }, { ...agent("robot-04"), kind: "robot", cameras: [], sensors });
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".cloud-message").textContent).toBe("WebGL2 unavailable");
+
+	available = true;
+	find('[data-agent="car-1"]').click();
+	await settle();
+	find('[data-agent="robot-04"]').click();
+	await settle();
+	expect(find(".cloud-message").textContent).toBe("");
+});

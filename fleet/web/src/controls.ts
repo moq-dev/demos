@@ -187,8 +187,8 @@ export class FleetControl {
 		if (this.#touch && !isNeutral(this.#touch) && (!previous || isNeutral(previous))) this.publisher.start();
 		this.publisher.send({ held: this.#active() });
 	}
-	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
-	setGamepads(pads: readonly (Gamepad | null)[], canDrive = true): void {
+	/** Forget disconnected pad slots so a replugged deflected pad must center before driving. */
+	pruneGamepads(pads: readonly (Gamepad | null)[]): void {
 		const connected = new Set<number>();
 		for (const pad of pads) {
 			if (pad && pad.connected !== false) connected.add(pad.index);
@@ -196,6 +196,10 @@ export class FleetControl {
 		for (const index of this.#centered) {
 			if (!connected.has(index)) this.#centered.delete(index);
 		}
+	}
+	/** Drive with the first deflected pad. Once all are neutral or gone, the keyboard takes over. */
+	setGamepads(pads: readonly (Gamepad | null)[], canDrive = true): void {
+		this.pruneGamepads(pads);
 		if (this.#spectator || !canDrive) {
 			if (!this.#pad) return;
 			this.#pad = undefined;
