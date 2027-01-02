@@ -39,7 +39,7 @@ export async function settle(
 	return pending;
 }
 
-type Candidate = ReturnType<typeof pack>[number];
+type Candidate = Awaited<ReturnType<typeof pack>>[number];
 
 const repo = resolve(import.meta.dir, "..");
 const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN !== "false";
@@ -433,7 +433,7 @@ async function release() {
 	const packages = discover();
 	const directory = mkdtempSync(join(tmpdir(), "moq-embed-release-"));
 	try {
-		const candidates = pack(packages, directory);
+		const candidates = await pack(packages, directory);
 		const previous = await baseline(process.env.RELEASE_BASE ?? "origin/release", packages);
 		const publish = await preflight(candidates, previous);
 

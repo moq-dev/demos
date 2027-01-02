@@ -11,14 +11,14 @@ if [ "$(uname -s)" != Linux ]; then
     exit 0
 fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../../shared/jobs.sh
-source "$here/../../shared/jobs.sh"
 tests="$here/tests/plugin"
 header="$here/../include/carla_bridge.h"
 cc=${CC:-cc}
 cxx=${CXX:-c++}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=../../shared/jobs.sh
+source "$here/../../shared/jobs.sh"
 
 warnings=(-Wall -Wextra -Werror)
 "$cc" -fsyntax-only -x c -std=c11 "${warnings[@]}" "$header"

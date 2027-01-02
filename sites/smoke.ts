@@ -120,18 +120,47 @@ async function plays(page: Playwright.Page): Promise<void> {
 	await page.locator("canvas").first().waitFor();
 	await page.waitForFunction(
 		() => {
-			const state = window as unknown as { smokeFrames?: Set<string> };
+			const state = window as unknown as {
+				smokeProbe?: {
+					ctx: OffscreenCanvasRenderingContext2D;
+					frames: Uint8ClampedArray[];
+				};
+			};
 			const canvas = document.querySelector("canvas");
 			if (!canvas?.width || !canvas.height) return false;
-			const copy = new OffscreenCanvas(32, 18).getContext("2d");
-			if (!copy) throw new Error("no 2D context");
-			copy.drawImage(canvas, 0, 0, 32, 18);
-			const { data } = copy.getImageData(0, 0, 32, 18);
+			if (!state.smokeProbe) {
+				const ctx = new OffscreenCanvas(32, 18).getContext("2d", { willReadFrequently: true });
+				if (!ctx) throw new Error("no 2D context");
+				state.smokeProbe = { ctx, frames: [] };
+			}
+			const { ctx, frames } = state.smokeProbe;
+			ctx.drawImage(canvas, 0, 0, 32, 18);
+			const { data } = ctx.getImageData(0, 0, 32, 18);
 			// A blank canvas is one color.
-			if (data.every((value, index) => value === data[index % 4])) return false;
-			state.smokeFrames ??= new Set();
-			state.smokeFrames.add(data.join());
-			return state.smokeFrames.size >= 5;
+			let uniform = true;
+			for (let i = 4; i < data.length; i += 4) {
+				if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2] || data[i + 3] !== data[3]) {
+					uniform = false;
+					break;
+				}
+			}
+			if (uniform) return false;
+			let seen = false;
+			for (const prev of frames) {
+				let same = true;
+				for (let i = 0; i < data.length; i++) {
+					if (data[i] !== prev[i]) {
+						same = false;
+						break;
+					}
+				}
+				if (same) {
+					seen = true;
+					break;
+				}
+			}
+			if (!seen) frames.push(new Uint8ClampedArray(data));
+			return frames.length >= 5;
 		},
 		undefined,
 		{ polling: 100 },
@@ -154,18 +183,20 @@ try {
 		]);
 	});
 	await steps.step("OBS pages and canonical redirects suppress referrers", async () => {
-		for (const path of ["/obs", "/obs.html", "/index.html", "/anon/smoke.hang"]) {
-			const response = await fetch(new URL(`${path}?obs=1`, watchOrigin), {
-				method: "HEAD",
-				redirect: "manual",
-				headers: { Accept: "text/html" },
-				signal: AbortSignal.timeout(TIMEOUT),
-			});
-			if (response.status >= 400 || response.headers.get("referrer-policy") !== "no-referrer")
-				throw new Error(
-					`${path} answered ${response.status} with Referrer-Policy ${response.headers.get("referrer-policy")}`,
-				);
-		}
+		await Promise.all(
+			["/obs", "/obs.html", "/index.html", "/anon/smoke.hang"].map(async (path) => {
+				const response = await fetch(new URL(`${path}?obs=1`, watchOrigin), {
+					method: "HEAD",
+					redirect: "manual",
+					headers: { Accept: "text/html" },
+					signal: AbortSignal.timeout(TIMEOUT),
+				});
+				if (response.status >= 400 || response.headers.get("referrer-policy") !== "no-referrer")
+					throw new Error(
+						`${path} answered ${response.status} with Referrer-Policy ${response.headers.get("referrer-policy")}`,
+					);
+			}),
+		);
 	});
 	const chromium = await steps.step("launch Chromium", () =>
 		Playwright.chromium.launch({

@@ -100,6 +100,9 @@
                 pkgs.pkg-config
                 pkgs.cmake
                 pkgs.clang
+                # Exposed in the default shell so check-pack-consumer does not nest `nix develop .#web`.
+                # Keep the wrangler.jsonc schema URLs in sync when this version changes.
+                pkgs.wrangler
                 # Replaces the preset interpreter of the same name to add hypothesis.
                 (pkgs.python3.withPackages (ps: [
                   ps.hypothesis

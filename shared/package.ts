@@ -1,7 +1,6 @@
 // Build the npm surface independently of the private workspace and standalone Vite app.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { publint } from "publint";
 import { formatMessage } from "publint/utils";
@@ -55,33 +54,67 @@ export function discover() {
 	return packages;
 }
 
-export function pack(packages: ReturnType<typeof discover>, directory: string) {
-	return packages.map(({ path, pkg: source }) => {
-		const cwd = join(repo, path);
-		execFileSync("bun", ["run", "build:pkg"], { cwd, stdio: "inherit" });
-		const [result] = JSON.parse(
-			execFileSync(
-				"npm",
-				["pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
-				{
-					cwd: directory,
-					encoding: "utf8",
-				},
-			),
-		) as [{ filename: string; name: string; version: string; integrity?: string }];
-		const pkg = manifest(source);
-		assert.equal(result.name, pkg.name);
-		assert.equal(result.version, pkg.version);
-		assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
-		return {
-			name: result.name,
-			version: result.version,
-			tarball: join(directory, result.filename),
-			integrity: result.integrity,
-			path,
-			manifest: pkg,
-		};
-	});
+async function runCommand(label: string, cmd: string[], cwd: string): Promise<string> {
+	const child = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, code] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	if (code !== 0) {
+		const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+		throw new Error(`[${label}] ${cmd.join(" ")} failed with exit code ${code}${output ? `\n${output}` : ""}`);
+	}
+	return stdout;
+}
+
+export async function pack(packages: ReturnType<typeof discover>, directory: string) {
+	const results = await Promise.allSettled(
+		packages.map(async ({ path, pkg: source }) => {
+			const cwd = join(repo, path);
+			await runCommand(source.name, ["bun", "run", "build:pkg"], cwd);
+			const packed = await runCommand(
+				source.name,
+				["npm", "pack", join(cwd, "pkg"), "--json", "--pack-destination", directory, "--offline", "--ignore-scripts"],
+				directory,
+			);
+			const [result] = JSON.parse(packed) as [{ filename: string; name: string; version: string; integrity?: string }];
+			const pkg = manifest(source);
+			assert.equal(result.name, pkg.name);
+			assert.equal(result.version, pkg.version);
+			assert(result.integrity, `npm pack did not return integrity for ${pkg.name}`);
+			return {
+				name: result.name,
+				version: result.version,
+				tarball: join(directory, result.filename),
+				integrity: result.integrity,
+				path,
+				manifest: pkg,
+			};
+		}),
+	);
+	const errors: string[] = [];
+	for (const [index, result] of results.entries()) {
+		if (result.status === "rejected") {
+			const message = result.reason instanceof Error ? result.reason.message : String(result.reason);
+			const prefix = `[${packages[index].pkg.name}]`;
+			errors.push(message.startsWith(prefix) ? message : `${prefix} ${message}`);
+		}
+	}
+	if (errors.length) throw new Error(errors.join("\n\n"));
+	return results.map(
+		(result) =>
+			(
+				result as PromiseFulfilledResult<{
+					name: string;
+					version: string;
+					tarball: string;
+					integrity: string;
+					path: string;
+					manifest: ReturnType<typeof manifest>;
+				}>
+			).value,
+	);
 }
 
 function published(deps: Record<string, string>) {
@@ -348,25 +381,29 @@ async function stage() {
 		if (file.endsWith(".ts")) entry[file.slice(2, -3)] = resolve(file);
 	}
 	rmSync("pkg", { recursive: true, force: true });
-	await build({
-		configFile: false,
-		publicDir: false,
-		envDir: false,
-		build: {
-			outDir: "pkg",
-			target: "esnext",
-			sourcemap: true,
-			lib: { entry, formats: ["es"], fileName: (_, name) => `${name}.js` },
-			rolldownOptions: {
-				experimental: { attachDebugInfo: "none" },
-				output: { preserveModules: true, preserveModulesRoot: process.cwd() },
-				external: (id) =>
-					!id.endsWith(".css?inline") &&
-					(id.startsWith("node:") || id.startsWith("@moq/") || deps.has(packageName(id))),
+	mkdirSync("pkg", { recursive: true });
+	await Promise.all([
+		build({
+			configFile: false,
+			publicDir: false,
+			envDir: false,
+			build: {
+				outDir: "pkg",
+				emptyOutDir: false,
+				target: "esnext",
+				sourcemap: true,
+				lib: { entry, formats: ["es"], fileName: (_, name) => `${name}.js` },
+				rolldownOptions: {
+					experimental: { attachDebugInfo: "none" },
+					output: { preserveModules: true, preserveModulesRoot: process.cwd() },
+					external: (id) =>
+						!id.endsWith(".css?inline") &&
+						(id.startsWith("node:") || id.startsWith("@moq/") || deps.has(packageName(id))),
+				},
 			},
-		},
-	});
-	execFileSync("tsc", ["-p", "tsconfig.pkg.json"], { stdio: "inherit" });
+		}),
+		runCommand(pkg.name, ["tsc", "-p", "tsconfig.pkg.json"], process.cwd()),
+	]);
 	for (const [key, file] of Object.entries(source.exports)) {
 		if (file.endsWith(".css")) copyFileSync(file, join("pkg", key));
 	}

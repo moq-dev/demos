@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { checkWorker, manifest, validate, workspace } from "./package.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkWorker, manifest, pack, validate, workspace } from "./package.ts";
 
 test("only release workspaces may satisfy workspace dependencies", () => {
 	const voice = workspace("voice");
@@ -121,4 +124,13 @@ test("worker globals respect lexical scope and member names", () => {
 		expect(() => checkWorker("worker.js", js), js).toThrow("DOM in Worker");
 	for (const ts of ["export type R = ResizeObserver;", "export type I = IntersectionObserver;"])
 		expect(() => checkWorker("worker.d.ts", ts), ts).toThrow("DOM in Worker");
+});
+
+test("pack fails with readable labeled error when a package fails", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pack-fail-"));
+	try {
+		await expect(pack([{ path: "does-not-exist", pkg: workspace("voice") }], dir)).rejects.toThrow("[@moq/demo-voice]");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
