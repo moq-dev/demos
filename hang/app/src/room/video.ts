@@ -121,6 +121,8 @@ export class Video {
 
 	// Render avatars at this size
 	#renderSize = new Signal<number>(128);
+	// Track the last uploaded (image, textures, size) tuple so deferred uploads run once when visible.
+	#uploadedAvatar?: { image: HTMLImageElement; textures: Textures; size: number };
 
 	constructor(broadcast: Broadcast) {
 		this.broadcast = broadcast;
@@ -136,6 +138,7 @@ export class Video {
 		this.broadcast.signals.cleanup(() => {
 			this.#uploadedFrame = undefined;
 			this.#uploadedTextures = undefined;
+			this.#uploadedAvatar = undefined;
 		});
 	}
 
@@ -155,6 +158,7 @@ export class Video {
 		effect.cleanup(() => {
 			this.#uploadedFrame = undefined;
 			this.#uploadedTextures = undefined;
+			this.#uploadedAvatar = undefined;
 			textures.close();
 		});
 		effect.set(this.textures, textures);
@@ -196,11 +200,23 @@ export class Video {
 	}
 
 	#uploadAvatar(effect: Effect) {
-		const image = effect.get(this.#avatarImage);
-		const textures = effect.get(this.textures);
+		effect.get(this.#avatarImage);
+		effect.get(this.textures);
+		effect.get(this.#renderSize);
+		this.#uploadAvatarNow(true);
+	}
+
+	#uploadAvatarNow(invalidate: boolean) {
+		if (this.frameOpacity >= 1) return;
+		const image = this.#avatarImage.peek();
+		const textures = this.textures.peek();
 		if (!image || !textures) return;
 
-		const size = effect.get(this.#renderSize);
+		const size = this.#renderSize.peek();
+		const last = this.#uploadedAvatar;
+		if (last && last.image === image && last.textures === textures && last.size === size) return;
+		this.#uploadedAvatar = { image, textures, size };
+
 		const canvas = document.createElement("canvas");
 		canvas.width = size;
 		canvas.height = size;
@@ -208,7 +224,7 @@ export class Video {
 		if (!ctx) throw new Error("Failed to get context");
 		ctx.drawImage(image, 0, 0, size, size);
 		textures.upload(textures.avatar, canvas);
-		this.broadcast.canvas.invalidate();
+		if (invalidate) this.broadcast.canvas.invalidate();
 	}
 
 	#runTargetSize(effect: Effect) {
@@ -262,7 +278,7 @@ export class Video {
 
 	#runRenderSize(effect: Effect) {
 		const scale = effect.get(Settings.render.scale);
-		const target = effect.get(this.broadcast.bounds).size;
+		const target = effect.get(this.broadcast.size);
 		const size = Math.sqrt(target.x * target.y) * scale;
 		// Increase to the nearest power of 2
 		const power = Math.ceil(Math.log2(size));
@@ -272,5 +288,6 @@ export class Video {
 	// Update opacity values based on current time (called once per frame)
 	tick(now: DOMHighResTimeStamp) {
 		this.frameOpacity = fade(this.frameActive, this.#frameTransition, now);
+		if (this.frameOpacity < 1) this.#uploadAvatarNow(false);
 	}
 }

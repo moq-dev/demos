@@ -56,21 +56,28 @@ export class Cursor {
 			label.style.backgroundColor = color;
 		});
 
+		let shown: boolean | undefined;
 		effect.run((effect) => {
 			const point = effect.get(source.location.live.cursor);
 			const visible = effect.get(this.#broadcast.visible);
 			const viewport = effect.get(canvas.viewport);
-			if (!point || !visible || viewport.x === 0 || viewport.y === 0) {
-				root.style.opacity = "0";
+			const rect = effect.get(canvas.rect);
+			if (!point || !visible || viewport.x === 0 || viewport.y === 0 || !rect.width || !rect.height) {
+				if (shown !== false) {
+					root.style.opacity = "0";
+					shown = false;
+				}
 				return;
 			}
 
-			const rect = canvas.element.getBoundingClientRect();
 			// Clamp to the canvas, since a peer with another aspect ratio may point past our edges.
 			const x = rect.left + Math.min(Math.max(point.x + 0.5, 0), 1) * rect.width;
 			const y = rect.top + Math.min(Math.max(point.y + 0.5, 0), 1) * rect.height;
-			root.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-			root.style.opacity = "1";
+			root.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+			if (shown !== true) {
+				root.style.opacity = "1";
+				shown = true;
+			}
 		});
 
 		DOM.render(effect, document.body, root);

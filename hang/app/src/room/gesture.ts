@@ -339,8 +339,9 @@ export class Gesture<T extends Tile> {
 	// Drag `tile` to `point`, wobbling it toward the move, without publishing yet.
 	#follow(tile: T, point: Vector) {
 		if (!this.#place(tile, point)) return;
-		const delta = point.sub(tile.bounds.peek().middle());
-		tile.deform.velocity = tile.deform.velocity.add(delta.mult(0.12));
+		const bounds = tile.bounds.peek();
+		tile.deform.velocity.x += (point.x - (bounds.position.x + bounds.size.x * 0.5)) * 0.12;
+		tile.deform.velocity.y += (point.y - (bounds.position.y + bounds.size.y * 0.5)) * 0.12;
 	}
 
 	// Center the held `tile` on `point` without publishing it.
