@@ -23,5 +23,4 @@ Verification when executing:
 
 ## Related
 
-- [Fix MoQ Boy A/V clock drift at the source sample rate and frame period](/quest/m2/boy-fix-av-clock-drift.md) - sibling `boy/rs/src/audio.rs` / `main.rs` quest
 - [Make Voice AI transcript O(1), eliminate dead Cat FFT work, and stop double getUserMedia](/quest/m2/voice-transcript-cat-and-mic-hot-path.md) - sibling `voice/src/session.ts` quest
