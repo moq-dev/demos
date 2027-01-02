@@ -18,7 +18,7 @@
     },
     "boy/web": {
       "name": "@moq/demo-boy",
-      "version": "0.2.2",
+      "version": "0.3.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",
@@ -54,7 +54,7 @@
     },
     "fleet/web": {
       "name": "@moq/demo-fleet",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",
@@ -130,7 +130,7 @@
     },
     "shared/ui": {
       "name": "@moq/demo-ui",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/json": "^0.22.2",
@@ -171,7 +171,7 @@
     },
     "stage/web": {
       "name": "@moq/demo-stage",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@moq/clock": "^0.22.1",
         "@moq/demo-ui": "workspace:*",
@@ -195,7 +195,7 @@
     },
     "voice": {
       "name": "@moq/demo-voice",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "dependencies": {
         "@moq/auth": "^0.22.1",
         "@moq/clock": "^0.22.1",
