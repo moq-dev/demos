@@ -30,4 +30,4 @@ Verification when executing:
 
 - [Drop Hang @moq/room, @moq/watch, and @moq/net workaround shims](/quest/m2/hang/drop-room-watch-shims.md) - touches other sections of `hang/app/src/room/metadata.ts`
 - [Coalesce Hang WebGL2 uploads, park idle rAF, and fix compositor starvation](/quest/m2/hang-webgl-upload-and-compositor-starvation.md) - sibling Hang render/compositor quest
-- [moq-dev/demos#207](https://github.com/moq-dev/demos/issues/207) - `<Meter>` mutates layout-triggering `style.top` inside the `"Toggle microphone"` button at 60 Hz
+- [moq-dev/demos#207](https://github.com/moq-dev/demos/issues/207) - `<Meter>` mutates layout-triggering `style.top` inside the `"Toggle microphone"` button while the mic is active (note: at `smoke.ts:162` the mic is still off, so the primary `#207` suspects are WebGL2/compositor starvation and DOM reflows)

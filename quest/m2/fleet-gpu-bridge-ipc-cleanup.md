@@ -36,14 +36,11 @@ Verification when executing:
 - Run `just ci`, `just gpu-bridge-miri`, and on a Linux GPU host run `just gpu-bridge-gpu`, `just fleet-bridge-gpu`, and `just fleet-smoke`.
 
 Parked: parked/m2/fleet-gpu-bridge-ipc-cleanup @ 5986ffd88cab551c4d91ca0e7dc87c76af146d70 (https://github.com/moq-dev/demos/pull/180)
+When resuming after `retire-carla.md` lands and `shared/gpu-bridge` joins the root Cargo workspace, remove the temporary v1 negotiation, recheck shutdown, and rerun all gates before review.
 
 ## Hosts
 
 - linux - requires a Linux GPU host to verify `gpu-bridge` Vulkan IPC, `just fleet-bridge-gpu`, and `just fleet-smoke`
-
-## Waiting
-
-- moq-dev/demos: Resume after retire-carla.md lands and shared/gpu-bridge joins the root Cargo workspace, as decided in #181. Remove the temporary v1 negotiation, recheck shutdown and rerun the gates before review.
 
 ## Required
 
