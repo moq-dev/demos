@@ -1,11 +1,15 @@
 import * as Test from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import * as Path from "node:path";
 import * as Util from "node:util";
+import * as MoqAuth from "@moq/auth";
 import * as Playwright from "playwright";
 import * as Vite from "vite";
 import { chromiumEnvironment } from "../../../shared/test/chromium.ts";
-import { relayAddress, startRelay } from "../../../shared/test/servers.ts";
+import { relayAddress, startAuth, startRelay } from "../../../shared/test/servers.ts";
 import { parseGrant } from "../src/protocol";
+import * as Room from "../worker/room";
 import { LIFETIME } from "../worker/room";
 import { isRenderError } from "./console.ts";
 import type { Progress } from "./media.tsx";
@@ -89,6 +93,13 @@ const SWIFTSHADER = [
 	"--enable-unsafe-swiftshader",
 	// The room page collects garbage before it reopens a camera.
 	"--js-flags=--expose-gc",
+];
+const AUTOPLAY_BLOCKED = [
+	"--use-fake-device-for-media-stream=device-count=3",
+	"--use-fake-ui-for-media-stream",
+	"--use-angle=swiftshader",
+	"--enable-unsafe-swiftshader",
+	"--autoplay-policy=document-user-activation-required",
 ];
 const DEFAULT: string[] = [];
 
@@ -997,4 +1008,198 @@ Test.test(
 		}
 	},
 	30_000,
+);
+
+Test.test(
+	"autoplay-blocked spectators unlock audio in one click and watch errors stay above the canvas",
+	async () => {
+		const dir = mkdtempSync(Path.join(tmpdir(), "hang-autoplay-"));
+		const keyPath = Path.join(dir, "root.jwk");
+		const key = await MoqAuth.Key.generate("HS256");
+		const secret = JSON.stringify(key);
+		writeFileSync(keyPath, secret);
+		const auth = startAuth(keyPath);
+		const authedRelay = startRelay(await auth.ready);
+		const env: Room.Relay = {
+			RELAY_URL: `http://${await authedRelay.ready}`,
+			RELAY_PREFIX: "demo",
+			RELAY_SECRET: secret,
+		};
+		const peers = await session(AUTOPLAY_BLOCKED);
+		try {
+			const viewport = { width: 480, height: 360 };
+			const trackContexts = () => {
+				const contexts: AudioContext[] = [];
+				(window as unknown as { __audioContexts?: AudioContext[] }).__audioContexts = contexts;
+				const Native = window.AudioContext;
+				window.AudioContext = new Proxy(Native, {
+					construct(target, args, newTarget) {
+						const ctx = Reflect.construct(target, args, newTarget) as AudioContext;
+						contexts.push(ctx);
+						return ctx;
+					},
+				});
+			};
+			const routeRoom = (page: Playwright.Page) =>
+				page.route("**/room/autoplay/*", async (route) => {
+					const req = route.request();
+					const res = await Room.route(
+						new Request(req.url(), { method: req.method(), headers: req.headers(), body: req.postData() ?? undefined }),
+						env,
+					);
+					if (!res) return route.fallback();
+					return route.fulfill({
+						status: res.status,
+						headers: Object.fromEntries(res.headers),
+						body: await res.text(),
+					});
+				});
+
+			const pub = await peers.newPage({ viewport });
+			await pub.addInitScript(() => localStorage.setItem("settings.account.name", "Speaker"));
+			await routeRoom(pub);
+			await pub.goto(new URL("@autoplay", base).href);
+			await pub.getByRole("switch", { name: "Toggle microphone", exact: true }).click();
+			await pub.locator('[role="switch"][aria-label="Toggle microphone"][data-state="live"]').waitFor();
+			await pub.getByRole("button", { name: "Join room", exact: true }).click();
+			await pub.getByRole("textbox", { name: "Chat message", exact: true }).waitFor();
+			await pub.locator('[role="switch"][aria-label="Toggle microphone"][data-state="live"]').waitFor();
+
+			// Playwright's evaluate/waitFor pass CDP userGesture: true, which activates autoplay policy.
+			// Read DOM and AudioContext state with userGesture: false until the real mouse click lands.
+			const passive = async (page: Playwright.Page) => {
+				const cdp = await page.context().newCDPSession(page);
+				const read = async <T>(expression: string): Promise<T> => {
+					const reply = await cdp.send("Runtime.evaluate", {
+						expression: `(${expression})`,
+						userGesture: false,
+						returnByValue: true,
+						awaitPromise: true,
+					});
+					if (reply.exceptionDetails) {
+						throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+					}
+					return reply.result.value as T;
+				};
+				const waitFor = async <T>(expression: string, timeoutMs = 15_000): Promise<T> => {
+					const deadline = Date.now() + timeoutMs;
+					for (;;) {
+						const value = await read<T | undefined>(expression);
+						if (value) return value;
+						if (Date.now() >= deadline) throw new Error(`Timed out waiting for passive condition: ${expression}`);
+						await new Promise((resolve) => setTimeout(resolve, 50));
+					}
+				};
+				return { read, waitFor };
+			};
+
+			// Spectator 1 arrives unmuted with zero user gestures: Tap to enable sound appears in a live region and unlocks.
+			const viewer1 = await peers.newPage({ viewport });
+			await viewer1.addInitScript(trackContexts);
+			await routeRoom(viewer1);
+			const p1 = await passive(viewer1);
+			await viewer1.goto(new URL("@autoplay?watch", base).href);
+			const ready1 = await p1.waitFor<{
+				active: boolean;
+				watchingRole: string | null;
+				states: AudioContextState[];
+				rect: { x: number; y: number };
+			}>(`(() => {
+				const states = (window.__audioContexts ?? []).map((c) => c.state);
+				const watching = [...document.querySelectorAll("nav span")].find((el) => el.textContent?.trim() === "Watching");
+				const button = [...document.querySelectorAll('[role="status"] button')].find(
+					(el) => el.textContent?.trim() === "Tap to enable sound",
+				);
+				if (!watching || !button || states.length === 0) return undefined;
+				const r = button.getBoundingClientRect();
+				return {
+					active: navigator.userActivation.hasBeenActive,
+					watchingRole: watching.getAttribute("role"),
+					states,
+					rect: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+				};
+			})()`);
+			Test.expect(ready1.active).toBe(false);
+			Test.expect(ready1.watchingRole).toBeNull();
+			Test.expect(ready1.states.some((state) => state === "suspended")).toBe(true);
+			await viewer1.mouse.click(ready1.rect.x, ready1.rect.y);
+			await p1.waitFor<boolean>(`(() => {
+				const states = (window.__audioContexts ?? []).map((c) => c.state);
+				const button = [...document.querySelectorAll("button")].find(
+					(el) => el.textContent?.trim() === "Tap to enable sound",
+				);
+				return !button && states.length > 0 && states.every((s) => s === "running");
+			})()`);
+
+			// Spectator 2 arrives muted with zero user gestures: one click on Toggle mute unlocks audio immediately.
+			const viewer2 = await peers.newPage({ viewport });
+			await viewer2.addInitScript(trackContexts);
+			await viewer2.addInitScript(() => localStorage.setItem("settings.audio.enabled", "false"));
+			await routeRoom(viewer2);
+			const p2 = await passive(viewer2);
+			await viewer2.goto(new URL("@autoplay?watch", base).href);
+			const ready2 = await p2.waitFor<{
+				active: boolean;
+				states: AudioContextState[];
+				unlockCount: number;
+				checked: string | null;
+				rect: { x: number; y: number };
+			}>(`(() => {
+				const states = (window.__audioContexts ?? []).map((c) => c.state);
+				const speaker = [...document.querySelectorAll("li")].some((el) => el.textContent?.trim() === "Speaker");
+				const mute = document.querySelector('button[role="switch"][aria-label="Toggle mute"]');
+				if (!speaker || !mute || states.length === 0) return undefined;
+				const r = mute.getBoundingClientRect();
+				const unlockCount = [...document.querySelectorAll("button")].filter(
+					(el) => el.textContent?.trim() === "Tap to enable sound",
+				).length;
+				return {
+					active: navigator.userActivation.hasBeenActive,
+					states,
+					unlockCount,
+					checked: mute.getAttribute("aria-checked"),
+					rect: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+				};
+			})()`);
+			Test.expect(ready2.active).toBe(false);
+			Test.expect(ready2.states.some((state) => state === "suspended")).toBe(true);
+			Test.expect(ready2.unlockCount).toBe(0);
+			Test.expect(ready2.checked).toBe("false");
+			await viewer2.mouse.click(ready2.rect.x, ready2.rect.y);
+			await p2.waitFor<boolean>(`(() => {
+				const states = (window.__audioContexts ?? []).map((c) => c.state);
+				const mute = document.querySelector('button[role="switch"][aria-label="Toggle mute"]');
+				const unlock = [...document.querySelectorAll("button")].some(
+					(el) => el.textContent?.trim() === "Tap to enable sound",
+				);
+				return mute?.getAttribute("aria-checked") === "true" && !unlock && states.length > 0 && states.every((s) => s === "running");
+			})()`);
+
+			// Watch error renders inside WebLayout above the fixed .room-canvas so header/footer stay clickable.
+			const failed = await peers.newPage({ viewport });
+			await failed.route("**/room/broken/watch", (route) =>
+				route.fulfill({ status: 503, contentType: "text/plain", body: "Relay signing is unavailable" }),
+			);
+			await failed.goto(new URL("@broken?watch", base).href);
+			const alert = failed.getByRole("alert");
+			await alert.waitFor();
+			Test.expect(await alert.textContent()).toContain("@broken");
+			Test.expect(await failed.getByRole("link", { name: "Join call" }).getAttribute("href")).toBe("/@broken");
+			const hits = await failed.evaluate(() => {
+				const hit = (selector: string) => {
+					const el = document.querySelector(selector);
+					if (!el) return null;
+					const rect = el.getBoundingClientRect();
+					const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+					return !!top && (el === top || el.contains(top));
+				};
+				return { header: hit("header a"), footer: hit('footer a[href="/privacy"]') };
+			});
+			Test.expect(hits).toEqual({ header: true, footer: true });
+		} finally {
+			await Promise.allSettled([peers.close(), authedRelay.close(), auth.close()]);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	},
+	60_000,
 );

@@ -432,3 +432,31 @@ test("an empty viewport cannot inject a move or wobble, even mid-drag", () => {
 		viewport.set(size);
 	}
 });
+
+test("spectators cannot drag remote tiles with mouse or single touch, but can still wheel and pinch zoom", () => {
+	const unlocked = remote("a", 0, 0);
+	const fixed = remote("b", 400, 0);
+	fixed.source.location.window.handle.set(undefined);
+	const tiles = [unlocked, fixed];
+	const joined = new Map(tiles.map((t, i) => [`${i}`, t]));
+	const gesture = new Gesture({ ordered: new Signal(tiles), joined, viewport, stack: new Stack(), canDrag: false });
+
+	expect(gesture.down(at(100, 100))).toBeUndefined();
+	expect(gesture.dragging).toBeUndefined();
+	expect(gesture.move(at(300, 300))).toBe(false);
+	expect(unlocked.position.peek()).toEqual(place(0, 0));
+
+	expect(gesture.down(at(500, 100))).toBeUndefined();
+	expect(gesture.touchStart([finger(1, 100, 100)])).toBe(false);
+	expect(gesture.touchMove([finger(1, 300, 300)])).toBe(false);
+	expect(unlocked.position.peek()).toEqual(place(0, 0));
+
+	expect(gesture.wheel(at(100, 100), -200)).toBe(unlocked);
+	expect(unlocked.position.peek()).toMatchObject({ x: 0, y: 0, s: 1.2 });
+
+	expect(gesture.touchStart([finger(1, 450, 100), finger(2, 550, 100)])).toBe(true);
+	expect(gesture.touchMove([finger(1, 400, 100), finger(2, 600, 100)])).toBe(true);
+	expect(fixed.position.peek()).toMatchObject({ x: 0, y: 0, s: 2 });
+	expect(gesture.touchEnd([1], [finger(2, 600, 100)])).toBe(fixed);
+	expect(gesture.dragging).toBeUndefined();
+});

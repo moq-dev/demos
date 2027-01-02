@@ -106,7 +106,8 @@ export default function Create(): JSX.Element {
 						<span class="icon-[mdi--information-outline] text-link-hue" />
 						<span class="text-link-hue font-medium">Hangs are public</span>
 						<span class="text-gray-400 text-sm col-start-2">
-							Anybody with this URL can join. Use something cool and unique if you want to keep strangers out.
+							Anybody with this URL can join or watch without appearing in the call. Use something cool and unique if
+							you want to keep strangers out.
 						</span>
 					</div>
 				</Match>

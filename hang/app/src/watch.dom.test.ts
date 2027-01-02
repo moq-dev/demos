@@ -49,6 +49,12 @@ test("watch skips prejoin and devices, follows real announcements, and leaves be
 	expect(watch).toHaveBeenCalledTimes(1);
 	expect(session.identity.peek()).toBeUndefined();
 	expect(page.textContent).toContain("Watching");
+	const watchingBadge = [...page.querySelectorAll("nav span")].find((el) => el.textContent?.trim() === "Watching");
+	expect(watchingBadge?.getAttribute("role")).toBeNull();
+	// Polite live region for autoplay unlock must exist in the DOM before the button appears.
+	const soundRegion = [...page.querySelectorAll('[role="status"]')].find((el) => !el.closest("nav, header"));
+	expect(soundRegion).toBeDefined();
+	expect(soundRegion?.textContent).toBe("");
 	expect(page.querySelector(".prejoin, #chat, moq-publish-support")).toBeNull();
 	expect(canvas.scene.peek()).toBeUndefined();
 	origin.route(Moq.Path.from("guest/alice/camera")).broadcast.createTrack(Catalog.TRACK);

@@ -173,6 +173,66 @@ test("a retry redials with the grant held, and joins afresh only when that can't
 	expect({ retries: retries.length, rejoins }).toEqual({ retries: 1, rejoins: 2 });
 });
 
+test("retrying after an expired or unauthorized session re-signs in place, falling back to rejoin only if refused", async () => {
+	const clock = new Manual();
+	installed = clock.install();
+	for (const code of [Moq.SessionCode.Expired, Moq.SessionCode.Unauthorized]) {
+		const { connection, tokens, identity, join, retries, urls } = harness();
+		let rejoins = 0;
+		const rejoin = () => void rejoins++;
+		let signed = 0;
+		let next: ReturnType<typeof pending> | undefined;
+		abort = new AbortController();
+		join.start((signal) => {
+			signed++;
+			if (signed === 1) return Promise.resolve({ ...grant("a"), token: "token-1", lifetime: 600 });
+			const deferred = pending();
+			next = deferred;
+			signal.addEventListener("abort", () => deferred.reject(new Error("aborted")), { once: true });
+			return deferred.sign();
+		}, abort.signal);
+		await clock.advance(Clock.Duration.secs(5));
+		expect(join.state.peek()).toEqual({ kind: "granted" });
+		expect(tokens.peek()).toEqual(["token-1"]);
+
+		// Token is far younger than half-lifetime (5s < 300s), yet retry forces a re-sign in place.
+		connection.status.set("disconnected");
+		connection.error.set(new Moq.Errors.Session(code));
+		join.retry(rejoin);
+		// Duplicate click while re-sign is in flight does not start a second sign.
+		join.retry(rejoin);
+		expect(signed).toBe(2);
+		expect(rejoins).toBe(0);
+		// Live room state and credentials stay intact while re-signing.
+		expect(join.state.peek()).toEqual({ kind: "granted" });
+		expect(connection.url.peek()?.href).toBe("https://relay.test/a");
+		expect(identity.peek()).toBe(Moq.Path.from("alice"));
+		expect(retries).toEqual([]);
+
+		next?.resolve({ ...grant("a"), token: "token-2", lifetime: 600 });
+		await clock.advance(Clock.Duration.ZERO);
+		expect(tokens.peek()).toEqual(["token-2"]);
+		expect(retries).toEqual([["token-2"]]);
+		expect(rejoins).toBe(0);
+		expect(new Set(urls)).toEqual(new Set(["https://relay.test/a"]));
+
+		// A non-auth session error redials without re-signing.
+		connection.error.set(new Moq.Errors.Session(Moq.SessionCode.Timeout));
+		join.retry(rejoin);
+		expect(signed).toBe(2);
+		expect(retries).toEqual([["token-2"], ["token-2"]]);
+
+		// If a forced re-sign itself is refused, fall back to rejoin().
+		connection.error.set(new Moq.Errors.Session(code));
+		join.retry(rejoin);
+		expect(signed).toBe(3);
+		next?.reject(new Error("Forbidden"));
+		await clock.advance(Clock.Duration.ZERO);
+		expect(rejoins).toBe(1);
+		abort.abort();
+	}
+});
+
 test("a wake after a sleep replaces the expired token without redialing", async () => {
 	const clock = new Manual();
 	const installed = clock.install();

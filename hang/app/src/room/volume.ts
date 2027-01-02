@@ -2,6 +2,7 @@ import * as DOM from "@moq/demo-ui/dom";
 import type * as Moq from "@moq/net";
 import { Paths } from "@moq/room";
 import { Effect, Signal } from "@moq/signals";
+import Settings from "../settings";
 import type { Broadcast } from "./broadcast";
 import { fallbackName } from "./name";
 import { coarsePointer, passDrags } from "./pointer";
@@ -123,8 +124,22 @@ export class Volume {
 			slider.value = `${heard}`;
 			slider.ariaValueText = `${Math.round(heard * 100)}%`;
 		});
-		parent.event(button, "click", () => source.muted.update((muted) => !muted));
-		parent.event(slider, "input", () => setPeerVolume(source, Number(slider.value)));
+		const resume = () => {
+			const context = source.audio?.root?.peek()?.context ?? source.audio?.context?.peek();
+			if (context instanceof AudioContext && context.state !== "running" && context.state !== "closed") {
+				void context.resume().catch((error) => console.warn("Could not resume remote audio", error));
+			}
+		};
+		parent.event(button, "click", () => {
+			const muted = !source.muted.peek();
+			source.muted.set(muted);
+			if (!muted && Settings.audio.enabled.peek()) resume();
+		});
+		parent.event(slider, "input", () => {
+			const value = Number(slider.value);
+			setPeerVolume(source, value);
+			if (value > 0 && Settings.audio.enabled.peek()) resume();
+		});
 
 		this.#runVisibility(parent, root, panel);
 

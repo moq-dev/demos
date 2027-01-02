@@ -28,7 +28,15 @@ export async function external(room: string): Promise<Protocol.External> {
 async function post(path: string, init?: RequestInit): Promise<unknown> {
 	const response = await fetch(path, { ...init, method: "POST" });
 	if (!response.ok) throw new Error(await failure(response));
-	return await response.json();
+	const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+	if (type !== "application/json") {
+		throw new Error("This feature is unavailable on the current server version. Reload and try again.");
+	}
+	try {
+		return await response.json();
+	} catch {
+		throw new Error("Received an unreadable response from the server. Reload and try again.");
+	}
 }
 
 // Why a request failed: the Worker explains itself in plain text, while an HTML body is Cloudflare's own error page.

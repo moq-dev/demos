@@ -100,6 +100,45 @@ test("watch grants only this room, without even a presence identity", async () =
 	expect(() => MoqAuth.Claims.authorize(claims, "hang/friends2")).toThrow();
 });
 
+test("all room token routes enforce Sec-Fetch-Site and Origin uniformly", async () => {
+	const { env } = await relay();
+	for (const action of ["join", "watch", "external"] as const) {
+		const url = `https://hang.example/room/friends/${action}`;
+		const body = action === "join" ? "{}" : undefined;
+
+		const rejected: Record<string, string>[] = [
+			{ "Sec-Fetch-Site": "cross-site" },
+			{ "Sec-Fetch-Site": "same-site" },
+			{ "Sec-Fetch-Site": "" },
+			{ "Sec-Fetch-Site": "SAME-ORIGIN" },
+			{ Origin: "https://evil.example" },
+			{ Origin: "http://hang.example" },
+			{ Origin: "https://sub.hang.example" },
+			{ Origin: "null" },
+			{ Origin: "" },
+			{ "Sec-Fetch-Site": "same-origin", Origin: "https://evil.example" },
+			{ "Sec-Fetch-Site": "cross-site", Origin: "https://hang.example" },
+		];
+		for (const headers of rejected) {
+			const response = await Room.route(new Request(url, { method: "POST", headers, body }), env);
+			expect(response?.status).toBe(403);
+		}
+
+		const allowed: Record<string, string>[] = [
+			{},
+			{ "Sec-Fetch-Site": "same-origin" },
+			{ "Sec-Fetch-Site": "none" },
+			{ Origin: "https://hang.example" },
+			{ "Sec-Fetch-Site": "same-origin", Origin: "https://hang.example" },
+			{ "Sec-Fetch-Site": "none", Origin: "https://hang.example" },
+		];
+		for (const headers of allowed) {
+			const response = await Room.route(new Request(url, { method: "POST", headers, body }), env);
+			expect(response?.status).toBe(200);
+		}
+	}
+});
+
 test("room tokens stop working once their lifetime passes", async () => {
 	const { key, env } = await relay();
 	const grant = await Room.join(env, "friends", "guest/alice");

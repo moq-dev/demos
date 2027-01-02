@@ -62,8 +62,7 @@ export function RoomNav(props: { watching?: boolean }) {
 			{props.watching ? (
 				<>
 					<span
-						role="status"
-						aria-label="Watching without appearing in the call"
+						title="Watching without appearing in the call"
 						class="flex items-center gap-1.5 rounded-full border border-link-hue bg-black/80 px-3 py-2 text-sm font-semibold text-link-hue"
 					>
 						<span class="icon-[mdi--eye-outline] text-lg" />
